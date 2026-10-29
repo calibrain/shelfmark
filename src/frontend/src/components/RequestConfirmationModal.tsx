@@ -6,7 +6,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { getMetadataBookInfo } from '../services/api';
-import type { CreateRequestPayload } from '../types';
+import type { AudiobookDestination, CreateRequestPayload } from '../types';
 import type { RequestConfirmationPreview } from '../utils/requestConfirmation';
 import {
   applyRequestNoteToPayload,
@@ -15,12 +15,14 @@ import {
   MAX_REQUEST_NOTE_LENGTH,
   truncateRequestNote,
 } from '../utils/requestConfirmation';
-import { isSourceBackedRequestPayload } from '../utils/requestPayload';
+import { isSourceBackedRequestPayload, withAudiobookDestination } from '../utils/requestPayload';
+import { AudiobookDestinationSelect } from './AudiobookDestinationSelect';
 
 interface RequestConfirmationModalProps {
   payload: CreateRequestPayload | null;
   extraPayloads?: CreateRequestPayload[];
   allowNotes: boolean;
+  audiobookDestinations?: AudiobookDestination[];
   onConfirm: (
     payload: CreateRequestPayload,
     extraPayloads?: CreateRequestPayload[],
@@ -32,6 +34,7 @@ interface RequestConfirmationModalSessionProps {
   payload: CreateRequestPayload;
   extraPayloads?: CreateRequestPayload[];
   allowNotes: boolean;
+  audiobookDestinations?: AudiobookDestination[];
   onConfirm: (
     payload: CreateRequestPayload,
     extraPayloads?: CreateRequestPayload[],
@@ -72,6 +75,7 @@ export function RequestConfirmationModal({
   payload,
   extraPayloads = EMPTY_PAYLOADS,
   allowNotes,
+  audiobookDestinations,
   onConfirm,
   onClose,
 }: RequestConfirmationModalProps) {
@@ -85,6 +89,7 @@ export function RequestConfirmationModal({
       payload={payload}
       extraPayloads={extraPayloads}
       allowNotes={allowNotes}
+      audiobookDestinations={audiobookDestinations}
       onConfirm={onConfirm}
       onClose={onClose}
     />
@@ -96,9 +101,19 @@ function RequestConfirmationModalSession({
   payload,
   extraPayloads = EMPTY_PAYLOADS,
   allowNotes,
+  audiobookDestinations,
   onConfirm,
   onClose,
 }: RequestConfirmationModalSessionProps) {
+  const audiobookPayload = [payload, ...extraPayloads].find(
+    (entry) => entry.context.content_type === 'audiobook',
+  );
+  const [destinationId, setDestinationId] = useState(() => {
+    const value =
+      audiobookPayload?.release_data?.audiobook_destination_id ??
+      audiobookPayload?.book_data?.audiobook_destination_id;
+    return typeof value === 'string' ? value : '';
+  });
   const [note, setNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -192,10 +207,16 @@ function RequestConfirmationModalSession({
 
     setIsSubmitting(true);
     try {
-      const nextPayload = applyRequestNoteToPayload(payload, note, allowNotes);
+      const nextPayload = applyRequestNoteToPayload(
+        withAudiobookDestination(payload, destinationId),
+        note,
+        allowNotes,
+      );
       const success = await onConfirm(
         nextPayload,
-        extraPayloads.length > 0 ? extraPayloads : undefined,
+        extraPayloads.length > 0
+          ? extraPayloads.map((entry) => withAudiobookDestination(entry, destinationId))
+          : undefined,
       );
       if (!success) {
         setIsSubmitting(false);
@@ -309,6 +330,14 @@ function RequestConfirmationModalSession({
             </div>
           </div>
 
+          {audiobookPayload && (
+            <AudiobookDestinationSelect
+              destinations={audiobookDestinations}
+              value={destinationId}
+              onChange={setDestinationId}
+              disabled={isSubmitting}
+            />
+          )}
           {allowNotes && (
             <div className="space-y-1">
               <label htmlFor="request-note" className="text-sm font-medium">

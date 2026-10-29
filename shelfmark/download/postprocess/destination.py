@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING
 
+from shelfmark.core.audiobook_destinations import DESTINATION_ID_KEY, resolve_audiobook_destination
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.utils import (
     get_destination,
@@ -99,6 +100,12 @@ def validate_destination(
 
 def get_final_destination(task: DownloadTask) -> Path:
     """Get final destination directory, with content-type routing support."""
+    selected = resolve_audiobook_destination(
+        task.output_args.get(DESTINATION_ID_KEY), task.content_type
+    )
+    if selected is not None:
+        return selected
+
     is_audiobook = check_audiobook(task.content_type)
 
     try:

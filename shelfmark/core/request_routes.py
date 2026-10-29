@@ -363,6 +363,17 @@ def _prepare_request_create_arguments(
         release_data=release_data,
     )
 
+    from shelfmark.core.audiobook_destinations import inherit_audiobook_destination
+
+    try:
+        inherit_audiobook_destination(
+            release_data if isinstance(release_data, dict) else {},
+            book_data,
+            content_type,
+        )
+    except ValueError as exc:
+        raise RequestServiceError(str(exc), status_code=400) from exc
+
     global_settings, user_settings, effective, requests_enabled = _resolve_effective_policy(
         user_db,
         db_user_id=target_user_id,
@@ -513,8 +524,17 @@ def _queue_prepared_download_submission(
         msg = "Requesting user not found"
         raise RequestServiceError(msg, status_code=404)
 
+    from shelfmark.core.audiobook_destinations import inherit_audiobook_destination
+
+    try:
+        release_data = inherit_audiobook_destination(
+            release_data, create_args.get("book_data") or {}, create_args.get("content_type")
+        )
+    except ValueError as exc:
+        raise RequestServiceError(str(exc), status_code=400) from exc
+
     success, error = queue_release(
-        dict(release_data),
+        release_data,
         0,
         user_id=create_args["user_id"],
         username=requester.get("username"),

@@ -24,6 +24,7 @@ import type {
   PackBook,
   InspectReleaseResponse,
   PackPlan,
+  AudiobookDestination,
 } from '../types';
 import { isMetadataBook } from '../types';
 import { bookSupportsTargets } from '../utils/bookTargetLoader';
@@ -56,6 +57,7 @@ import {
   FORMAT_SORT_KEY,
   sortReleasesByFormat,
 } from '../utils/releaseSort';
+import { AudiobookDestinationSelect } from './AudiobookDestinationSelect';
 import { BookDownloadButton } from './BookDownloadButton';
 import { BookTargetDropdown } from './BookTargetDropdown';
 import { Dropdown } from './Dropdown';
@@ -151,6 +153,9 @@ const DEFAULT_COLUMN_CONFIG: ReleaseColumnConfig = {
 };
 
 interface ReleaseModalProps {
+  audiobookDestinations?: AudiobookDestination[];
+  audiobookDestinationId?: string;
+  onAudiobookDestinationChange?: (value: string) => void;
   book: Book | null;
   onClose: () => void;
   onDownload: (
@@ -764,6 +769,9 @@ const ReleaseModalSession = ({
   getPolicyModeForSource,
   supportedFormats,
   supportedAudiobookFormats = EMPTY_SUPPORTED_AUDIOBOOK_FORMATS,
+  audiobookDestinations,
+  audiobookDestinationId = '',
+  onAudiobookDestinationChange,
   contentType,
   defaultLanguages,
   bookLanguages,
@@ -2330,6 +2338,19 @@ const ReleaseModalSession = ({
                   </div>
                 </div>
               )}
+              {contentType === 'audiobook' &&
+                onAudiobookDestinationChange &&
+                (Boolean(audiobookDestinations?.length) || audiobookDestinationId) && (
+                  <div className="border-t border-(--border-muted) px-5 py-2">
+                    <AudiobookDestinationSelect
+                      destinations={audiobookDestinations}
+                      value={audiobookDestinationId}
+                      onChange={onAudiobookDestinationChange}
+                      disabled={packSubmitting}
+                      layout="inline"
+                    />
+                  </div>
+                )}
             </div>
 
             {/* Manual query panel (below source tabs) */}

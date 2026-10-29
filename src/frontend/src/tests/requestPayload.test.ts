@@ -10,6 +10,7 @@ import {
   isSourceBackedRequestPayload,
   getRequestSuccessMessage,
   toContentType,
+  withAudiobookDestination,
 } from '../utils/requestPayload';
 
 const baseBook: Book = {
@@ -162,5 +163,35 @@ describe('requestPayload utilities', () => {
     const data = buildReleaseDataFromDirectBook({ ...baseBook, language: 'de' });
 
     expect(data.language).toBe('de');
+  });
+});
+
+describe('audiobook destination requests', () => {
+  it('stores the library for book requests and concrete releases', () => {
+    const bookPayload: CreateRequestPayload = {
+      book_data: buildMetadataBookRequestData(baseBook, 'audiobook', 'fiction'),
+      release_data: null,
+      context: { source: '*', content_type: 'audiobook', request_level: 'book' },
+    };
+    expect(bookPayload.book_data.audiobook_destination_id).toBe('fiction');
+    expect(
+      withAudiobookDestination(bookPayload, 'language').book_data.audiobook_destination_id,
+    ).toBe('language');
+    expect(withAudiobookDestination(bookPayload, 'language').release_data).toBeNull();
+    const releasePayload = {
+      ...bookPayload,
+      release_data: buildReleaseDataFromMetadataRelease(baseBook, baseRelease, 'audiobook'),
+    };
+    const changed = withAudiobookDestination(releasePayload, 'language');
+    expect(changed.book_data.audiobook_destination_id).toBe('language');
+    expect(changed.release_data?.audiobook_destination_id).toBe('language');
+    expect(withAudiobookDestination(changed, '').release_data?.audiobook_destination_id).toBe('');
+  });
+  it('leaves the ebook half of combined requests unchanged', () => {
+    const ebook = buildDirectRequestPayload(baseBook);
+    expect(withAudiobookDestination(ebook, 'fiction')).toBe(ebook);
+    expect(buildMetadataBookRequestData(baseBook, 'ebook', 'fiction')).not.toHaveProperty(
+      'audiobook_destination_id',
+    );
   });
 });
