@@ -9,6 +9,10 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from shelfmark.core.audiobook_destinations import (
+    DESTINATION_ID_KEY,
+    inherit_audiobook_destination,
+)
 from shelfmark.core.models import QueueStatus
 from shelfmark.core.request_helpers import (
     extract_release_source_id,
@@ -192,6 +196,18 @@ def _prepare_request_create(
         content_type or validated_book_data.get("content_type")
     )
     validated_book_data["content_type"] = normalized_content_type
+    try:
+        selected = inherit_audiobook_destination(
+            release_data if isinstance(release_data, dict) else {},
+            validated_book_data,
+            normalized_content_type,
+        )
+    except ValueError as exc:
+        raise RequestServiceError(str(exc), status_code=400) from exc
+    if DESTINATION_ID_KEY in selected:
+        validated_book_data[DESTINATION_ID_KEY] = selected[DESTINATION_ID_KEY]
+        if isinstance(release_data, dict):
+            release_data = selected
 
     try:
         normalized_request_level = validate_request_level_payload(request_level, release_data)
@@ -709,6 +725,19 @@ def fulfil_request(
                 msg,
                 status_code=400,
             )
+
+        try:
+            selected_release_data = inherit_audiobook_destination(
+                selected_release_data,
+                request_row.get("book_data") or {},
+                request_row.get("content_type"),
+            )
+        except ValueError as exc:
+            raise RequestServiceError(
+                str(exc),
+                status_code=400,
+                code="audiobook_destination_unavailable",
+            ) from exc
 
         _validate_json_blob_size("release_data", selected_release_data)
 

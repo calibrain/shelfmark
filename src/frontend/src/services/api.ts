@@ -538,6 +538,7 @@ export const getMetadataBookInfo = async (provider: string, bookId: string): Pro
 
 // Download a specific release (from ReleaseModal)
 export type DownloadReleasePayload = {
+  audiobook_destination_id?: string;
   source: string;
   source_id: string;
   title: string;

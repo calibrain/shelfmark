@@ -16,6 +16,7 @@ from shelfmark.config.env import BUILD_VERSION, RELEASE_VERSION
 from shelfmark.config.settings import _SUPPORTED_BOOK_LANGUAGE
 from shelfmark.core import search_deadline
 from shelfmark.core.api_errors import error_response
+from shelfmark.core.audiobook_destinations import public_audiobook_destinations
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import normalize_optional_text
@@ -215,6 +216,7 @@ def register_system_routes(
                 "force_combined_search": app_config.get(
                     "FORCE_COMBINED_SEARCH", False, user_id=db_user_id
                 ),
+                "audiobook_destinations": public_audiobook_destinations(),
                 "books_output_mode": app_config.get("BOOKS_OUTPUT_MODE", "folder"),
                 "auto_open_downloads_sidebar": app_config.get("AUTO_OPEN_DOWNLOADS_SIDEBAR", True),
                 "hardcover_auto_remove_on_download": app_config.get(

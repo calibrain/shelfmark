@@ -317,6 +317,18 @@ def queue_release(
 
         output_mode = "folder" if is_audiobook else books_output_mode
         output_args: dict[str, Any] = {}
+        from shelfmark.core.audiobook_destinations import (
+            DESTINATION_ID_KEY,
+            resolve_audiobook_destination,
+        )
+
+        destination_id = release_data.get(DESTINATION_ID_KEY)
+        try:
+            resolve_audiobook_destination(destination_id, content_type)
+        except ValueError as exc:
+            return False, str(exc)
+        if destination_id:
+            output_args[DESTINATION_ID_KEY] = destination_id
         retry_resolution_fields = _build_retry_resolution_fields(release_data)
 
         if output_mode == "email" and not is_audiobook:

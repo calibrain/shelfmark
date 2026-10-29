@@ -11,6 +11,7 @@ from flask import jsonify, request, session
 
 from shelfmark.core import search_deadline
 from shelfmark.core.api_errors import error_response
+from shelfmark.core.audiobook_destinations import DESTINATION_ID_KEY, resolve_audiobook_destination
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import QueueStatus, SearchFilters
@@ -172,6 +173,11 @@ def _retry_refusal(status_code: int, code: str | None) -> tuple[Response, int]:
         message = "This request is no longer pending"
     elif code == "queue_failed":
         message = "Could not queue the release"
+    elif code == "audiobook_destination_unavailable":
+        message = (
+            "The selected audiobook destination is no longer available. "
+            "Choose a configured destination or the default."
+        )
     elif status_code == HTTPStatus.FORBIDDEN:
         message = "You can't retry this request"
     elif status_code == HTTPStatus.NOT_FOUND:
@@ -550,6 +556,13 @@ def register_release_routes(
             if inferred_content_type and data.get("content_type") is None:
                 release_payload = dict(data)
                 release_payload["content_type"] = resolved_content_type
+
+            try:
+                resolve_audiobook_destination(
+                    release_payload.get(DESTINATION_ID_KEY), resolved_content_type
+                )
+            except ValueError as exc:
+                return error_response(str(exc), 400)
 
             # Retry on a failed release of a reopened request goes through that request.
             if data.get("request_id") not in (None, ""):

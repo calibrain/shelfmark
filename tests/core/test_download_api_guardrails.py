@@ -1082,3 +1082,23 @@ class TestQueueManagementEndpointGuardrails:
 
         assert resp.status_code == 200
         assert resp.get_json() == {"active_downloads": ["reader-active-1"]}
+
+
+@pytest.mark.parametrize(
+    "destination_id", ["missing", "/tmp/arbitrary", {"path": "/tmp/arbitrary"}]
+)
+def test_download_rejects_unknown_audiobook_destination(main_module, client, destination_id):
+    payload = {
+        "source": "prowlarr",
+        "source_id": "audio",
+        "title": "Audio",
+        "content_type": "audiobook",
+        "audiobook_destination_id": destination_id,
+    }
+    with (
+        patch.object(main_module, "get_auth_mode", return_value="none"),
+        patch.object(main_module.backend, "queue_release") as queue,
+    ):
+        response = client.post("/api/releases/download", json=payload)
+    assert response.status_code == 400
+    queue.assert_not_called()
