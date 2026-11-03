@@ -1014,6 +1014,7 @@ function App() {
           isbn_10: fullBook.isbn_10 || metadataBook.isbn_10,
           isbn_13: fullBook.isbn_13 || metadataBook.isbn_13,
           description: fullBook.description || metadataBook.description,
+          display_fields: fullBook.display_fields?.length ? fullBook.display_fields : metadataBook.display_fields,
           ...mergeSeriesFields(metadataBook, fullBook),
         });
       } catch (error) {
@@ -1669,6 +1670,7 @@ function App() {
         setReleaseBook({
           ...book,
           description: fullBook.description || book.description,
+          display_fields: fullBook.display_fields?.length ? fullBook.display_fields : book.display_fields,
           ...mergeSeriesFields(book, fullBook),
         });
       } catch (error) {
