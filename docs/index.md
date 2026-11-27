@@ -16,6 +16,7 @@ Use the guides below to set up the app, connect your library tools, and understa
 - [Hardcover Sync](hardcover-sync.md)
 - [Reverse Proxy](reverse-proxy.md)
 - [Outbound Proxy](proxy.md)
+- [Browser Sandbox](browser-sandbox.md)
 - [OIDC](oidc.md)
 - [API Access](api-access.md)
 - [URL Search Parameters](url-search-parameters.md)
