@@ -56,7 +56,9 @@ One BookOrbit library holds both ebooks and audiobooks, so each format has its o
    `/api/v1`, for example `http://bookorbit:3000`.
 4. Paste the key into **BookOrbit API Key**.
 5. Press **Test BookOrbit library**. It reports how many ebooks and how many audiobooks it
-   indexed, whichever toggles are on, using the values on the form.
+   indexed, whichever toggles are on, using the values on the form. With **BookOrbit API
+   Key** left blank it uses the saved key, and only for the saved URL: to test another
+   URL, enter its key.
 
 A book counts for a format when one of its own files is in that format: EPUB, KEPUB, PDF,
 MOBI, AZW3, AZW, FB2, DjVu, CBZ, CBR or CB7 for ebooks, and M4B, MP3, M4A, Opus, Ogg or FLAC

@@ -706,6 +706,71 @@ def test_a_test_with_unsaved_settings_does_not_answer_when_the_saved_library_lac
     assert library_index.is_in_library(_searching("Dune"), "audiobook") is False
 
 
+# The Test button and the saved key
+
+
+def _sessions_opened(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The (url, key) of every session the provider opens, each answered by an empty library."""
+    opened: list[tuple[str, str]] = []
+
+    def _open(url: str, key: str) -> _Server:
+        opened.append((url, key))
+        return _Server()
+
+    monkeypatch.setattr(bookorbit, "_session", _open)
+    return opened
+
+
+@pytest.mark.parametrize("key_box", [{}, {"BOOKORBIT_API_KEY": ""}, {"BOOKORBIT_API_KEY": None}])
+def test_a_test_of_another_url_with_a_blank_key_box_never_sends_the_saved_key(
+    configured: FakeConfig, monkeypatch: pytest.MonkeyPatch, key_box: dict[str, Any]
+) -> None:
+    opened = _sessions_opened(monkeypatch)
+
+    result = bookorbit.check_connection({"BOOKORBIT_URL": "http://other:3000", **key_box})
+
+    assert result == {
+        "success": False,
+        "message": "Enter the API key to test http://other:3000. "
+        "The saved key is only sent to the saved URL.",
+    }
+    assert opened == []
+
+
+@pytest.mark.parametrize("pasted", [_URL, f"{_URL}/", f"{_URL}/api/v1"])
+def test_a_test_of_the_saved_url_with_a_blank_key_box_uses_the_saved_key(
+    configured: FakeConfig, monkeypatch: pytest.MonkeyPatch, pasted: str
+) -> None:
+    opened = _sessions_opened(monkeypatch)
+
+    result = bookorbit.check_connection({"BOOKORBIT_URL": pasted, "BOOKORBIT_API_KEY": ""})
+
+    assert result["success"] is True
+    assert set(opened) == {(_URL, "bok_test")}
+
+
+def test_a_test_of_another_url_with_a_typed_key_sends_only_that_key(
+    configured: FakeConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = _sessions_opened(monkeypatch)
+
+    assert bookorbit.check_connection(_OTHER_FORM)["success"] is True
+    assert set(opened) == {("http://other:3000", "bok_other")}
+
+
+def test_a_provider_given_another_url_and_no_key_reads_nothing(
+    configured: FakeConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The rule sits below the button: a provider built from such a form holds no key.
+    opened = _sessions_opened(monkeypatch)
+    provider = bookorbit.BookOrbitEbookLibrary({"BOOKORBIT_URL": "http://other:3000"})
+
+    assert provider.is_enabled() is False
+    with pytest.raises(ValueError, match="URL and API key"):
+        provider.fetch_entries()
+    assert opened == []
+
+
 def test_fetch_entries_requires_the_url_and_the_key(fake_app_config: FakeConfig) -> None:
     fake_app_config.values["BOOKORBIT_URL"] = _URL
 
