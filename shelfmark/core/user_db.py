@@ -1210,6 +1210,7 @@ class UserDB:
         request_id: int,
         *,
         release_data: dict[str, Any] | None,
+        book_data: object = _UNSET,
         last_failure_reason: str | None = None,
     ) -> dict[str, Any]:
         """Restore a request to pending after fulfilment claimed it but queueing failed."""
@@ -1225,26 +1226,53 @@ class UserDB:
                     msg = f"Request {request_id} not found"
                     raise ValueError(msg)
 
-                conn.execute(
-                    """
-                    UPDATE download_requests
-                    SET status = 'pending',
-                        release_data = ?,
-                        admin_note = NULL,
-                        reviewed_by = NULL,
-                        reviewed_at = NULL,
-                        delivery_state = 'none',
-                        delivery_updated_at = NULL,
-                        delivery_attempt_id = NULL,
-                        last_failure_reason = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        self._serialize_json(release_data, "release_data"),
-                        last_failure_reason,
-                        request_id,
-                    ),
-                )
+                if book_data is _UNSET:
+                    conn.execute(
+                        """
+                        UPDATE download_requests
+                        SET status = 'pending',
+                            release_data = ?,
+                            admin_note = NULL,
+                            reviewed_by = NULL,
+                            reviewed_at = NULL,
+                            delivery_state = 'none',
+                            delivery_updated_at = NULL,
+                            delivery_attempt_id = NULL,
+                            last_failure_reason = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            self._serialize_json(release_data, "release_data"),
+                            last_failure_reason,
+                            request_id,
+                        ),
+                    )
+                else:
+                    if not isinstance(book_data, dict):
+                        msg = "book_data must be an object"
+                        raise TypeError(msg)
+                    conn.execute(
+                        """
+                        UPDATE download_requests
+                        SET status = 'pending',
+                            book_data = ?,
+                            release_data = ?,
+                            admin_note = NULL,
+                            reviewed_by = NULL,
+                            reviewed_at = NULL,
+                            delivery_state = 'none',
+                            delivery_updated_at = NULL,
+                            delivery_attempt_id = NULL,
+                            last_failure_reason = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            self._serialize_json(book_data, "book_data"),
+                            self._serialize_json(release_data, "release_data"),
+                            last_failure_reason,
+                            request_id,
+                        ),
+                    )
                 updated_row = conn.execute(
                     "SELECT * FROM download_requests WHERE id = ?",
                     (request_id,),

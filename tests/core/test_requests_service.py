@@ -2710,3 +2710,85 @@ def test_removed_audiobook_destination_keeps_request_pending(user_db, monkeypatc
         )
     queue.assert_not_called()
     assert user_db.get_request(created["id"])["status"] == "pending"
+
+
+def test_approval_time_audiobook_destination_survives_reopen_and_retry(user_db, monkeypatch):
+    from shelfmark.core import audiobook_destinations as destinations
+
+    rows = [
+        {"id": "fiction", "name": "Fiction", "path": "/fiction"},
+        {"id": "language", "name": "Languages", "path": "/languages"},
+    ]
+    monkeypatch.setattr(destinations, "get_audiobook_destinations", lambda: rows)
+    user = user_db.create_user(username="reader")
+    admin = user_db.create_user(username="admin", role="admin")
+    created = create_request(
+        user_db,
+        user_id=user["id"],
+        source_hint="prowlarr",
+        content_type="audiobook",
+        request_level="book",
+        policy_mode="request_book",
+        book_data=_book_data("audiobook"),
+    )
+
+    first = fulfil_request(
+        user_db,
+        request_id=created["id"],
+        admin_user_id=admin["id"],
+        queue_release=lambda *_args, **_kwargs: (True, None),
+        release_data={**_release_data(), "audiobook_destination_id": "language"},
+    )
+    assert first["book_data"]["audiobook_destination_id"] == "language"
+
+    reopened = reopen_failed_request(
+        user_db,
+        request_id=created["id"],
+        failure_reason="Download failed",
+        expected_attempt_id=first["delivery_attempt_id"],
+    )
+    assert reopened is not None
+    assert reopened["release_data"] is None
+    assert reopened["book_data"]["audiobook_destination_id"] == "language"
+
+    captured: list[dict] = []
+    retried = fulfil_request(
+        user_db,
+        request_id=created["id"],
+        admin_user_id=admin["id"],
+        queue_release=lambda data, *_args, **_kwargs: (captured.append(data) or True, None),
+        release_data=_release_data(),
+    )
+    assert captured[0]["audiobook_destination_id"] == "language"
+    assert retried["release_data"]["audiobook_destination_id"] == "language"
+
+
+def test_failed_queue_dispatch_rolls_back_approval_time_audiobook_destination(user_db, monkeypatch):
+    from shelfmark.core import audiobook_destinations as destinations
+
+    rows = [{"id": "language", "name": "Languages", "path": "/languages"}]
+    monkeypatch.setattr(destinations, "get_audiobook_destinations", lambda: rows)
+    user = user_db.create_user(username="reader")
+    admin = user_db.create_user(username="admin", role="admin")
+    created = create_request(
+        user_db,
+        user_id=user["id"],
+        source_hint="prowlarr",
+        content_type="audiobook",
+        request_level="book",
+        policy_mode="request_book",
+        book_data=_book_data("audiobook"),
+    )
+
+    with pytest.raises(RequestServiceError) as exc_info:
+        fulfil_request(
+            user_db,
+            request_id=created["id"],
+            admin_user_id=admin["id"],
+            queue_release=lambda *_args, **_kwargs: (False, "queue full"),
+            release_data={**_release_data(), "audiobook_destination_id": "language"},
+        )
+    assert exc_info.value.code == "queue_failed"
+    rolled_back = user_db.get_request(created["id"])
+    assert rolled_back["status"] == "pending"
+    assert "audiobook_destination_id" not in rolled_back["book_data"]

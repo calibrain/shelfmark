@@ -726,10 +726,12 @@ def fulfil_request(
                 status_code=400,
             )
 
+        original_book_data = request_row.get("book_data")
+        book_data = dict(original_book_data) if isinstance(original_book_data, dict) else {}
         try:
             selected_release_data = inherit_audiobook_destination(
                 selected_release_data,
-                request_row.get("book_data") or {},
+                book_data,
                 request_row.get("content_type"),
             )
         except ValueError as exc:
@@ -738,6 +740,13 @@ def fulfil_request(
                 status_code=400,
                 code="audiobook_destination_unavailable",
             ) from exc
+
+        updated_book_data: dict[str, Any] | None = None
+        if DESTINATION_ID_KEY in selected_release_data:
+            next_destination_id = selected_release_data[DESTINATION_ID_KEY]
+            if book_data.get(DESTINATION_ID_KEY) != next_destination_id:
+                updated_book_data = {**book_data, DESTINATION_ID_KEY: next_destination_id}
+                _validate_json_blob_size("book_data", updated_book_data)
 
         _validate_json_blob_size("release_data", selected_release_data)
 
@@ -748,19 +757,24 @@ def fulfil_request(
 
         attempt_id = uuid.uuid4().hex
         original_release_data = request_row.get("release_data")
+        update_kwargs: dict[str, Any] = {
+            "status": RequestStatus.FULFILLED,
+            "release_data": selected_release_data,
+            "delivery_state": QueueStatus.QUEUED,
+            "delivery_updated_at": _now_timestamp(),
+            "delivery_attempt_id": attempt_id,
+            "last_failure_reason": None,
+            "admin_note": normalized_admin_note,
+            "reviewed_by": admin_user_id,
+            "reviewed_at": _now_timestamp(),
+        }
+        if updated_book_data is not None:
+            update_kwargs["book_data"] = updated_book_data
         try:
             claimed_request = user_db.update_request(
                 request_id,
                 expected_current_status=RequestStatus.PENDING,
-                status=RequestStatus.FULFILLED,
-                release_data=selected_release_data,
-                delivery_state=QueueStatus.QUEUED,
-                delivery_updated_at=_now_timestamp(),
-                delivery_attempt_id=attempt_id,
-                last_failure_reason=None,
-                admin_note=normalized_admin_note,
-                reviewed_by=admin_user_id,
-                reviewed_at=_now_timestamp(),
+                **update_kwargs,
             )
         except TypeError as exc:
             raise RequestServiceError(str(exc), status_code=400) from exc
@@ -771,6 +785,9 @@ def fulfil_request(
         queued_release_data["_request_id"] = request_id
         queued_release_data["_request_attempt_id"] = attempt_id
 
+        rollback_book_kwargs: dict[str, Any] = (
+            {"book_data": book_data} if updated_book_data is not None else {}
+        )
         try:
             success, error = queue_release(
                 queued_release_data,
@@ -783,6 +800,7 @@ def fulfil_request(
                 request_id,
                 release_data=original_release_data,
                 last_failure_reason="Queue dispatch raised an exception",
+                **rollback_book_kwargs,
             )
             raise
         if not success:
@@ -790,6 +808,7 @@ def fulfil_request(
                 request_id,
                 release_data=original_release_data,
                 last_failure_reason=error,
+                **rollback_book_kwargs,
             )
             raise RequestServiceError(
                 error or "Failed to queue release",
