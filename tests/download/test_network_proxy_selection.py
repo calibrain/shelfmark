@@ -1,5 +1,8 @@
 """Tests for proxy selection and NO_PROXY bypass handling."""
 
+import socket
+import threading
+
 
 def _set_proxy_config(monkeypatch, **values):
     import shelfmark.download.network as network
@@ -313,3 +316,83 @@ def test_a_tunnel_counts_only_when_the_entrypoint_would_start_it(monkeypatch, va
     monkeypatch.setenv("USING_TOR", value)
 
     assert env._starts_tunnel("USING_TOR") is starts
+
+
+@pytest.mark.parametrize(
+    "provider_url",
+    ["https://dns.quad9.net/dns-query", "https://doh.opendns.com/dns-query"],
+)
+@pytest.mark.parametrize("reply", [b"\x05\xff", b""], ids=["turned-away", "hung-up"])
+def test_wireformat_doh_lookups_are_sent_to_the_socks_proxy(monkeypatch, provider_url, reply):
+    """Quad9 and OpenDNS go through httpx, which needs its socks extra for a SOCKS5 proxy."""
+    greetings = []
+
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        proxy.settimeout(5)
+
+        def fail_the_handshake():
+            """Record the SOCKS version the client opens with, then reply and close."""
+            connection, _ = proxy.accept()
+            with connection:
+                connection.settimeout(5)
+                greetings.append(connection.recv(16)[:1])
+                connection.sendall(reply)
+
+        server = threading.Thread(target=fail_the_handshake, daemon=True)
+        server.start()
+        network = _set_proxy_config(
+            monkeypatch,
+            PROXY_MODE="socks5",
+            SOCKS5_PROXY=f"socks5://127.0.0.1:{proxy.getsockname()[1]}",
+            NO_PROXY="",
+        )
+        resolver = network.DoHResolver(provider_url, "doh.invalid", "192.0.2.1")
+
+        assert resolver.resolve("example.com", "A") == []
+        server.join(5)
+
+    assert greetings == [b"\x05"]
+
+
+@pytest.mark.parametrize("replies", [[], [b"\x05\x00"]], ids=["at-greeting", "at-connect"])
+def test_wireformat_doh_lookup_gives_up_on_a_silent_socks_proxy(monkeypatch, replies):
+    """httpcore sets no timeout on the SOCKS handshake, so Shelfmark has to."""
+    answers = []
+
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        proxy.settimeout(5)
+        finished = threading.Event()
+
+        def stop_replying():
+            """Send the given replies, then hold the connection open and say nothing."""
+            connection, _ = proxy.accept()
+            with connection:
+                connection.settimeout(5)
+                for reply in replies:
+                    connection.recv(512)
+                    connection.sendall(reply)
+                finished.wait(10)
+
+        server = threading.Thread(target=stop_replying, daemon=True)
+        server.start()
+        network = _set_proxy_config(
+            monkeypatch,
+            PROXY_MODE="socks5",
+            SOCKS5_PROXY=f"socks5://127.0.0.1:{proxy.getsockname()[1]}",
+            NO_PROXY="",
+        )
+        monkeypatch.setattr(network, "_DOH_HTTP2_TIMEOUT", 0.2)
+        resolver = network.DoHResolver(
+            "https://dns.quad9.net/dns-query", "doh.invalid", "192.0.2.1"
+        )
+        lookup = threading.Thread(
+            target=lambda: answers.append(resolver.resolve("example.com", "A")), daemon=True
+        )
+        lookup.start()
+        lookup.join(5)
+        # Read this before the proxy hangs up, which would end the lookup by itself.
+        answered_while_connected = list(answers)
+        finished.set()
+        server.join(5)
+
+    assert answered_while_connected == [[]]
