@@ -292,7 +292,13 @@ export interface LibraryOwnership {
 
 type BooksOutputMode = 'folder' | 'booklore' | 'email';
 
+export interface AudiobookDestination {
+  id: string;
+  name: string;
+}
+
 export interface AppConfig {
+  audiobook_destinations?: AudiobookDestination[];
   calibre_web_url: string;
   audiobook_library_url: string;
   search_page_title: string;

@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 
 def _base_email_mode_values() -> dict[str, object]:
     return {
@@ -340,6 +342,74 @@ def test_test_audiobook_destination_preserves_books_fallback_suffix_on_failure(t
     assert result["message"] == (
         f"Destination not writable: {destination} (using the Books destination)"
     )
+
+
+def test_test_audiobook_destination_validates_additional_destinations(tmp_path):
+    from shelfmark.config.download_settings_handlers import check_audiobook_destination
+
+    default_dir = tmp_path / "default"
+    fiction_dir = tmp_path / "fiction"
+
+    result = check_audiobook_destination(
+        {
+            "DESTINATION_AUDIOBOOK": str(default_dir),
+            "AUDIOBOOK_DESTINATIONS": [
+                {"id": "fiction", "name": "Fiction", "path": str(fiction_dir)},
+            ],
+        }
+    )
+
+    assert result["success"] is True
+    assert result["message"] == (
+        f"Audiobook destination is writable: {default_dir} (+ 1 additional destination verified)"
+    )
+    assert fiction_dir.exists()
+
+
+def test_test_audiobook_destination_reports_unwritable_additional_destination(tmp_path):
+    from shelfmark.config.download_settings_handlers import check_audiobook_destination
+
+    default_dir = tmp_path / "default"
+    bad_dir = tmp_path / "readonly"
+
+    def _fake_validate_destination(path, status_callback):
+        if path == bad_dir:
+            status_callback("error", f"Destination not writable: {path}")
+            return False
+        return True
+
+    with patch(
+        "shelfmark.download.postprocess.destination.validate_destination",
+        side_effect=_fake_validate_destination,
+    ):
+        result = check_audiobook_destination(
+            {
+                "DESTINATION_AUDIOBOOK": str(default_dir),
+                "AUDIOBOOK_DESTINATIONS": [
+                    {"id": "readonly", "name": "Read Only", "path": str(bad_dir)},
+                ],
+            }
+        )
+
+    assert result["success"] is False
+    assert result["message"] == (
+        f"Additional audiobook destination 'Read Only' (readonly): Destination not writable: {bad_dir}"
+    )
+
+
+@pytest.mark.parametrize("malformed", [{}, "", None])
+def test_test_audiobook_destination_rejects_malformed_additional_destinations(tmp_path, malformed):
+    from shelfmark.config.download_settings_handlers import check_audiobook_destination
+
+    result = check_audiobook_destination(
+        {
+            "DESTINATION_AUDIOBOOK": str(tmp_path / "default"),
+            "AUDIOBOOK_DESTINATIONS": malformed,
+        }
+    )
+
+    assert result["success"] is False
+    assert "must be a list" in result["message"]
 
 
 def test_execute_action_passes_unsaved_values_to_destination_test(tmp_path):

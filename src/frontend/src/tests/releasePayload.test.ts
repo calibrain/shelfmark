@@ -78,3 +78,33 @@ describe('buildReleaseDownloadPayload', () => {
     );
   });
 });
+
+describe('audiobook destinations', () => {
+  it('keeps the library with format and pack selections', () => {
+    const payload = buildReleaseDownloadPayload(book, release, 'audiobook', {
+      audiobookDestinationId: 'fiction',
+      multiBook: true,
+      ignoredFiles: ['sample.mp3'],
+    });
+    expect(payload).toMatchObject({
+      audiobook_destination_id: 'fiction',
+      multi_book: true,
+      ignored_files: ['sample.mp3'],
+    });
+  });
+  it('distinguishes an explicit default from an omitted choice', () => {
+    expect(
+      buildReleaseDownloadPayload(book, release, 'audiobook').audiobook_destination_id,
+    ).toBeUndefined();
+    expect(
+      buildReleaseDownloadPayload(book, release, 'audiobook', { audiobookDestinationId: '' })
+        .audiobook_destination_id,
+    ).toBe('');
+  });
+  it('never routes the ebook in a combined download to an audiobook destination', () => {
+    expect(
+      buildReleaseDownloadPayload(book, release, 'ebook', { audiobookDestinationId: 'fiction' })
+        .audiobook_destination_id,
+    ).toBeUndefined();
+  });
+});

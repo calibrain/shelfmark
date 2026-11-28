@@ -439,3 +439,53 @@ def test_a_queue_that_refuses_the_linked_release_is_not_retried_plainly(
     assert response.get_json()["code"] == "queue_failed"
     assert len(calls) == 1
     assert main_module.user_db.get_request(reopened["id"])["status"] == "pending"
+
+
+def test_retry_preserves_audiobook_destination_and_rejects_removed_destination(
+    client, main_module, queued, monkeypatch
+):
+    """Retrying a reopened audiobook request keeps its library and fails cleanly if removed."""
+    from shelfmark.core import audiobook_destinations as destinations
+
+    rows = [{"id": "fiction", "name": "Fiction", "path": "/audiobooks/fiction"}]
+    monkeypatch.setattr(destinations, "get_audiobook_destinations", lambda: rows)
+    owner, admin = _user(main_module), _user(main_module, is_admin=True)
+    reopened = main_module.user_db.create_request(
+        user_id=owner["id"],
+        content_type="audiobook",
+        request_level="book",
+        policy_mode="request_book",
+        book_data={
+            "title": f"Audio {uuid.uuid4().hex[:8]}",
+            "author": "An Author",
+            "audiobook_destination_id": "fiction",
+        },
+        status="pending",
+    )
+    _login(client, admin)
+
+    response = _retry(client, main_module, reopened["id"], content_type="audiobook")
+
+    assert response.status_code == 200, response.get_json()
+    assert queued[0]["release"]["audiobook_destination_id"] == "fiction"
+
+    removed_request = main_module.user_db.create_request(
+        user_id=owner["id"],
+        content_type="audiobook",
+        request_level="book",
+        policy_mode="request_book",
+        book_data={
+            "title": f"Audio {uuid.uuid4().hex[:8]}",
+            "author": "An Author",
+            "audiobook_destination_id": "fiction",
+        },
+        status="pending",
+    )
+    rows.clear()
+
+    refused = _retry(client, main_module, removed_request["id"], content_type="audiobook")
+
+    assert refused.status_code == 400
+    assert refused.get_json()["code"] == "audiobook_destination_unavailable"
+    assert "no longer available" in refused.get_json()["error"]
+    assert main_module.user_db.get_request(removed_request["id"])["status"] == "pending"

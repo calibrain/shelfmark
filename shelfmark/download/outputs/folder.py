@@ -57,7 +57,11 @@ def _build_processing_plan(
 
     is_audiobook = check_audiobook(task.content_type)
     organization_mode = get_file_organization(is_audiobook=is_audiobook)
-    destination = get_final_destination(task)
+    try:
+        destination = get_final_destination(task)
+    except ValueError as exc:
+        status_callback("error", str(exc))
+        return None
 
     if not validate_destination(destination, status_callback):
         return None

@@ -4,7 +4,7 @@ import { useTabIndicator } from '../../hooks/ui/useTabIndicator';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useRejectedRequests } from '../../hooks/useRejectedRequests';
-import type { RequestRecord, StatusData } from '../../types';
+import type { AudiobookDestination, RequestRecord, StatusData } from '../../types';
 import { Dropdown } from '../Dropdown';
 import { ActivityCard } from './ActivityCard';
 import {
@@ -55,6 +55,7 @@ interface ActivitySidebarProps {
   onRequestDismiss?: (requestId: number) => void;
   onPinnedOpenChange?: (pinnedOpen: boolean) => void;
   pinnedTopOffset?: number;
+  audiobookDestinations?: AudiobookDestination[];
 }
 
 export interface ActivityDismissTarget {
@@ -167,6 +168,7 @@ export const ActivitySidebar = ({
   onRequestDismiss,
   onPinnedOpenChange,
   pinnedTopOffset = 0,
+  audiobookDestinations,
 }: ActivitySidebarProps) => {
   const [isPinned, setIsPinned] = useState<boolean>(() => getInitialPinnedPreference());
   const isDesktop = useMediaQuery('(min-width: 1024px)');
@@ -897,6 +899,7 @@ export const ActivitySidebar = ({
                         <ActivityCard
                           item={item}
                           isAdmin={isAdmin}
+                          audiobookDestinations={audiobookDestinations}
                           onDownloadCancel={onCancel}
                           onDownloadRetry={onRetry}
                           onDownloadDismiss={onDownloadDismiss}

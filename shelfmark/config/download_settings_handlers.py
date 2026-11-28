@@ -106,5 +106,47 @@ def check_books_destination(current_values: dict[str, Any] | None = None) -> dic
 
 
 def check_audiobook_destination(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Validate the configured audiobook destination."""
-    return _test_folder_destination(current_values=current_values, is_audiobook=True)
+    """Validate the default audiobook destination and any configured additional destinations."""
+    from shelfmark.core.audiobook_destinations import validate_audiobook_destinations
+    from shelfmark.download.postprocess.destination import validate_destination
+
+    result = _test_folder_destination(current_values=current_values, is_audiobook=True)
+    if not result["success"]:
+        return result
+
+    raw_extra = _get_download_setting_value(
+        current_values,
+        "AUDIOBOOK_DESTINATIONS",
+        default=[],
+    )
+    try:
+        extra_destinations = validate_audiobook_destinations(raw_extra)
+    except ValueError as exc:
+        return {"success": False, "message": str(exc)}
+
+    if not extra_destinations:
+        return result
+
+    for row in extra_destinations:
+        errors: list[str] = []
+
+        def _status_callback(
+            status: str, message: str | None, *, _errors: list[str] = errors
+        ) -> None:
+            if status == "error" and message:
+                _errors.append(message)
+
+        target_path = Path(row["path"])
+        if not validate_destination(target_path, _status_callback):
+            detail = errors[-1] if errors else f"Cannot access destination: {target_path}"
+            return {
+                "success": False,
+                "message": f"Additional audiobook destination '{row['name']}' ({row['id']}): {detail}",
+            }
+
+    count = len(extra_destinations)
+    noun = "destination" if count == 1 else "destinations"
+    return {
+        "success": True,
+        "message": f"{result['message']} (+ {count} additional {noun} verified)",
+    }

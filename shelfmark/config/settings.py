@@ -873,6 +873,16 @@ def _contains_path_separators(value: Any) -> bool:
 
 def _on_save_downloads(values: dict[str, Any]) -> dict[str, Any]:
     """Validate download settings before persisting."""
+    from shelfmark.core.audiobook_destinations import validate_audiobook_destinations
+
+    if "AUDIOBOOK_DESTINATIONS" in values:
+        try:
+            values["AUDIOBOOK_DESTINATIONS"] = validate_audiobook_destinations(
+                values["AUDIOBOOK_DESTINATIONS"]
+            )
+        except ValueError as exc:
+            return {"error": True, "message": str(exc), "values": values}
+
     existing = load_config_file("downloads")
     effective: dict[str, Any] = dict(existing)
     effective.update(values)
@@ -1441,10 +1451,35 @@ def download_settings() -> list[SettingsField]:
             user_overridable=True,
             universal_only=True,
         ),
+        TableField(
+            key="AUDIOBOOK_DESTINATIONS",
+            label="Additional Audiobook Destinations",
+            description=(
+                "Let users choose a library when downloading or requesting audiobooks. "
+                "All audiobook users can select these destinations. Paths must be absolute "
+                "and accessible to Shelfmark. Keep IDs stable: queued downloads and requests "
+                "refer to them. Default continues to use the destination above, including user overrides."
+            ),
+            columns=[
+                {"key": "id", "label": "ID", "type": "text", "placeholder": "fiction"},
+                {"key": "name", "label": "Name", "type": "text", "placeholder": "Fiction"},
+                {
+                    "key": "path",
+                    "label": "Path",
+                    "type": "path",
+                    "placeholder": "/audiobooks/fiction",
+                },
+            ],
+            default=[],
+            add_label="Add Destination",
+            empty_message="Only the default audiobook destination is available.",
+            env_supported=False,
+            universal_only=True,
+        ),
         ActionButton(
             key="test_destination_audiobook",
             label="Test Destination",
-            description="Check that Shelfmark can create and write to this audiobook destination.",
+            description="Check that Shelfmark can create and write to the configured audiobook destination(s).",
             style="primary",
             callback=check_audiobook_destination,
             universal_only=True,

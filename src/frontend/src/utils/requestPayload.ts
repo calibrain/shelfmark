@@ -26,11 +26,18 @@ export const isSourceBackedRequestPayload = (
   return Boolean(provider) && Boolean(source) && source !== '*' && provider === source;
 };
 
-export const buildMetadataBookRequestData = (book: Book, contentType: ContentType) => {
+export const buildMetadataBookRequestData = (
+  book: Book,
+  contentType: ContentType,
+  audiobookDestinationId?: string,
+) => {
   return {
     title: book.title || 'Unknown title',
     author: book.author || 'Unknown author',
     content_type: contentType,
+    ...(contentType === 'audiobook' && audiobookDestinationId !== undefined
+      ? { audiobook_destination_id: audiobookDestinationId }
+      : {}),
     provider: book.provider || 'metadata',
     provider_id: book.provider_id || book.id,
     year: book.year,
@@ -152,4 +159,19 @@ export const getRequestSuccessMessage = (payload: CreateRequestPayload): string 
     (typeof releaseData.title === 'string' && releaseData.title.trim()) ||
     'Untitled';
   return `Request submitted: ${title}`;
+};
+
+/** Apply the audiobook choice to both book requests and concrete release requests. */
+export const withAudiobookDestination = (
+  payload: CreateRequestPayload,
+  destinationId: string,
+): CreateRequestPayload => {
+  if (payload.context.content_type !== 'audiobook') return payload;
+  return {
+    ...payload,
+    book_data: { ...payload.book_data, audiobook_destination_id: destinationId },
+    release_data: payload.release_data
+      ? { ...payload.release_data, audiobook_destination_id: destinationId }
+      : payload.release_data,
+  };
 };
