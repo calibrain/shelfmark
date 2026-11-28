@@ -1,0 +1,286 @@
+"""Test actions reuse a stored secret only for the address that secret was saved with."""
+
+import inspect
+import sys
+import types
+from importlib import import_module
+
+from shelfmark.core.action_secrets import (
+    ACTION_SECRET_DESTINATIONS,
+    FIXED_DESTINATION_SECRETS,
+    NOT_SENT_BY_ACTIONS,
+)
+from shelfmark.core.settings_registry import (
+    ActionButton,
+    PasswordField,
+    execute_action,
+    get_all_settings_tabs,
+    get_settings_tab,
+    iter_value_fields,
+)
+
+_SETTINGS_MODULES = (
+    "shelfmark.config.notifications_settings",
+    "shelfmark.config.security",
+    "shelfmark.config.settings",
+    "shelfmark.config.users_settings",
+    "shelfmark.metadata_providers",
+    "shelfmark.release_sources",
+)
+
+for _module_name in _SETTINGS_MODULES:
+    import_module(_module_name)
+
+STORED_URL = "http://prowlarr.local:9696"
+STORED_KEY = "stored-api-key"
+NEW_URL = "http://other-prowlarr.example:9696"
+
+
+def _stored_config(monkeypatch, stored):
+    """Answer config reads from a fixed dict, the way a saved settings file would."""
+    from shelfmark.core.config import config
+
+    monkeypatch.setattr(
+        config,
+        "get",
+        lambda key, default=None, user_id=None: stored.get(key, default),
+    )
+
+
+def _prowlarr_recorder(monkeypatch):
+    """Replace ProwlarrClient with one that records how it was constructed."""
+    built: list[tuple[str, str]] = []
+
+    class _RecordingClient:
+        def __init__(self, url: str, api_key: str) -> None:
+            built.append((url, api_key))
+
+        def test_connection(self) -> tuple[bool, str]:
+            return True, "Connected"
+
+    monkeypatch.setattr("shelfmark.release_sources.prowlarr.api.ProwlarrClient", _RecordingClient)
+    return built
+
+
+def _prowlarr_stored_values():
+    return {"PROWLARR_URL": STORED_URL, "PROWLARR_API_KEY": STORED_KEY}
+
+
+def test_changed_url_without_api_key_is_blocked(monkeypatch):
+    """A new URL plus no key never reaches the client: the saved key is not sent there."""
+    _stored_config(monkeypatch, _prowlarr_stored_values())
+    built = _prowlarr_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_config",
+        "test_prowlarr",
+        {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": ""},
+    )
+
+    assert result["success"] is False
+    assert "API Key" in result["message"]
+    assert built == []
+
+
+def test_saved_url_with_blank_key_still_tests_the_saved_setup(monkeypatch):
+    """A trailing slash or surrounding whitespace is not a new address."""
+    _stored_config(monkeypatch, _prowlarr_stored_values())
+    built = _prowlarr_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_config",
+        "test_prowlarr",
+        {"PROWLARR_URL": " " + STORED_URL + "/", "PROWLARR_API_KEY": ""},
+    )
+
+    assert result["success"] is True
+    assert built == [(STORED_URL, STORED_KEY)]
+
+
+def test_new_url_with_a_new_key_is_not_blocked(monkeypatch):
+    """A key entered for the new address is exactly what the user meant to test."""
+    _stored_config(monkeypatch, _prowlarr_stored_values())
+    built = _prowlarr_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_config",
+        "test_prowlarr",
+        {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": "new-key"},
+    )
+
+    assert result["success"] is True
+    assert built == [(NEW_URL, "new-key")]
+
+
+def test_missing_destination_key_is_not_blocked(monkeypatch):
+    """Only a destination the request carries can be the address being changed."""
+    _stored_config(monkeypatch, _prowlarr_stored_values())
+    built = _prowlarr_recorder(monkeypatch)
+
+    result = execute_action("prowlarr_config", "test_prowlarr", {"PROWLARR_API_KEY": ""})
+
+    assert result["success"] is True
+    assert built == [(STORED_URL, STORED_KEY)]
+
+
+def _qbittorrent_recorder(monkeypatch):
+    """Patch qbittorrentapi and the SSL probe, recording Client kwargs."""
+    built: list[dict[str, object]] = []
+
+    class _FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            built.append(kwargs)
+            self.app = types.SimpleNamespace(web_api_version="2.15.1")
+
+        def auth_log_in(self) -> None:
+            return None
+
+    module = types.ModuleType("qbittorrentapi")
+    setattr(module, "Client", _FakeClient)
+    monkeypatch.setitem(sys.modules, "qbittorrentapi", module)
+    monkeypatch.setattr("shelfmark.download.clients.settings.get_ssl_verify", lambda _url: True)
+    return built
+
+
+QBITTORRENT_STORED = {
+    "QBITTORRENT_URL": "http://qbittorrent.local:8080",
+    "QBITTORRENT_USERNAME": "admin",
+    "QBITTORRENT_PASSWORD": "stored-password",
+    "QBITTORRENT_API_KEY": "",
+    "TRANSMISSION_URL": "http://transmission.local:9091",
+}
+
+
+def test_changed_qbittorrent_url_without_credentials_is_blocked(monkeypatch):
+    """A qBittorrent URL change cannot borrow the stored password or API key."""
+    _stored_config(monkeypatch, QBITTORRENT_STORED)
+    built = _qbittorrent_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_clients",
+        "test_qbittorrent",
+        {
+            "QBITTORRENT_URL": "http://new-qbittorrent.example:8080",
+            "QBITTORRENT_PASSWORD": "",
+            "QBITTORRENT_API_KEY": "",
+        },
+    )
+
+    assert result["success"] is False
+    assert "Password" in result["message"]
+    assert built == []
+
+
+def test_another_clients_url_change_does_not_block_qbittorrent(monkeypatch):
+    """Download clients share a tab, so the check must stay per action."""
+    _stored_config(monkeypatch, QBITTORRENT_STORED)
+    built = _qbittorrent_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_clients",
+        "test_qbittorrent",
+        {
+            "TRANSMISSION_URL": "http://new-transmission.example:9091",
+            "QBITTORRENT_URL": QBITTORRENT_STORED["QBITTORRENT_URL"],
+            "QBITTORRENT_PASSWORD": "",
+            "QBITTORRENT_API_KEY": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert [entry["host"] for entry in built] == [QBITTORRENT_STORED["QBITTORRENT_URL"]]
+    assert built[0]["password"] == "stored-password"
+
+
+def test_changed_smtp_security_without_password_is_blocked(monkeypatch):
+    """The SMTP security mode moves the password onto a different transport."""
+    from shelfmark.config import email_settings
+
+    _stored_config(
+        monkeypatch,
+        {
+            "EMAIL_SMTP_HOST": "smtp.example.com",
+            "EMAIL_SMTP_PORT": 587,
+            "EMAIL_SMTP_SECURITY": "starttls",
+            "EMAIL_SMTP_PASSWORD": "smtp-password",
+            "EMAIL_ALLOW_UNVERIFIED_TLS": False,
+        },
+    )
+    called: list[object] = []
+    monkeypatch.setattr(
+        email_settings,
+        "build_email_smtp_config",
+        lambda settings: called.append(settings),
+    )
+    monkeypatch.setattr(
+        email_settings, "test_smtp_connection", lambda smtp_config: called.append(smtp_config)
+    )
+
+    result = execute_action(
+        "downloads",
+        "test_email",
+        {"EMAIL_SMTP_SECURITY": "ssl", "EMAIL_SMTP_PASSWORD": ""},
+    )
+
+    assert result["success"] is False
+    assert "Password" in result["message"]
+    assert called == []
+
+
+def _action_accepts_current_values(field):
+    if not isinstance(field, ActionButton) or field.callback is None:
+        return False
+    try:
+        return "current_values" in inspect.signature(field.callback).parameters
+    except TypeError, ValueError:
+        return False
+
+
+def test_every_password_field_is_covered_by_a_map_entry():
+    """A new password field must be classified before it ships."""
+    secrets_by_tab: dict[str, set[str]] = {}
+    for (tab_name, _action_key), (secret_keys, _destinations) in ACTION_SECRET_DESTINATIONS.items():
+        secrets_by_tab.setdefault(tab_name, set()).update(secret_keys)
+
+    classified = FIXED_DESTINATION_SECRETS | NOT_SENT_BY_ACTIONS
+    uncovered: list[str] = []
+    for tab in get_all_settings_tabs():
+        if not any(_action_accepts_current_values(field) for field in tab.fields):
+            continue
+        for field in iter_value_fields(tab):
+            if not isinstance(field, PasswordField):
+                continue
+            if field.key in secrets_by_tab.get(tab.name, set()):
+                continue
+            if field.key in classified:
+                continue
+            uncovered.append(f"{tab.name}:{field.key}")
+
+    assert uncovered == []
+
+
+def test_action_secret_map_matches_registered_fields():
+    """Every map entry points at a real action, password field and destination field."""
+    for (tab_name, action_key), (
+        secret_keys,
+        destination_keys,
+    ) in ACTION_SECRET_DESTINATIONS.items():
+        tab = get_settings_tab(tab_name)
+        assert tab is not None, tab_name
+        actions = {field.key: field for field in tab.fields if isinstance(field, ActionButton)}
+        assert action_key in actions, (tab_name, action_key)
+        assert actions[action_key].callback is not None
+
+        fields = {field.key: field for field in iter_value_fields(tab)}
+        for key in secret_keys:
+            assert isinstance(fields.get(key), PasswordField), (tab_name, key)
+        for key in destination_keys:
+            assert key in fields, (tab_name, key)
+            assert not isinstance(fields[key], PasswordField), (tab_name, key)
+
+
+def test_fixed_destination_secrets_are_password_fields():
+    """The fixed-host set names secrets that really are password fields."""
+    fields = {field.key for tab in get_all_settings_tabs() for field in iter_value_fields(tab)}
+    assert FIXED_DESTINATION_SECRETS <= fields
+    assert NOT_SENT_BY_ACTIONS <= fields
