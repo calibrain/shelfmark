@@ -5,6 +5,8 @@ import sys
 import types
 from importlib import import_module
 
+import pytest
+
 from shelfmark.core.action_secrets import (
     ACTION_SECRET_DESTINATIONS,
     FIXED_DESTINATION_SECRETS,
@@ -34,6 +36,10 @@ for _module_name in _SETTINGS_MODULES:
 STORED_URL = "http://prowlarr.local:9696"
 STORED_KEY = "stored-api-key"
 NEW_URL = "http://other-prowlarr.example:9696"
+
+# Values the callbacks do not accept as a key: they trim strings and fall back to
+# the stored secret for anything that is not a non-empty string.
+MISSING_SECRET_VALUES = ["   ", " \t", 1, 0, True, False, ["x"], {"k": "v"}, None]
 
 
 def _stored_config(monkeypatch, stored):
@@ -79,6 +85,22 @@ def test_changed_url_without_api_key_is_blocked(monkeypatch):
 
     assert result["success"] is False
     assert "API Key" in result["message"]
+    assert built == []
+
+
+@pytest.mark.parametrize("secret_value", MISSING_SECRET_VALUES)
+def test_blank_or_non_text_api_key_is_treated_as_missing(monkeypatch, secret_value):
+    """A whitespace-only or non-string key is discarded by the callback, so it is missing."""
+    _stored_config(monkeypatch, _prowlarr_stored_values())
+    built = _prowlarr_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_config",
+        "test_prowlarr",
+        {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": secret_value},
+    )
+
+    assert result["success"] is False
     assert built == []
 
 
@@ -169,6 +191,46 @@ def test_changed_qbittorrent_url_without_credentials_is_blocked(monkeypatch):
     assert result["success"] is False
     assert "Password" in result["message"]
     assert built == []
+
+
+@pytest.mark.parametrize("secret_value", MISSING_SECRET_VALUES)
+def test_blank_or_non_text_qbittorrent_password_is_treated_as_missing(monkeypatch, secret_value):
+    """qBittorrent also falls back to the stored password for a non-string value."""
+    _stored_config(monkeypatch, QBITTORRENT_STORED)
+    built = _qbittorrent_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_clients",
+        "test_qbittorrent",
+        {
+            "QBITTORRENT_URL": "http://new-qbittorrent.example:8080",
+            "QBITTORRENT_PASSWORD": secret_value,
+            "QBITTORRENT_API_KEY": "",
+        },
+    )
+
+    assert result["success"] is False
+    assert built == []
+
+
+def test_changed_qbittorrent_url_with_a_new_password_is_not_blocked(monkeypatch):
+    """A password entered for the new address is what the user meant to test."""
+    _stored_config(monkeypatch, QBITTORRENT_STORED)
+    built = _qbittorrent_recorder(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_clients",
+        "test_qbittorrent",
+        {
+            "QBITTORRENT_URL": "http://new-qbittorrent.example:8080",
+            "QBITTORRENT_PASSWORD": "new-password",
+            "QBITTORRENT_API_KEY": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert [entry["host"] for entry in built] == ["http://new-qbittorrent.example:8080"]
+    assert built[0]["password"] == "new-password"
 
 
 def test_another_clients_url_change_does_not_block_qbittorrent(monkeypatch):

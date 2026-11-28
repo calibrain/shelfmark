@@ -158,8 +158,14 @@ def stored_secret_block_message(
     if not any(_changed(key) for key in destination_keys):
         return None
 
+    def _supplied(key: str) -> bool:
+        # The callbacks accept only a non-empty string and otherwise fall back to
+        # the stored secret, so a whitespace-only or non-text value is missing here.
+        value = values.get(key)
+        return isinstance(value, str) and bool(value.strip())
+
     missing = [
-        key for key in secret_keys if not values.get(key) and _normalize(config.get(key)) != ""
+        key for key in secret_keys if not _supplied(key) and _normalize(config.get(key)) != ""
     ]
     if not missing:
         return None

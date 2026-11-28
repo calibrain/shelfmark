@@ -239,7 +239,7 @@ def my_callback_fn(current_values: dict):
     ...
 ```
 
-A Test action that sends a stored secret to an address taken from a settings field must be listed in `ACTION_SECRET_DESTINATIONS` in `shelfmark/core/action_secrets.py`, pairing the secret with every address field the callback reads. A secret sent only to a host fixed in code goes in `FIXED_DESTINATION_SECRETS` instead. The coverage test fails until a new secret is in one of them, so a Test button cannot quietly hand a saved key to a new address.
+A Test action that sends a stored secret to an address taken from a settings field must be listed in `ACTION_SECRET_DESTINATIONS` in `shelfmark/core/action_secrets.py`, pairing the secret with every address field the callback reads. A secret sent only to a host fixed in code goes in `FIXED_DESTINATION_SECRETS` instead. The coverage test fails until every password field on a tab with a Test action is classified, and a callback that starts reading a new address field must add that field to its map entry.
 
 The decorator calls your settings function as soon as the module is imported, so define the callback above `@register_settings`, not below it.
 
