@@ -159,8 +159,9 @@ def stored_secret_block_message(
         return None
 
     def _supplied(key: str) -> bool:
-        # The callbacks accept only a non-empty string and otherwise fall back to
-        # the stored secret, so a whitespace-only or non-text value is missing here.
+        # Some callbacks (the Prowlarr, Jackett and download client tests) replace
+        # a blank or non-text value with the stored secret, so only non-blank text
+        # counts as supplied. This is stricter than other callbacks need, on purpose.
         value = values.get(key)
         return isinstance(value, str) and bool(value.strip())
 
