@@ -1714,6 +1714,8 @@ function App() {
     releaseContentType: ContentType,
     options?: ReleaseDownloadOptions,
   ) => {
+    // Omit untouched Default so retrying a reopened request inherits its stored library;
+    // Browse & Fulfil pre-populates the selector and sends '' explicitly when reset to Default.
     options = {
       ...options,
       audiobookDestinationId: audiobookDestinationId || undefined,

@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 
 def _base_email_mode_values() -> dict[str, object]:
     return {
@@ -393,6 +395,21 @@ def test_test_audiobook_destination_reports_unwritable_additional_destination(tm
     assert result["message"] == (
         f"Additional audiobook destination 'Read Only' (readonly): Destination not writable: {bad_dir}"
     )
+
+
+@pytest.mark.parametrize("malformed", [{}, "", None])
+def test_test_audiobook_destination_rejects_malformed_additional_destinations(tmp_path, malformed):
+    from shelfmark.config.download_settings_handlers import check_audiobook_destination
+
+    result = check_audiobook_destination(
+        {
+            "DESTINATION_AUDIOBOOK": str(tmp_path / "default"),
+            "AUDIOBOOK_DESTINATIONS": malformed,
+        }
+    )
+
+    assert result["success"] is False
+    assert "must be a list" in result["message"]
 
 
 def test_execute_action_passes_unsaved_values_to_destination_test(tmp_path):

@@ -119,13 +119,13 @@ def check_audiobook_destination(current_values: dict[str, Any] | None = None) ->
         "AUDIOBOOK_DESTINATIONS",
         default=[],
     )
-    if not raw_extra:
-        return result
-
     try:
         extra_destinations = validate_audiobook_destinations(raw_extra)
     except ValueError as exc:
         return {"success": False, "message": str(exc)}
+
+    if not extra_destinations:
+        return result
 
     for row in extra_destinations:
         errors: list[str] = []
