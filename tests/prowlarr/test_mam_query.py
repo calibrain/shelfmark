@@ -39,6 +39,8 @@ class TestCoreTitle:
             ("Dune - #1", None, "Dune"),
             ("Dune - Vol. 2", None, "Dune"),
             ("Dune - A Novel", None, "Dune"),
+            ("Dune - Book 1 - A Novel", None, "Dune"),
+            ("Dune - A Novel - Book 1", None, "Dune"),
             ("Gone Girl - An Edge-of-Your-Seat Thriller", None, "Gone Girl"),
             ("Magic: The Gathering - Ravnica - A Novel", "Magic: The Gathering", "Ravnica"),
         ],

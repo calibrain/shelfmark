@@ -35,7 +35,7 @@ _SERIES_PREFIX_SEPARATOR = r"\s*(?::|\s[-–—])\s*"
 
 
 def core_title(title: str, series_name: str | None = None) -> str:
-    """The title without its series prefix or trailing series number.
+    """The title without its series prefix, trailing series number or genre subtitle.
 
     Returns the input unchanged when stripping would leave nothing.
     """
@@ -44,13 +44,17 @@ def core_title(title: str, series_name: str | None = None) -> str:
     if series_name:
         series = re.escape(" ".join(series_name.split()))
         stripped = re.sub(rf"(?i)^{series}{_SERIES_PREFIX_SEPARATOR}", "", stripped)
-    # The volume number first: as the last segment, "Dune - #1" would become "#1".
-    stripped = _SERIES_NUMBER.sub("", stripped)
-    segments = _SEGMENT_SEPARATOR.split(stripped)
-    # A genre subtitle is not the title: "Dune - A Novel" is "Dune".
-    while len(segments) > 1 and is_genre_descriptor(segments[-1]):
-        segments.pop()
-    stripped = segments[-1].strip()
+    # Trailing volume numbers and genre subtitles, in any order, before picking the last
+    # segment: "Dune - Book 1 - A Novel" and "Dune - A Novel - #1" are both "Dune".
+    while True:
+        trimmed = _SERIES_NUMBER.sub("", stripped)
+        separators = list(_SEGMENT_SEPARATOR.finditer(trimmed))
+        if separators and is_genre_descriptor(trimmed[separators[-1].end() :]):
+            trimmed = trimmed[: separators[-1].start()]
+        if trimmed == stripped:
+            break
+        stripped = trimmed
+    stripped = _SEGMENT_SEPARATOR.split(stripped)[-1].strip()
     return stripped or original
 
 
