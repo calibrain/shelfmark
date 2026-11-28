@@ -49,11 +49,29 @@ _NUMBERED_PARENTHETICAL = re.compile(r"[(\[][^)\]]*\d[^)\]]*[)\]]")
 _SERIES_LABEL = re.compile(r"^\s*(?P<label>[^:]{1,40}?)\s+\d+(?:\.\d+)?\s*:\s+\S")
 
 
-def _config(overrides: Mapping[str, Any] | None = None) -> tuple[str, str]:
-    url = normalize_http_url(str(setting(app_config, "BOOKORBIT_URL", "", overrides) or ""))
+def _server_url(value: object) -> str:
+    url = normalize_http_url(str(value or ""))
     # The API lives under /api/v1, which is what people see and paste.
     if url.lower().endswith("/api/v1"):
         url = url[: -len("/api/v1")]
+    return url
+
+
+def _withholds_saved_key(url: str, overrides: Mapping[str, Any] | None) -> bool:
+    """Whether the form names another server than the saved one and gives no key.
+
+    The saved key belongs to the saved server. Paired with a URL that only the form holds,
+    it would be sent to whatever host that URL names.
+    """
+    if not overrides or overrides.get("BOOKORBIT_API_KEY") not in (None, ""):
+        return False
+    return url != _server_url(app_config.get("BOOKORBIT_URL", ""))
+
+
+def _config(overrides: Mapping[str, Any] | None = None) -> tuple[str, str]:
+    url = _server_url(setting(app_config, "BOOKORBIT_URL", "", overrides))
+    if _withholds_saved_key(url, overrides):
+        return url, ""
     key = str(setting(app_config, "BOOKORBIT_API_KEY", "", overrides) or "").strip()
     return url, key
 
@@ -261,7 +279,17 @@ def check_connection(overrides: Mapping[str, Any] | None = None) -> dict[str, An
     failed or emptied read `library_index` falls back to a provider's earlier entries
     whatever their fingerprint, so a server tested but never saved could answer for the
     saved one.
+
+    A blank key box stands for the saved key only while the URL is the saved one.
     """
+    url, _key = _config(overrides)
+    saved_key = str(app_config.get("BOOKORBIT_API_KEY", "") or "").strip()
+    if saved_key and _withholds_saved_key(url, overrides):
+        return {
+            "success": False,
+            "message": f"Enter the API key to test {url}. "
+            "The saved key is only sent to the saved URL.",
+        }
     results: list[tuple[bool, str]] = []
     for provider in (BookOrbitEbookLibrary(overrides), BookOrbitAudiobookLibrary(overrides)):
         try:
