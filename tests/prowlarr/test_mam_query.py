@@ -38,6 +38,9 @@ class TestCoreTitle:
             ("Spider-Man - Forever Young", None, "Forever Young"),
             ("Dune - #1", None, "Dune"),
             ("Dune - Vol. 2", None, "Dune"),
+            ("Dune - A Novel", None, "Dune"),
+            ("Gone Girl - An Edge-of-Your-Seat Thriller", None, "Gone Girl"),
+            ("Magic: The Gathering - Ravnica - A Novel", "Magic: The Gathering", "Ravnica"),
         ],
     )
     def test_core_title(self, title, series, expected):
@@ -252,3 +255,15 @@ class TestMamQuery:
             ((OTHER, "Magic"), None),
             ((MAM, "War of the Spark"), 5),
         ]
+
+    def test_fallback_tries_the_title_before_a_genre_subtitle(self, search):
+        book = BookMetadata(
+            provider="hardcover",
+            provider_id="1",
+            title="Dune - A Novel",
+            search_title="Dune A Novel",
+            authors=["Frank Herbert"],
+        )
+        client = _Client(hits={(MAM, "Dune")})
+        assert len(search(client, book)) == 1
+        assert mam_calls(client) == ["Dune A Novel", "Dune"]

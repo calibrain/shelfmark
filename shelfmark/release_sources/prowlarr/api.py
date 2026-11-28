@@ -405,8 +405,8 @@ class ProwlarrClient:
         This returns richer fields (e.g., author/booktitle, torznab tags like
         FreeLeech) than the JSON /api/v1/search endpoint.
 
-        ``read_timeout`` can only shorten the indexer timeout, for a caller that
-        has less of its own budget left.
+        ``read_timeout`` can only shorten the timeouts, for a caller that has less
+        of its own budget left: it caps both the connect and the read timeout.
 
         Raises:
             ProwlarrSearchError: The search could not be completed. An empty list
@@ -430,17 +430,18 @@ class ProwlarrClient:
             params["cat"] = ",".join(str(c) for c in categories)
 
         logger.debug("Prowlarr API: GET %s (torznab)", url)
-        timeout = (
-            self.indexer_timeout
-            if read_timeout is None
-            else max(0.0, min(self.indexer_timeout, read_timeout))
-        )
+        connect_timeout = _CONNECT_TIMEOUT_SECONDS
+        timeout = self.indexer_timeout
+        if read_timeout is not None:
+            budget = max(0.0, read_timeout)
+            connect_timeout = min(connect_timeout, budget)
+            timeout = min(timeout, budget)
 
         try:
             response = self._session.get(
                 url=url,
                 params=params,
-                timeout=(_CONNECT_TIMEOUT_SECONDS, timeout),
+                timeout=(connect_timeout, timeout),
                 headers={
                     # Override the session default JSON accept header.
                     "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"

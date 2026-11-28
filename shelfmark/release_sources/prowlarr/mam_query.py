@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from shelfmark.core.text_match import is_genre_descriptor
 from shelfmark.release_sources.prowlarr.mam import prowlarr_search_text
 
 _SERIES_WORD = r"(?:book|vol(?:ume)?|part|no)\.?"
@@ -45,7 +46,11 @@ def core_title(title: str, series_name: str | None = None) -> str:
         stripped = re.sub(rf"(?i)^{series}{_SERIES_PREFIX_SEPARATOR}", "", stripped)
     # The volume number first: as the last segment, "Dune - #1" would become "#1".
     stripped = _SERIES_NUMBER.sub("", stripped)
-    stripped = _SEGMENT_SEPARATOR.split(stripped)[-1].strip()
+    segments = _SEGMENT_SEPARATOR.split(stripped)
+    # A genre subtitle is not the title: "Dune - A Novel" is "Dune".
+    while len(segments) > 1 and is_genre_descriptor(segments[-1]):
+        segments.pop()
+    stripped = segments[-1].strip()
     return stripped or original
 
 
