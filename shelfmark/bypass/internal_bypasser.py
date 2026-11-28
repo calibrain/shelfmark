@@ -24,8 +24,6 @@ from typing import Any, Protocol, TypedDict, TypeGuard
 from urllib.parse import urlparse
 
 import requests
-from seleniumbase import cdp_driver
-from seleniumbase.undetected.cdp_driver.connection import ProtocolException
 
 from shelfmark.bypass import BypassCancelledError
 from shelfmark.bypass.challenge import (
@@ -149,16 +147,37 @@ _PROC_ROOT = Path("/proc")
 _BROWSER_PROCESS_PATTERNS = ("chrome", "chromium", "Xvfb", "ffmpeg")
 _RNG = random.SystemRandom()
 
-_CDP_OPERATION_ERRORS = (
+_CDP_OPERATION_ERRORS: tuple[type[BaseException], ...] = (
     asyncio.TimeoutError,
     AttributeError,
     NameError,
     OSError,
-    ProtocolException,
     RuntimeError,
     TypeError,
     ValueError,
 )
+
+cdp_driver: Any = None
+
+
+def _load_seleniumbase() -> None:
+    """Import SeleniumBase, the only process that drives Chrome needs it.
+
+    Importing it costs ~60 MB that is never freed. In Docker the web process only hands
+    bypasses to the helper subprocess, so it skips the import; its ProtocolException can
+    only be raised after this has run, so adding it to _CDP_OPERATION_ERRORS here is enough.
+    """
+    global cdp_driver, ProtocolException, _CDP_OPERATION_ERRORS
+    if cdp_driver is not None:
+        return
+    from seleniumbase import cdp_driver as driver
+    from seleniumbase.undetected.cdp_driver import connection
+
+    cdp_driver = driver
+    ProtocolException = connection.ProtocolException
+    _CDP_OPERATION_ERRORS = (*_CDP_OPERATION_ERRORS, connection.ProtocolException)
+
+
 _PATH_INSPECTION_ERRORS = (OSError, RuntimeError, TypeError, ValueError)
 _REQUEST_OPERATION_ERRORS = (
     OSError,
@@ -1499,6 +1518,7 @@ def _log_sandbox_startup_failure() -> None:
 
 async def _create_cdp_browser(url: str) -> Any:
     """Create a fresh CDP browser instance."""
+    _load_seleniumbase()
     browser_args = _get_browser_args()
     screen_width, screen_height = get_screen_size()
     display_width = screen_width + 100
@@ -2009,6 +2029,10 @@ def _run_child_process() -> int:
             continue
         exit_code = _handle_child_request(request_line)
     return exit_code
+
+
+if not env.DOCKERMODE or os.environ.get(_BYPASS_CHILD_ENV) == "1":
+    _load_seleniumbase()
 
 
 if __name__ == "__main__":
