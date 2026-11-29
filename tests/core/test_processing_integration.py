@@ -1,6 +1,7 @@
 """Integration tests for real filesystem processing flows."""
 
 import errno
+import json
 import os
 import zipfile
 from contextlib import nullcontext
@@ -195,6 +196,79 @@ def test_torrent_hardlink_preserves_source(tmp_path):
     assert result_path.exists()
     assert original.exists()
     assert os.stat(original).st_ino == os.stat(result_path).st_ino
+
+
+@pytest.mark.parametrize("extension", ["epub", "zip"])
+@pytest.mark.parametrize(
+    "transfer_mode", ["hardlink", "disabled", "cross_device", "missing_source"]
+)
+def test_persisted_torrent_retry_preserves_transfer_policy(tmp_path, extension, transfer_mode):
+    from shelfmark.download.orchestrator import (
+        _restore_task_from_retry_payload,
+        serialize_task_for_retry,
+    )
+    from shelfmark.download.postprocess.router import post_process_download
+
+    downloads = tmp_path / "downloads"
+    staging = tmp_path / "staging"
+    ingest = tmp_path / "ingest"
+    for directory in (downloads, staging, ingest):
+        directory.mkdir()
+
+    original = downloads / f"Seed.{extension}"
+    if extension == "zip":
+        with zipfile.ZipFile(original, "w") as archive:
+            archive.writestr("Seed.epub", "book content")
+    else:
+        original.write_text("book content")
+    source_bytes = original.read_bytes()
+    staged = staging / original.name
+    retry_path = staged if transfer_mode == "missing_source" else original
+    if transfer_mode == "missing_source":
+        staged.write_bytes(source_bytes)
+    task = DownloadTask(
+        task_id="persisted-torrent",
+        source="prowlarr",
+        title="Seed",
+        author="Seeder",
+        format="epub",
+        search_mode=SearchMode.UNIVERSAL,
+        original_download_path=str(original),
+        staged_path=str(retry_path),
+        retry_download_protocol="torrent",
+    )
+    restored = _restore_task_from_retry_payload(
+        json.loads(json.dumps(serialize_task_for_retry(task)))
+    )
+    assert restored is not None
+    if transfer_mode == "missing_source":
+        original.unlink()
+
+    with (
+        patch("shelfmark.core.config.config") as mock_config,
+        patch("shelfmark.config.env.TMP_DIR", staging),
+        _hardlink_support_patch(transfer_mode != "cross_device"),
+    ):
+        mock_config.get = _build_config(
+            ingest,
+            organization="none",
+            hardlink=transfer_mode != "disabled",
+            supported_formats=["epub", "zip"],
+        )
+        mock_config.CUSTOM_SCRIPT = None
+        result = post_process_download(retry_path, restored, Event(), lambda *_args: None)
+
+    assert result is not None
+    result_path = Path(result)
+    extracted = extension == "zip" and transfer_mode == "disabled"
+    assert result_path.suffix == (".epub" if extracted else f".{extension}")
+    assert result_path.read_bytes() == (b"book content" if extracted else source_bytes)
+    if transfer_mode == "missing_source":
+        assert not original.exists()
+    else:
+        assert original.read_bytes() == source_bytes
+        assert original.samefile(result_path) is (transfer_mode == "hardlink")
+    assert not staged.exists()
 
 
 def test_archive_extraction_rename_single_file_can_use_original_name(tmp_path):
