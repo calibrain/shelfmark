@@ -1,9 +1,12 @@
 """Test actions reuse a stored secret only for the address that secret was saved with."""
 
+import base64
 import inspect
 import sys
 import types
+import xmlrpc.client
 from importlib import import_module
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -287,6 +290,103 @@ def test_changed_smtp_security_without_password_is_blocked(monkeypatch):
     assert result["success"] is False
     assert "Password" in result["message"]
     assert called == []
+
+
+RTORRENT_STORED = {
+    "RTORRENT_URL": "http://rtorrent.local:8000",
+    "RTORRENT_USERNAME": "rtorrent-user",
+    "RTORRENT_PASSWORD": "stored-password",
+}
+
+
+def _rtorrent_test_urls(monkeypatch):
+    """Record the URLs the rTorrent Test action hands to the XML-RPC client."""
+    urls: list[str] = []
+
+    def _server_proxy(url, transport=None):
+        urls.append(url)
+        return types.SimpleNamespace(system=types.SimpleNamespace(client_version=lambda: "0.9.8"))
+
+    fake_xmlrpc = types.SimpleNamespace(
+        Error=xmlrpc.client.Error,
+        SafeTransport=xmlrpc.client.SafeTransport,
+        ServerProxy=_server_proxy,
+    )
+    monkeypatch.setattr(
+        "shelfmark.download.clients.settings.get_hardened_xmlrpc_client", lambda: fake_xmlrpc
+    )
+    return urls
+
+
+def _rtorrent_client_url(monkeypatch):
+    """Record the URL the rTorrent download client builds for its proxy."""
+    from shelfmark.download.clients import rtorrent
+
+    urls: list[str] = []
+
+    def _record(url):
+        urls.append(url)
+        return types.SimpleNamespace()
+
+    monkeypatch.setattr(rtorrent, "_create_rtorrent_server_proxy", _record)
+    rtorrent.RTorrentClient()
+    return urls[0]
+
+
+def _authorization_userinfo(url):
+    """Return the decoded user:password the stdlib XML-RPC transport sends for a URL."""
+    _host, headers, _x509 = xmlrpc.client.Transport().get_host_info(urlsplit(url).netloc)
+    scheme, encoded = dict(headers)["Authorization"].split(" ")
+    assert scheme == "Basic"
+    return base64.b64decode(encoded).decode()
+
+
+def test_rtorrent_test_keeps_the_configured_host_for_a_slash_in_the_username(monkeypatch):
+    """A slash in the username cannot move the stored password to another host."""
+    _stored_config(monkeypatch, {**RTORRENT_STORED, "RTORRENT_USERNAME": "other-host/"})
+    urls = _rtorrent_test_urls(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_clients",
+        "test_rtorrent",
+        {"RTORRENT_URL": RTORRENT_STORED["RTORRENT_URL"], "RTORRENT_PASSWORD": ""},
+    )
+
+    assert result["success"] is True
+    assert len(urls) == 1
+    parsed = urlsplit(urls[0])
+    assert parsed.hostname == "rtorrent.local"
+    assert unquote(parsed.username or "") == "other-host/"
+    assert unquote(parsed.password or "") == "stored-password"
+
+
+@pytest.mark.parametrize("special", ["/", "#", "@", ":", "%", "?", " "])
+def test_rtorrent_credentials_survive_the_trip_to_the_authorization_header(monkeypatch, special):
+    """A reserved character in either credential reaches the server unchanged."""
+    username = f"rtorrent{special}user"
+    password = f"pass{special}word"
+    _stored_config(
+        monkeypatch,
+        {**RTORRENT_STORED, "RTORRENT_USERNAME": username, "RTORRENT_PASSWORD": password},
+    )
+
+    test_urls = _rtorrent_test_urls(monkeypatch)
+    result = execute_action(
+        "prowlarr_clients",
+        "test_rtorrent",
+        {"RTORRENT_URL": RTORRENT_STORED["RTORRENT_URL"], "RTORRENT_PASSWORD": ""},
+    )
+    assert result["success"] is True
+    client_url = _rtorrent_client_url(monkeypatch)
+
+    for url in (*test_urls, client_url):
+        parsed = urlsplit(url)
+        assert parsed.hostname == "rtorrent.local"
+        assert unquote(parsed.username or "") == username
+        assert unquote(parsed.password or "") == password
+        # HTTP Basic cannot carry a colon in a username, so the transport's
+        # header is compared whole rather than split into its two halves.
+        assert _authorization_userinfo(url) == f"{username}:{password}"
 
 
 def _action_accepts_current_values(field):

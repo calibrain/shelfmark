@@ -7,7 +7,7 @@ import ssl
 import time
 import xmlrpc.client as stdlib_xmlrpc_client
 from typing import Any, NoReturn, Protocol, cast
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
@@ -124,8 +124,12 @@ class RTorrentClient(DownloadClient):
         password = config_text(config.get("RTORRENT_PASSWORD", ""))
 
         if username and password:
+            # Percent-encode the userinfo: a raw "/" or "#" in a value would
+            # change the host or cut the URL short, and the XML-RPC transport
+            # decodes it again before building the Authorization header.
             parsed = urlparse(self._base_url)
-            self._base_url = f"{parsed.scheme}://{username}:{password}@{parsed.netloc}{parsed.path}"
+            userinfo = f"{quote(username, safe='')}:{quote(password, safe='')}"
+            self._base_url = f"{parsed.scheme}://{userinfo}@{parsed.netloc}{parsed.path}"
 
         self._rpc = _create_rtorrent_server_proxy(self._base_url)
         self._download_dir = config_text(config.get("RTORRENT_DOWNLOAD_DIR", ""))

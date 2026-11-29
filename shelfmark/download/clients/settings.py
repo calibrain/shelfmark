@@ -390,7 +390,7 @@ def _test_deluge_connection(current_values: dict[str, Any] | None = None) -> dic
 def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Test the rTorrent connection using current form values."""
     import ssl
-    from urllib.parse import urlparse
+    from urllib.parse import quote, urlparse
 
     from shelfmark.core.config import config
 
@@ -413,10 +413,14 @@ def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> d
         return {"success": False, "message": f"Connection failed: {e!s}"}
 
     try:
-        # Add HTTP auth to URL if credentials provided
+        # Add HTTP auth to URL if credentials provided. The userinfo is
+        # percent-encoded: a raw "/" or "#" in either value would move the host
+        # or end the authority, and the XML-RPC transport decodes it again
+        # before building the Authorization header.
         if username and password:
             parsed = urlparse(url)
-            url = f"{parsed.scheme}://{username}:{password}@{parsed.netloc}{parsed.path}"
+            userinfo = f"{quote(username, safe='')}:{quote(password, safe='')}"
+            url = f"{parsed.scheme}://{userinfo}@{parsed.netloc}{parsed.path}"
 
         rpc_url = url.rstrip("/")
         verify = get_ssl_verify(rpc_url)
