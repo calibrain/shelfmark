@@ -14,6 +14,20 @@ Set `DEBUG=true` on the container and restart it. A **DEBUG** button then appear
 
 The full image also records the browser's screen during a bypass while Debug mode is on. ffmpeg isn't in the image, so the container installs it in the background at startup, which needs network access. Bypasses that run before it finishes aren't recorded. The log says when the install succeeds, fails or gives up after 120 seconds. In non-root mode it can't install anything, so the log warns that bypasses won't be recorded and everything else works as normal.
 
+## "File not found" when downloading from Activity
+
+Activity only sends the file Shelfmark delivered. It answers `File not found` when:
+
+- the download finished before you upgraded to Shelfmark 1.8.0
+- the file has changed since, for example because another tool wrote metadata into it
+- the file has been moved, replaced or deleted
+
+The log has a line starting `Local download refused` that says why. A refusal doesn't touch your files, so a book that is still in your destination folder or library can be opened from there.
+
+## A Test button asks for a password again
+
+Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the connection security or certificate setting) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
+
 ## Reporting an issue
 
 Open an issue on [GitHub](https://github.com/calibrain/shelfmark/issues) and fill in the bug report template. A description of what you expected, the steps to reproduce it and the debug bundle are what make a problem findable.

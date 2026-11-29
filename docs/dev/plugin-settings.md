@@ -231,11 +231,13 @@ def my_callback_fn():
         return {"success": False, "message": f"Failed: {str(e)}"}
 ```
 
-A callback that declares a `current_values` parameter receives the form's current, unsaved values as a dict, so a "Test connection" button can test what the user just typed instead of what was last saved:
+A callback that declares a `current_values` parameter receives the form's current, unsaved values as a dict, so a "Test connection" button can test what the user just typed instead of what was last saved. A password field left empty isn't in the dict, so fall back to the saved value for it:
 
 ```python
+from shelfmark.core.config import config
+
 def my_callback_fn(current_values: dict):
-    api_key = current_values.get("MY_PLUGIN_API_KEY", "")
+    api_key = current_values.get("MY_PLUGIN_API_KEY") or config.get("MY_PLUGIN_API_KEY", "")
     ...
 ```
 

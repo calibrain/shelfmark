@@ -4,6 +4,8 @@ Set a proxy under **Settings -> Network -> Proxy Mode** (`PROXY_MODE`): HTTP/HTT
 
 Shelfmark's web requests then go through the proxy, apart from the local addresses below. IRC and email are not web requests and don't use it. An external bypasser makes its own connections, so give it a proxy in its own settings if it needs one.
 
+With DNS over HTTPS, the lookups go through the proxy too, and the proxy's own hostname is looked up with the system's DNS. A lookup that fails over HTTPS falls back to the system's DNS, and ordinary DNS lookups don't use the proxy.
+
 ## What always goes direct
 
 A host counts as local from its name or IP address alone, without a DNS lookup:

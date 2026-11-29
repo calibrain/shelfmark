@@ -124,7 +124,13 @@ Admins can override the default ebook/audiobook modes and request rules for indi
 
 An admin sees who declined a request and when on its card, with the admin note if one was given.
 
-### Rejected view (this fork)
+### Retrying a failed release
+
+When a release fails for a request and the request goes back to pending, its owner can press **Download** on that release again, if their [policy](#policy-modes) lets them download it directly. The download goes through the request, so the request doesn't stay pending.
+
+This also works after the failed download has left the download queue (an hour by default, or a restart), and for requests an admin made for themselves. If by then two of a user's pending requests failed on the same release, the download isn't linked to either. With login off, a Download isn't linked this way.
+
+### Rejected view
 
 A button next to History opens **Rejected**: every rejected request, including ones cleared from the activity list, each with **Reopen**. A card can be hidden from this view, and **Show hidden (N)** in its header brings hidden ones back, so a request is never out of reach. Hiding here is separate from clearing a card in Activity.
 
