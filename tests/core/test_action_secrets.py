@@ -292,6 +292,81 @@ def test_changed_smtp_security_without_password_is_blocked(monkeypatch):
     assert called == []
 
 
+EMAIL_STORED = {
+    "EMAIL_SMTP_HOST": "smtp.example.com",
+    "EMAIL_SMTP_PORT": 587,
+    "EMAIL_SMTP_SECURITY": "starttls",
+    "EMAIL_SMTP_PASSWORD": "smtp-password",
+    "EMAIL_ALLOW_UNVERIFIED_TLS": False,
+}
+
+# The destinations a working form posts back unchanged, so only the unverified
+# TLS checkbox differs in these requests.
+EMAIL_UNCHANGED_VALUES = {
+    "EMAIL_SMTP_HOST": "smtp.example.com",
+    "EMAIL_SMTP_PORT": 587,
+    "EMAIL_SMTP_SECURITY": "starttls",
+}
+
+
+def _email_recorder(monkeypatch, stored):
+    """Patch the SMTP config builder and the connection test, recording calls."""
+    from shelfmark.config import email_settings
+
+    _stored_config(monkeypatch, stored)
+    called: list[object] = []
+    monkeypatch.setattr(
+        email_settings,
+        "build_email_smtp_config",
+        lambda settings: called.append(settings),
+    )
+    monkeypatch.setattr(
+        email_settings, "test_smtp_connection", lambda smtp_config: called.append(smtp_config)
+    )
+    return called
+
+
+@pytest.mark.parametrize("unverified", ["False", "false", "0", 0, 1, "", None])
+def test_non_boolean_unverified_tls_value_is_blocked(monkeypatch, unverified):
+    """The callback reads the flag with bool(), so only a boolean is a saved value."""
+    called = _email_recorder(monkeypatch, EMAIL_STORED)
+
+    result = execute_action(
+        "downloads",
+        "test_email",
+        {
+            **EMAIL_UNCHANGED_VALUES,
+            "EMAIL_ALLOW_UNVERIFIED_TLS": unverified,
+            "EMAIL_SMTP_PASSWORD": "",
+        },
+    )
+
+    assert result["success"] is False
+    assert "Password" in result["message"]
+    assert called == []
+
+
+@pytest.mark.parametrize(("stored", "posted"), [(False, False), (True, True)])
+def test_boolean_unverified_tls_value_matching_the_saved_one_is_not_blocked(
+    monkeypatch, stored, posted
+):
+    """The saved setup still tests when the checkbox arrives as a real boolean."""
+    called = _email_recorder(monkeypatch, {**EMAIL_STORED, "EMAIL_ALLOW_UNVERIFIED_TLS": stored})
+
+    result = execute_action(
+        "downloads",
+        "test_email",
+        {
+            **EMAIL_UNCHANGED_VALUES,
+            "EMAIL_ALLOW_UNVERIFIED_TLS": posted,
+            "EMAIL_SMTP_PASSWORD": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert called != []
+
+
 RTORRENT_STORED = {
     "RTORRENT_URL": "http://rtorrent.local:8000",
     "RTORRENT_USERNAME": "rtorrent-user",

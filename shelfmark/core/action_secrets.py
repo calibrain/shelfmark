@@ -20,9 +20,10 @@ if TYPE_CHECKING:
 # (tab_name, action_key) -> (secret keys, destination keys).
 #
 # A destination counts as changed when the request carries it and its normalized
-# value differs from the stored one. Download clients share one tab, so the
-# pairing is per action: editing the Transmission URL must not block the
-# qBittorrent test.
+# value differs from the stored one; a checkbox destination is compared as a
+# boolean instead, because the callback reads it with bool(). Download clients
+# share one tab, so the pairing is per action: editing the Transmission URL must
+# not block the qBittorrent test.
 ACTION_SECRET_DESTINATIONS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("general", "test_audiobookshelf_library"): (
         ("AUDIOBOOKSHELF_TOKEN",),
@@ -151,9 +152,23 @@ def stored_secret_block_message(
     secret_keys, destination_keys = destinations
 
     from shelfmark.core.config import config
+    from shelfmark.core.settings_registry import CheckboxField
 
     def _changed(key: str) -> bool:
-        return key in values and _normalize(values[key]) != _normalize(config.get(key))
+        if key not in values:
+            return False
+        stored = config.get(key)
+        field = field_map.get(key)
+        if isinstance(field, CheckboxField):
+            # A checkbox callback reads its value with bool(), so the strings
+            # "False" and "false" both mean true there. Only a real boolean that
+            # equals the saved value is the same address, and an unset setting is
+            # the field's default, which is what the API shows the form.
+            if not isinstance(values[key], bool):
+                return True
+            saved = stored if stored is not None else field.default
+            return values[key] != bool(saved)
+        return _normalize(values[key]) != _normalize(stored)
 
     if not any(_changed(key) for key in destination_keys):
         return None
