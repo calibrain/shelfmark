@@ -74,6 +74,43 @@ class TestParsePackBookName:
     def test_trailing_series_marker(self, name, expected):
         assert parse_pack_book_name(name, series_name="Cradle") == expected
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "The Notebook 1",
+            "Facebook 1",
+            "The NOTEBOOK 1",
+            "Myvolume 2.5",
+            "Revol. 3",
+            "Cafe\u0301book 1",
+            "Cafe\u0301volume 2",
+            "Cafe\u0301vol. 3",
+        ],
+    )
+    def test_trailing_marker_does_not_start_inside_a_word(self, name):
+        assert parse_pack_book_name(name, series_name=None) == (name, None, None)
+
+    @pytest.mark.parametrize(
+        ("name", "position"),
+        [
+            ("Title Book 1", 1.0),
+            ("Title,BOOK#2", 2.0),
+            ("Title-Volume2.5", 2.5),
+            ("Title:vol.3", 3.0),
+            ("Title\u2013Book4", 4.0),
+            ("Title(Book5)", 5.0),
+        ],
+    )
+    def test_trailing_marker_accepts_explicit_separators(self, name, position):
+        assert parse_pack_book_name(name, series_name=None) == ("Title", position, None)
+
+    def test_embedded_marker_keeps_title_when_stripping_year(self):
+        assert parse_pack_book_name("The Notebook 1 (2024)", series_name=None) == (
+            "The Notebook 1",
+            None,
+            2024,
+        )
+
     def test_trailing_series_name_only_stripped_with_a_marker(self):
         # "Stories from Cradle" is the title; nothing marks a position, so keep it.
         assert parse_pack_book_name("Threshold: Stories from Cradle", series_name="Cradle") == (
@@ -123,6 +160,21 @@ class TestParsePackBookName:
 
 
 class TestPlanPack:
+    def test_embedded_markers_do_not_change_pack_book_identity(self):
+        plan = plan_pack(
+            [
+                PackFile("Pack/The Notebook 1/book.m4b", 10),
+                PackFile("Pack/Facebook 1/book.m4b", 20),
+            ],
+            supported_extensions=AUDIO,
+            series_name=None,
+        )
+        assert plan.is_pack
+        assert [(book.title, book.series_position) for book in plan.books] == [
+            ("The Notebook 1", None),
+            ("Facebook 1", None),
+        ]
+
     def test_nested_subfolders_become_separate_books(self):
         files = [
             PackFile("Sun Eater/Book 1 - Empire of Silence/Empire of Silence.m4b", 10),
