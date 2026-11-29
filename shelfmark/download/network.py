@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 import dns.resolver
 import httpx
 import requests
+import socksio
 from dns.exception import DNSException
 from publicsuffixlist import PublicSuffixList
 
@@ -27,6 +28,7 @@ from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, normalize_optional_text
 from shelfmark.core.utils import normalize_http_url
+from shelfmark.download.socks_timeout import bound_socks_handshake
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -623,9 +625,19 @@ class _DoHTransportError(httpx.HTTPError):
     """Raised when an optional httpx transport (e.g. socksio/h2) cannot be initialised."""
 
 
+# Seconds the wireformat DoH client waits on any one network step.
+_DOH_HTTP2_TIMEOUT = 10.0
+
 # httpx raises its own hierarchy, which shares no base class with requests', so a
-# wireformat failure would escape a requests-only except clause.
-_DOH_REQUEST_ERRORS = (OSError, ValueError, requests.RequestException, httpx.HTTPError)
+# wireformat failure would escape a requests-only except clause. A SOCKS proxy that
+# drops or garbles the handshake raises socksio's error, which httpx passes through.
+_DOH_REQUEST_ERRORS = (
+    OSError,
+    ValueError,
+    requests.RequestException,
+    httpx.HTTPError,
+    socksio.ProtocolError,
+)
 
 
 def _add_proxy_host(hosts: set[str], value: object) -> None:
@@ -1208,15 +1220,18 @@ class DoHResolver:
             )
             raise _DoHTransportError(msg)
         try:
-            return httpx.Client(
+            client = httpx.Client(
                 http2=True,
-                timeout=10,
+                timeout=_DOH_HTTP2_TIMEOUT,
                 verify=verify,
                 proxy=proxy,
             )
+            bound_socks_handshake(client, _DOH_HTTP2_TIMEOUT)
         except (ImportError, httpx.InvalidURL, TypeError, ValueError) as exc:
             msg = f"Invalid or unavailable httpx transport for DoH ({self.base_url}): {exc}"
             raise _DoHTransportError(msg) from exc
+        else:
+            return client
 
     def _acquire_http2_client(self) -> tuple[Any, Any | None]:
         """Count a borrow of the current client, rebuilding it if settings changed.
