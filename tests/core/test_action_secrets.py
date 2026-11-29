@@ -367,6 +367,51 @@ def test_boolean_unverified_tls_value_matching_the_saved_one_is_not_blocked(
     assert called != []
 
 
+# The usual fresh install: the checkbox was never saved, so config.get returns
+# None for it and the API serves the field default (False) to the form.
+EMAIL_STORED_TLS_UNSET = {
+    key: value for key, value in EMAIL_STORED.items() if key != "EMAIL_ALLOW_UNVERIFIED_TLS"
+}
+
+
+def test_unset_unverified_tls_posting_the_default_is_not_blocked(monkeypatch):
+    """An unset checkbox means its default, so posting that boolean back is no change."""
+    called = _email_recorder(monkeypatch, EMAIL_STORED_TLS_UNSET)
+
+    result = execute_action(
+        "downloads",
+        "test_email",
+        {
+            **EMAIL_UNCHANGED_VALUES,
+            "EMAIL_ALLOW_UNVERIFIED_TLS": False,
+            "EMAIL_SMTP_PASSWORD": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert called != []
+
+
+@pytest.mark.parametrize("posted", [True, "False"])
+def test_unset_unverified_tls_posting_another_value_is_blocked(monkeypatch, posted):
+    """Only the default as a real boolean is the address the password was saved for."""
+    called = _email_recorder(monkeypatch, EMAIL_STORED_TLS_UNSET)
+
+    result = execute_action(
+        "downloads",
+        "test_email",
+        {
+            **EMAIL_UNCHANGED_VALUES,
+            "EMAIL_ALLOW_UNVERIFIED_TLS": posted,
+            "EMAIL_SMTP_PASSWORD": "",
+        },
+    )
+
+    assert result["success"] is False
+    assert "Password" in result["message"]
+    assert called == []
+
+
 RTORRENT_STORED = {
     "RTORRENT_URL": "http://rtorrent.local:8000",
     "RTORRENT_USERNAME": "rtorrent-user",
