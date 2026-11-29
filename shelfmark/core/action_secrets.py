@@ -181,7 +181,7 @@ def stored_secret_block_message(
         return isinstance(value, str) and bool(value.strip())
 
     missing = [
-        key for key in secret_keys if not _supplied(key) and _normalize(config.get(key)) != ""
+        key for key in secret_keys if not _supplied(key) and config.get(key) not in (None, "")
     ]
     if not missing:
         return None

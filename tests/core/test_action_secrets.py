@@ -509,6 +509,25 @@ def test_rtorrent_credentials_survive_the_trip_to_the_authorization_header(monke
         assert _authorization_userinfo(url) == f"{username}:{password}"
 
 
+@pytest.mark.parametrize("stored_password", ["///", "  ", "/ "])
+def test_rtorrent_changed_url_with_a_stored_password_of_slashes_or_spaces_is_blocked(
+    monkeypatch, stored_password
+):
+    """A saved password of only slashes or spaces is still a secret that must not travel."""
+    _stored_config(monkeypatch, {**RTORRENT_STORED, "RTORRENT_PASSWORD": stored_password})
+    urls = _rtorrent_test_urls(monkeypatch)
+
+    result = execute_action(
+        "prowlarr_clients",
+        "test_rtorrent",
+        {"RTORRENT_URL": NEW_URL, "RTORRENT_PASSWORD": ""},
+    )
+
+    assert result["success"] is False
+    assert "Password" in result["message"]
+    assert urls == []
+
+
 def _action_accepts_current_values(field):
     if not isinstance(field, ActionButton) or field.callback is None:
         return False
