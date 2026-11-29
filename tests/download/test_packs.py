@@ -99,6 +99,12 @@ class TestParsePackBookName:
             ("Title:vol.3", 3.0),
             ("Title\u2013Book4", 4.0),
             ("Title(Book5)", 5.0),
+            ("Title_Book 1", 1.0),
+            ("Title.Volume 2", 2.0),
+            ("Title_vol.3", 3.0),
+            ("Title.Book4", 4.0),
+            ("Title_Volume 2.5", 2.5),
+            ("Title.vol. 3", 3.0),
         ],
     )
     def test_trailing_marker_accepts_explicit_separators(self, name, position):
@@ -160,6 +166,21 @@ class TestParsePackBookName:
 
 
 class TestPlanPack:
+    def test_underscore_and_period_markers_preserve_flat_pack_identity(self):
+        plan = plan_pack(
+            [
+                PackFile("Pack/Alpha_Book 1.m4b", 10),
+                PackFile("Pack/Beta.Volume 2.m4b", 20),
+            ],
+            supported_extensions=AUDIO,
+            series_name=None,
+        )
+        assert plan.is_pack
+        assert [(book.title, book.series_position, book.files) for book in plan.books] == [
+            ("Alpha", 1.0, ["Pack/Alpha_Book 1.m4b"]),
+            ("Beta", 2.0, ["Pack/Beta.Volume 2.m4b"]),
+        ]
+
     def test_embedded_markers_do_not_change_pack_book_identity(self):
         plan = plan_pack(
             [
