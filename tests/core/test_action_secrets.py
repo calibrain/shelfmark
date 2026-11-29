@@ -521,3 +521,57 @@ def test_fixed_destination_secrets_are_password_fields():
     fields = {field.key for tab in get_all_settings_tabs() for field in iter_value_fields(tab)}
     assert FIXED_DESTINATION_SECRETS <= fields
     assert NOT_SENT_BY_ACTIONS <= fields
+
+
+# (tab_name, action_key) -> why the action takes the form values but is not in
+# ACTION_SECRET_DESTINATIONS: it sends no secret, or only to a host fixed in code.
+ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
+    ("general", "test_calibre_library"): (
+        "reads the Calibre database path; the tab's token belongs to the Audiobookshelf test"
+    ),
+    ("downloads", "test_destination"): "checks that the books folder is writable; sends no secret",
+    ("downloads", "test_destination_audiobook"): (
+        "checks that the audiobook folder is writable; sends no secret"
+    ),
+    ("security", "test_oidc"): (
+        "fetches the discovery document and JWKS; the OIDC client secret is never sent"
+    ),
+    ("hardcover_sync", "sync_now"): "starts a sync from saved settings; sends no secret",
+    ("prowlarr_config", "test_prowlarr_mam"): (
+        "the MAM session goes to the fixed MyAnonamouse host"
+    ),
+    ("webshare_config", "test_webshare"): "logs in to the fixed Webshare host",
+    ("hardcover", "test_connection"): "sends the key to the fixed Hardcover API host",
+    ("googlebooks", "test_connection"): "sends the key to the fixed Google Books API host",
+    ("prowlarr_clients", "test_alldebrid"): "sends the key to the fixed AllDebrid API host",
+    ("prowlarr_clients", "test_debridlink"): "sends the key to the fixed Debrid-Link API host",
+    ("prowlarr_clients", "test_realdebrid"): "sends the key to the fixed Real-Debrid API host",
+    ("prowlarr_clients", "test_torbox"): "sends the key to the fixed TorBox API host",
+}
+
+
+def test_every_action_taking_form_values_on_a_secret_tab_is_classified():
+    """A new action on a tab with a password field must be mapped or exempted."""
+    unclassified: list[str] = []
+    for tab in get_all_settings_tabs():
+        if not any(isinstance(field, PasswordField) for field in iter_value_fields(tab)):
+            continue
+        for field in tab.fields:
+            if not _action_accepts_current_values(field):
+                continue
+            entry = (tab.name, field.key)
+            if entry in ACTION_SECRET_DESTINATIONS or entry in ACTIONS_WITHOUT_SECRETS:
+                continue
+            unclassified.append(f"{tab.name}:{field.key}")
+
+    assert unclassified == []
+
+
+def test_exempted_actions_really_take_form_values():
+    """An exemption must name a real action that accepts the current form values."""
+    for tab_name, action_key in ACTIONS_WITHOUT_SECRETS:
+        assert (tab_name, action_key) not in ACTION_SECRET_DESTINATIONS
+        tab = get_settings_tab(tab_name)
+        assert tab is not None, tab_name
+        actions = {field.key: field for field in tab.fields if isinstance(field, ActionButton)}
+        assert _action_accepts_current_values(actions.get(action_key)), (tab_name, action_key)
