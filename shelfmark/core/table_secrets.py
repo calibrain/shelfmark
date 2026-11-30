@@ -17,11 +17,14 @@ URL it used, credential included.
 from __future__ import annotations
 
 import re
-from typing import Any
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
 from shelfmark.core.action_secrets import normalize_address
 from shelfmark.core.utils import normalize_http_url
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The token ``shelfmark.core.redaction`` already uses for removed credentials.
 MASK = "(removed)"
@@ -281,14 +284,41 @@ def _identity(
     return (anchor, *(_canonical_cell(row.get(column)) for column in other_columns))
 
 
-def _table_address(value: object) -> str:
-    """Return the address a table client connects to for one address cell.
+def _canonical_endpoint(url: str) -> str:
+    """Lowercase the scheme and host and drop a default port."""
+    split = urlsplit(url)
+    scheme = split.scheme.lower()
+    host = (split.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"
+    port = split.port
+    default_port = {"http": 80, "https": 443}.get(scheme)
+    netloc = host
+    if port is not None and port != default_port:
+        netloc = f"{netloc}:{port}"
+    userinfo = split.netloc.rpartition("@")[0]
+    if userinfo:
+        netloc = f"{userinfo}@{netloc}"
+    return urlunsplit((scheme, netloc, split.path, split.query, split.fragment))
 
-    A missing scheme, surrounding quotes, a trailing slash, a query string and a
-    fragment do not make a new endpoint, so none of them may make a new row.
+
+def _table_address(value: object, endpoint: Callable[[str], str] | None = None) -> str:
+    """Return the address one table row is compared by.
+
+    The cell is read as an HTTP URL, the table's endpoint rule is applied when it
+    has one, and the scheme and host are lowercased with a default port dropped.
+    A cell the URL parser rejects falls back to the trimmed text.
     """
     text = value if isinstance(value, str) else None
-    return normalize_http_url(text) or normalize_address(value)
+    try:
+        url = normalize_http_url(text)
+        if not url:
+            return normalize_address(value)
+        if endpoint is not None:
+            url = endpoint(url)
+        return _canonical_endpoint(url)
+    except ValueError:
+        return normalize_address(value)
 
 
 def _secret_refusal_message(row: dict[str, Any], address_column: str) -> str:
@@ -313,13 +343,14 @@ def _restore_secret_cells(
     address_column: str,
     incoming: list[object],
     stored: object,
+    endpoint: Callable[[str], str] | None = None,
 ) -> tuple[object, str | None]:
     """Fill blank secret cells from the stored row with the same content.
 
-    The row identity is the address the client connects to plus the canonical
-    other cells, so a renamed or reordered row is matched on what identifies it
-    rather than on where it sits. Position decides only when the whole identity
-    sequence is unchanged, which is what an untouched save sends.
+    The row identity is the endpoint the client requests plus the canonical other
+    cells, so a renamed or reordered row is matched on what identifies it rather
+    than on where it sits. Position decides only when the whole identity sequence
+    is unchanged, which is what an untouched save sends.
     """
     incoming_rows = _rows(incoming)
     stored_rows = _rows(stored)
@@ -328,7 +359,7 @@ def _restore_secret_cells(
     )
 
     def _row_identity(row: dict[str, Any]) -> tuple[object, ...]:
-        return _identity(row, _table_address(_cell(row, address_column)), other_columns)
+        return _identity(row, _table_address(_cell(row, address_column), endpoint), other_columns)
 
     identities = [_row_identity(row) for row in incoming_rows]
     stored_identities = [_row_identity(row) for row in stored_rows]
@@ -346,11 +377,11 @@ def _restore_secret_cells(
             restored[index] = {**row, secret_column: _cell(stored_rows[index], secret_column)}
             continue
 
-        address = _table_address(_cell(row, address_column))
+        address = _table_address(_cell(row, address_column), endpoint)
         candidates = [
             stored_row
             for stored_row in stored_rows
-            if _table_address(_cell(stored_row, address_column)) == address
+            if _table_address(_cell(stored_row, address_column), endpoint) == address
         ]
         if not candidates:
             # No saved row at this address: a key is not carried to a new one.
@@ -438,6 +469,15 @@ def _restore_url_cells(
     return restored, None
 
 
+def _address_endpoint(key: str) -> Callable[[str], str] | None:
+    """Return the endpoint rule of the table's client, if the client has one."""
+    if key == "NEWZNAB_INDEXERS":
+        from shelfmark.release_sources.newznab.api import api_endpoint
+
+        return api_endpoint
+    return None
+
+
 def restore_table_value(key: str, incoming: object, stored: object) -> tuple[object, str | None]:
     """Return the value a save or a Test should use, and why it cannot be one.
 
@@ -453,7 +493,9 @@ def restore_table_value(key: str, incoming: object, stored: object) -> tuple[obj
     if secret_layout is not None:
         if not isinstance(incoming, list):
             return incoming, None
-        return _restore_secret_cells(secret_layout[0], secret_layout[1], incoming, stored)
+        return _restore_secret_cells(
+            secret_layout[0], secret_layout[1], incoming, stored, _address_endpoint(key)
+        )
 
     url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
     if url_column is None:

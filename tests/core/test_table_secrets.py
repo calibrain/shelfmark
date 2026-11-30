@@ -1506,7 +1506,23 @@ def _check_indexer_restore(stored, incoming, restored):
         assert used[identity] <= len(saved_keys), (stored, incoming, restored)
 
 
-def test_restore_invariant_for_indexer_tables():
+def test_restore_invariant_for_indexer_tables(monkeypatch):
+    """Every restored indexer table refuses or obeys (a), (b) and (c) above."""
+    from shelfmark.core import table_secrets
+
+    # The sweep calls the production restore thousands of times; the endpoint of
+    # an address is pure, so cache it instead of parsing every row every time.
+    addresses: dict[tuple[object, object], str] = {}
+    real_address = table_secrets._table_address
+
+    def _cached_address(value, endpoint=None):
+        cache_key = (value, endpoint)
+        if cache_key not in addresses:
+            addresses[cache_key] = real_address(value, endpoint)
+        return addresses[cache_key]
+
+    monkeypatch.setattr(table_secrets, "_table_address", _cached_address)
+
     checked = 0
     for stored in _indexer_stored_tables():
         for incoming in _indexer_incoming_tables():
@@ -1699,3 +1715,109 @@ def test_an_omitted_route_table_comes_from_the_snapshot(monkeypatch):
 
     assert result["success"] is True
     assert sent == [["discord://1111111111/TokenAAA"]]
+
+
+# --------------------------------------------------------------------------- #
+# r. The endpoint the Newznab client requests
+# --------------------------------------------------------------------------- #
+
+ENDPOINT_KEPT = [
+    ("https://x.example", "https://x.example/api"),
+    ("https://x.example/api", "https://x.example"),
+    ("https://x.example", "HTTPS://x.example"),
+    ("https://x.example", "https://X.EXAMPLE"),
+    ("https://x.example", "https://x.example:443"),
+    ("http://x.example", "http://x.example:80"),
+]
+ENDPOINT_NOT_KEPT = ["https://x.example:8443", "https://x.example/API2", "https://other.example"]
+BAD_INDEXER_URL = "http://example.com[/api"
+
+
+@pytest.mark.parametrize(("stored_url", "sent_url"), ENDPOINT_KEPT)
+def test_the_same_indexer_endpoint_keeps_its_key(monkeypatch, stored_url, sent_url):
+    """The /api rule, case and a default port still name the same endpoint."""
+    stored = [{"name": "N", "url": stored_url, "api_key": "kA"}]
+    _stored_indexers(monkeypatch, stored)
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"][0]["api_key"] == "kA"
+
+
+@pytest.mark.parametrize(("stored_url", "sent_url"), ENDPOINT_KEPT)
+def test_the_same_indexer_endpoint_is_tested_with_its_key(monkeypatch, stored_url, sent_url):
+    stored = [{"name": "N", "url": stored_url, "api_key": "kA"}]
+    _stored_indexers(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+
+    result = execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert [key for _, key in recorder.built] == ["kA"]
+
+
+@pytest.mark.parametrize("sent_url", ENDPOINT_NOT_KEPT)
+def test_another_indexer_endpoint_gets_no_stored_key(monkeypatch, sent_url):
+    """Another port, path or host is another endpoint and gets no stored key."""
+    _stored_indexers(monkeypatch, [{"name": "N", "url": "https://x.example", "api_key": "kA"}])
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"][0]["api_key"] == ""
+
+
+@pytest.mark.parametrize("sent_url", ENDPOINT_NOT_KEPT)
+def test_another_indexer_endpoint_is_tested_without_a_key(monkeypatch, sent_url):
+    _stored_indexers(monkeypatch, [{"name": "N", "url": "https://x.example", "api_key": "kA"}])
+    recorder = _NewznabRecorder(monkeypatch)
+
+    execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
+    )
+
+    assert [key for _, key in recorder.built] == [""]
+
+
+def test_an_unparseable_indexer_address_does_not_raise(monkeypatch):
+    """A cell the URL parser rejects is compared as text, never as an exception."""
+    _stored_indexers(monkeypatch, [{"name": "N", "url": "https://ok.example", "api_key": "K"}])
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": BAD_INDEXER_URL, "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"][0]["api_key"] == ""
+
+
+def test_an_unparseable_indexer_address_returns_from_a_test(monkeypatch):
+    _stored_indexers(monkeypatch, [{"name": "N", "url": "https://ok.example", "api_key": "K"}])
+    recorder = _NewznabRecorder(monkeypatch)
+
+    result = execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": BAD_INDEXER_URL, "api_key": ""}]},
+    )
+
+    assert isinstance(result, dict)
+    assert result["success"] is False
+    assert recorder.built == []
