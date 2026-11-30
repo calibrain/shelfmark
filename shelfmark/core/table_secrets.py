@@ -305,9 +305,12 @@ def _canonical_endpoint(url: str) -> str:
 def _table_address(value: object, endpoint: Callable[[str], str] | None = None) -> str:
     """Return the address one table row is compared by.
 
-    The cell is read as an HTTP URL, the table's endpoint rule is applied when it
-    has one, and the scheme and host are lowercased with a default port dropped.
-    A cell the URL parser rejects falls back to the trimmed text.
+    The cell is read as an HTTP URL the way the client reads it, so a missing
+    scheme, surrounding quotes, a trailing slash, a query string and a fragment
+    do not make a new address. The table's endpoint rule is applied when it has
+    one, and the scheme and host are lowercased with a default port dropped. A
+    cell that is not a URL, or whose URL or port the parser rejects, is compared
+    as its trimmed text, without the endpoint rule.
     """
     text = value if isinstance(value, str) else None
     try:

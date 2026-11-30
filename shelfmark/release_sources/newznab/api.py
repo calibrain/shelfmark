@@ -16,11 +16,7 @@ logger = setup_logger(__name__)
 
 
 def api_endpoint(base_url: str) -> str:
-    """Return the Newznab API endpoint for a configured base URL.
-
-    Many indexers expose the API at /api; others at the root with ?page=rss. The
-    /api form is preferred when the base URL does not already end with it.
-    """
+    """Return the Newznab API endpoint for a base URL: ``/api`` appended unless it ends with it."""
     base = base_url.rstrip("/")
     if not base.endswith("/api"):
         return base + "/api"

@@ -1333,7 +1333,8 @@ def execute_action(
                 try:
                     # Read this tab's mapped tables once: the restore, the
                     # callback (which gets this snapshot for a table the request
-                    # omits) and the scrub all use the same saved values.
+                    # omits or sends as null) and the scrub all use the same
+                    # saved values.
                     field_map = {
                         key: field
                         for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
