@@ -1843,3 +1843,32 @@ def test_a_null_indexer_table_comes_from_the_snapshot(monkeypatch):
     assert "kLater" not in str(result)
     assert "kSnap" not in str(result)
     assert "(removed)" in result["details"][0]
+
+
+def test_a_null_route_table_comes_from_the_snapshot(monkeypatch):
+    """A route table sent as null is the omitted case, so the snapshot is sent."""
+    snapshot = [{"event": ["all"], "url": "discord://1111111111/TokenAAA"}]
+    later = [{"event": ["all"], "url": "discord://2222222222/TokenBBB"}]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": snapshot})
+    _install_config_get(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": later})
+    sent = _install_route_sender(monkeypatch)
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": None}
+    )
+
+    assert result["success"] is True
+    assert sent == [["discord://1111111111/TokenAAA"]]
+
+
+def test_an_empty_indexer_table_is_left_as_sent(monkeypatch):
+    """An empty list means no indexers, not the snapshot, so no client is built."""
+    snapshot = [{"name": "S", "url": "https://x.example", "api_key": "kSnap"}]
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": snapshot})
+    _install_config_get(monkeypatch, {"NEWZNAB_INDEXERS": snapshot})
+    recorder = _NewznabRecorder(monkeypatch)
+
+    result = execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": []})
+
+    assert recorder.built == []
+    assert "kSnap" not in str(result)
