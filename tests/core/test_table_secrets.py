@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from itertools import product
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit
 
 import pytest
 from requests.models import PreparedRequest
@@ -1736,6 +1736,8 @@ ENDPOINT_KEPT = [
     ("https://x.example/api", "https://x.ex%61mple"),
     ("https://xn--bcher-kva.example/api", "https://b\u00fccher.example"),
     ("https://x.example/a%2Fb/api", "https://x.example/a%2fb"),
+    ("https://user:pw@x.example/api", "https://user:pw@x.example:443"),
+    ("https://[::1]/api", "https://[::1]:443"),
 ]
 ENDPOINT_NOT_KEPT = [
     "https://x.example:8443",
@@ -1743,6 +1745,8 @@ ENDPOINT_NOT_KEPT = [
     "https://other.example",
     "https://x.example/api/../v2",
     "https://x.example/shelf/api",
+    "https://user:pw@x.example",
+    "https://[::1]:8443",
 ]
 BAD_INDEXER_URL = "http://example.com[/api"
 BAD_INDEXER_URLS = [
@@ -1851,20 +1855,22 @@ ENDPOINT_SPELLINGS = sorted(
 )
 
 
-def _prepared_client_url(base_url):
-    """The URL requests prepares for a Newznab client, with a default port dropped."""
+def _prepared_client_endpoint(base_url):
+    """The endpoint requests prepares for a Newznab client, as its parts."""
     request = PreparedRequest()
     request.prepare_url(NewznabClient(base_url, "")._api_url(), None)
     prepared = request.url
     assert prepared is not None
     split = urlsplit(prepared)
     default_port = {"http": 80, "https": 443}.get(split.scheme)
-    if split.port != default_port:
-        return prepared
-    host = split.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    return urlunsplit((split.scheme, host, split.path, split.query, split.fragment))
+    return (
+        split.scheme,
+        split.netloc.rpartition("@")[0],
+        split.hostname,
+        split.port if split.port is not None else default_port,
+        split.path,
+        split.query,
+    )
 
 
 def test_the_address_is_the_url_requests_prepares():
@@ -1874,12 +1880,12 @@ def test_the_address_is_the_url_requests_prepares():
     rule = table_secrets._address_endpoint("NEWZNAB_INDEXERS")
     assert rule is not None
     addresses = {url: table_secrets._table_address(url, rule) for url in ENDPOINT_SPELLINGS}
-    requests_urls = {url: _prepared_client_url(url) for url in ENDPOINT_SPELLINGS}
+    prepared_endpoints = {url: _prepared_client_endpoint(url) for url in ENDPOINT_SPELLINGS}
 
     for first in ENDPOINT_SPELLINGS:
         for second in ENDPOINT_SPELLINGS:
             same_address = addresses[first] == addresses[second]
-            same_request = requests_urls[first] == requests_urls[second]
+            same_request = prepared_endpoints[first] == prepared_endpoints[second]
             assert same_address == same_request, (first, second)
 
 
