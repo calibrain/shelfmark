@@ -98,6 +98,9 @@ class TestParsePackBookName:
             ("Title-Volume2.5", 2.5),
             ("Title:vol.3", 3.0),
             ("Title\u2013Book4", 4.0),
+            ("Title\u2014Book 1", 1.0),
+            ("Title\u2014Volume2.5", 2.5),
+            ("Title\u2014vol.#3", 3.0),
             ("Title(Book5)", 5.0),
             ("Title_Book 1", 1.0),
             ("Title.Volume 2", 2.0),
@@ -114,6 +117,13 @@ class TestParsePackBookName:
         assert parse_pack_book_name("The Notebook 1 (2024)", series_name=None) == (
             "The Notebook 1",
             None,
+            2024,
+        )
+
+    def test_em_dash_marker_with_year(self):
+        assert parse_pack_book_name("Title\u2014Book 1 (2024)", series_name=None) == (
+            "Title",
+            1.0,
             2024,
         )
 
@@ -166,6 +176,21 @@ class TestParsePackBookName:
 
 
 class TestPlanPack:
+    def test_em_dash_markers_preserve_flat_pack_identity(self):
+        plan = plan_pack(
+            [
+                PackFile("Pack/Alpha\u2014Book 1.m4b", 10),
+                PackFile("Pack/Beta\u2014Book 2.m4b", 20),
+            ],
+            supported_extensions=AUDIO,
+            series_name=None,
+        )
+        assert plan.is_pack
+        assert [(book.title, book.series_position, book.files) for book in plan.books] == [
+            ("Alpha", 1.0, ["Pack/Alpha\u2014Book 1.m4b"]),
+            ("Beta", 2.0, ["Pack/Beta\u2014Book 2.m4b"]),
+        ]
+
     def test_underscore_and_period_markers_preserve_flat_pack_identity(self):
         plan = plan_pack(
             [

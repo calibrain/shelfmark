@@ -49,7 +49,7 @@ _SERIES_LABEL_WORDS = r"(?:novella|novellas|short\s+story|short|story|novel)"
 # is deliberately not matched — "Title - 02" is a chapter, not a series position.
 _TRAILING_MARKER_RE = re.compile(
     r"""
-    [\s,_.\-:\u2013(]+
+    [\s,_.\-:\u2013\u2014(]+
     (?:book|volume|vol\.?)\s*\#?(?P<position>\d+(?:\.\d+)?)
     \s*\)?\s*$
     """,
