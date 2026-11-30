@@ -159,7 +159,7 @@ def _strip_trailing_series_name(work: str, series_name: str | None) -> str:
     if not suffix or not work.lower().endswith(suffix.lower()):
         return work
     remainder = work[: -len(suffix)]
-    stripped = remainder.rstrip(_SEPARATOR_CHARS + ",(\u2013")
+    stripped = remainder.rstrip(_SEPARATOR_CHARS + ",(\u2013\u2014")
     if not stripped or stripped == remainder:
         return work
     return stripped

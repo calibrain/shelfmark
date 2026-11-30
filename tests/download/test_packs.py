@@ -67,6 +67,11 @@ class TestParsePackBookName:
             ("Soulsmith  Cradle, Book 2", ("Soulsmith", 2.0, None)),
             ("Wintersteel - Cradle Book 8", ("Wintersteel", 8.0, None)),
             ("Wintersteel (Cradle, Book 8)", ("Wintersteel", 8.0, None)),
+            ("Skysworn\u2014Cradle\u2014Book 4", ("Skysworn", 4.0, None)),
+            ("Interlude\u2014Cradle\u2014Volume 4.5 (2024)", ("Interlude", 4.5, 2024)),
+            # The series name must have a separator and an explicit position marker.
+            ("MyCradle\u2014Book 4", ("MyCradle", 4.0, None)),
+            ("Skysworn\u2014Cradle", ("Skysworn\u2014Cradle", None, None)),
             # A trailing bare number is a chapter/part, never a series position.
             ("Unsouled - 02", ("Unsouled - 02", None, None)),
         ],
