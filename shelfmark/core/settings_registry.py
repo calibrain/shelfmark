@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from werkzeug.utils import secure_filename
 
 from shelfmark.config.env import normalize_log_level
+from shelfmark.core.action_secrets import stored_secret_block_message
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, normalize_optional_text
 
@@ -1273,24 +1274,24 @@ def execute_action(
                     sig = inspect.signature(settings_field.callback)
                     if "current_values" in sig.parameters:
                         values_to_pass = dict(current_values or {})
-                        if values_to_pass:
-                            field_map = {
-                                key: field
-                                for key, (field, _) in get_settings_field_map(
-                                    tab_name=tab_name
-                                ).items()
-                            }
-                            # Never hand an empty password value of this tab to
-                            # an action callback: let it fall back to the stored
-                            # secret exactly as when the key is absent.
-                            for key, value in list(values_to_pass.items()):
-                                field = field_map.get(key)
-                                if (
-                                    field is not None
-                                    and isinstance(field, PasswordField)
-                                    and not value
-                                ):
-                                    values_to_pass.pop(key, None)
+                        field_map = {
+                            key: field
+                            for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
+                        }
+                        # Never hand an empty password value of this tab to
+                        # an action callback: let it fall back to the stored
+                        # secret exactly as when the key is absent.
+                        for key, value in list(values_to_pass.items()):
+                            field = field_map.get(key)
+                            if field is not None and isinstance(field, PasswordField) and not value:
+                                values_to_pass.pop(key, None)
+                        # A changed destination must not receive a stored secret
+                        # the request left blank; the user has to enter it again.
+                        blocked_message = stored_secret_block_message(
+                            tab_name, action_key, values_to_pass, field_map
+                        )
+                        if blocked_message is not None:
+                            return {"success": False, "message": blocked_message}
                         return settings_field.callback(current_values=values_to_pass)
                     return settings_field.callback()
                 except Exception as e:

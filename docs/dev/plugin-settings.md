@@ -239,6 +239,8 @@ def my_callback_fn(current_values: dict):
     ...
 ```
 
+A Test action that sends a stored secret to an address taken from a settings field must be listed in `ACTION_SECRET_DESTINATIONS` in `shelfmark/core/action_secrets.py`, pairing the secret with every address field the callback reads. A secret sent only to a host fixed in code goes in `FIXED_DESTINATION_SECRETS` instead, and a password field that no action sends goes in `NOT_SENT_BY_ACTIONS`. The coverage test fails until every password field on a tab with an action that receives the form values is in one of the three. It does not check address fields: a callback that starts reading a new address field must add that field to its map entry. A second test fails until every such action on a tab with a password field is either in `ACTION_SECRET_DESTINATIONS` or listed, with its reason, in `ACTIONS_WITHOUT_SECRETS` in `tests/core/test_action_secrets.py`. An address field the request leaves out is unchanged. One it sends counts as changed when its trimmed value, without a trailing slash, differs from the saved one; a checkbox counts as unchanged only when the request sends a real boolean equal to the saved value, or to the field default when nothing is saved.
+
 The decorator calls your settings function as soon as the module is imported, so define the callback above `@register_settings`, not below it.
 
 ### HeadingField
