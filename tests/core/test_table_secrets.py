@@ -479,7 +479,11 @@ def test_result_message_and_details_are_scrubbed(monkeypatch):
     )
 
     def _quote(*, current_values):
-        assert current_values == {}
+        # The request omits the table, so the callback gets the snapshot.
+        assert [row["api_key"] for row in current_values["NEWZNAB_INDEXERS"]] == [
+            "geek-key",
+            "dog-key",
+        ]
         return {
             "success": False,
             "message": "key geek-key was refused",
@@ -845,7 +849,8 @@ def test_scrub_removes_the_plus_encoded_form_of_a_newznab_key(monkeypatch, secre
     )
 
     def _quote(*, current_values):
-        assert current_values == {}
+        # The request omits the table, so the callback gets the snapshot.
+        assert current_values["NEWZNAB_INDEXERS"][0]["api_key"] == "ab cd"
         return {
             "success": False,
             "message": f"key {secret_form} refused",
@@ -1659,3 +1664,38 @@ def test_another_indexer_address_is_tested_without_a_key(monkeypatch):
     )
 
     assert [key for _, key in recorder.built] == [""]
+
+
+# --------------------------------------------------------------------------- #
+# q. The snapshot for a table the request omits
+# --------------------------------------------------------------------------- #
+
+
+def test_an_omitted_indexer_table_comes_from_the_snapshot(monkeypatch):
+    """The callback must not read a newer table than the one the scrub holds."""
+    snapshot = [{"name": "S", "url": "https://x.example", "api_key": "kSnap"}]
+    later = [{"name": "S", "url": "https://x.example", "api_key": "kLater"}]
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": snapshot})
+    _install_config_get(monkeypatch, {"NEWZNAB_INDEXERS": later})
+    recorder = _NewznabRecorder(monkeypatch)
+    recorder.result = (False, "request with key kSnap failed")
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert [key for _, key in recorder.built] == ["kSnap"]
+    assert "kLater" not in str(result)
+    assert "kSnap" not in str(result)
+    assert "(removed)" in result["details"][0]
+
+
+def test_an_omitted_route_table_comes_from_the_snapshot(monkeypatch):
+    snapshot = [{"event": ["all"], "url": "discord://1111111111/TokenAAA"}]
+    later = [{"event": ["all"], "url": "discord://2222222222/TokenBBB"}]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": snapshot})
+    _install_config_get(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": later})
+    sent = _install_route_sender(monkeypatch)
+
+    result = execute_action("notifications", "test_admin_notification", {})
+
+    assert result["success"] is True
+    assert sent == [["discord://1111111111/TokenAAA"]]

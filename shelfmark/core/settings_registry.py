@@ -1331,8 +1331,9 @@ def execute_action(
             if settings_field.callback:
                 table_secrets: list[str] | None = None
                 try:
-                    # Read this tab's mapped tables once, so the restore and the
-                    # scrub of this action see the same saved values.
+                    # Read this tab's mapped tables once: the restore, the
+                    # callback (which gets this snapshot for a table the request
+                    # omits) and the scrub all use the same saved values.
                     field_map = {
                         key: field
                         for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
@@ -1378,6 +1379,11 @@ def execute_action(
                             if restore_error is not None:
                                 return {"success": False, "message": restore_error}
                             values_to_pass[key] = restored
+                        # A mapped table the request omits is handed to the
+                        # callback from the same snapshot, so the callback cannot
+                        # read a newer value than the one the scrub list holds.
+                        for key, stored_value in stored_tables.items():
+                            values_to_pass.setdefault(key, stored_value)
                         # A changed destination must not receive a stored secret
                         # the request left blank; the user has to enter it again.
                         blocked_message = stored_secret_block_message(
