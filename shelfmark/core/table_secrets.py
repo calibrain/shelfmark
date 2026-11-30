@@ -20,6 +20,8 @@ import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
+from requests.models import PreparedRequest
+
 from shelfmark.core.action_secrets import normalize_address
 from shelfmark.core.utils import normalize_http_url
 
@@ -284,33 +286,38 @@ def _identity(
     return (anchor, *(_canonical_cell(row.get(column)) for column in other_columns))
 
 
-def _canonical_endpoint(url: str) -> str:
-    """Lowercase the scheme and host and drop a default port."""
-    split = urlsplit(url)
-    scheme = split.scheme.lower()
-    host = (split.hostname or "").lower()
+def _prepared_endpoint(url: str) -> str:
+    """Return the URL requests prepares for the client, with a default port dropped.
+
+    ``requests`` removes dot segments, decodes a percent-escaped host, converts
+    an international host to its encoded form and normalizes path escapes, so
+    every spelling that sends the same request comes out the same here.
+    """
+    request = PreparedRequest()
+    request.prepare_url(url, None)
+    prepared = request.url
+    if not prepared:
+        return url
+    split = urlsplit(prepared)
+    default_port = {"http": 80, "https": 443}.get(split.scheme)
+    if split.port != default_port:
+        return prepared
+    host = split.hostname or ""
     if ":" in host:
         host = f"[{host}]"
-    port = split.port
-    default_port = {"http": 80, "https": 443}.get(scheme)
-    netloc = host
-    if port is not None and port != default_port:
-        netloc = f"{netloc}:{port}"
     userinfo = split.netloc.rpartition("@")[0]
-    if userinfo:
-        netloc = f"{userinfo}@{netloc}"
-    return urlunsplit((scheme, netloc, split.path, split.query, split.fragment))
+    netloc = f"{userinfo}@{host}" if userinfo else host
+    return urlunsplit((split.scheme, netloc, split.path, split.query, split.fragment))
 
 
 def _table_address(value: object, endpoint: Callable[[str], str] | None = None) -> str:
     """Return the address one table row is compared by.
 
-    The cell is read as an HTTP URL the way the client reads it, so a missing
-    scheme, surrounding quotes, a trailing slash, a query string and a fragment
-    do not make a new address. The table's endpoint rule is applied when it has
-    one, and the scheme and host are lowercased with a default port dropped. A
-    cell that is not a URL, or whose URL or port the parser rejects, is compared
-    as its trimmed text, without the endpoint rule.
+    The cell is read as an HTTP URL the way the client reads it, the table's
+    endpoint rule is applied when it has one, and the result is the URL
+    ``requests`` prepares with a default port dropped, so every spelling that
+    sends the same request is one address. A cell that is not a URL, or that the
+    parser rejects, is compared as its trimmed text, without the endpoint rule.
     """
     text = value if isinstance(value, str) else None
     try:
@@ -319,7 +326,7 @@ def _table_address(value: object, endpoint: Callable[[str], str] | None = None) 
             return normalize_address(value)
         if endpoint is not None:
             url = endpoint(url)
-        return _canonical_endpoint(url)
+        return _prepared_endpoint(url)
     except ValueError:
         return normalize_address(value)
 

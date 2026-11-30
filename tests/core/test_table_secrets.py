@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from importlib import import_module
 from itertools import product
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import pytest
+from requests.models import PreparedRequest
 
 from shelfmark.core.settings_registry import (
     ActionButton,
@@ -27,6 +28,7 @@ from shelfmark.core.table_secrets import (
     restore_table_value,
     stored_table_secrets,
 )
+from shelfmark.release_sources.newznab.api import NewznabClient
 
 _SETTINGS_MODULES = (
     "shelfmark.config.notifications_settings",
@@ -1728,9 +1730,28 @@ ENDPOINT_KEPT = [
     ("https://x.example", "https://X.EXAMPLE"),
     ("https://x.example", "https://x.example:443"),
     ("http://x.example", "http://x.example:80"),
+    ("https://x.example/api", "https://x.example/shelf/../api"),
+    ("https://x.example/api", "https://x.example/./api"),
+    ("https://x.example/api", "https://x.example/api/.."),
+    ("https://x.example/api", "https://x.ex%61mple"),
+    ("https://xn--bcher-kva.example/api", "https://b\u00fccher.example"),
+    ("https://x.example/a%2Fb/api", "https://x.example/a%2fb"),
 ]
-ENDPOINT_NOT_KEPT = ["https://x.example:8443", "https://x.example/API2", "https://other.example"]
+ENDPOINT_NOT_KEPT = [
+    "https://x.example:8443",
+    "https://x.example/API2",
+    "https://other.example",
+    "https://x.example/api/../v2",
+    "https://x.example/shelf/api",
+]
 BAD_INDEXER_URL = "http://example.com[/api"
+BAD_INDEXER_URLS = [
+    BAD_INDEXER_URL,
+    "https://x.example:99999",
+    "https://x.example:abc",
+    "https://[::1",
+    "https:// x.example",
+]
 
 
 @pytest.mark.parametrize(("stored_url", "sent_url"), ENDPOINT_KEPT)
@@ -1794,14 +1815,15 @@ def test_another_indexer_endpoint_is_tested_without_a_key(monkeypatch, sent_url)
     assert [key for _, key in recorder.built] == [""]
 
 
-def test_an_unparseable_indexer_address_does_not_raise(monkeypatch):
+@pytest.mark.parametrize("sent_url", BAD_INDEXER_URLS)
+def test_an_unparseable_indexer_address_does_not_raise(monkeypatch, sent_url):
     """A cell the URL parser rejects is compared as text, never as an exception."""
     _stored_indexers(monkeypatch, [{"name": "N", "url": "https://ok.example", "api_key": "K"}])
     saved = _install_save_recorder(monkeypatch)
 
     result = update_settings(
         "newznab_config",
-        {"NEWZNAB_INDEXERS": [{"name": "N", "url": BAD_INDEXER_URL, "api_key": ""}]},
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
     )
 
     assert result["success"] is True
@@ -1821,6 +1843,44 @@ def test_an_unparseable_indexer_address_returns_from_a_test(monkeypatch):
     assert isinstance(result, dict)
     assert result["success"] is False
     assert recorder.built == []
+
+
+ENDPOINT_SPELLINGS = sorted(
+    {url for stored_url, sent_url in ENDPOINT_KEPT for url in (stored_url, sent_url)}
+    | set(ENDPOINT_NOT_KEPT)
+)
+
+
+def _prepared_client_url(base_url):
+    """The URL requests prepares for a Newznab client, with a default port dropped."""
+    request = PreparedRequest()
+    request.prepare_url(NewznabClient(base_url, "")._api_url(), None)
+    prepared = request.url
+    assert prepared is not None
+    split = urlsplit(prepared)
+    default_port = {"http": 80, "https": 443}.get(split.scheme)
+    if split.port != default_port:
+        return prepared
+    host = split.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    return urlunsplit((split.scheme, host, split.path, split.query, split.fragment))
+
+
+def test_the_address_is_the_url_requests_prepares():
+    """Two spellings share an address exactly when they send the same request."""
+    from shelfmark.core import table_secrets
+
+    rule = table_secrets._address_endpoint("NEWZNAB_INDEXERS")
+    assert rule is not None
+    addresses = {url: table_secrets._table_address(url, rule) for url in ENDPOINT_SPELLINGS}
+    requests_urls = {url: _prepared_client_url(url) for url in ENDPOINT_SPELLINGS}
+
+    for first in ENDPOINT_SPELLINGS:
+        for second in ENDPOINT_SPELLINGS:
+            same_address = addresses[first] == addresses[second]
+            same_request = requests_urls[first] == requests_urls[second]
+            assert same_address == same_request, (first, second)
 
 
 # --------------------------------------------------------------------------- #
