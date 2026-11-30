@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from importlib import import_module
+from urllib.parse import unquote
 
 import pytest
 
@@ -646,6 +647,141 @@ def test_route_failure_detail_never_echoes_the_stored_url(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# i. Apprise custom header, query and payload parameters
+# --------------------------------------------------------------------------- #
+
+# Apprise reads ?+Name=value as a header, ?-name=value as a GET argument and
+# ?:name=value as a payload field, and prints all three in its privacy URL.
+CUSTOM_PARAM_URLS = [
+    ("json://example.com/hook?+Authorization=Bearer%20SUPERSECRET", "Bearer SUPERSECRET"),
+    ("jsons://user:pw1@example.com/hook?+X-Api-Key=SECRET2", "SECRET2"),
+    ("xml://example.com/x?-apikey=SECRET3", "SECRET3"),
+    ("form://example.com/f?:token=SECRET4", "SECRET4"),
+]
+
+
+@pytest.mark.parametrize(("url", "secret"), CUSTOM_PARAM_URLS)
+def test_custom_param_value_is_masked(url, secret):
+    """A value Apprise prints verbatim is a secret even though both URLs agree on it."""
+    masked = mask_credential_url(url)
+
+    assert secret.lower() not in masked.lower()
+    assert secret.lower() not in unquote(masked).lower()
+    assert MASK in masked
+    assert secret in stored_table_secrets("ADMIN_NOTIFICATION_ROUTES", [{"url": url}])
+
+
+def test_serialize_hides_a_custom_authorization_header(monkeypatch):
+    url, secret = CUSTOM_PARAM_URLS[0]
+    stored = [{"event": ["all"], "url": url}]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+
+    serialized = serialize_field(
+        _field("ADMIN_NOTIFICATION_ROUTES"), "notifications", include_value=True
+    )
+
+    masked = serialized["value"][0]["url"]
+    assert secret not in masked
+    assert "Bearer" not in masked
+    assert stored[0]["url"] == url
+
+
+@pytest.mark.parametrize(("url", "_secret"), CUSTOM_PARAM_URLS)
+def test_unchanged_masked_custom_param_route_is_restored(monkeypatch, url, _secret):
+    stored = [{"event": ["all"], "url": url}]
+
+    result, saved = _saved_routes(
+        monkeypatch,
+        [{"event": ["all"], "url": mask_credential_url(url)}],
+        stored=stored,
+    )
+
+    assert result["success"] is True
+    assert saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"][0]["url"] == url
+
+
+# --------------------------------------------------------------------------- #
+# j. Encoded secret forms in a Test result
+# --------------------------------------------------------------------------- #
+
+STORED_ENCODED_ROUTES = [
+    {"event": ["all"], "url": "json://user:pa%40ss@example.com/hook"},
+    {"event": ["all"], "url": "json://example.com/hook?+X-Path=aaaa/bbbb"},
+]
+
+
+# A client quotes the URL it prepared, so a secret comes back raw or encoded,
+# with the hex digits in either case.
+SECRET_FORMS = ["pa@ss", "pa%40ss", "aaaa/bbbb", "aaaa%2Fbbbb", "aaaa%2fbbbb"]
+
+
+@pytest.mark.parametrize("secret_form", SECRET_FORMS)
+def test_scrub_removes_raw_and_encoded_secret_forms(monkeypatch, secret_form):
+    _install_stored(
+        monkeypatch,
+        {"ADMIN_NOTIFICATION_ROUTES": [dict(row) for row in STORED_ENCODED_ROUTES]},
+    )
+    _install_route_sender(
+        monkeypatch,
+        result={
+            "success": False,
+            "message": f"route failed: {secret_form}",
+            "details": [secret_form],
+        },
+    )
+    incoming = [{**row, "url": mask_credential_url(row["url"])} for row in STORED_ENCODED_ROUTES]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["message"] == "route failed: (removed)"
+    assert result["details"] == ["(removed)"]
+
+
+# --------------------------------------------------------------------------- #
+# k. A route table sent as a single row object
+# --------------------------------------------------------------------------- #
+
+STORED_TGRAM_ROUTE = {"event": ["all"], "url": "tgram://123456:AAHsecret/987654321"}
+
+
+def test_dict_route_body_is_restored(monkeypatch):
+    """The notifications handler accepts one dict as one route, so a masked dict is restored."""
+    stored = [dict(STORED_TGRAM_ROUTE)]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "notifications",
+        {
+            "ADMIN_NOTIFICATION_ROUTES": {
+                "event": ["all"],
+                "url": mask_credential_url(STORED_TGRAM_ROUTE["url"]),
+            }
+        },
+    )
+
+    assert result["success"] is True
+    assert saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"] == stored
+
+
+def test_unmatched_dict_route_body_is_refused(monkeypatch):
+    stored = [dict(STORED_TGRAM_ROUTE)]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "notifications",
+        {"ADMIN_NOTIFICATION_ROUTES": {"event": ["all"], "url": "tgram://(removed)/999999999"}},
+    )
+
+    assert result["success"] is False
+    assert "Route 1" in result["message"]
+    assert saved == {}
+
+
+# --------------------------------------------------------------------------- #
 # Scratch helpers for restore_table_value, kept close to the save cases
 # --------------------------------------------------------------------------- #
 
@@ -653,6 +789,11 @@ def test_route_failure_detail_never_echoes_the_stored_url(monkeypatch):
 def test_restore_table_value_passes_through_other_keys_and_non_lists():
     assert restore_table_value("SOME_OTHER_TABLE", [{"a": 1}], []) == ([{"a": 1}], None)
     assert restore_table_value("NEWZNAB_INDEXERS", "text", []) == ("text", None)
+    assert restore_table_value("NEWZNAB_INDEXERS", {"url": "https://x"}, []) == (
+        {"url": "https://x"},
+        None,
+    )
+    assert restore_table_value("ADMIN_NOTIFICATION_ROUTES", "text", []) == ("text", None)
 
 
 def test_stored_table_secrets_lists_keys_and_url_credentials():
@@ -687,14 +828,15 @@ def _table_fields() -> list[TableField]:
 
 
 def test_every_password_column_is_declared():
-    """A new password-type column must be listed, or its values would be returned."""
+    """Every password-type column of a table must be declared, and only that one."""
     for field in _table_fields():
         columns = field.columns() if callable(field.columns) else field.columns
-        password_columns = [column["key"] for column in columns if column.get("type") == "password"]
-        if not password_columns:
-            continue
-        assert field.key in TABLE_SECRET_COLUMNS, field.key
-        assert TABLE_SECRET_COLUMNS[field.key][0] in password_columns
+        password_columns = {column["key"] for column in columns if column.get("type") == "password"}
+        declared = TABLE_SECRET_COLUMNS.get(field.key)
+        if declared is None:
+            assert password_columns == set(), field.key
+        else:
+            assert password_columns == {declared[0]}, field.key
 
 
 def test_declared_tables_exist_with_their_columns():

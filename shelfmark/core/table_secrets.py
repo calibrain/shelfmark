@@ -15,12 +15,18 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import parse_qsl, quote, unquote, urlsplit
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from shelfmark.core.action_secrets import normalize_address
 
 # The token ``shelfmark.core.redaction`` already uses for removed credentials.
 MASK = "(removed)"
+
+# Query parameter name prefixes Apprise gives a special meaning: ``+Name=value``
+# is a request header, ``-name=value`` a GET argument and ``:name=value`` a
+# payload field. Its privacy URL prints all three verbatim, so their values are
+# secrets even though the two privacy URLs agree on them.
+_CUSTOM_PARAM_PREFIXES = ("+", "-", ":")
 
 # Setting key -> (secret column, address column it is matched by).
 #
@@ -80,13 +86,33 @@ def _url_parts(url: str) -> dict[str, str]:
     return parts
 
 
+def _custom_param_secrets(query: str) -> list[str]:
+    """Return the values of Apprise's custom header, query and payload parameters.
+
+    The name is checked after percent-decoding, because Apprise rewrites a
+    leading ``+`` or ``:`` as ``%2B``/``%3A``. A value is decoded both with and
+    without treating ``+`` as a space, so a value typed either way is found.
+    """
+    secrets: list[str] = []
+    for field in query.split("&"):
+        raw_name, _, raw_value = field.partition("=")
+        if unquote(raw_name)[:1] not in _CUSTOM_PARAM_PREFIXES:
+            continue
+        for value in (unquote(raw_value).strip(), unquote_plus(raw_value).strip()):
+            if value and value not in secrets:
+                secrets.append(value)
+    return secrets
+
+
 def _secret_parts(url: str) -> list[str] | None:
-    """Return the URL parts Apprise reports as secret, or None when unknown.
+    """Return the URL parts that hold a secret, or None when they are unknown.
 
     Apprise shows a masked URL in privacy mode, and its service plugin decides
     which parts that covers. A URL it cannot parse, cannot instantiate, or
     serializes with a different set of parts cannot be checked, so the caller
-    masks the whole URL instead of guessing.
+    masks the whole URL instead of guessing. Custom header, query and payload
+    values are added from the original URL and from the open URL, because
+    Apprise prints them verbatim in both privacy modes.
     """
     apprise = _apprise_module()
     if apprise is None:
@@ -107,6 +133,8 @@ def _secret_parts(url: str) -> list[str] | None:
     try:
         open_parts = _url_parts(open_url)
         private_parts = _url_parts(private_url)
+        original_query = urlsplit(url).query
+        open_query = urlsplit(open_url).query
     except ValueError:
         return None
     if open_parts.keys() != private_parts.keys():
@@ -119,6 +147,11 @@ def _secret_parts(url: str) -> list[str] | None:
         secret = unquote(value).strip()
         if secret:
             secrets.append(secret)
+
+    for query in (original_query, open_query):
+        for secret in _custom_param_secrets(query):
+            if secret not in secrets:
+                secrets.append(secret)
     return secrets
 
 
@@ -128,6 +161,12 @@ def _full_mask(url: str) -> str:
     if match:
         return f"{match.group(0)}{MASK}"
     return MASK
+
+
+def secret_forms(secret: str) -> list[str]:
+    """Return the raw and encoded forms a secret can appear in, longest first."""
+    forms = [secret, quote(secret, safe=""), quote(secret), quote_plus(secret)]
+    return sorted(dict.fromkeys(form for form in forms if form), key=len, reverse=True)
 
 
 def _apply_mask(url: str, secrets: list[str]) -> str:
@@ -141,8 +180,8 @@ def _apply_mask(url: str, secrets: list[str]) -> str:
     """
     forms: list[str] = []
     for secret in secrets:
-        for form in (secret, quote(secret, safe="")):
-            if form and form not in forms:
+        for form in secret_forms(secret):
+            if form not in forms:
                 forms.append(form)
 
     masked = url
@@ -297,17 +336,25 @@ def restore_table_value(key: str, incoming: object, stored: object) -> tuple[obj
     Only a whole stored value is copied, never a spliced one: a blank or masked
     cell is replaced by the stored cell of the same row (same position when the
     address column is unchanged, otherwise the single stored row with the same
-    address), and an ambiguous or unmatched cell is an error instead.
+    address), and an ambiguous or unmatched cell is an error instead. A route
+    table sent as a single row object is restored as a one-row list, the shape
+    the notifications save handler stores anyway.
     """
-    if not isinstance(incoming, list):
-        return incoming, None
-
     secret_layout = TABLE_SECRET_COLUMNS.get(key)
     if secret_layout is not None:
+        if not isinstance(incoming, list):
+            return incoming, None
         return _restore_secret_cells(secret_layout[0], secret_layout[1], incoming, stored)
 
     url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
     if url_column is None:
+        return incoming, None
+    if isinstance(incoming, dict):
+        restored, error = _restore_url_cells(url_column, [incoming], stored)
+        if error is not None:
+            return incoming, error
+        return restored, None
+    if not isinstance(incoming, list):
         return incoming, None
     return _restore_url_cells(url_column, incoming, stored)
 

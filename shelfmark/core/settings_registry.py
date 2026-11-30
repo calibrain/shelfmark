@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from shelfmark.core.table_secrets import (
     TABLE_SECRET_COLUMNS,
     mask_table_value,
     restore_table_value,
+    secret_forms,
     stored_table_secrets,
 )
 
@@ -1259,9 +1261,17 @@ def serialize_all_settings(*, include_values: bool = True) -> dict[str, Any]:
 
 
 def _replace_secrets(text: str, secrets: list[str]) -> str:
-    """Replace every stored secret in an action result string."""
+    """Replace every stored secret, raw or percent-encoded, in a string.
+
+    A client quotes the URL it used, and ``requests`` prepares that URL with the
+    credential percent-encoded, so the encoded forms are replaced too. Their hex
+    digits can come back in either case. The raw form is an exact match.
+    """
     for secret in secrets:
         text = text.replace(secret, MASK)
+        for form in secret_forms(secret):
+            if form != secret and "%" in form:
+                text = re.sub(re.escape(form), MASK, text, flags=re.IGNORECASE)
     return text
 
 
