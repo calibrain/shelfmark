@@ -208,7 +208,7 @@ TableField(
 )
 ```
 
-A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the plugin has to declare it in `TABLE_SECRET_COLUMNS` in `shelfmark/core/table_secrets.py` together with the column the row is matched by (usually the address the secret belongs to):
+A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the plugin has to declare it in `TABLE_SECRET_COLUMNS` in `shelfmark/core/table_secrets.py` together with the column the row is matched by (usually the address the secret belongs to). Rows are matched on that address and every other cell of the row, never on their position:
 
 ```python
 TABLE_SECRET_COLUMNS = {
@@ -216,7 +216,7 @@ TABLE_SECRET_COLUMNS = {
 }
 ```
 
-A column that holds a URL carrying its own credential, such as an Apprise route URL, goes in `TABLE_CREDENTIAL_URL_COLUMNS` instead; on read its credential is replaced by `(removed)`, and an unchanged masked value is restored from the saved URL. The credential is the parts Apprise treats as private, plus the values of its custom header, query and payload parameters (`+`, `-` and `:` parameter names). A blank cell is only ever filled from a saved row with the same address, so a saved secret cannot follow a row to a new one. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is listed.
+A column that holds a URL carrying its own credential, such as an Apprise route URL, goes in `TABLE_CREDENTIAL_URL_COLUMNS` instead; on read its credential is replaced by `(removed)`, and an unchanged masked value is restored from the saved URL. The credential is the parts Apprise treats as private, plus the values of its custom header, query and payload parameters (`+`, `-` and `:` parameter names). A blank or masked cell is only ever filled from a saved row with the same address (or mask) and the same other cells, so a saved secret cannot follow a row to a new one; two rows that share an address and differ in another cell keep their own values. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is listed.
 
 ### ActionButton
 

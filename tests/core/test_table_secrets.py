@@ -183,17 +183,24 @@ def test_missing_apprise_masks_the_whole_url(monkeypatch):
 
 
 def test_mask_credential_url_never_raises(monkeypatch):
-    """A broken plugin must not break the settings read."""
+    """A broken plugin must not break the settings read, and is really asked."""
     from shelfmark.core import table_secrets
+
+    calls: list[str] = []
 
     class _Broken:
         @staticmethod
-        def instantiate(_url):
+        def instantiate(url):
+            calls.append(url)
             raise RuntimeError("plugin exploded")
 
-    monkeypatch.setattr(table_secrets, "_apprise_module", lambda: _Broken)
+    class _BrokenAppriseModule:
+        Apprise = _Broken
+
+    monkeypatch.setattr(table_secrets, "_apprise_module", lambda: _BrokenAppriseModule)
 
     assert mask_credential_url("discord://1234567890/AbCdEfToken") == f"discord://{MASK}"
+    assert calls == ["discord://1234567890/AbCdEfToken"]
 
 
 def test_mask_table_value_returns_new_rows():
@@ -331,8 +338,29 @@ STORED_DUPLICATE_URL = [
 ]
 
 
-def test_ambiguous_address_refuses_the_save(monkeypatch):
-    """Without the matching row an address alone cannot say which key fits."""
+def test_renaming_a_shared_address_indexer_is_refused(monkeypatch):
+    """With two keys on one address, a name that matches no saved row is a guess."""
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(r) for r in STORED_DUPLICATE_URL]})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {
+            "NEWZNAB_INDEXERS": [
+                {"name": "Renamed", "url": "https://api.same.example", "api_key": ""},
+                {**STORED_DUPLICATE_URL[1], "api_key": ""},
+            ]
+        },
+    )
+
+    assert result["success"] is False
+    assert "Renamed" in result["message"]
+    assert "more than one saved indexer" in result["message"]
+    assert saved == {}
+
+
+def test_deleting_the_first_shared_address_row_keeps_the_others_key(monkeypatch):
+    """One row left at that address: the name says which saved key belongs to it."""
     _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(r) for r in STORED_DUPLICATE_URL]})
     saved = _install_save_recorder(monkeypatch)
 
@@ -341,14 +369,12 @@ def test_ambiguous_address_refuses_the_save(monkeypatch):
         {"NEWZNAB_INDEXERS": [{**STORED_DUPLICATE_URL[1], "api_key": ""}]},
     )
 
-    assert result["success"] is False
-    assert "Two" in result["message"]
-    assert "more than one saved indexer" in result["message"]
-    assert saved == {}
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"] == [STORED_DUPLICATE_URL[1]]
 
 
 def test_unchanged_duplicate_rows_keep_their_own_keys(monkeypatch):
-    """Same positions means each blank cell belongs to the row at that position."""
+    """An untouched save keeps every row's key, even at a shared address."""
     _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(r) for r in STORED_DUPLICATE_URL]})
     saved = _install_save_recorder(monkeypatch)
 
@@ -562,12 +588,28 @@ def test_identical_masks_keep_their_own_urls_when_unchanged(monkeypatch):
     assert [row["url"] for row in rows] == [row["url"] for row in stored]
 
 
-def test_identical_masks_are_refused_after_a_deletion(monkeypatch):
+def test_identical_masks_after_a_deletion_keep_the_remaining_url(monkeypatch):
+    """With different events the remaining route says which saved URL it is."""
     stored = [
         {"event": ["all"], "url": "discord://1111111111/TokenAAA"},
         {"event": ["download_failed"], "url": "discord://2222222222/TokenBBB"},
     ]
     incoming = [{"event": ["download_failed"], "url": mask_credential_url(stored[1]["url"])}]
+
+    result, saved = _saved_routes(monkeypatch, incoming, stored=stored)
+
+    rows = saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"]
+    assert result["success"] is True
+    assert [row["url"] for row in rows] == [stored[1]["url"]]
+
+
+def test_identical_masks_with_equal_events_after_a_deletion_are_refused(monkeypatch):
+    """With equal events the remaining route cannot say which saved URL it is."""
+    stored = [
+        {"event": ["all"], "url": "discord://1111111111/TokenAAA"},
+        {"event": ["all"], "url": "discord://2222222222/TokenBBB"},
+    ]
+    incoming = [{"event": ["all"], "url": mask_credential_url(stored[1]["url"])}]
 
     result, saved = _saved_routes(monkeypatch, incoming, stored=stored)
 
@@ -942,3 +984,341 @@ def test_declared_tables_exist_with_their_columns():
     for key, url_column in TABLE_CREDENTIAL_URL_COLUMNS.items():
         assert key in tables
         assert url_column in _column_keys(tables[key])
+
+
+# --------------------------------------------------------------------------- #
+# l. Rows that share an address or a mask
+# --------------------------------------------------------------------------- #
+
+SAME_ADDRESS_INDEXERS = [
+    {"name": "A", "url": "https://x.example", "api_key": "kA"},
+    {"name": "B", "url": "https://x.example", "api_key": "kB"},
+]
+KEYED_AND_KEYLESS_INDEXERS = [
+    {"name": "K", "url": "https://y.example", "api_key": "kK"},
+    {"name": "L", "url": "https://y.example", "api_key": ""},
+]
+IDENTICAL_INDEXERS = [
+    {"name": "Same", "url": "https://z.example", "api_key": "kFirst"},
+    {"name": "Same", "url": "https://z.example", "api_key": "kSecond"},
+]
+IDENTICAL_MASK_ROUTES = [
+    {"event": ["all"], "url": "discord://1111111111/TokenAAA"},
+    {"event": ["download_failed"], "url": "discord://2222222222/TokenBBB"},
+]
+EQUAL_EVENT_ROUTES = [
+    {"event": ["all"], "url": "discord://1111111111/TokenAAA"},
+    {"event": ["all"], "url": "discord://2222222222/TokenBBB"},
+]
+
+
+def _masked_routes(routes):
+    return [{**row, "url": mask_credential_url(row["url"])} for row in routes]
+
+
+def _stored_indexers(monkeypatch, rows):
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in rows]})
+
+
+def test_reversed_same_address_indexers_keep_their_own_keys(monkeypatch):
+    stored = [dict(row) for row in SAME_ADDRESS_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    saved = _install_save_recorder(monkeypatch)
+    incoming = [{**row, "api_key": ""} for row in reversed(stored)]
+
+    result = update_settings("newznab_config", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"] == list(reversed(stored))
+
+
+def test_reversed_same_address_indexers_test_with_their_own_keys(monkeypatch):
+    stored = [dict(row) for row in SAME_ADDRESS_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    incoming = [{**row, "api_key": ""} for row in reversed(stored)]
+
+    result = execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is True
+    assert [key for _, key in recorder.built] == ["kB", "kA"]
+
+
+def test_delete_and_add_on_a_shared_address_is_refused(monkeypatch):
+    stored = [dict(row) for row in SAME_ADDRESS_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    saved = _install_save_recorder(monkeypatch)
+    incoming = [
+        {**stored[1], "api_key": ""},
+        {"name": "New", "url": "https://x.example", "api_key": ""},
+    ]
+
+    result = update_settings("newznab_config", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is False
+    assert "New" in result["message"]
+    assert saved == {}
+
+
+def test_delete_and_add_on_a_shared_address_is_not_tested(monkeypatch):
+    stored = [dict(row) for row in SAME_ADDRESS_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    incoming = [
+        {**stored[1], "api_key": ""},
+        {"name": "New", "url": "https://x.example", "api_key": ""},
+    ]
+
+    result = execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is False
+    assert "New" in result["message"]
+    assert recorder.built == []
+
+
+def test_keyless_row_stays_keyless_after_the_keyed_one_is_deleted(monkeypatch):
+    _stored_indexers(monkeypatch, KEYED_AND_KEYLESS_INDEXERS)
+    saved = _install_save_recorder(monkeypatch)
+    incoming = [{**KEYED_AND_KEYLESS_INDEXERS[1], "api_key": ""}]
+
+    result = update_settings("newznab_config", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"] == [KEYED_AND_KEYLESS_INDEXERS[1]]
+
+
+def test_keyless_row_is_tested_without_a_key(monkeypatch):
+    _stored_indexers(monkeypatch, KEYED_AND_KEYLESS_INDEXERS)
+    recorder = _NewznabRecorder(monkeypatch)
+    incoming = [{**KEYED_AND_KEYLESS_INDEXERS[1], "api_key": ""}]
+
+    execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": incoming})
+
+    assert [key for _, key in recorder.built] == [""]
+
+
+def test_reversed_identical_mask_routes_keep_their_own_urls(monkeypatch):
+    stored = [dict(row) for row in IDENTICAL_MASK_ROUTES]
+    incoming = list(reversed(_masked_routes(stored)))
+
+    result, saved = _saved_routes(monkeypatch, incoming, stored=stored)
+
+    rows = saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"]
+    assert result["success"] is True
+    assert [(row["event"], row["url"]) for row in rows] == [
+        (["download_failed"], "discord://2222222222/TokenBBB"),
+        (["all"], "discord://1111111111/TokenAAA"),
+    ]
+
+
+def test_reversed_identical_mask_routes_are_sent_to_their_own_urls(monkeypatch):
+    stored = [dict(row) for row in IDENTICAL_MASK_ROUTES]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    sent = _install_route_sender(monkeypatch)
+    incoming = list(reversed(_masked_routes(stored)))
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is True
+    assert sent == [["discord://2222222222/TokenBBB", "discord://1111111111/TokenAAA"]]
+
+
+def test_renaming_a_shared_address_indexer_is_not_tested(monkeypatch):
+    _stored_indexers(monkeypatch, SAME_ADDRESS_INDEXERS)
+    recorder = _NewznabRecorder(monkeypatch)
+    incoming = [
+        {"name": "Renamed", "url": "https://x.example", "api_key": ""},
+        {**SAME_ADDRESS_INDEXERS[1], "api_key": ""},
+    ]
+
+    result = execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is False
+    assert "Renamed" in result["message"]
+    assert recorder.built == []
+
+
+def test_editing_an_identical_mask_routes_event_is_refused(monkeypatch):
+    stored = [dict(row) for row in IDENTICAL_MASK_ROUTES]
+    masked = _masked_routes(stored)
+    incoming = [{**masked[0], "event": ["download_complete"]}, masked[1]]
+
+    result, saved = _saved_routes(monkeypatch, incoming, stored=stored)
+
+    assert result["success"] is False
+    assert "Route 1" in result["message"]
+    assert saved == {}
+
+
+def test_editing_an_identical_mask_routes_event_is_not_sent(monkeypatch):
+    stored = [dict(row) for row in IDENTICAL_MASK_ROUTES]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    sent = _install_route_sender(monkeypatch)
+    masked = _masked_routes(stored)
+    incoming = [{**masked[0], "event": ["download_complete"]}, masked[1]]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is False
+    assert "Route 1" in result["message"]
+    assert sent == []
+
+
+def test_identical_masks_after_a_deletion_are_not_sent_when_events_match(monkeypatch):
+    stored = [dict(row) for row in EQUAL_EVENT_ROUTES]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    sent = _install_route_sender(monkeypatch)
+    incoming = [_masked_routes(stored)[1]]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is False
+    assert "Route 1" in result["message"]
+    assert sent == []
+
+
+def test_unchanged_identical_indexers_keep_their_own_keys(monkeypatch):
+    """Two rows with the same name and address are told apart by their position."""
+    stored = [dict(row) for row in IDENTICAL_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    saved = _install_save_recorder(monkeypatch)
+    incoming = [{**row, "api_key": ""} for row in stored]
+
+    result = update_settings("newznab_config", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"] == stored
+
+
+def test_unchanged_identical_indexers_test_with_their_own_keys(monkeypatch):
+    stored = [dict(row) for row in IDENTICAL_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    incoming = [{**row, "api_key": ""} for row in stored]
+
+    execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": incoming})
+
+    assert [key for _, key in recorder.built] == ["kFirst", "kSecond"]
+
+
+# --------------------------------------------------------------------------- #
+# m. One stored read per action
+# --------------------------------------------------------------------------- #
+
+
+def _install_shifting_reader(monkeypatch, key, values):
+    """Answer a mapped key with the next value on each read, and count the reads."""
+    from shelfmark.core import settings_registry
+
+    reads: list[str] = []
+
+    def _fake_get_setting_value(field, tab_name):
+        if field.key != key:
+            return field.default
+        reads.append(field.key)
+        return values[min(len(reads), len(values)) - 1]
+
+    monkeypatch.setattr(settings_registry, "get_setting_value", _fake_get_setting_value)
+    monkeypatch.setattr(settings_registry, "is_value_from_env", lambda _field: False)
+    return reads
+
+
+def _replace_newznab_callback(monkeypatch, callback):
+    tab = get_settings_tab("newznab_config")
+    assert tab is not None
+    action = next(
+        field
+        for field in tab.fields
+        if isinstance(field, ActionButton) and field.key == "test_newznab"
+    )
+    monkeypatch.setattr(action, "callback", callback)
+
+
+def _blank_key_indexers():
+    return [{"name": "S", "url": "https://x.example", "api_key": ""}]
+
+
+def _stored_key_indexers(key):
+    return [{"name": "S", "url": "https://x.example", "api_key": key}]
+
+
+def test_an_action_reads_the_stored_table_once(monkeypatch):
+    """The scrub uses the snapshot, so the key the callback saw is the one removed."""
+    reads = _install_shifting_reader(
+        monkeypatch,
+        "NEWZNAB_INDEXERS",
+        [_stored_key_indexers("kOld"), _stored_key_indexers("kNew")],
+    )
+
+    def _quote(*, current_values):
+        key = current_values["NEWZNAB_INDEXERS"][0]["api_key"]
+        return {"success": False, "message": f"key {key} refused", "details": [key]}
+
+    _replace_newznab_callback(monkeypatch, _quote)
+
+    result = execute_action(
+        "newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": _blank_key_indexers()}
+    )
+
+    assert reads == ["NEWZNAB_INDEXERS"]
+    assert result["message"] == "key (removed) refused"
+    assert result["details"] == ["(removed)"]
+
+
+def test_an_action_exception_is_scrubbed_from_the_snapshot(monkeypatch):
+    reads = _install_shifting_reader(
+        monkeypatch,
+        "NEWZNAB_INDEXERS",
+        [_stored_key_indexers("kOld"), _stored_key_indexers("kNew")],
+    )
+
+    def _explode(*, current_values):
+        key = current_values["NEWZNAB_INDEXERS"][0]["api_key"]
+        raise RuntimeError(f"request with key {key} failed")
+
+    _replace_newznab_callback(monkeypatch, _explode)
+
+    result = execute_action(
+        "newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": _blank_key_indexers()}
+    )
+
+    assert reads == ["NEWZNAB_INDEXERS"]
+    assert result["success"] is False
+    assert "kOld" not in result["message"]
+    assert "kNew" not in result["message"]
+    assert "(removed)" in result["message"]
+
+
+def test_a_failed_snapshot_read_reports_no_exception_text(monkeypatch):
+    from shelfmark.core import settings_registry
+
+    called: list[str] = []
+
+    def _failing_get_setting_value(field, tab_name):
+        if field.key == "NEWZNAB_INDEXERS":
+            raise OSError("the config file is gone")
+        return field.default
+
+    monkeypatch.setattr(settings_registry, "get_setting_value", _failing_get_setting_value)
+
+    def _callback(*, current_values):
+        called.append("ran")
+        return {"success": True, "message": "ok"}
+
+    _replace_newznab_callback(monkeypatch, _callback)
+
+    result = execute_action(
+        "newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": _blank_key_indexers()}
+    )
+
+    assert result == {
+        "success": False,
+        "message": "The action did not run: its stored settings could not be read.",
+    }
+    assert called == []

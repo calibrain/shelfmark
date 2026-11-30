@@ -5,8 +5,9 @@ column or a notification URL that carries its credential inside the URL itself
 would hand the stored secret back from the settings API. ``serialize_field``
 blanks such a cell and masks such a URL through :func:`mask_table_value`. A save
 or a Test then fills a blank, or unchanged masked, cell back from the stored row
-with the same address through :func:`restore_table_value`, and only from that
-row, so a stored secret never follows a row to a new address. An action result
+through :func:`restore_table_value`: rows are matched on their address and every
+other cell, never on their position, so a stored secret stays with the row it
+was saved for even when rows sharing an address are reordered. An action result
 is scrubbed with :func:`stored_table_secrets`, because a client or Apprise error
 can quote the URL it used, credential included.
 """
@@ -31,16 +32,18 @@ _CUSTOM_PARAM_PREFIXES = ("+", "-", ":")
 # Setting key -> (secret column, address column it is matched by).
 #
 # A table listed here is blanked in that column on read. On save and on a Test a
-# blank cell is filled from the stored row with the same address value, and never
-# from a row at another address. The columns are named here rather than added to
-# the field's column dicts, because those are sent to the frontend.
+# blank cell is filled from the stored row with the same address and the same
+# other cells, never from a row at another address. The columns are named here
+# rather than added to the field's column dicts, because those are sent to the
+# frontend.
 TABLE_SECRET_COLUMNS: dict[str, tuple[str, str]] = {
     "NEWZNAB_INDEXERS": ("api_key", "url"),
 }
 
 # Setting key -> column holding a URL that may carry its credential itself, such
 # as an Apprise route. On read the credential part is masked; on save and on a
-# Test an unchanged masked cell is filled from the stored URL with the same mask.
+# Test an unchanged masked cell is filled from the stored URL with the same mask
+# and the same other cells.
 TABLE_CREDENTIAL_URL_COLUMNS: dict[str, str] = {
     "ADMIN_NOTIFICATION_ROUTES": "url",
     "USER_NOTIFICATION_ROUTES": "url",
@@ -215,7 +218,7 @@ def _cell(row: dict[str, Any], column: str) -> str:
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
-    """Keep row positions so an index still names the same saved row."""
+    """Return the rows as dicts, with a non-dict entry kept as an empty row."""
     if not isinstance(value, list):
         return []
     return [row if isinstance(row, dict) else {} for row in value]
@@ -244,18 +247,62 @@ def mask_table_value(key: str, rows: object) -> object:
     return masked
 
 
+def _canonical_cell(value: object) -> str | tuple[str, ...]:
+    """Put one cell in a comparable form.
+
+    Text is stripped, and a list becomes a sorted tuple of its stripped entries
+    with the empty ones dropped, so the order the frontend sent an event list in
+    does not matter. A missing or null cell is empty text.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        entries = [str(entry).strip() for entry in value]
+        return tuple(sorted(entry for entry in entries if entry))
+    return str(value).strip()
+
+
+def _other_columns(excluded: frozenset[str], *row_lists: list[dict[str, Any]]) -> tuple[str, ...]:
+    """Return the cells that identify a row besides its address and its secret."""
+    columns: set[str] = set()
+    for rows in row_lists:
+        for row in rows:
+            columns.update(row)
+    return tuple(sorted(columns - excluded))
+
+
+def _identity(
+    row: dict[str, Any], anchor: str, other_columns: tuple[str, ...]
+) -> tuple[object, ...]:
+    """A row's address or mask plus its canonical other cells."""
+    return (anchor, *(_canonical_cell(row.get(column)) for column in other_columns))
+
+
 def _restore_secret_cells(
     secret_column: str,
     address_column: str,
     incoming: list[object],
     stored: object,
 ) -> tuple[object, str | None]:
-    """Fill blank secret cells from a stored row with the same address."""
+    """Fill blank secret cells from the stored row with the same content.
+
+    The row identity is the normalized address plus the canonical other cells, so
+    a renamed or reordered row is matched on what identifies it and not on its
+    position. Straight position is used only when the whole identity sequence is
+    unchanged, which is what an untouched save sends.
+    """
     incoming_rows = _rows(incoming)
     stored_rows = _rows(stored)
-    addresses = [normalize_address(_cell(row, address_column)) for row in incoming_rows]
-    stored_addresses = [normalize_address(_cell(row, address_column)) for row in stored_rows]
-    same_rows = addresses == stored_addresses
+    other_columns = _other_columns(
+        frozenset({secret_column, address_column}), incoming_rows, stored_rows
+    )
+
+    def _row_identity(row: dict[str, Any]) -> tuple[object, ...]:
+        return _identity(row, normalize_address(_cell(row, address_column)), other_columns)
+
+    identities = [_row_identity(row) for row in incoming_rows]
+    stored_identities = [_row_identity(row) for row in stored_rows]
+    same_rows = identities == stored_identities
 
     restored: list[object] = list(incoming)
     for index, row in enumerate(incoming_rows):
@@ -268,23 +315,34 @@ def _restore_secret_cells(
             restored[index] = {**row, secret_column: _cell(stored_rows[index], secret_column)}
             continue
 
-        candidates = {
-            _cell(stored_row, secret_column)
+        address = normalize_address(_cell(row, address_column))
+        candidates = [
+            stored_row
             for stored_row in stored_rows
-            if _cell(stored_row, secret_column)
-            and normalize_address(_cell(stored_row, address_column)) == addresses[index]
-        }
-        if len(candidates) == 1:
-            restored[index] = {**row, secret_column: next(iter(candidates))}
+            if normalize_address(_cell(stored_row, address_column)) == address
+        ]
+        if not candidates:
+            # No saved row at this address: a key is not carried to a new one.
+            restored[index] = {**row, secret_column: ""}
             continue
-        if len(candidates) > 1:
-            name = _cell(row, "name").strip() or addresses[index] or "this indexer"
-            return incoming, (
-                f"Enter the API key for {name} again: "
-                "more than one saved indexer uses that address."
-            )
-        # No saved key for this address: a key is not carried to a new one.
-        restored[index] = {**row, secret_column: ""}
+
+        keys = {_cell(candidate, secret_column) for candidate in candidates}
+        if len(keys) > 1:
+            # The address alone is ambiguous: the other cells say which row it is.
+            candidates = [
+                candidate
+                for candidate in candidates
+                if _row_identity(candidate) == identities[index]
+            ]
+            keys = {_cell(candidate, secret_column) for candidate in candidates}
+        if len(keys) == 1:
+            restored[index] = {**row, secret_column: next(iter(keys))}
+            continue
+
+        name = _cell(row, "name").strip() or address or "this indexer"
+        return incoming, (
+            f"Enter the API key for {name} again: more than one saved indexer uses that address."
+        )
 
     return restored, None
 
@@ -294,13 +352,25 @@ def _restore_url_cells(
     incoming: list[object],
     stored: object,
 ) -> tuple[object, str | None]:
-    """Fill unchanged masked URL cells from the stored route with the same mask."""
+    """Fill unchanged masked URL cells from the stored route with the same content.
+
+    The row identity is the masked URL plus the canonical other cells (the event
+    list for a route), so two routes that mask the same stay apart. Straight
+    position is used only when the whole identity sequence is unchanged, which is
+    what an untouched save sends.
+    """
     incoming_rows = _rows(incoming)
     stored_rows = _rows(stored)
     stored_urls = [_cell(row, column) for row in stored_rows]
     stored_masks = [mask_credential_url(url) for url in stored_urls]
-    incoming_urls = [_cell(row, column) for row in incoming_rows]
-    same_rows = incoming_urls == stored_masks
+    other_columns = _other_columns(frozenset({column}), incoming_rows, stored_rows)
+
+    stored_identities = [
+        _identity(stored_rows[index], stored_masks[index], other_columns)
+        for index in range(len(stored_rows))
+    ]
+    identities = [_identity(row, _cell(row, column), other_columns) for row in incoming_rows]
+    same_rows = identities == stored_identities
 
     restored: list[object] = list(incoming)
     for index, row in enumerate(incoming_rows):
@@ -314,13 +384,18 @@ def _restore_url_cells(
             restored[index] = {**row, column: stored_urls[index]}
             continue
 
-        matches = {
-            stored_url
-            for stored_url, stored_mask in zip(stored_urls, stored_masks, strict=True)
-            if stored_mask == url
-        }
-        if len(matches) == 1:
-            restored[index] = {**row, column: next(iter(matches))}
+        matching = [position for position, mask in enumerate(stored_masks) if mask == url]
+        urls = {stored_urls[position] for position in matching}
+        if len(urls) > 1:
+            # The mask alone is ambiguous: the other cells say which route it is.
+            matching = [
+                position
+                for position in matching
+                if stored_identities[position] == identities[index]
+            ]
+            urls = {stored_urls[position] for position in matching}
+        if len(urls) == 1:
+            restored[index] = {**row, column: next(iter(urls))}
             continue
         return incoming, (
             f"Route {index + 1}: enter the full notification URL again; "
@@ -333,12 +408,12 @@ def _restore_url_cells(
 def restore_table_value(key: str, incoming: object, stored: object) -> tuple[object, str | None]:
     """Return the value a save or a Test should use, and why it cannot be one.
 
-    Only a whole stored value is copied, never a spliced one: a blank or masked
-    cell is replaced by the stored cell of the same row (same position when the
-    address column is unchanged, otherwise the single stored row with the same
-    address), and an ambiguous or unmatched cell is an error instead. A route
-    table sent as a single row object is restored as a one-row list, the shape
-    the notifications save handler stores anyway.
+    A blank or masked cell is replaced by the stored cell of the row with the
+    same address (or mask) and the same other cells, and an ambiguous or
+    unmatched cell is an error instead of a guess. Position alone is used only
+    when every row identity in the sequence is unchanged. A route table sent as
+    a single row object is restored as a one-row list, the shape the
+    notifications save handler stores anyway.
     """
     secret_layout = TABLE_SECRET_COLUMNS.get(key)
     if secret_layout is not None:

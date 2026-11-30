@@ -1277,26 +1277,16 @@ def _replace_secrets(text: str, secrets: list[str]) -> str:
     return text
 
 
-def _scrub_action_result(tab_name: str, result: Any) -> Any:
-    """Remove this tab's stored table secrets from an action result.
+def _scrub_action_result(result: Any, secrets: list[str]) -> Any:
+    """Remove the stored table secrets from an action result.
 
     A Newznab client or Apprise can quote the URL it used, credential included,
-    in an error. Every stored secret of the tab's mapped tables is removed from
-    the message and the details, whether or not the request carried the table.
+    in an error. The secrets are the snapshot ``execute_action`` took before the
+    callback ran, so a change on disk between the two cannot hide one the
+    callback received. With no mapped tables the list is empty and the result is
+    returned as is.
     """
-    if not isinstance(result, dict):
-        return result
-
-    field_map = {
-        key: field for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
-    }
-    secrets: list[str] = []
-    for key in (*TABLE_SECRET_COLUMNS, *TABLE_CREDENTIAL_URL_COLUMNS):
-        field = field_map.get(key)
-        if not isinstance(field, TableField):
-            continue
-        secrets.extend(stored_table_secrets(key, get_setting_value(field, tab_name)))
-    if not secrets:
+    if not isinstance(result, dict) or not secrets:
         return result
 
     ordered = sorted(set(secrets), key=len, reverse=True)
@@ -1310,6 +1300,9 @@ def _scrub_action_result(tab_name: str, result: Any) -> Any:
             for detail in details
         ]
     return scrubbed
+
+
+_SNAPSHOT_READ_FAILED_MESSAGE = "The action did not run: its stored settings could not be read."
 
 
 def execute_action(
@@ -1336,15 +1329,30 @@ def execute_action(
     for settings_field in tab.fields:
         if isinstance(settings_field, ActionButton) and settings_field.key == action_key:
             if settings_field.callback:
+                table_secrets: list[str] | None = None
                 try:
+                    # Read this tab's mapped tables once, so the restore and the
+                    # scrub of this action see the same saved values.
+                    field_map = {
+                        key: field
+                        for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
+                    }
+                    stored_tables: dict[str, object] = {}
+                    for key in (*TABLE_SECRET_COLUMNS, *TABLE_CREDENTIAL_URL_COLUMNS):
+                        field = field_map.get(key)
+                        if not isinstance(field, TableField):
+                            continue
+                        stored_tables[key] = get_setting_value(field, tab_name)
+                    table_secrets = [
+                        secret
+                        for key, stored_value in stored_tables.items()
+                        for secret in stored_table_secrets(key, stored_value)
+                    ]
+
                     # Check if callback accepts current_values parameter
                     sig = inspect.signature(settings_field.callback)
                     if "current_values" in sig.parameters:
                         values_to_pass = dict(current_values or {})
-                        field_map = {
-                            key: field
-                            for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
-                        }
                         # Never hand an empty password value of this tab to
                         # an action callback: let it fall back to the stored
                         # secret exactly as when the key is absent.
@@ -1354,20 +1362,18 @@ def execute_action(
                                 values_to_pass.pop(key, None)
                         # A blank or unchanged masked table cell means "use the
                         # stored value", but only from the stored row with the
-                        # same address, never from a row at another one.
+                        # same address and the same other cells, never from a
+                        # row at another one.
                         for key in list(values_to_pass):
                             if (
                                 key not in TABLE_SECRET_COLUMNS
                                 and key not in TABLE_CREDENTIAL_URL_COLUMNS
                             ):
                                 continue
-                            field = field_map.get(key)
-                            if field is None:
+                            if key not in stored_tables:
                                 continue
                             restored, restore_error = restore_table_value(
-                                key,
-                                values_to_pass[key],
-                                get_setting_value(field, tab_name),
+                                key, values_to_pass[key], stored_tables[key]
                             )
                             if restore_error is not None:
                                 return {"success": False, "message": restore_error}
@@ -1380,11 +1386,16 @@ def execute_action(
                         if blocked_message is not None:
                             return {"success": False, "message": blocked_message}
                         result = settings_field.callback(current_values=values_to_pass)
-                        return _scrub_action_result(tab_name, result)
+                        return _scrub_action_result(result, table_secrets)
                     return settings_field.callback()
                 except Exception as e:
                     logger.exception("Action %s failed", action_key)
-                    return _scrub_action_result(tab_name, {"success": False, "message": str(e)})
+                    if table_secrets is None:
+                        # The stored tables could not be read, so no callback ran.
+                        return {"success": False, "message": _SNAPSHOT_READ_FAILED_MESSAGE}
+                    return _scrub_action_result(
+                        {"success": False, "message": str(e)}, table_secrets
+                    )
             else:
                 return {"success": False, "message": "Action has no callback defined"}
 
