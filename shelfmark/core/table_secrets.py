@@ -280,6 +280,23 @@ def _identity(
     return (anchor, *(_canonical_cell(row.get(column)) for column in other_columns))
 
 
+def _secret_refusal_message(row: dict[str, Any], address_column: str) -> str:
+    """Return why a blank key cannot be matched to one saved indexer."""
+    name = _cell(row, "name").strip() or normalize_address(_cell(row, address_column))
+    return (
+        f"Enter the API key for {name or 'this indexer'} again: "
+        "more than one saved indexer uses that address."
+    )
+
+
+def _route_refusal_message(index: int) -> str:
+    """Return why a masked route URL cannot be matched to one saved route."""
+    return (
+        f"Route {index + 1}: enter the full notification URL again; "
+        "its hidden credential does not match one saved route."
+    )
+
+
 def _restore_secret_cells(
     secret_column: str,
     address_column: str,
@@ -307,6 +324,7 @@ def _restore_secret_cells(
     same_rows = identities == stored_identities
 
     restored: list[object] = list(incoming)
+    claims: dict[tuple[object, ...], int] = {}
     for index, row in enumerate(incoming_rows):
         if not isinstance(incoming[index], dict):
             continue
@@ -330,21 +348,21 @@ def _restore_secret_cells(
 
         keys = {_cell(candidate, secret_column) for candidate in candidates}
         if len(keys) > 1:
-            # The address alone is ambiguous: the other cells say which row it is.
+            # The address alone is ambiguous: the other cells say which row it
+            # is, and one saved row answers for one incoming row only.
+            identity = identities[index]
             candidates = [
-                candidate
-                for candidate in candidates
-                if _row_identity(candidate) == identities[index]
+                candidate for candidate in candidates if _row_identity(candidate) == identity
             ]
             keys = {_cell(candidate, secret_column) for candidate in candidates}
+            if len(keys) == 1:
+                claims[identity] = claims.get(identity, 0) + 1
+                if claims[identity] > len(candidates):
+                    return incoming, _secret_refusal_message(row, address_column)
         if len(keys) == 1:
             restored[index] = {**row, secret_column: next(iter(keys))}
             continue
-
-        name = _cell(row, "name").strip() or address or "this indexer"
-        return incoming, (
-            f"Enter the API key for {name} again: more than one saved indexer uses that address."
-        )
+        return incoming, _secret_refusal_message(row, address_column)
 
     return restored, None
 
@@ -375,6 +393,7 @@ def _restore_url_cells(
     same_rows = identities == stored_identities
 
     restored: list[object] = list(incoming)
+    claims: dict[tuple[object, ...], int] = {}
     for index, row in enumerate(incoming_rows):
         if not isinstance(incoming[index], dict):
             continue
@@ -389,20 +408,21 @@ def _restore_url_cells(
         matching = [position for position, mask in enumerate(stored_masks) if mask == url]
         urls = {stored_urls[position] for position in matching}
         if len(urls) > 1:
-            # The mask alone is ambiguous: the other cells say which route it is.
+            # The mask alone is ambiguous: the other cells say which route it
+            # is, and one saved route answers for one incoming row only.
+            identity = identities[index]
             matching = [
-                position
-                for position in matching
-                if stored_identities[position] == identities[index]
+                position for position in matching if stored_identities[position] == identity
             ]
             urls = {stored_urls[position] for position in matching}
+            if len(urls) == 1:
+                claims[identity] = claims.get(identity, 0) + 1
+                if claims[identity] > len(matching):
+                    return incoming, _route_refusal_message(index)
         if len(urls) == 1:
             restored[index] = {**row, column: next(iter(urls))}
             continue
-        return incoming, (
-            f"Route {index + 1}: enter the full notification URL again; "
-            "its hidden credential does not match one saved route."
-        )
+        return incoming, _route_refusal_message(index)
 
     return restored, None
 

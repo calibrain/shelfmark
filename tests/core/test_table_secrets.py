@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from importlib import import_module
+from itertools import product
 from urllib.parse import unquote
 
 import pytest
@@ -1370,3 +1371,222 @@ def test_a_failed_snapshot_read_reports_no_exception_text(monkeypatch):
         "message": "The action did not run: its stored settings could not be read.",
     }
     assert called == []
+
+
+# --------------------------------------------------------------------------- #
+# n. Two rows may not take one saved secret
+# --------------------------------------------------------------------------- #
+
+TYPED_ROUTE_URL = "ntfys://ntfy.sh/typed-topic"
+ROUTE_MASK = "discord://(removed)/(removed)"
+
+
+def test_two_rows_cannot_claim_one_saved_indexer(monkeypatch):
+    """Renaming A to B would otherwise let both rows copy B's key and drop kA."""
+    stored = [dict(row) for row in SAME_ADDRESS_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    saved = _install_save_recorder(monkeypatch)
+    incoming = [
+        {"name": "B", "url": "https://x.example", "api_key": ""},
+        {"name": "B", "url": "https://x.example", "api_key": ""},
+    ]
+
+    result = update_settings("newznab_config", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is False
+    assert "B" in result["message"]
+    assert saved == {}
+
+
+def test_two_rows_cannot_claim_one_saved_indexer_when_tested(monkeypatch):
+    stored = [dict(row) for row in SAME_ADDRESS_INDEXERS]
+    _stored_indexers(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    incoming = [
+        {"name": "B", "url": "https://x.example", "api_key": ""},
+        {"name": "B", "url": "https://x.example", "api_key": ""},
+    ]
+
+    result = execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": incoming})
+
+    assert result["success"] is False
+    assert "B" in result["message"]
+    assert recorder.built == []
+
+
+def test_two_routes_cannot_claim_one_saved_url(monkeypatch):
+    """Changing route 1's events would otherwise send both routes to tokenBBB."""
+    stored = [dict(row) for row in IDENTICAL_MASK_ROUTES]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    saved = _install_save_recorder(monkeypatch)
+    incoming = [
+        {"event": ["download_failed"], "url": ROUTE_MASK},
+        {"event": ["download_failed"], "url": ROUTE_MASK},
+    ]
+
+    result = update_settings("notifications", {"ADMIN_NOTIFICATION_ROUTES": incoming})
+
+    assert result["success"] is False
+    assert "Route 2" in result["message"]
+    assert saved == {}
+
+
+def test_two_routes_cannot_claim_one_saved_url_when_tested(monkeypatch):
+    stored = [dict(row) for row in IDENTICAL_MASK_ROUTES]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+    sent = _install_route_sender(monkeypatch)
+    incoming = [
+        {"event": ["download_failed"], "url": ROUTE_MASK},
+        {"event": ["download_failed"], "url": ROUTE_MASK},
+    ]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is False
+    assert "Route 2" in result["message"]
+    assert sent == []
+
+
+# --------------------------------------------------------------------------- #
+# o. The restore invariant over small tables
+# --------------------------------------------------------------------------- #
+
+INDEXER_URL = "https://x.example"
+
+
+def _indexer_stored_tables():
+    rows = [
+        {"name": name, "url": INDEXER_URL, "api_key": key}
+        for name in ("A", "B")
+        for key in ("kA", "kB", "")
+    ]
+    for size in (1, 2, 3):
+        yield from product(rows, repeat=size)
+
+
+def _indexer_incoming_tables():
+    rows = [
+        {"name": name, "url": INDEXER_URL, "api_key": key}
+        for name in ("A", "B", "New")
+        for key in ("", "typed")
+    ]
+    for size in (0, 1, 2, 3):
+        yield from product(rows, repeat=size)
+
+
+def _check_indexer_restore(stored, incoming, restored):
+    """Assert one of the allowed outcomes for one restored indexer table."""
+    stored_keys = {row["api_key"] for row in stored}
+    for original, result_row in zip(incoming, restored, strict=True):
+        if original["api_key"]:
+            assert result_row["api_key"] == original["api_key"], (stored, incoming, restored)
+            continue
+        # (a) a blank cell only ever gets a saved key, or stays blank
+        assert result_row["api_key"] in stored_keys | {""}, (stored, incoming, restored)
+    if len(stored_keys) <= 1:
+        return  # one value at the address: any blank row may take it
+
+    used: dict[tuple[object, ...], int] = {}
+    for original, result_row in zip(incoming, restored, strict=True):
+        if original["api_key"]:
+            continue
+        identity = (INDEXER_URL, original["name"])
+        saved_keys = [row["api_key"] for row in stored if (INDEXER_URL, row["name"]) == identity]
+        # (b) a disagreeing address: the key must come from the same identity
+        assert result_row["api_key"] in saved_keys, (stored, incoming, restored)
+        # (c) one identity answers for at most as many rows as it has
+        used[identity] = used.get(identity, 0) + 1
+        assert used[identity] <= len(saved_keys), (stored, incoming, restored)
+
+
+def test_restore_invariant_for_indexer_tables():
+    checked = 0
+    for stored in _indexer_stored_tables():
+        for incoming in _indexer_incoming_tables():
+            restored, error = restore_table_value("NEWZNAB_INDEXERS", list(incoming), list(stored))
+            if error is not None:
+                continue
+            _check_indexer_restore(stored, incoming, restored)
+            checked += 1
+    assert checked > 0
+
+
+def _route_stored_tables():
+    rows = [
+        {"event": events, "url": url}
+        for events in (["all"], ["download_failed"])
+        for url in ("discord://1111111111/TokenAAA", "discord://2222222222/TokenBBB")
+    ]
+    for size in (1, 2, 3):
+        yield from product(rows, repeat=size)
+
+
+def _route_incoming_tables():
+    rows = [
+        {"event": events, "url": url}
+        for events in (["all"], ["download_failed"])
+        for url in (ROUTE_MASK, TYPED_ROUTE_URL)
+    ]
+    for size in (0, 1, 2, 3):
+        yield from product(rows, repeat=size)
+
+
+def _check_route_restore(stored, stored_identities, incoming, restored):
+    """Assert one of the allowed outcomes for one restored route table."""
+    stored_urls = {row["url"] for row in stored}
+    for original, result_row in zip(incoming, restored, strict=True):
+        if MASK not in original["url"]:
+            assert result_row["url"] == original["url"], (stored, incoming, restored)
+            continue
+        # (a) a masked cell only ever gets a saved URL
+        assert result_row["url"] in stored_urls, (stored, incoming, restored)
+    if len(stored_urls) <= 1:
+        return  # one value at the mask: any masked row may take it
+
+    used: dict[tuple[object, ...], int] = {}
+    for original, result_row in zip(incoming, restored, strict=True):
+        if MASK not in original["url"]:
+            continue
+        identity = (ROUTE_MASK, tuple(sorted(original["event"])))
+        saved_urls = [
+            url for url, stored_identity in stored_identities if stored_identity == identity
+        ]
+        # (b) a disagreeing mask: the URL must come from the same identity
+        assert result_row["url"] in saved_urls, (stored, incoming, restored)
+        # (c) one identity answers for at most as many rows as it has
+        used[identity] = used.get(identity, 0) + 1
+        assert used[identity] <= len(saved_urls), (stored, incoming, restored)
+
+
+def test_restore_invariant_for_route_tables(monkeypatch):
+    """Every restored route table refuses or obeys (a), (b) and (c) above."""
+    from shelfmark.core import table_secrets
+
+    # The sweep calls the production restore thousands of times; the mask of a
+    # URL is pure, so cache it instead of asking Apprise every time.
+    masks: dict[str, str] = {}
+    real_mask = table_secrets.mask_credential_url
+
+    def _cached_mask(url):
+        if url not in masks:
+            masks[url] = real_mask(url)
+        return masks[url]
+
+    monkeypatch.setattr(table_secrets, "mask_credential_url", _cached_mask)
+
+    checked = 0
+    for stored in _route_stored_tables():
+        stored_identities = [
+            (row["url"], (_cached_mask(row["url"]), tuple(sorted(row["event"])))) for row in stored
+        ]
+        for incoming in _route_incoming_tables():
+            restored, error = restore_table_value(
+                "ADMIN_NOTIFICATION_ROUTES", list(incoming), list(stored)
+            )
+            if error is not None:
+                continue
+            _check_route_restore(stored, stored_identities, incoming, restored)
+            checked += 1
+    assert checked > 0
