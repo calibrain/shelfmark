@@ -739,6 +739,99 @@ def test_scrub_removes_raw_and_encoded_secret_forms(monkeypatch, secret_form):
     assert result["details"] == ["(removed)"]
 
 
+# A space in a secret comes back raw, as %20 or as + in a prepared query
+# parameter, so all three forms have to be scrubbed.
+SPACE_FORMS = ["ab cd", "ab%20cd", "ab+cd"]
+SPACE_HEADER_FORMS = ["Bearer SUPERSECRET", "Bearer%20SUPERSECRET", "Bearer+SUPERSECRET"]
+
+STORED_SPACE_KEY_INDEXERS = [
+    {"name": "Space", "url": "https://api.nzbgeek.info", "api_key": "ab cd"},
+]
+STORED_SPACE_HEADER_ROUTE = {
+    "event": ["all"],
+    "url": "json://example.com/hook?+Authorization=Bearer%20SUPERSECRET",
+}
+
+
+def _install_config_get(monkeypatch, stored):
+    """Answer config reads from the same dict, for a callback that reads saved values."""
+    from shelfmark.core.config import config as config_obj
+
+    monkeypatch.setattr(
+        config_obj, "get", lambda key, default=None, user_id=None: stored.get(key, default)
+    )
+
+
+@pytest.mark.parametrize("secret_form", SPACE_HEADER_FORMS)
+def test_scrub_removes_the_plus_encoded_form_of_a_route_header(monkeypatch, secret_form):
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": [dict(STORED_SPACE_HEADER_ROUTE)]})
+    _install_route_sender(
+        monkeypatch,
+        result={
+            "success": False,
+            "message": f"route failed: {secret_form}",
+            "details": [secret_form],
+        },
+    )
+    incoming = [
+        {
+            "event": ["all"],
+            "url": mask_credential_url(STORED_SPACE_HEADER_ROUTE["url"]),
+        }
+    ]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["message"] == "route failed: (removed)"
+    assert result["details"] == ["(removed)"]
+
+
+@pytest.mark.parametrize("secret_form", SPACE_FORMS)
+def test_scrub_removes_the_plus_encoded_form_of_a_newznab_key(monkeypatch, secret_form):
+    _install_stored(
+        monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_SPACE_KEY_INDEXERS]}
+    )
+    tab = get_settings_tab("newznab_config")
+    assert tab is not None
+    action = next(
+        field
+        for field in tab.fields
+        if isinstance(field, ActionButton) and field.key == "test_newznab"
+    )
+
+    def _quote(*, current_values):
+        assert current_values == {}
+        return {
+            "success": False,
+            "message": f"key {secret_form} refused",
+            "details": [f"apikey={secret_form}"],
+        }
+
+    monkeypatch.setattr(action, "callback", _quote)
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert result["message"] == "key (removed) refused"
+    assert result["details"] == ["apikey=(removed)"]
+
+
+def test_newznab_test_result_scrubs_the_plus_encoded_key(monkeypatch):
+    """The end-to-end path: a client error quoting requests' apikey=ab+cd form."""
+    stored = {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_SPACE_KEY_INDEXERS]}
+    _install_stored(monkeypatch, stored)
+    _install_config_get(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    recorder.result = (False, "request to https://api.example/api?t=caps&apikey=ab+cd failed")
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert result["success"] is False
+    assert "ab+cd" not in result["details"][0]
+    assert "(removed)" in result["details"][0]
+
+
 # --------------------------------------------------------------------------- #
 # k. A route table sent as a single row object
 # --------------------------------------------------------------------------- #

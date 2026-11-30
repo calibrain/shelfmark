@@ -1261,17 +1261,19 @@ def serialize_all_settings(*, include_values: bool = True) -> dict[str, Any]:
 
 
 def _replace_secrets(text: str, secrets: list[str]) -> str:
-    """Replace every stored secret, raw or percent-encoded, in a string.
+    """Replace every stored secret, raw or encoded, in a string.
 
-    A client quotes the URL it used, and ``requests`` prepares that URL with the
-    credential percent-encoded, so the encoded forms are replaced too. Their hex
-    digits can come back in either case. The raw form is an exact match.
+    A client quotes the URL it used, and ``requests`` prepares a query parameter
+    with ``quote_plus``, so every encoded form is replaced too: one that carries a
+    percent escape is matched case-insensitively (its hex digits can come back in
+    either case), the rest exactly. Longer forms are replaced first.
     """
     for secret in secrets:
-        text = text.replace(secret, MASK)
         for form in secret_forms(secret):
-            if form != secret and "%" in form:
+            if "%" in form:
                 text = re.sub(re.escape(form), MASK, text, flags=re.IGNORECASE)
+            else:
+                text = text.replace(form, MASK)
     return text
 
 
