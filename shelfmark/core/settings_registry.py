@@ -1379,11 +1379,13 @@ def execute_action(
                             if restore_error is not None:
                                 return {"success": False, "message": restore_error}
                             values_to_pass[key] = restored
-                        # A mapped table the request omits is handed to the
-                        # callback from the same snapshot, so the callback cannot
-                        # read a newer value than the one the scrub list holds.
+                        # A mapped table the request omits, or sends as null, is
+                        # handed to the callback from the same snapshot, so the
+                        # callback cannot read a newer value than the one the
+                        # scrub list holds.
                         for key, stored_value in stored_tables.items():
-                            values_to_pass.setdefault(key, stored_value)
+                            if values_to_pass.get(key) is None:
+                                values_to_pass[key] = stored_value
                         # A changed destination must not receive a stored secret
                         # the request left blank; the user has to enter it again.
                         blocked_message = stored_secret_block_message(

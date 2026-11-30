@@ -1821,3 +1821,25 @@ def test_an_unparseable_indexer_address_returns_from_a_test(monkeypatch):
     assert isinstance(result, dict)
     assert result["success"] is False
     assert recorder.built == []
+
+
+# --------------------------------------------------------------------------- #
+# s. A mapped table sent as null
+# --------------------------------------------------------------------------- #
+
+
+def test_a_null_indexer_table_comes_from_the_snapshot(monkeypatch):
+    """null means absent, so the callback must see the snapshot, not config."""
+    snapshot = [{"name": "S", "url": "https://x.example", "api_key": "kSnap"}]
+    later = [{"name": "S", "url": "https://x.example", "api_key": "kLater"}]
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": snapshot})
+    _install_config_get(monkeypatch, {"NEWZNAB_INDEXERS": later})
+    recorder = _NewznabRecorder(monkeypatch)
+    recorder.result = (False, "request with key kSnap failed")
+
+    result = execute_action("newznab_config", "test_newznab", {"NEWZNAB_INDEXERS": None})
+
+    assert [key for _, key in recorder.built] == ["kSnap"]
+    assert "kLater" not in str(result)
+    assert "kSnap" not in str(result)
+    assert "(removed)" in result["details"][0]
