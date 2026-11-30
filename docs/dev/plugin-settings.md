@@ -208,6 +208,16 @@ TableField(
 )
 ```
 
+A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the plugin has to declare it in `TABLE_SECRET_COLUMNS` in `shelfmark/core/table_secrets.py` together with the column the row is matched by (usually the address the secret belongs to):
+
+```python
+TABLE_SECRET_COLUMNS = {
+    "MY_PLUGIN_CONNECTIONS": ("api_key", "url"),
+}
+```
+
+A column that holds a URL carrying its own credential, such as an Apprise route URL, goes in `TABLE_CREDENTIAL_URL_COLUMNS` instead; its credential part is replaced by `(removed)` on read, and an unchanged masked value is restored from the saved URL. A blank cell is only ever filled from a saved row with the same address, so a saved secret cannot follow a row to a new one. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is listed.
+
 ### ActionButton
 
 Button that executes a callback function. Does not store a value.

@@ -15,6 +15,14 @@ from shelfmark.config.env import normalize_log_level
 from shelfmark.core.action_secrets import stored_secret_block_message
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, normalize_optional_text
+from shelfmark.core.table_secrets import (
+    MASK,
+    TABLE_CREDENTIAL_URL_COLUMNS,
+    TABLE_SECRET_COLUMNS,
+    mask_table_value,
+    restore_table_value,
+    stored_table_secrets,
+)
 
 logger = setup_logger(__name__)
 _SETTINGS_LIVE_APPLY_ERRORS = (OSError, RuntimeError, TypeError, ValueError)
@@ -1197,6 +1205,11 @@ def serialize_field(
         if isinstance(field, PasswordField):
             # Passwords are masked in the UI and never echoed back to the API.
             value = ""
+        elif isinstance(field, TableField) and (
+            field.key in TABLE_SECRET_COLUMNS or field.key in TABLE_CREDENTIAL_URL_COLUMNS
+        ):
+            # A table can hold a secret in a password-type cell or inside a URL.
+            value = mask_table_value(field.key, value)
 
         result["value"] = value if value is not None else ""
         result["fromEnv"] = is_value_from_env(field)
@@ -1245,6 +1258,48 @@ def serialize_all_settings(*, include_values: bool = True) -> dict[str, Any]:
     }
 
 
+def _replace_secrets(text: str, secrets: list[str]) -> str:
+    """Replace every stored secret in an action result string."""
+    for secret in secrets:
+        text = text.replace(secret, MASK)
+    return text
+
+
+def _scrub_action_result(tab_name: str, result: Any) -> Any:
+    """Remove this tab's stored table secrets from an action result.
+
+    A Newznab client or Apprise can quote the URL it used, credential included,
+    in an error. Every stored secret of the tab's mapped tables is removed from
+    the message and the details, whether or not the request carried the table.
+    """
+    if not isinstance(result, dict):
+        return result
+
+    field_map = {
+        key: field for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
+    }
+    secrets: list[str] = []
+    for key in (*TABLE_SECRET_COLUMNS, *TABLE_CREDENTIAL_URL_COLUMNS):
+        field = field_map.get(key)
+        if not isinstance(field, TableField):
+            continue
+        secrets.extend(stored_table_secrets(key, get_setting_value(field, tab_name)))
+    if not secrets:
+        return result
+
+    ordered = sorted(set(secrets), key=len, reverse=True)
+    scrubbed = dict(result)
+    if isinstance(scrubbed.get("message"), str):
+        scrubbed["message"] = _replace_secrets(scrubbed["message"], ordered)
+    details = scrubbed.get("details")
+    if isinstance(details, list):
+        scrubbed["details"] = [
+            _replace_secrets(detail, ordered) if isinstance(detail, str) else detail
+            for detail in details
+        ]
+    return scrubbed
+
+
 def execute_action(
     tab_name: str, action_key: str, current_values: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -1285,6 +1340,26 @@ def execute_action(
                             field = field_map.get(key)
                             if field is not None and isinstance(field, PasswordField) and not value:
                                 values_to_pass.pop(key, None)
+                        # A blank or unchanged masked table cell means "use the
+                        # stored value", but only from the stored row with the
+                        # same address, never from a row at another one.
+                        for key in list(values_to_pass):
+                            if (
+                                key not in TABLE_SECRET_COLUMNS
+                                and key not in TABLE_CREDENTIAL_URL_COLUMNS
+                            ):
+                                continue
+                            field = field_map.get(key)
+                            if field is None:
+                                continue
+                            restored, restore_error = restore_table_value(
+                                key,
+                                values_to_pass[key],
+                                get_setting_value(field, tab_name),
+                            )
+                            if restore_error is not None:
+                                return {"success": False, "message": restore_error}
+                            values_to_pass[key] = restored
                         # A changed destination must not receive a stored secret
                         # the request left blank; the user has to enter it again.
                         blocked_message = stored_secret_block_message(
@@ -1292,11 +1367,12 @@ def execute_action(
                         )
                         if blocked_message is not None:
                             return {"success": False, "message": blocked_message}
-                        return settings_field.callback(current_values=values_to_pass)
+                        result = settings_field.callback(current_values=values_to_pass)
+                        return _scrub_action_result(tab_name, result)
                     return settings_field.callback()
                 except Exception as e:
                     logger.exception("Action %s failed", action_key)
-                    return {"success": False, "message": str(e)}
+                    return _scrub_action_result(tab_name, {"success": False, "message": str(e)})
             else:
                 return {"success": False, "message": "Action has no callback defined"}
 
@@ -1360,6 +1436,30 @@ def _apply_aa_mirror_settings(config: Config) -> None:
         logger.warning("Failed to apply AA mirror settings: %s", e)
 
 
+def _restore_table_secrets(
+    tab_name: str,
+    field_map: dict[str, FieldBase],
+    values_to_save: dict[str, Any],
+) -> str | None:
+    """Fill blank or unchanged masked table cells from the stored rows.
+
+    Returns an error message when a cell cannot be matched to exactly one stored
+    row, so the save is refused rather than storing a masked value or dropping a
+    secret. On success the restored rows replace the submitted ones in place.
+    """
+    for key in list(values_to_save):
+        if key not in TABLE_SECRET_COLUMNS and key not in TABLE_CREDENTIAL_URL_COLUMNS:
+            continue
+        field = field_map[key]
+        restored, error = restore_table_value(
+            key, values_to_save[key], get_setting_value(field, tab_name)
+        )
+        if error is not None:
+            return error
+        values_to_save[key] = restored
+    return None
+
+
 def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
     """Validate, persist, and post-process updates for a settings tab."""
     tab = get_settings_tab(tab_name)
@@ -1412,6 +1512,17 @@ def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
         return {
             "success": True,
             "message": message,
+            "updated": [],
+            "requiresRestart": False,
+        }
+
+    # A table cell that arrived blank or masked stands for the stored secret, but
+    # only when the row still has the address that secret was saved with.
+    restore_error = _restore_table_secrets(tab_name, field_map, values_to_save)
+    if restore_error is not None:
+        return {
+            "success": False,
+            "message": restore_error,
             "updated": [],
             "requiresRestart": False,
         }

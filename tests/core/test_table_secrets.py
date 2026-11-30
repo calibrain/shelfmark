@@ -1,0 +1,709 @@
+"""Table cells that hold a secret are masked on read and restored only from its row."""
+
+from __future__ import annotations
+
+from importlib import import_module
+
+import pytest
+
+from shelfmark.core.settings_registry import (
+    ActionButton,
+    TableField,
+    execute_action,
+    get_all_settings_tabs,
+    get_settings_tab,
+    iter_value_fields,
+    serialize_field,
+    update_settings,
+)
+from shelfmark.core.table_secrets import (
+    MASK,
+    TABLE_CREDENTIAL_URL_COLUMNS,
+    TABLE_SECRET_COLUMNS,
+    mask_credential_url,
+    mask_table_value,
+    restore_table_value,
+    stored_table_secrets,
+)
+
+_SETTINGS_MODULES = (
+    "shelfmark.config.notifications_settings",
+    "shelfmark.config.security",
+    "shelfmark.config.settings",
+    "shelfmark.config.users_settings",
+    "shelfmark.metadata_providers",
+    "shelfmark.release_sources",
+)
+
+for _module_name in _SETTINGS_MODULES:
+    import_module(_module_name)
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+
+def _field(key: str) -> TableField:
+    for tab in get_all_settings_tabs():
+        for settings_field in iter_value_fields(tab):
+            if settings_field.key == key:
+                assert isinstance(settings_field, TableField)
+                return settings_field
+    raise AssertionError(f"{key} is not a registered table")
+
+
+def _install_stored(monkeypatch, stored: dict[str, object]) -> None:
+    """Answer every settings read from a fixed dict, the way a saved file would."""
+    from shelfmark.core import settings_registry
+
+    def _fake_get_setting_value(field, tab_name):
+        if field.key in stored:
+            return stored[field.key]
+        return field.default
+
+    monkeypatch.setattr(settings_registry, "get_setting_value", _fake_get_setting_value)
+    monkeypatch.setattr(settings_registry, "is_value_from_env", lambda _field: False)
+
+
+def _install_save_recorder(monkeypatch) -> dict[str, dict[str, object]]:
+    """Capture what update_settings hands to save_config_file, one entry per tab."""
+    from shelfmark.core import settings_registry
+    from shelfmark.core.config import config as config_obj
+    from shelfmark.download import network
+
+    saved: dict[str, dict[str, object]] = {}
+
+    def _fake_save(tab_name, values):
+        saved[tab_name] = values
+        return True
+
+    monkeypatch.setattr(settings_registry, "save_config_file", _fake_save)
+    monkeypatch.setattr(config_obj, "refresh", lambda **_kwargs: None)
+    # The post-save hook writes the process's proxy variables; these tests are not
+    # about that, and the host environment's NO_PROXY would leak into other tests.
+    monkeypatch.setattr(network, "apply_proxy_environment", lambda: None)
+    return saved
+
+
+# --------------------------------------------------------------------------- #
+# a. Masking a credential URL
+# --------------------------------------------------------------------------- #
+
+# (URL, its credential strings, the masked URL the read endpoint returns).
+MASK_CASES = [
+    (
+        "tgram://123456:AAHfake-bot-token/987654321",
+        ["123456:AAHfake-bot-token"],
+        "tgram://(removed)/987654321",
+    ),
+    (
+        "ntfys://someuser:s3cretpass@ntfy.sh/shelfmark",
+        ["s3cretpass"],
+        "ntfys://someuser:(removed)@ntfy.sh/shelfmark",
+    ),
+    (
+        "discord://1234567890/AbCdEfToken",
+        ["1234567890", "AbCdEfToken"],
+        "discord://(removed)/(removed)",
+    ),
+    (
+        "slack://TokenAAA/TokenBBB/TokenCCC",
+        ["TokenAAA", "TokenBBB", "TokenCCC"],
+        "slack://(removed)/(removed)/(removed)",
+    ),
+    (
+        "gotify://gotify.example.com/G0tifyT0ken",
+        ["G0tifyT0ken"],
+        "gotify://gotify.example.com/(removed)",
+    ),
+    (
+        "pover://user@PushoverT0ken@pushover",
+        ["user", "PushoverT0ken"],
+        "pover://(removed)@(removed)@pushover",
+    ),
+    (
+        "mailtos://user:MailPass@gmail.com",
+        ["MailPass"],
+        "mailtos://user:(removed)@gmail.com",
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "secrets", "expected"), MASK_CASES)
+def test_mask_credential_url_hides_every_secret_part(url, secrets, expected):
+    """Apprise reports which parts are secret, including a token kept in the host."""
+    masked = mask_credential_url(url)
+
+    for secret in secrets:
+        assert secret.lower() not in masked.lower()
+    # The scheme survives and the non-secret parts stay readable.
+    assert masked == expected
+    assert masked.startswith(url.split("://", 1)[0] + "://")
+
+
+@pytest.mark.parametrize(("url", "secrets", "expected"), MASK_CASES)
+def test_mask_credential_url_is_deterministic(url, secrets, expected):
+    assert mask_credential_url(url) == mask_credential_url(url) == expected
+
+
+@pytest.mark.parametrize("url", ["ntfys://ntfy.sh/shelfmark", "ntfys://ntfy.sh/{User}"])
+def test_credential_free_url_comes_back_unchanged(url):
+    """A public topic and a placeholder path carry nothing to hide."""
+    assert mask_credential_url(url) == url
+
+
+@pytest.mark.parametrize("url", ["not a url", "ftp://example.com/shelfmark"])
+def test_unparseable_or_rejected_url_is_fully_masked(url):
+    """A URL Apprise cannot check cannot be partially masked, so nothing is shown."""
+    masked = mask_credential_url(url)
+
+    assert "example.com" not in masked
+    assert masked.endswith(MASK)
+
+
+def test_a_secret_encoded_differently_is_fully_masked():
+    """An encoded form the plain replacement misses must not leave a partial mask."""
+    url = "json://user:pass%2bword@host.example/shelfmark"
+
+    masked = mask_credential_url(url)
+
+    assert masked == f"json://{MASK}"
+    assert "pass" not in masked.lower()
+
+
+def test_missing_apprise_masks_the_whole_url(monkeypatch):
+    """Without the library the secret parts are unknown, so the URL is hidden."""
+    from shelfmark.core import table_secrets
+
+    monkeypatch.setattr(table_secrets, "_apprise_module", lambda: None)
+
+    assert mask_credential_url("discord://1234567890/AbCdEfToken") == f"discord://{MASK}"
+
+
+def test_mask_credential_url_never_raises(monkeypatch):
+    """A broken plugin must not break the settings read."""
+    from shelfmark.core import table_secrets
+
+    class _Broken:
+        @staticmethod
+        def instantiate(_url):
+            raise RuntimeError("plugin exploded")
+
+    monkeypatch.setattr(table_secrets, "_apprise_module", lambda: _Broken)
+
+    assert mask_credential_url("discord://1234567890/AbCdEfToken") == f"discord://{MASK}"
+
+
+def test_mask_table_value_returns_new_rows():
+    """The live config object must never be edited in place."""
+    rows = [
+        {"name": "Geek", "url": "https://api.nzbgeek.info", "api_key": "stored-key"},
+    ]
+
+    masked = mask_table_value("NEWZNAB_INDEXERS", rows)
+
+    assert masked == [{"name": "Geek", "url": "https://api.nzbgeek.info", "api_key": ""}]
+    assert rows[0]["api_key"] == "stored-key"
+    assert masked is not rows and masked[0] is not rows[0]
+
+
+def test_mask_table_value_ignores_other_and_non_list_values():
+    assert mask_table_value("SOME_OTHER_TABLE", [{"api_key": "x"}]) == [{"api_key": "x"}]
+    assert mask_table_value("NEWZNAB_INDEXERS", None) is None
+    assert mask_table_value("NEWZNAB_INDEXERS", "text") == "text"
+
+
+# --------------------------------------------------------------------------- #
+# b. Reading a tab
+# --------------------------------------------------------------------------- #
+
+
+def test_serialize_newznab_table_blanks_the_api_key(monkeypatch):
+    stored = [{"name": "NZBGeek", "url": "https://api.nzbgeek.info", "api_key": "stored-key"}]
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": stored})
+
+    serialized = serialize_field(_field("NEWZNAB_INDEXERS"), "newznab_config", include_value=True)
+
+    assert serialized["value"] == [
+        {"name": "NZBGeek", "url": "https://api.nzbgeek.info", "api_key": ""}
+    ]
+    assert stored[0]["api_key"] == "stored-key"
+
+
+def test_serialize_notification_routes_masks_the_credentials(monkeypatch):
+    stored = [
+        {"event": ["all"], "url": "discord://1234567890/AbCdEfToken"},
+        {"event": ["request_created"], "url": "ntfys://ntfy.sh/shelfmark"},
+    ]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": stored})
+
+    serialized = serialize_field(
+        _field("ADMIN_NOTIFICATION_ROUTES"), "notifications", include_value=True
+    )
+
+    assert serialized["value"] == [
+        {"event": ["all"], "url": "discord://(removed)/(removed)"},
+        {"event": ["request_created"], "url": "ntfys://ntfy.sh/shelfmark"},
+    ]
+    assert stored[0]["url"] == "discord://1234567890/AbCdEfToken"
+
+
+# --------------------------------------------------------------------------- #
+# c. Saving the Newznab table
+# --------------------------------------------------------------------------- #
+
+STORED_INDEXERS = [
+    {"name": "Geek", "url": "https://api.nzbgeek.info", "api_key": "geek-key"},
+    {"name": "Dog", "url": "https://api.dognzb.cr", "api_key": "dog-key"},
+]
+
+
+def _saved_indexers(monkeypatch, incoming):
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_INDEXERS]})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings("newznab_config", {"NEWZNAB_INDEXERS": incoming})
+
+    return result, saved.get("newznab_config", {}).get("NEWZNAB_INDEXERS")
+
+
+def test_unchanged_rows_with_blank_keys_keep_their_stored_keys(monkeypatch):
+    incoming = [{**row, "api_key": ""} for row in STORED_INDEXERS]
+
+    result, saved = _saved_indexers(monkeypatch, incoming)
+
+    assert result["success"] is True
+    assert saved == STORED_INDEXERS
+
+
+def test_changed_url_with_a_blank_key_is_saved_without_a_key(monkeypatch):
+    incoming = [
+        {**STORED_INDEXERS[0], "api_key": ""},
+        {**STORED_INDEXERS[1], "url": "https://new.dognzb.example", "api_key": ""},
+    ]
+
+    result, saved = _saved_indexers(monkeypatch, incoming)
+
+    assert result["success"] is True
+    assert saved == [
+        STORED_INDEXERS[0],
+        {"name": "Dog", "url": "https://new.dognzb.example", "api_key": ""},
+    ]
+
+
+def test_a_typed_key_wins_over_the_stored_one(monkeypatch):
+    incoming = [{**STORED_INDEXERS[0], "api_key": "typed-key"}, STORED_INDEXERS[1]]
+
+    result, saved = _saved_indexers(monkeypatch, incoming)
+
+    assert result["success"] is True
+    assert saved[0]["api_key"] == "typed-key"
+
+
+def test_renaming_a_row_keeps_its_key(monkeypatch):
+    incoming = [{**STORED_INDEXERS[0], "name": "Renamed", "api_key": ""}, STORED_INDEXERS[1]]
+
+    result, saved = _saved_indexers(monkeypatch, incoming)
+
+    assert result["success"] is True
+    assert saved[0]["name"] == "Renamed"
+    assert saved[0]["api_key"] == "geek-key"
+
+
+def test_deleting_the_first_row_keeps_the_second_rows_key(monkeypatch):
+    incoming = [{**STORED_INDEXERS[1], "api_key": ""}]
+
+    result, saved = _saved_indexers(monkeypatch, incoming)
+
+    assert result["success"] is True
+    assert saved == [STORED_INDEXERS[1]]
+
+
+# --------------------------------------------------------------------------- #
+# d. An address used by more than one saved indexer
+# --------------------------------------------------------------------------- #
+
+STORED_DUPLICATE_URL = [
+    {"name": "One", "url": "https://api.same.example", "api_key": "key-one"},
+    {"name": "Two", "url": "https://api.same.example", "api_key": "key-two"},
+]
+
+
+def test_ambiguous_address_refuses_the_save(monkeypatch):
+    """Without the matching row an address alone cannot say which key fits."""
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(r) for r in STORED_DUPLICATE_URL]})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{**STORED_DUPLICATE_URL[1], "api_key": ""}]},
+    )
+
+    assert result["success"] is False
+    assert "Two" in result["message"]
+    assert "more than one saved indexer" in result["message"]
+    assert saved == {}
+
+
+def test_unchanged_duplicate_rows_keep_their_own_keys(monkeypatch):
+    """Same positions means each blank cell belongs to the row at that position."""
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(r) for r in STORED_DUPLICATE_URL]})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{**row, "api_key": ""} for row in STORED_DUPLICATE_URL]},
+    )
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"] == STORED_DUPLICATE_URL
+
+
+# --------------------------------------------------------------------------- #
+# e. Testing the Newznab indexers
+# --------------------------------------------------------------------------- #
+
+
+class _NewznabRecorder:
+    """Stand-in for NewznabClient that records what it is asked to test."""
+
+    def __init__(self, monkeypatch):
+        self.built: list[tuple[str, str]] = []
+        self.result: tuple[bool, str] = (True, "Connected")
+        self.raises: Exception | None = None
+        recorder = self
+
+        class _Client:
+            def __init__(self, url: str, api_key: str) -> None:
+                recorder.built.append((url, api_key))
+
+            def test_connection(self) -> tuple[bool, str]:
+                if recorder.raises is not None:
+                    raise recorder.raises
+                return recorder.result
+
+        monkeypatch.setattr("shelfmark.release_sources.newznab.api.NewznabClient", _Client)
+
+
+def test_blank_key_on_an_unchanged_row_tests_with_the_stored_key(monkeypatch):
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_INDEXERS]})
+    recorder = _NewznabRecorder(monkeypatch)
+
+    result = execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{**row, "api_key": ""} for row in STORED_INDEXERS]},
+    )
+
+    assert result["success"] is True
+    assert [key for _, key in recorder.built] == ["geek-key", "dog-key"]
+
+
+def test_blank_key_on_a_new_url_tests_without_a_key(monkeypatch):
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_INDEXERS]})
+    recorder = _NewznabRecorder(monkeypatch)
+
+    execute_action(
+        "newznab_config",
+        "test_newznab",
+        {
+            "NEWZNAB_INDEXERS": [
+                {**STORED_INDEXERS[0], "api_key": ""},
+                {**STORED_INDEXERS[1], "url": "https://new.dognzb.example", "api_key": ""},
+            ]
+        },
+    )
+
+    assert recorder.built[1][1] == ""
+
+
+@pytest.mark.parametrize("as_exception", [False, True])
+def test_test_result_never_echoes_the_stored_key(monkeypatch, as_exception):
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_INDEXERS]})
+    recorder = _NewznabRecorder(monkeypatch)
+    if as_exception:
+        recorder.raises = RuntimeError("refused: key geek-key is invalid")
+    else:
+        recorder.result = (False, "Connection failed: key geek-key is invalid")
+
+    result = execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{**row, "api_key": ""} for row in STORED_INDEXERS]},
+    )
+
+    assert result["success"] is False
+    assert "geek-key" not in result["message"]
+    assert all("geek-key" not in detail for detail in result["details"])
+    assert any(MASK in detail for detail in result["details"])
+
+
+def test_result_message_and_details_are_scrubbed(monkeypatch):
+    """The callback's own message can quote a stored key, so it is scrubbed too."""
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_INDEXERS]})
+    tab = get_settings_tab("newznab_config")
+    assert tab is not None
+    action = next(
+        field
+        for field in tab.fields
+        if isinstance(field, ActionButton) and field.key == "test_newznab"
+    )
+
+    def _quote(*, current_values):
+        assert current_values == {}
+        return {
+            "success": False,
+            "message": "key geek-key was refused",
+            "details": ["https://api.nzbgeek.info?apikey=geek-key"],
+        }
+
+    monkeypatch.setattr(action, "callback", _quote)
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert result["message"] == "key (removed) was refused"
+    assert result["details"] == ["https://api.nzbgeek.info?apikey=(removed)"]
+
+
+def test_action_exception_is_scrubbed(monkeypatch):
+    """An exception out of the callback is a result too, and can quote the URL."""
+    _install_stored(monkeypatch, {"NEWZNAB_INDEXERS": [dict(row) for row in STORED_INDEXERS]})
+    tab = get_settings_tab("newznab_config")
+    assert tab is not None
+    action = next(
+        field
+        for field in tab.fields
+        if isinstance(field, ActionButton) and field.key == "test_newznab"
+    )
+
+    def _explode(**_kwargs):
+        raise RuntimeError("request to api.nzbgeek.info failed with key geek-key")
+
+    monkeypatch.setattr(action, "callback", _explode)
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert result["success"] is False
+    assert "geek-key" not in result["message"]
+    assert MASK in result["message"]
+
+
+# --------------------------------------------------------------------------- #
+# f. Saving notification routes
+# --------------------------------------------------------------------------- #
+
+STORED_ROUTES = [
+    {"event": ["all"], "url": "discord://1234567890/AbCdEfToken"},
+    {"event": ["request_created"], "url": "ntfys://someuser:s3cretpass@ntfy.sh/shelfmark"},
+]
+
+
+def _saved_routes(monkeypatch, incoming, stored=None):
+    routes = [dict(row) for row in (stored or STORED_ROUTES)]
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": routes})
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings("notifications", {"ADMIN_NOTIFICATION_ROUTES": incoming})
+
+    return result, saved
+
+
+def test_masked_route_with_edited_events_keeps_its_stored_url(monkeypatch):
+    incoming = [
+        {"event": ["download_complete"], "url": mask_credential_url(STORED_ROUTES[0]["url"])},
+        {"event": ["request_created"], "url": mask_credential_url(STORED_ROUTES[1]["url"])},
+    ]
+
+    result, saved = _saved_routes(monkeypatch, incoming)
+
+    rows = saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"]
+    assert result["success"] is True
+    assert [row["url"] for row in rows] == [row["url"] for row in STORED_ROUTES]
+    assert rows[0]["event"] == ["download_complete"]
+
+
+def test_masked_route_with_an_edited_visible_part_is_refused(monkeypatch):
+    incoming = [
+        {"event": ["all"], "url": mask_credential_url(STORED_ROUTES[0]["url"])},
+        {"event": ["all"], "url": "discord://9999999999/(removed)"},
+    ]
+
+    result, saved = _saved_routes(monkeypatch, incoming)
+
+    assert result["success"] is False
+    assert "Route 2" in result["message"]
+    assert saved == {}
+    assert "AbCdEfToken" not in result["message"]
+    assert "1234567890" not in result["message"]
+
+
+def test_typed_route_is_saved_as_typed(monkeypatch):
+    incoming = [{"event": ["all"], "url": "ntfys://ntfy.sh/newtopic"}]
+
+    result, saved = _saved_routes(monkeypatch, incoming)
+
+    assert result["success"] is True
+    assert saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"] == incoming
+
+
+def test_identical_masks_keep_their_own_urls_when_unchanged(monkeypatch):
+    stored = [
+        {"event": ["all"], "url": "discord://1111111111/TokenAAA"},
+        {"event": ["download_failed"], "url": "discord://2222222222/TokenBBB"},
+    ]
+    incoming = [{**row, "url": mask_credential_url(row["url"])} for row in stored]
+
+    result, saved = _saved_routes(monkeypatch, incoming, stored=stored)
+
+    rows = saved["notifications"]["ADMIN_NOTIFICATION_ROUTES"]
+    assert result["success"] is True
+    assert [row["url"] for row in rows] == [row["url"] for row in stored]
+
+
+def test_identical_masks_are_refused_after_a_deletion(monkeypatch):
+    stored = [
+        {"event": ["all"], "url": "discord://1111111111/TokenAAA"},
+        {"event": ["download_failed"], "url": "discord://2222222222/TokenBBB"},
+    ]
+    incoming = [{"event": ["download_failed"], "url": mask_credential_url(stored[1]["url"])}]
+
+    result, saved = _saved_routes(monkeypatch, incoming, stored=stored)
+
+    assert result["success"] is False
+    assert "Route 1" in result["message"]
+    assert saved == {}
+    assert "TokenAAA" not in result["message"]
+    assert "TokenBBB" not in result["message"]
+
+
+# --------------------------------------------------------------------------- #
+# g. Testing notification routes
+# --------------------------------------------------------------------------- #
+
+
+def _install_route_sender(monkeypatch, result=None):
+    from shelfmark.config import notifications_settings
+
+    sent: list[list[str]] = []
+
+    def _fake_send(urls):
+        sent.append(list(urls))
+        return result or {"success": True, "message": "Test notification sent"}
+
+    monkeypatch.setattr(notifications_settings, "send_test_notification", _fake_send)
+    return sent
+
+
+def test_unchanged_masked_routes_are_sent_to_the_stored_urls(monkeypatch):
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": [dict(r) for r in STORED_ROUTES]})
+    sent = _install_route_sender(monkeypatch)
+    incoming = [{**row, "url": mask_credential_url(row["url"])} for row in STORED_ROUTES]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is True
+    assert sent == [[row["url"] for row in STORED_ROUTES]]
+
+
+def test_unmatched_masked_route_is_not_sent(monkeypatch):
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": [dict(r) for r in STORED_ROUTES]})
+    sent = _install_route_sender(monkeypatch)
+    incoming = [
+        {**STORED_ROUTES[0], "url": "discord://9999999999/(removed)"},
+        {**STORED_ROUTES[1], "url": mask_credential_url(STORED_ROUTES[1]["url"])},
+    ]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is False
+    assert "Route 1" in result["message"]
+    assert sent == []
+
+
+def test_route_failure_detail_never_echoes_the_stored_url(monkeypatch):
+    _install_stored(monkeypatch, {"ADMIN_NOTIFICATION_ROUTES": [dict(r) for r in STORED_ROUTES]})
+    _install_route_sender(
+        monkeypatch,
+        result={
+            "success": False,
+            "message": "One or more routes failed",
+            "details": [f"discord: 401 for {STORED_ROUTES[0]['url']}"],
+        },
+    )
+    incoming = [{**row, "url": mask_credential_url(row["url"])} for row in STORED_ROUTES]
+
+    result = execute_action(
+        "notifications", "test_admin_notification", {"ADMIN_NOTIFICATION_ROUTES": incoming}
+    )
+
+    assert result["success"] is False
+    assert result["details"] == ["discord: 401 for discord://(removed)/(removed)"]
+
+
+# --------------------------------------------------------------------------- #
+# Scratch helpers for restore_table_value, kept close to the save cases
+# --------------------------------------------------------------------------- #
+
+
+def test_restore_table_value_passes_through_other_keys_and_non_lists():
+    assert restore_table_value("SOME_OTHER_TABLE", [{"a": 1}], []) == ([{"a": 1}], None)
+    assert restore_table_value("NEWZNAB_INDEXERS", "text", []) == ("text", None)
+
+
+def test_stored_table_secrets_lists_keys_and_url_credentials():
+    secrets = stored_table_secrets(
+        "ADMIN_NOTIFICATION_ROUTES",
+        [
+            {"event": ["all"], "url": "discord://1234567890/AbCdEfToken"},
+            {"event": ["all"], "url": "ntfys://ntfy.sh/shelfmark"},
+        ],
+    )
+
+    assert secrets == ["1234567890", "AbCdEfToken"]
+
+
+# --------------------------------------------------------------------------- #
+# h. Coverage of the declarations
+# --------------------------------------------------------------------------- #
+
+
+def _column_keys(field: TableField) -> list[str]:
+    columns = field.columns() if callable(field.columns) else field.columns
+    return [column["key"] for column in columns]
+
+
+def _table_fields() -> list[TableField]:
+    return [
+        settings_field
+        for tab in get_all_settings_tabs()
+        for settings_field in iter_value_fields(tab)
+        if isinstance(settings_field, TableField)
+    ]
+
+
+def test_every_password_column_is_declared():
+    """A new password-type column must be listed, or its values would be returned."""
+    for field in _table_fields():
+        columns = field.columns() if callable(field.columns) else field.columns
+        password_columns = [column["key"] for column in columns if column.get("type") == "password"]
+        if not password_columns:
+            continue
+        assert field.key in TABLE_SECRET_COLUMNS, field.key
+        assert TABLE_SECRET_COLUMNS[field.key][0] in password_columns
+
+
+def test_declared_tables_exist_with_their_columns():
+    tables = {field.key: field for field in _table_fields()}
+
+    for key, (secret_column, address_column) in TABLE_SECRET_COLUMNS.items():
+        assert key in tables
+        assert {secret_column, address_column} <= set(_column_keys(tables[key]))
+
+    for key, url_column in TABLE_CREDENTIAL_URL_COLUMNS.items():
+        assert key in tables
+        assert url_column in _column_keys(tables[key])

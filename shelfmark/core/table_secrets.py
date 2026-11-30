@@ -1,0 +1,341 @@
+"""Table cells that hold a secret: hidden on read and restored on save.
+
+A TableField travels to the browser as a whole list of rows, so a password-type
+column or a notification URL that carries its credential inside the URL itself
+would hand the stored secret back from the settings API. ``serialize_field``
+blanks such a cell and masks such a URL through :func:`mask_table_value`. A save
+or a Test then fills a blank, or unchanged masked, cell back from the stored row
+with the same address through :func:`restore_table_value`, and only from that
+row, so a stored secret never follows a row to a new address. An action result
+is scrubbed with :func:`stored_table_secrets`, because a client or Apprise error
+can quote the URL it used, credential included.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
+
+from shelfmark.core.action_secrets import normalize_address
+
+# The token ``shelfmark.core.redaction`` already uses for removed credentials.
+MASK = "(removed)"
+
+# Setting key -> (secret column, address column it is matched by).
+#
+# A table listed here is blanked in that column on read. On save and on a Test a
+# blank cell is filled from the stored row with the same address value, and never
+# from a row at another address. The columns are named here rather than added to
+# the field's column dicts, because those are sent to the frontend.
+TABLE_SECRET_COLUMNS: dict[str, tuple[str, str]] = {
+    "NEWZNAB_INDEXERS": ("api_key", "url"),
+}
+
+# Setting key -> column holding a URL that may carry its credential itself, such
+# as an Apprise route. On read the credential part is masked; on save and on a
+# Test an unchanged masked cell is filled from the stored URL with the same mask.
+TABLE_CREDENTIAL_URL_COLUMNS: dict[str, str] = {
+    "ADMIN_NOTIFICATION_ROUTES": "url",
+    "USER_NOTIFICATION_ROUTES": "url",
+}
+
+_SCHEME_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def _apprise_module() -> Any | None:
+    """Import apprise on first use, so a missing library cannot fail a read."""
+    try:
+        import apprise
+    except ImportError:
+        return None
+    return apprise
+
+
+def _url_parts(url: str) -> dict[str, str]:
+    """Split a URL into the parts whose content identifies its credential.
+
+    Path segments and query values are keyed by position so the same URL in both
+    of Apprise's privacy modes lines up part by part. The host is taken from the
+    netloc text, not from ``urlsplit().hostname``: the latter lowercases it, and
+    some services (Slack, Pushover) keep a token in the host.
+    """
+    split = urlsplit(url)
+    userinfo, at, host = split.netloc.rpartition("@")
+    if not at:
+        userinfo, host = "", split.netloc
+    username, colon, password = userinfo.partition(":")
+    if not colon:
+        password = ""
+
+    segments = split.path.split("/")[1:]
+    while segments and segments[-1] == "":
+        segments.pop()
+
+    parts = {"user": username, "password": password, "host": host}
+    for index, segment in enumerate(segments):
+        parts[f"path:{index}"] = segment
+    for index, (name, value) in enumerate(parse_qsl(split.query, keep_blank_values=True)):
+        parts[f"query:{index}:{name}"] = value
+    return parts
+
+
+def _secret_parts(url: str) -> list[str] | None:
+    """Return the URL parts Apprise reports as secret, or None when unknown.
+
+    Apprise shows a masked URL in privacy mode, and its service plugin decides
+    which parts that covers. A URL it cannot parse, cannot instantiate, or
+    serializes with a different set of parts cannot be checked, so the caller
+    masks the whole URL instead of guessing.
+    """
+    apprise = _apprise_module()
+    if apprise is None:
+        return None
+    try:
+        plugin = apprise.Apprise.instantiate(url)
+    except Exception:  # noqa: BLE001 - a rejected URL must not fail the caller
+        return None
+    if plugin is None:
+        return None
+    try:
+        open_url = plugin.url(privacy=False)
+        private_url = plugin.url(privacy=True)
+    except Exception:  # noqa: BLE001 - plugin without a usable URL
+        return None
+    if not isinstance(open_url, str) or not isinstance(private_url, str):
+        return None
+    try:
+        open_parts = _url_parts(open_url)
+        private_parts = _url_parts(private_url)
+    except ValueError:
+        return None
+    if open_parts.keys() != private_parts.keys():
+        return None
+
+    secrets: list[str] = []
+    for name, value in open_parts.items():
+        if private_parts[name] == value:
+            continue
+        secret = unquote(value).strip()
+        if secret:
+            secrets.append(secret)
+    return secrets
+
+
+def _full_mask(url: str) -> str:
+    """Mask the whole URL, keeping only a scheme the form can still validate."""
+    match = _SCHEME_PREFIX.match(url)
+    if match:
+        return f"{match.group(0)}{MASK}"
+    return MASK
+
+
+def _apply_mask(url: str, secrets: list[str]) -> str:
+    """Replace each secret in the original URL, longest form first.
+
+    The mask is applied to the string the user saved, not to Apprise's rewritten
+    URL, so placeholder paths such as ``{User}`` survive. A secret that still
+    shows up afterwards (because it was percent-encoded differently, or nested in
+    another part) means the partial mask is not trustworthy, so the whole URL is
+    masked.
+    """
+    forms: list[str] = []
+    for secret in secrets:
+        for form in (secret, quote(secret, safe="")):
+            if form and form not in forms:
+                forms.append(form)
+
+    masked = url
+    for form in sorted(forms, key=len, reverse=True):
+        masked = masked.replace(form, MASK)
+
+    decoded = unquote(masked).lower()
+    if any(secret.lower() in decoded for secret in secrets):
+        return _full_mask(url)
+    return masked
+
+
+def mask_credential_url(url: str) -> str:
+    """Return the URL with its credential parts replaced by MASK. Never raises."""
+    if not isinstance(url, str) or not url:
+        return url
+    try:
+        secrets = _secret_parts(url)
+    except Exception:  # noqa: BLE001 - masking runs on a read and must never fail it
+        return _full_mask(url)
+    if secrets is None:
+        return _full_mask(url)
+    if not secrets:
+        return url
+    return _apply_mask(url, secrets)
+
+
+def _cell(row: dict[str, Any], column: str) -> str:
+    value = row.get(column)
+    return "" if value is None else str(value)
+
+
+def _rows(value: object) -> list[dict[str, Any]]:
+    """Keep row positions so an index still names the same saved row."""
+    if not isinstance(value, list):
+        return []
+    return [row if isinstance(row, dict) else {} for row in value]
+
+
+def mask_table_value(key: str, rows: object) -> object:
+    """Return new rows with the secret cells of a mapped table hidden."""
+    if not isinstance(rows, list):
+        return rows
+
+    secret_layout = TABLE_SECRET_COLUMNS.get(key)
+    if secret_layout is not None:
+        column = secret_layout[0]
+        return [{**row, column: ""} if isinstance(row, dict) else row for row in rows]
+
+    url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
+    if url_column is None:
+        return rows
+
+    masked: list[object] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            masked.append(row)
+            continue
+        masked.append({**row, url_column: mask_credential_url(_cell(row, url_column))})
+    return masked
+
+
+def _restore_secret_cells(
+    secret_column: str,
+    address_column: str,
+    incoming: list[object],
+    stored: object,
+) -> tuple[object, str | None]:
+    """Fill blank secret cells from a stored row with the same address."""
+    incoming_rows = _rows(incoming)
+    stored_rows = _rows(stored)
+    addresses = [normalize_address(_cell(row, address_column)) for row in incoming_rows]
+    stored_addresses = [normalize_address(_cell(row, address_column)) for row in stored_rows]
+    same_rows = addresses == stored_addresses
+
+    restored: list[object] = list(incoming)
+    for index, row in enumerate(incoming_rows):
+        if not isinstance(incoming[index], dict):
+            continue
+        if _cell(row, secret_column).strip():
+            continue  # a typed secret wins over the stored one
+
+        if same_rows:
+            restored[index] = {**row, secret_column: _cell(stored_rows[index], secret_column)}
+            continue
+
+        candidates = {
+            _cell(stored_row, secret_column)
+            for stored_row in stored_rows
+            if _cell(stored_row, secret_column)
+            and normalize_address(_cell(stored_row, address_column)) == addresses[index]
+        }
+        if len(candidates) == 1:
+            restored[index] = {**row, secret_column: next(iter(candidates))}
+            continue
+        if len(candidates) > 1:
+            name = _cell(row, "name").strip() or addresses[index] or "this indexer"
+            return incoming, (
+                f"Enter the API key for {name} again: "
+                "more than one saved indexer uses that address."
+            )
+        # No saved key for this address: a key is not carried to a new one.
+        restored[index] = {**row, secret_column: ""}
+
+    return restored, None
+
+
+def _restore_url_cells(
+    column: str,
+    incoming: list[object],
+    stored: object,
+) -> tuple[object, str | None]:
+    """Fill unchanged masked URL cells from the stored route with the same mask."""
+    incoming_rows = _rows(incoming)
+    stored_rows = _rows(stored)
+    stored_urls = [_cell(row, column) for row in stored_rows]
+    stored_masks = [mask_credential_url(url) for url in stored_urls]
+    incoming_urls = [_cell(row, column) for row in incoming_rows]
+    same_rows = incoming_urls == stored_masks
+
+    restored: list[object] = list(incoming)
+    for index, row in enumerate(incoming_rows):
+        if not isinstance(incoming[index], dict):
+            continue
+        url = _cell(row, column)
+        if MASK not in url:
+            continue  # a typed URL is used as typed
+
+        if same_rows:
+            restored[index] = {**row, column: stored_urls[index]}
+            continue
+
+        matches = {
+            stored_url
+            for stored_url, stored_mask in zip(stored_urls, stored_masks, strict=True)
+            if stored_mask == url
+        }
+        if len(matches) == 1:
+            restored[index] = {**row, column: next(iter(matches))}
+            continue
+        return incoming, (
+            f"Route {index + 1}: enter the full notification URL again; "
+            "its hidden credential does not match one saved route."
+        )
+
+    return restored, None
+
+
+def restore_table_value(key: str, incoming: object, stored: object) -> tuple[object, str | None]:
+    """Return the value a save or a Test should use, and why it cannot be one.
+
+    Only a whole stored value is copied, never a spliced one: a blank or masked
+    cell is replaced by the stored cell of the same row (same position when the
+    address column is unchanged, otherwise the single stored row with the same
+    address), and an ambiguous or unmatched cell is an error instead.
+    """
+    if not isinstance(incoming, list):
+        return incoming, None
+
+    secret_layout = TABLE_SECRET_COLUMNS.get(key)
+    if secret_layout is not None:
+        return _restore_secret_cells(secret_layout[0], secret_layout[1], incoming, stored)
+
+    url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
+    if url_column is None:
+        return incoming, None
+    return _restore_url_cells(url_column, incoming, stored)
+
+
+def _url_secrets_or_url(url: str) -> list[str]:
+    """Return what must be scrubbed from a result for one stored URL."""
+    if not url:
+        return []
+    parts = _secret_parts(url)
+    if parts is None:
+        return [url]
+    if parts and _apply_mask(url, parts) == _full_mask(url):
+        return [url]
+    return parts
+
+
+def stored_table_secrets(key: str, stored: object) -> list[str]:
+    """Return every stored secret of a mapped table, for scrubbing a Test result."""
+    rows = _rows(stored)
+    secrets: list[str] = []
+
+    secret_layout = TABLE_SECRET_COLUMNS.get(key)
+    if secret_layout is not None:
+        secrets.extend(_cell(row, secret_layout[0]) for row in rows)
+
+    url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
+    if url_column is not None:
+        for row in rows:
+            secrets.extend(_url_secrets_or_url(_cell(row, url_column)))
+
+    return list(dict.fromkeys(secret for secret in secrets if secret))
