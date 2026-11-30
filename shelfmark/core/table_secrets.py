@@ -5,10 +5,11 @@ column or a notification URL that carries its credential inside the URL itself
 would hand the stored secret back from the settings API. ``serialize_field``
 blanks such a cell and masks such a URL through :func:`mask_table_value`. A save
 or a Test then fills a blank, or unchanged masked, cell back from the stored row
-through :func:`restore_table_value`. A row is matched on its address (or mask)
-and its other cells, so a stored secret stays with the row it was saved for even
-when rows sharing an address are reordered; position decides only when the whole
-sequence of row identities is unchanged. An action result is scrubbed with
+through :func:`restore_table_value`. A row is matched on its address (or mask),
+and its other cells decide between stored rows that share one, so a stored secret
+stays with the row it was saved for even when rows sharing an address are
+reordered; position decides only when the whole sequence of row identities is
+unchanged. An action result is scrubbed with
 :func:`stored_table_secrets`, because a client or Apprise error can quote the
 URL it used, credential included.
 """
@@ -410,12 +411,12 @@ def restore_table_value(key: str, incoming: object, stored: object) -> tuple[obj
     """Return the value a save or a Test should use, and why it cannot be one.
 
     A blank or masked cell is replaced by the stored cell of the row with the
-    same address (or mask) and the same other cells. A blank key with no stored
-    row at its address stays blank; an unmatched masked URL and any ambiguous
-    cell are refused instead of guessed. Position alone is used only when every
-    row identity in the sequence is unchanged. A route table sent as a single row
-    object is restored as a one-row list, the shape the notifications save
-    handler stores anyway.
+    same address (or mask); its other cells decide between stored rows that share
+    it. A blank key with no stored row at its address stays blank; an unmatched
+    masked URL and any ambiguous cell are refused instead of guessed. Position
+    alone is used only when every row identity in the sequence is unchanged. A
+    route table sent as a single row object is restored as a one-row list, the
+    shape the notifications save handler stores anyway.
     """
     secret_layout = TABLE_SECRET_COLUMNS.get(key)
     if secret_layout is not None:
