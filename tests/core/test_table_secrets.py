@@ -874,6 +874,54 @@ def test_newznab_test_result_scrubs_the_plus_encoded_key(monkeypatch):
     assert "(removed)" in result["details"][0]
 
 
+def test_stored_keys_are_stripped_for_scrubbing():
+    """The Newznab source trims the cell, so the scrub list holds the trimmed key."""
+    secrets = stored_table_secrets(
+        "NEWZNAB_INDEXERS",
+        [{"name": "S", "url": "https://x.example", "api_key": " kA "}],
+    )
+    blank = stored_table_secrets(
+        "NEWZNAB_INDEXERS",
+        [{"name": "S", "url": "https://x.example", "api_key": "  "}],
+    )
+
+    assert secrets == ["kA"]
+    assert blank == []
+
+
+def test_newznab_test_result_scrubs_the_stripped_key(monkeypatch):
+    """The key is sent trimmed, so a client quoting it must not pass the raw cell."""
+    stored = {
+        "NEWZNAB_INDEXERS": [{"name": "Padded", "url": "https://x.example", "api_key": " kA "}]
+    }
+    _install_stored(monkeypatch, stored)
+    _install_config_get(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    recorder.result = (False, "request to https://x.example/api?t=caps&apikey=kA failed")
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert result["success"] is False
+    assert "kA" not in result["message"]
+    assert all("kA" not in detail for detail in result["details"])
+    assert "(removed)" in result["details"][0]
+
+
+def test_a_whitespace_only_key_does_not_touch_the_result_text(monkeypatch):
+    """A stored blank key is not a secret, so ordinary spaces stay as they are."""
+    stored = {"NEWZNAB_INDEXERS": [{"name": "Blank", "url": "https://x.example", "api_key": " "}]}
+    _install_stored(monkeypatch, stored)
+    _install_config_get(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+    recorder.result = (False, "no key was sent")
+
+    result = execute_action("newznab_config", "test_newznab", {})
+
+    assert result["success"] is False
+    assert result["message"] == "One or more Newznab indexers failed"
+    assert result["details"] == ["Blank: no key was sent"]
+
+
 # --------------------------------------------------------------------------- #
 # k. A route table sent as a single row object
 # --------------------------------------------------------------------------- #

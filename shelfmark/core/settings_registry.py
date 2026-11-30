@@ -1282,9 +1282,9 @@ def _scrub_action_result(result: Any, secrets: list[str]) -> Any:
 
     A Newznab client or Apprise can quote the URL it used, credential included,
     in an error. The secrets are the snapshot ``execute_action`` took before the
-    callback ran, so a change on disk between the two cannot hide one the
-    callback received. With no mapped tables the list is empty and the result is
-    returned as is.
+    callback ran: the same stored table values it restored ``current_values``
+    from. With no mapped tables the list is empty and the result is returned as
+    is.
     """
     if not isinstance(result, dict) or not secrets:
         return result
@@ -1361,9 +1361,9 @@ def execute_action(
                             if field is not None and isinstance(field, PasswordField) and not value:
                                 values_to_pass.pop(key, None)
                         # A blank or unchanged masked table cell means "use the
-                        # stored value", but only from the stored row with the
-                        # same address and the same other cells, never from a
-                        # row at another one.
+                        # stored value" of a row with the same address (or
+                        # mask); the other cells only decide between rows that
+                        # share it.
                         for key in list(values_to_pass):
                             if (
                                 key not in TABLE_SECRET_COLUMNS

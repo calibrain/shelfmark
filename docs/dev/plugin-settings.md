@@ -216,7 +216,7 @@ TABLE_SECRET_COLUMNS = {
 }
 ```
 
-A column that holds a URL carrying its own credential, such as an Apprise route URL, goes in `TABLE_CREDENTIAL_URL_COLUMNS` instead; on read its credential is replaced by `(removed)`, and an unchanged masked value is restored from the saved URL. The credential is the parts Apprise treats as private, plus the values of its custom header, query and payload parameters (`+`, `-` and `:` parameter names). A blank or masked cell is only ever filled from a saved row with the same address (or mask) and the same other cells, so a saved secret cannot follow a row to a new one; two rows that share an address and differ in another cell keep their own values. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is listed.
+A column that holds a URL carrying its own credential, such as an Apprise route URL, goes in `TABLE_CREDENTIAL_URL_COLUMNS` instead; on read its credential is replaced by `(removed)`, and an unchanged masked value is restored from the saved URL. The credential is the parts Apprise treats as private, plus the values of its custom header, query and payload parameters (`+`, `-` and `:` parameter names). A blank or masked cell is only ever filled from a saved row with the same address (or mask); the other cells only decide between saved rows that share it, so a saved secret cannot follow a row to a new address. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is listed.
 
 ### ActionButton
 

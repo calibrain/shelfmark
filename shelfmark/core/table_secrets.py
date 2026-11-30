@@ -5,11 +5,12 @@ column or a notification URL that carries its credential inside the URL itself
 would hand the stored secret back from the settings API. ``serialize_field``
 blanks such a cell and masks such a URL through :func:`mask_table_value`. A save
 or a Test then fills a blank, or unchanged masked, cell back from the stored row
-through :func:`restore_table_value`: rows are matched on their address and every
-other cell, never on their position, so a stored secret stays with the row it
-was saved for even when rows sharing an address are reordered. An action result
-is scrubbed with :func:`stored_table_secrets`, because a client or Apprise error
-can quote the URL it used, credential included.
+through :func:`restore_table_value`. A row is matched on its address (or mask)
+and its other cells, so a stored secret stays with the row it was saved for even
+when rows sharing an address are reordered; position decides only when the whole
+sequence of row identities is unchanged. An action result is scrubbed with
+:func:`stored_table_secrets`, because a client or Apprise error can quote the
+URL it used, credential included.
 """
 
 from __future__ import annotations
@@ -287,8 +288,8 @@ def _restore_secret_cells(
     """Fill blank secret cells from the stored row with the same content.
 
     The row identity is the normalized address plus the canonical other cells, so
-    a renamed or reordered row is matched on what identifies it and not on its
-    position. Straight position is used only when the whole identity sequence is
+    a renamed or reordered row is matched on what identifies it rather than on
+    where it sits. Position decides only when the whole identity sequence is
     unchanged, which is what an untouched save sends.
     """
     incoming_rows = _rows(incoming)
@@ -355,9 +356,9 @@ def _restore_url_cells(
     """Fill unchanged masked URL cells from the stored route with the same content.
 
     The row identity is the masked URL plus the canonical other cells (the event
-    list for a route), so two routes that mask the same stay apart. Straight
-    position is used only when the whole identity sequence is unchanged, which is
-    what an untouched save sends.
+    list for a route), so two routes that mask the same stay apart. Position
+    decides only when the whole identity sequence is unchanged, which is what an
+    untouched save sends.
     """
     incoming_rows = _rows(incoming)
     stored_rows = _rows(stored)
@@ -409,11 +410,12 @@ def restore_table_value(key: str, incoming: object, stored: object) -> tuple[obj
     """Return the value a save or a Test should use, and why it cannot be one.
 
     A blank or masked cell is replaced by the stored cell of the row with the
-    same address (or mask) and the same other cells, and an ambiguous or
-    unmatched cell is an error instead of a guess. Position alone is used only
-    when every row identity in the sequence is unchanged. A route table sent as
-    a single row object is restored as a one-row list, the shape the
-    notifications save handler stores anyway.
+    same address (or mask) and the same other cells. A blank key with no stored
+    row at its address stays blank; an unmatched masked URL and any ambiguous
+    cell are refused instead of guessed. Position alone is used only when every
+    row identity in the sequence is unchanged. A route table sent as a single row
+    object is restored as a one-row list, the shape the notifications save
+    handler stores anyway.
     """
     secret_layout = TABLE_SECRET_COLUMNS.get(key)
     if secret_layout is not None:
@@ -453,7 +455,9 @@ def stored_table_secrets(key: str, stored: object) -> list[str]:
 
     secret_layout = TABLE_SECRET_COLUMNS.get(key)
     if secret_layout is not None:
-        secrets.extend(_cell(row, secret_layout[0]) for row in rows)
+        # The table's consumer trims the cell before it uses it, so the result
+        # has to quote the trimmed value to match what was sent.
+        secrets.extend(_cell(row, secret_layout[0]).strip() for row in rows)
 
     url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
     if url_column is not None:
