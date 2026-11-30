@@ -291,7 +291,7 @@ def _prepared_endpoint(url: str) -> str:
 
     ``requests`` removes dot segments, decodes a percent-escaped host, converts
     an international host to its encoded form and normalizes path escapes, so
-    every spelling that sends the same request comes out the same here.
+    spellings ``requests`` prepares to the same URL come out the same here.
     """
     request = PreparedRequest()
     request.prepare_url(url, None)
@@ -315,9 +315,10 @@ def _table_address(value: object, endpoint: Callable[[str], str] | None = None) 
 
     The cell is read as an HTTP URL the way the client reads it, the table's
     endpoint rule is applied when it has one, and the result is the URL
-    ``requests`` prepares with a default port dropped, so every spelling that
-    sends the same request is one address. A cell that is not a URL, or that the
-    parser rejects, is compared as its trimmed text, without the endpoint rule.
+    ``requests`` prepares with a default port dropped, so spellings ``requests``
+    prepares to the same URL are one address. A cell that is not a URL, or that
+    the parser rejects, is compared as its trimmed text, without the endpoint
+    rule.
     """
     text = value if isinstance(value, str) else None
     try:
