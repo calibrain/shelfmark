@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from shelfmark.core.action_secrets import normalize_address
+from shelfmark.core.utils import normalize_http_url
 
 # The token ``shelfmark.core.redaction`` already uses for removed credentials.
 MASK = "(removed)"
@@ -280,6 +281,16 @@ def _identity(
     return (anchor, *(_canonical_cell(row.get(column)) for column in other_columns))
 
 
+def _table_address(value: object) -> str:
+    """Return the address a table client connects to for one address cell.
+
+    A missing scheme, surrounding quotes, a trailing slash, a query string and a
+    fragment do not make a new endpoint, so none of them may make a new row.
+    """
+    text = value if isinstance(value, str) else None
+    return normalize_http_url(text) or normalize_address(value)
+
+
 def _secret_refusal_message(row: dict[str, Any], address_column: str) -> str:
     """Return why a blank key cannot be matched to one saved indexer."""
     name = _cell(row, "name").strip() or normalize_address(_cell(row, address_column))
@@ -305,10 +316,10 @@ def _restore_secret_cells(
 ) -> tuple[object, str | None]:
     """Fill blank secret cells from the stored row with the same content.
 
-    The row identity is the normalized address plus the canonical other cells, so
-    a renamed or reordered row is matched on what identifies it rather than on
-    where it sits. Position decides only when the whole identity sequence is
-    unchanged, which is what an untouched save sends.
+    The row identity is the address the client connects to plus the canonical
+    other cells, so a renamed or reordered row is matched on what identifies it
+    rather than on where it sits. Position decides only when the whole identity
+    sequence is unchanged, which is what an untouched save sends.
     """
     incoming_rows = _rows(incoming)
     stored_rows = _rows(stored)
@@ -317,7 +328,7 @@ def _restore_secret_cells(
     )
 
     def _row_identity(row: dict[str, Any]) -> tuple[object, ...]:
-        return _identity(row, normalize_address(_cell(row, address_column)), other_columns)
+        return _identity(row, _table_address(_cell(row, address_column)), other_columns)
 
     identities = [_row_identity(row) for row in incoming_rows]
     stored_identities = [_row_identity(row) for row in stored_rows]
@@ -335,11 +346,11 @@ def _restore_secret_cells(
             restored[index] = {**row, secret_column: _cell(stored_rows[index], secret_column)}
             continue
 
-        address = normalize_address(_cell(row, address_column))
+        address = _table_address(_cell(row, address_column))
         candidates = [
             stored_row
             for stored_row in stored_rows
-            if normalize_address(_cell(stored_row, address_column)) == address
+            if _table_address(_cell(stored_row, address_column)) == address
         ]
         if not candidates:
             # No saved row at this address: a key is not carried to a new one.

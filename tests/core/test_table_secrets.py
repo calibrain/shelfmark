@@ -1590,3 +1590,72 @@ def test_restore_invariant_for_route_tables(monkeypatch):
             _check_route_restore(stored, stored_identities, incoming, restored)
             checked += 1
     assert checked > 0
+
+
+# --------------------------------------------------------------------------- #
+# p. The address the client connects to
+# --------------------------------------------------------------------------- #
+
+INDEXER_ADDRESS_CASES = [
+    ("indexer.example", "http://indexer.example"),
+    ("http://indexer.example/", "indexer.example"),
+    ("http://indexer.example/api?apikey=old", "http://indexer.example/api"),
+]
+
+
+@pytest.mark.parametrize(("stored_url", "sent_url"), INDEXER_ADDRESS_CASES)
+def test_the_same_indexer_address_keeps_its_key(monkeypatch, stored_url, sent_url):
+    """A scheme, a trailing slash or a query string is the same endpoint."""
+    stored = [{"name": "N", "url": stored_url, "api_key": "kA"}]
+    _stored_indexers(monkeypatch, stored)
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"][0]["api_key"] == "kA"
+
+
+@pytest.mark.parametrize(("stored_url", "sent_url"), INDEXER_ADDRESS_CASES)
+def test_the_same_indexer_address_is_tested_with_its_key(monkeypatch, stored_url, sent_url):
+    stored = [{"name": "N", "url": stored_url, "api_key": "kA"}]
+    _stored_indexers(monkeypatch, stored)
+    recorder = _NewznabRecorder(monkeypatch)
+
+    result = execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": sent_url, "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert [key for _, key in recorder.built] == ["kA"]
+
+
+def test_another_indexer_address_gets_no_stored_key(monkeypatch):
+    _stored_indexers(monkeypatch, [{"name": "N", "url": "indexer.example", "api_key": "kA"}])
+    saved = _install_save_recorder(monkeypatch)
+
+    result = update_settings(
+        "newznab_config",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": "http://other.example", "api_key": ""}]},
+    )
+
+    assert result["success"] is True
+    assert saved["newznab_config"]["NEWZNAB_INDEXERS"][0]["api_key"] == ""
+
+
+def test_another_indexer_address_is_tested_without_a_key(monkeypatch):
+    _stored_indexers(monkeypatch, [{"name": "N", "url": "indexer.example", "api_key": "kA"}])
+    recorder = _NewznabRecorder(monkeypatch)
+
+    execute_action(
+        "newznab_config",
+        "test_newznab",
+        {"NEWZNAB_INDEXERS": [{"name": "N", "url": "http://other.example", "api_key": ""}]},
+    )
+
+    assert [key for _, key in recorder.built] == [""]
