@@ -34,6 +34,8 @@ The settings page doesn't show the API key of a Newznab indexer, and in a notifi
 
 A saved key doesn't follow an indexer to a new address, so if you change an indexer's address, enter its key again. If Shelfmark can't tell which saved row an empty key or a `(removed)` URL belongs to, for example two indexers with the same address and different keys, or two routes whose URLs look the same once masked, it asks for that key or URL again instead of guessing. Type the full value and save.
 
+To remove an indexer's key, delete the indexer and save, then add it again without a key. Doing both in one save brings the saved key back.
+
 ## Reporting an issue
 
 Open an issue on [GitHub](https://github.com/calibrain/shelfmark/issues) and fill in the bug report template. A description of what you expected, the steps to reproduce it and the debug bundle are what make a problem findable.
