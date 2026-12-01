@@ -124,6 +124,8 @@ Admins can override the default ebook/audiobook modes and request rules for indi
 
 An admin sees who declined a request and when on its card, with the admin note if one was given.
 
+A search result that already has a pending request carries an amber **Requested** pill for each format it was requested in. The pill comes from the pending requests in the Activity sidebar and goes when the request is decided, so a fulfilled, rejected or cancelled request doesn't show one.
+
 ### Retrying a failed release
 
 When a release fails for a request and the request goes back to pending, its owner can press **Download** on that release again, if their [policy](#policy-modes) lets them download it directly. The download goes through the request, so the request doesn't stay pending.
