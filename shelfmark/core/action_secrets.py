@@ -118,7 +118,7 @@ _ADDRESS_CHANGED_MESSAGE = (
 )
 
 
-def _normalize(value: object) -> str:
+def normalize_address(value: object) -> str:
     """Trim whitespace and trailing slashes; any other difference is a change."""
     if value is None:
         return ""
@@ -168,7 +168,7 @@ def stored_secret_block_message(
                 return True
             saved = stored if stored is not None else field.default
             return values[key] != bool(saved)
-        return _normalize(values[key]) != _normalize(stored)
+        return normalize_address(values[key]) != normalize_address(stored)
 
     if not any(_changed(key) for key in destination_keys):
         return None

@@ -15,6 +15,14 @@ from shelfmark.release_sources.prowlarr.torznab import parse_torznab_xml
 logger = setup_logger(__name__)
 
 
+def api_endpoint(base_url: str) -> str:
+    """Return the Newznab API endpoint for a base URL: ``/api`` appended unless it ends with it."""
+    base = base_url.rstrip("/")
+    if not base.endswith("/api"):
+        return base + "/api"
+    return base
+
+
 class NewznabClient:
     """Client for any Newznab-compatible indexer API."""
 
@@ -26,12 +34,7 @@ class NewznabClient:
 
     def _api_url(self) -> str:
         """Return the Newznab API endpoint URL."""
-        base = self.base_url.rstrip("/")
-        # Many indexers expose the API at /api; others at the root with ?page=rss.
-        # Prefer /api if the base URL doesn't already end with it.
-        if not base.endswith("/api"):
-            return base + "/api"
-        return base
+        return api_endpoint(self.base_url)
 
     def _get(
         self,
