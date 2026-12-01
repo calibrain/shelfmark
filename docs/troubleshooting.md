@@ -28,6 +28,12 @@ The log has a line starting `Local download refused` that says why. A refusal do
 
 Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the connection security or certificate setting) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
 
+## A saved API key is blank, or a notification URL shows `(removed)`
+
+The settings page doesn't show the API key of a Newznab indexer, and in a notification route URL it shows `(removed)` in place of the part that is a credential. What is saved is still there. Leave a key box empty, or leave a `(removed)` URL as it is, and saving or pressing Test keeps the saved value.
+
+A saved key doesn't follow an indexer to a new address, so if you change an indexer's address, enter its key again. If Shelfmark can't tell which saved row an empty key or a `(removed)` URL belongs to, for example two indexers with the same address and different keys, or two routes whose URLs look the same once masked, it asks for that key or URL again instead of guessing. Type the full value and save.
+
 ## Reporting an issue
 
 Open an issue on [GitHub](https://github.com/calibrain/shelfmark/issues) and fill in the bug report template. A description of what you expected, the steps to reproduce it and the debug bundle are what make a problem findable.
