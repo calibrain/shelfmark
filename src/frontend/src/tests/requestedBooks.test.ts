@@ -17,6 +17,18 @@ const book = (overrides: Partial<Book> = {}): Book => ({
   ...overrides,
 });
 
+const isBook = (value: unknown): value is Book =>
+  typeof value === 'object' && value !== null && 'id' in value;
+
+// A result parsed from JSON, as it arrives off the wire, so the types do not vouch for it.
+const fromWire = (providerId: string): Book => {
+  const parsed: unknown = JSON.parse(
+    `{"id": "bk1", "title": "T", "author": "A", "provider": "hardcover", "provider_id": ${providerId}}`,
+  );
+  if (!isBook(parsed)) throw new Error('not a book');
+  return parsed;
+};
+
 const request = (overrides: Partial<RequestRecord> = {}): RequestRecord => ({
   id: 1,
   user_id: 7,
@@ -101,6 +113,11 @@ describe('bookRequestKeys', () => {
 
   it('yields nothing for a result with no identity', () => {
     expect(bookRequestKeys(book({ id: '', provider_id: '' }))).toEqual([]);
+  });
+
+  it('reads a numeric id the way a request stores it, and never throws on one', () => {
+    expect(bookRequestKeys(fromWire('12345'))).toEqual(['hardcover:12345']);
+    expect(bookRequestKeys(fromWire('{"nested": true}'))).toEqual([]);
   });
 });
 

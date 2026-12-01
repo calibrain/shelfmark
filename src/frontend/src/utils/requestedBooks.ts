@@ -42,8 +42,9 @@ const requestKey = (provider: unknown, providerId: unknown): string => {
  * to read as "not requested".
  */
 export const bookRequestKeys = (book: Book): string[] => {
-  const id = (book.provider_id || book.id || '').trim();
-  if (!id) return [];
+  // requestKey trims a string and stringifies a number, and returns '' for anything
+  // else, so an id of an unexpected type reads as "not requested" and never throws.
+  const id: unknown = book.provider_id || book.id;
 
   const keys = new Set<string>();
   for (const provider of [book.provider || 'metadata', book.source || book.provider]) {
