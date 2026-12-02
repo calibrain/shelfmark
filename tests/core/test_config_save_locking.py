@@ -397,11 +397,18 @@ def test_a_refresh_while_a_save_serializes_sees_the_previous_settings(monkeypatc
 
 
 class _ReaderStartsMidWrite:
-    """A file opened for writing that starts a reader after truncation, before writing."""
+    """A file opened for writing that starts a reader after truncation and waits for it to contend."""
 
-    def __init__(self, file, start_reader: Callable[[], threading.Thread], waited: list[bool]):
+    def __init__(
+        self,
+        file,
+        start_reader: Callable[[], threading.Thread],
+        io_lock: _WatchedSaveLock,
+        waited: list[bool],
+    ):
         self._file = file
         self._start_reader = start_reader
+        self._io_lock = io_lock
         self._waited = waited
 
     def __enter__(self):
@@ -412,9 +419,10 @@ class _ReaderStartsMidWrite:
         return self._file.__exit__(*exc_info)
 
     def write(self, text: str) -> int:
-        reader = self._start_reader()
-        reader.join(timeout=0.3)  # time to read the truncated file, unless it has to wait
-        self._waited.append(reader.is_alive())
+        self._start_reader()
+        if not self._io_lock.attempted.wait(timeout=5):
+            pytest.fail("the reader never asked for the config I/O lock")
+        self._waited.append(self._io_lock.blocked_on_entry is True)
         return self._file.write(text)
 
 
@@ -423,15 +431,18 @@ def _read_during_the_next_write(
 ) -> tuple[list[bool], list[object], list[threading.Thread]]:
     """Run ``read`` in another thread while ``file_name`` is truncated but not yet written.
 
-    Returns whether the reader had to wait, what it read, and its thread.
+    Returns whether the reader had to wait on ``_CONFIG_IO_LOCK``, what it read, and its thread.
     """
+    io_lock = _WatchedSaveLock(settings_registry._CONFIG_IO_LOCK)
+    monkeypatch.setattr(settings_registry, "_CONFIG_IO_LOCK", io_lock)
     waited: list[bool] = []
     results: list[object] = []
     threads: list[threading.Thread] = []
     open_path = Path.open
 
     def start_reader() -> threading.Thread:
-        reader = threading.Thread(target=lambda: results.append(read()))
+        reader = threading.Thread(target=lambda: results.append(read()), daemon=True)
+        io_lock.watched = reader
         reader.start()
         threads.append(reader)
         return reader
@@ -439,7 +450,7 @@ def _read_during_the_next_write(
     def opening(self: Path, mode: str = "r", *args, **kwargs):
         opened = open_path(self, mode, *args, **kwargs)
         if self.name == file_name and "w" in mode and not threads:
-            return _ReaderStartsMidWrite(opened, start_reader, waited)
+            return _ReaderStartsMidWrite(opened, start_reader, io_lock, waited)
         return opened
 
     monkeypatch.setattr(Path, "open", opening)
@@ -461,7 +472,7 @@ def test_a_refresh_during_the_write_waits_for_the_whole_file(monkeypatch, settin
         "prowlarr_config", {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": "new-key"}
     )
     for reader in threads:
-        reader.join()
+        _finish(reader)
 
     assert result["success"] is True, result["message"]
     assert waited == [True]
@@ -481,7 +492,7 @@ def test_onboarding_stays_complete_while_settings_json_is_rewritten(monkeypatch,
 
     assert settings_registry.save_config_file("general", {"SEARCH_PAGE_TITLE": "New title"})
     for reader in threads:
-        reader.join()
+        _finish(reader)
 
     assert waited == [True]
     assert answers == [True]

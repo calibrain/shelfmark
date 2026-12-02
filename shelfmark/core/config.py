@@ -168,13 +168,15 @@ class Config:
 
         Returns key -> (field, tab name), key -> value, and the config file write
         counts at the first and the last disk read. A rebuild that read nothing from
-        disk, as inside a save snapshot, which no other save can change, gets the
-        current count for both.
+        disk, as inside a save snapshot, brackets the pass with the write counts
+        before and after it so a reentrant write during a ``live_value`` callback is
+        still detected as spanning a write.
         """
         # Ensure all settings modules are imported before loading
         # This handles cases where config is accessed before settings are registered
         self._import_settings_modules()
         registry = _get_registry()
+        before = registry.config_write_count()
         field_map: dict[str, tuple] = {}
         cache: dict[str, Any] = {}
         with registry.config_files_read_once() as reads:
@@ -182,8 +184,7 @@ class Config:
                 field_map[key] = (field, tab_name)
                 cache[key] = registry.get_setting_value(field, tab_name)
         if reads.write_counts is None:
-            now = registry.config_write_count()
-            return field_map, cache, (now, now)
+            return field_map, cache, (before, registry.config_write_count())
         return field_map, cache, reads.write_counts
 
     def refresh(self, *, force: bool = False) -> None:
