@@ -19,7 +19,7 @@ dependencies = [
     "psutil",
     "emoji",
     "rarfile",
-    "qbittorrent-api>=2026.10.1",
+    "qbittorrent-api>=2026.11.0",
     "transmission-rpc",
     "authlib>=1.9.10,<1.10",
     # Authlib validates ID tokens with joserfc and raises its errors, so the OIDC routes
@@ -40,7 +40,7 @@ dependencies = [
 browser = [
     "pyvirtualdisplay",
     "pyautogui",
-    "seleniumbase==4.58.3",
+    "seleniumbase==4.59.1",
     "python-xlib",
 ]
 
