@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING, Any
 from werkzeug.utils import secure_filename
 
 from shelfmark.config.env import normalize_log_level
-from shelfmark.core.action_secrets import stored_secret_block_message
+from shelfmark.core.action_secrets import (
+    stored_secret_block_message,
+    stored_secret_save_block_message,
+)
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, normalize_optional_text
 from shelfmark.core.table_secrets import (
@@ -448,8 +451,11 @@ def config_files_read_once() -> Iterator[None]:
     """Read each tab's config file at most once inside the block.
 
     Only for a read-only pass such as rebuilding the settings cache; a save inside the
-    block would not be seen by reads after it.
+    block would not be seen by reads after it. Nested calls reuse the outer memo.
     """
+    if _config_file_memo.get() is not None:
+        yield
+        return
     token = _config_file_memo.set({})
     try:
         yield
@@ -1548,16 +1554,49 @@ def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
             "requiresRestart": False,
         }
 
-    # A table cell that arrived blank or masked stands for the stored secret, but
-    # only when the row still has the address that secret was saved with.
-    restore_error = _restore_table_secrets(tab_name, field_map, values_to_save)
-    if restore_error is not None:
-        return {
-            "success": False,
-            "message": restore_error,
-            "updated": [],
-            "requiresRestart": False,
-        }
+    # Check plain secret pairings and restore masked table cells against one
+    # reading of the saved config file before on_save or writing.
+    with config_files_read_once():
+        # A new address must not inherit a stored secret the request left blank.
+        try:
+            blocked_message = stored_secret_save_block_message(tab_name, values_to_save)
+        except OSError:
+            # Unreadable is not empty: without the saved values the check cannot tell
+            # which stored secret the write would keep, so nothing is written.
+            logger.exception("Could not read the saved settings for %s", tab_name)
+            return {
+                "success": False,
+                "message": "Failed to save settings",
+                "updated": [],
+                "requiresRestart": False,
+            }
+        if blocked_message is not None:
+            return {
+                "success": False,
+                "message": blocked_message,
+                "updated": [],
+                "requiresRestart": False,
+            }
+
+        # A table cell that arrived blank or masked stands for the stored secret, but
+        # only when the row still has the address that secret was saved with.
+        try:
+            restore_error = _restore_table_secrets(tab_name, field_map, values_to_save)
+        except OSError:
+            logger.exception("Could not read the saved settings for %s", tab_name)
+            return {
+                "success": False,
+                "message": "Failed to save settings",
+                "updated": [],
+                "requiresRestart": False,
+            }
+        if restore_error is not None:
+            return {
+                "success": False,
+                "message": restore_error,
+                "updated": [],
+                "requiresRestart": False,
+            }
 
     # Call on_save handler if registered (for custom validation/transformation)
     on_save_handler = get_on_save_handler(tab_name)

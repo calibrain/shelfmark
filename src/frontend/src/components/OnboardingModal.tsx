@@ -310,7 +310,8 @@ const OnboardingModalSession = ({
       }
     } catch (err) {
       console.error('Failed to save onboarding:', err);
-      onShowToast?.('Failed to save settings', 'error');
+      // A refused save (HTTP 400) carries the server's message, e.g. to enter a key again.
+      onShowToast?.(err instanceof Error ? err.message : 'Failed to save settings', 'error');
     } finally {
       setIsSaving(false);
     }

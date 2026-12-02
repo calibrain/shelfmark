@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from shelfmark.core.action_secrets import stored_secret_save_block_message
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.settings_registry import (
     HeadingField,
@@ -18,6 +19,7 @@ from shelfmark.core.settings_registry import (
     get_setting_value,
     get_settings_field_map,
     get_settings_tab,
+    is_value_from_env,
     save_config_file,
     serialize_field,
 )
@@ -103,6 +105,16 @@ def _get_field_tab_name(field: SettingsField, fallback_tab_name: str) -> str:
         return fallback_tab_name
 
     return field_entry[1]
+
+
+def _without_env_owned(tab_name: str, tab_data: dict[str, Any]) -> dict[str, Any]:
+    """Leave out the values an environment variable owns, as the settings save does."""
+    field_map = get_settings_field_map(tab_name=tab_name)
+    return {
+        key: value
+        for key, value in tab_data.items()
+        if key not in field_map or not is_value_from_env(field_map[key][0])
+    }
 
 
 def _clone_field_with_overrides(field: SettingsField, **overrides: object) -> SettingsField:
@@ -663,12 +675,6 @@ def save_onboarding_settings(values: dict[str, Any]) -> dict[str, Any]:
                         tab_values[tab_name] = {}
                     tab_values[tab_name][key] = values[key]
 
-        # Save each tab's values
-        for tab_name, tab_data in tab_values.items():
-            if tab_data:
-                save_config_file(tab_name, tab_data)
-                logger.info("Saved onboarding settings to %s: %s", tab_name, list(tab_data.keys()))
-
         search_mode = values.get("SEARCH_MODE", "universal")
         if search_mode == "universal":
             provider = values.get("METADATA_PROVIDER", "hardcover")
@@ -690,12 +696,7 @@ def save_onboarding_settings(values: dict[str, Any]) -> dict[str, Any]:
                 elif provider == "googlebooks" and values.get("GOOGLEBOOKS_API_KEY"):
                     provider_config["GOOGLEBOOKS_API_KEY"] = values["GOOGLEBOOKS_API_KEY"]
 
-                save_config_file(provider, provider_config)
-                logger.info(
-                    "Enabled metadata provider: %s with keys: %s",
-                    provider,
-                    list(provider_config.keys()),
-                )
+                tab_values.setdefault(provider, {}).update(provider_config)
 
         selected_release_sources = values.get(ONBOARDING_RELEASE_SOURCES_KEY, [])
         if not isinstance(selected_release_sources, list):
@@ -730,13 +731,24 @@ def save_onboarding_settings(values: dict[str, Any]) -> dict[str, Any]:
                         break
 
         for tab_name, tab_data in source_updates.items():
-            if tab_data:
-                save_config_file(tab_name, tab_data)
-                logger.info(
-                    "Enabled onboarding release source settings for %s: %s",
-                    tab_name,
-                    list(tab_data.keys()),
-                )
+            tab_values.setdefault(tab_name, {}).update(tab_data)
+
+        writes = {
+            tab_name: kept
+            for tab_name, tab_data in tab_values.items()
+            if (kept := _without_env_owned(tab_name, tab_data))
+        }
+
+        # Refuse before anything is written: a new address must not inherit a
+        # stored secret the form left blank.
+        for tab_name, tab_data in writes.items():
+            blocked_message = stored_secret_save_block_message(tab_name, tab_data)
+            if blocked_message is not None:
+                return {"success": False, "message": blocked_message}
+
+        for tab_name, tab_data in writes.items():
+            save_config_file(tab_name, tab_data)
+            logger.info("Saved onboarding settings to %s: %s", tab_name, list(tab_data.keys()))
 
         # Mark onboarding as complete
         mark_onboarding_complete()
@@ -745,7 +757,7 @@ def save_onboarding_settings(values: dict[str, Any]) -> dict[str, Any]:
         try:
             from shelfmark.core.config import config
 
-            config.refresh()
+            config.refresh(force=True)
         except ImportError as e:
             logger.debug("Could not refresh config after onboarding: %s", e)
 
