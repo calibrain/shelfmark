@@ -746,7 +746,7 @@ def _send_admin_event(
 def notify_admin(event: NotificationEvent, context: NotificationContext) -> None:
     """Send a global admin notification for an event if subscribed."""
     routes = _resolve_admin_routes()
-    urls = _resolve_route_urls_for_event(routes, event)
+    urls = _normalize_urls(_resolve_route_urls_for_event(routes, event))
     filtered_urls: list[str] = []
     for url in urls:
         if _USER_ROUTE_PLACEHOLDER_PATTERN.search(url):

@@ -840,6 +840,7 @@ def test_notify_admin_skips_routes_with_user_placeholders(monkeypatch):
         "_resolve_admin_routes",
         lambda: [
             {"event": "all", "url": "mailtos://user:pass@smtp.example.com?to={Email}"},
+            {"event": "all", "url": "mailtos://user:pass@smtp.example.com?to={E\u200bmail}"},
             {"event": "all", "url": "ntfys://ntfy.sh/admin-alerts"},
         ],
     )
