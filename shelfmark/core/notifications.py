@@ -747,11 +747,20 @@ def notify_admin(event: NotificationEvent, context: NotificationContext) -> None
     """Send a global admin notification for an event if subscribed."""
     routes = _resolve_admin_routes()
     urls = _resolve_route_urls_for_event(routes, event)
-    if not urls:
+    filtered_urls: list[str] = []
+    for url in urls:
+        if _USER_ROUTE_PLACEHOLDER_PATTERN.search(url):
+            logger.warning(
+                "Skipping global admin notification route containing per-user placeholder(s) "
+                "({User}/{Email}); configure user route defaults for per-user templates"
+            )
+            continue
+        filtered_urls.append(url)
+    if not filtered_urls:
         return
 
     try:
-        _executor.submit(_dispatch_admin_async, event, context, urls)
+        _executor.submit(_dispatch_admin_async, event, context, filtered_urls)
     except RuntimeError as exc:
         logger.warning("Failed to queue admin notification '%s': %s", event.value, exc)
 

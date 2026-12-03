@@ -824,3 +824,35 @@ def test_expand_user_route_placeholders_skips_lookup_without_placeholders(monkey
 
     urls = ["ntfys://ntfy.sh/static"]
     assert notifications_module.expand_user_route_placeholders(urls, 7) == urls
+
+
+def test_notify_admin_skips_routes_with_user_placeholders(monkeypatch):
+    fake_executor = _FakeExecutor()
+    warnings: list[str] = []
+    monkeypatch.setattr(notifications_module, "_executor", fake_executor)
+    monkeypatch.setattr(
+        notifications_module.logger,
+        "warning",
+        lambda msg, *args: warnings.append(msg % args if args else msg),
+    )
+    monkeypatch.setattr(
+        notifications_module,
+        "_resolve_admin_routes",
+        lambda: [
+            {"event": "all", "url": "mailtos://user:pass@smtp.example.com?to={Email}"},
+            {"event": "all", "url": "ntfys://ntfy.sh/admin-alerts"},
+        ],
+    )
+
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.REQUEST_CREATED,
+        title="Dune",
+        author="Frank Herbert",
+    )
+    notifications_module.notify_admin(
+        notifications_module.NotificationEvent.REQUEST_CREATED, context
+    )
+
+    assert len(fake_executor.calls) == 1
+    assert fake_executor.calls[0][1][2] == ["ntfys://ntfy.sh/admin-alerts"]
+    assert any("per-user placeholder" in w for w in warnings)
