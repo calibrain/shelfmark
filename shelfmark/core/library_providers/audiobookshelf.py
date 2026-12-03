@@ -52,8 +52,10 @@ def _session(url: str, token: str) -> requests.Session:
 
 
 # The minified item metadata carries the series as one string, "Name #sequence" per
-# series joined with ", " (Audiobookshelf's Book.seriesName). The sequence is free text.
-_SERIES_WITH_SEQUENCE = re.compile(r"^(?P<name>.+?)\s+#(?P<sequence>\S+)$")
+# series joined with ", " (Audiobookshelf's Book.seriesName). Both parts are free text:
+# a name can hold commas ("Love, Death & Robots #1") and a sequence can hold spaces
+# ("Books 1-3"), so the first " #" ends the name and the next comma ends the sequence.
+_FIRST_SERIES_WITH_SEQUENCE = re.compile(r"^(?P<name>.+?)\s+#(?P<sequence>[^,]*)")
 
 
 def _parse_series_name(value: object) -> tuple[str | None, float | None]:
@@ -61,13 +63,14 @@ def _parse_series_name(value: object) -> tuple[str | None, float | None]:
     text = str(value or "").strip()
     if not text:
         return None, None
-    first = text.split(", ", 1)[0].strip()
-    match = _SERIES_WITH_SEQUENCE.match(first)
+    match = _FIRST_SERIES_WITH_SEQUENCE.match(text)
     if not match:
+        # No sequence anywhere, so the entries are bare names joined with ", ".
+        first = text.split(", ", 1)[0].strip()
         return first or None, None
     name = match["name"].strip()
     try:
-        position: float | None = float(match["sequence"])
+        position: float | None = float(match["sequence"].strip())
     except ValueError:
         position = None
     return name or None, position

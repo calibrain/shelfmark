@@ -705,6 +705,7 @@ function App() {
     resetActivity();
     setSettingsOpen(false);
     setSelfSettingsOpen(false);
+    setSeriesGapsOpen(false);
   }, [handleLogout, resetActivity, resetSearchResultsState]);
 
   const handleSettingsClick = useCallback(() => {
@@ -2844,7 +2845,9 @@ function App() {
         onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
         onPinnedOpenChange={setSidebarPinnedOpen}
         pinnedTopOffset={headerHeight}
-        onOpenSeriesGaps={requestRoleIsAdmin ? () => setSeriesGapsOpen(true) : undefined}
+        onOpenSeriesGaps={
+          requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
+        }
       />
 
       <ToastContainer toasts={toasts} />
