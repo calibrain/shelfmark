@@ -89,7 +89,7 @@ Shelfmark writes one tag (`ebook-in-library` by default) to every paired audiobo
 | Tag audiobooks whose ebook is in Calibre | Write the tag at the end of every sync cycle | Off |
 | Audiobookshelf tag | The tag to write | `ebook-in-library` |
 
-**Preview Audiobookshelf tags** is a dry run: it counts the pairs and lists what would be added and removed, without writing. It works with the toggle off and uses the form's unsaved values. **Apply Audiobookshelf tags now** writes the changes with the saved settings and needs the toggle on.
+**Preview Audiobookshelf tags** is a dry run: it counts the pairs and lists what would be added and removed, without writing. It works with the toggle off and uses the form's unsaved values. If you change the Audiobookshelf address, enter the token again before you press it: a saved token is not sent to an address that hasn't been saved. **Apply Audiobookshelf tags now** writes the changes with the saved settings and needs the toggle on.
 
 With the toggle on, the tags are also refreshed at the end of every [Hardcover sync](hardcover-sync.md) cycle. The cycle's log reports the counts, and a failure in this pass is logged and counted but never stops the cycle.
 

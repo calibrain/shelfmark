@@ -91,6 +91,30 @@ def test_changed_url_without_api_key_is_blocked(monkeypatch):
     assert built == []
 
 
+def test_cross_format_preview_to_a_new_address_without_the_token_is_blocked(monkeypatch):
+    """The tag preview reads the form's address, so it must not send the saved token there."""
+    from shelfmark.core import cross_format
+
+    _stored_config(
+        monkeypatch,
+        {"AUDIOBOOKSHELF_URL": "http://abs.example:13378", "AUDIOBOOKSHELF_TOKEN": "saved-token"},
+    )
+    calls: list[object] = []
+    monkeypatch.setattr(
+        cross_format, "sync_audiobookshelf_tags", lambda **kwargs: calls.append(kwargs)
+    )
+
+    result = execute_action(
+        "general",
+        "preview_cross_format_tags",
+        {"AUDIOBOOKSHELF_URL": "http://other.example:13378", "AUDIOBOOKSHELF_TOKEN": ""},
+    )
+
+    assert result["success"] is False
+    assert "Enter it again" in result["message"]
+    assert calls == []
+
+
 @pytest.mark.parametrize("secret_value", MISSING_SECRET_VALUES)
 def test_blank_or_non_text_api_key_is_treated_as_missing(monkeypatch, secret_value):
     """A whitespace-only or non-string key is discarded by the callback, so it is missing."""
@@ -592,6 +616,9 @@ def test_fixed_destination_secrets_are_password_fields():
 ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
     ("general", "test_calibre_library"): (
         "reads the Calibre database path; the tab's token belongs to the Audiobookshelf test"
+    ),
+    ("general", "apply_cross_format_tags"): (
+        "writes the tags with the saved Audiobookshelf settings and ignores the form values"
     ),
     ("downloads", "test_destination"): "checks that the books folder is writable; sends no secret",
     ("downloads", "test_destination_audiobook"): (
