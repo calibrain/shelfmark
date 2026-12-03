@@ -24,9 +24,11 @@ Activity only sends the file Shelfmark delivered. It answers `File not found` wh
 
 The log has a line starting `Local download refused` that says why. A refusal doesn't touch your files, so a book that is still in your destination folder or library can be opened from there.
 
-## A Test button asks for a password again
+## A Test button or a save asks for a password again
 
-Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the connection security or certificate setting) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
+Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the port, connection security or certificate setting) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
+
+Saving works the same way, in Settings and in the onboarding wizard. A save that changes one of those addresses and leaves the password or API key empty is refused, and the message asks for it again. Nothing is written until it is entered. A password or key set through an environment variable is not asked for.
 
 ## A saved API key is blank, or a notification URL shows `(removed)`
 
