@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useMountEffect } from '../../hooks/useMountEffect';
@@ -197,6 +198,7 @@ const SettingsModalSession = ({
     >
   >({});
   const overrideSummaryRequestIdRef = useRef(0);
+  const dialogFocus = useDialogFocus();
 
   const handleClose = useCallback(() => {
     setShowMobileDetail(false);
@@ -518,6 +520,7 @@ const SettingsModalSession = ({
 
       <div
         className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"

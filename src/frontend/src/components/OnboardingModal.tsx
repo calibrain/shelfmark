@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo } from 'react';
 
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMountEffect } from '../hooks/useMountEffect';
 import type { OnboardingStep, OnboardingStepCondition } from '../services/api';
@@ -223,6 +224,7 @@ const OnboardingModalSession = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogFocus = useDialogFocus();
 
   useMountEffect(() => {
     const fetchOnboarding = async () => {
@@ -425,6 +427,7 @@ const OnboardingModalSession = ({
       {/* Modal */}
       <div
         className={`relative flex max-h-[min(85vh,750px)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface OnBehalfConfirmationModalProps {
@@ -34,6 +35,7 @@ export const OnBehalfConfirmationModal = ({
 
   useBodyScrollLock(isOpen);
   useEscapeKey(isOpen, handleClose);
+  const dialogFocus = useDialogFocus();
 
   if (!isOpen && !isClosing) return null;
   if (!isOpen) return null;
@@ -69,6 +71,7 @@ export const OnBehalfConfirmationModal = ({
 
       <div
         className={`relative w-full max-w-lg rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"
