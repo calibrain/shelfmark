@@ -174,13 +174,13 @@ def search_books(
 
 
 FORBIDDEN_MESSAGE = (
-    "Audiobookshelf refused the update (403): the API token's user needs the "
-    "'Can update' permission to change tags."
+    "Audiobookshelf refused the request (403): the API token's user needs access to "
+    "the library and the 'Can update' permission to change tags."
 )
 
 
 class AudiobookshelfForbiddenError(PermissionError):
-    """Audiobookshelf answered 403: the token's user may not update library items."""
+    """Audiobookshelf answered 403: the token's user may not read or update library items."""
 
 
 def _item_tags(payload: dict[str, Any]) -> list[str]:
@@ -193,9 +193,12 @@ class AudiobookshelfTagClient:
 
     ``PATCH /api/items/<id>/media`` takes a Book payload whose ``tags`` is the whole
     list, so a write always starts from a fresh ``GET /api/items/<id>`` rather than
-    the cached index: a tag someone added in Audiobookshelf a minute ago survives.
+    the cached index: a tag someone added in Audiobookshelf a minute ago survives. A tag added
+    between that read and the write is replaced, because the API takes the whole list and has
+    no version precondition.
     Audiobookshelf refuses the PATCH with 403 when the token's user lacks the update
-    permission; that surfaces as :class:`AudiobookshelfForbiddenError`.
+    permission, and refuses the GET when it lacks access to the item's library; both
+    surface as :class:`AudiobookshelfForbiddenError`.
     """
 
     def __init__(self, overrides: Mapping[str, Any] | None = None) -> None:
@@ -207,6 +210,8 @@ class AudiobookshelfTagClient:
 
     def tags(self, item_id: str) -> list[str]:
         resp = self._session.get(f"{self._url}/api/items/{item_id}", timeout=_REQUEST_TIMEOUT)
+        if resp.status_code == 403:
+            raise AudiobookshelfForbiddenError(FORBIDDEN_MESSAGE)
         resp.raise_for_status()
         return _item_tags(resp.json())
 
