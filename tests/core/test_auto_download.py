@@ -2678,7 +2678,7 @@ class TestQueryLadder:
             user_db, monkeypatch, book, {"Find Your Why": ["Find Your Why - Simon Sinek [m4b]"]}
         )
 
-        assert outcome.status == "no_match"
+        assert outcome.status == "error"
         assert searched == [("first", self.FIND_YOUR_WHY)]
 
 
