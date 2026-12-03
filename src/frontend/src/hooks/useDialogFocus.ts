@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 
-import { FOCUSABLE_SELECTOR, tabTarget } from '../utils/dialogFocus';
+import { FOCUSABLE_SELECTOR, focusEscaped, tabTarget } from '../utils/dialogFocus';
 import { useMountEffect } from './useMountEffect';
 
 /**
@@ -35,9 +35,18 @@ export function useDialogFocus(
       }
     };
 
+    // A click on the backdrop moves focus out of the dialog even when the dialog stays open.
+    const handleFocusIn = (event: FocusEvent) => {
+      if (focusEscaped(event.target, dialog)) {
+        dialog.focus();
+      }
+    };
+
     dialog.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn);
     return () => {
       dialog.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('focusin', handleFocusIn);
       if (opener?.isConnected) {
         opener.focus();
       }

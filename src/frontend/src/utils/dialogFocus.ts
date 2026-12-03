@@ -31,3 +31,14 @@ export function tabTarget<T>(
   }
   return active === last ? first : null;
 }
+
+/**
+ * Whether focus that landed on `target` has escaped `dialog`. Focus inside another dialog
+ * stacked on top is not an escape.
+ */
+export function focusEscaped(target: EventTarget | null, dialog: HTMLElement): boolean {
+  if (!(target instanceof HTMLElement) || dialog.contains(target)) {
+    return false;
+  }
+  return target.closest('[role="dialog"]') === null;
+}
