@@ -601,6 +601,7 @@ ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
         "fetches the discovery document and JWKS; the OIDC client secret is never sent"
     ),
     ("hardcover_sync", "sync_now"): "starts a sync from saved settings; sends no secret",
+    ("hardcover_sync", "sync_now_admin"): "starts a sync from saved settings; sends no secret",
     ("prowlarr_config", "test_prowlarr_mam"): (
         "the MAM session goes to the fixed MyAnonamouse host"
     ),
