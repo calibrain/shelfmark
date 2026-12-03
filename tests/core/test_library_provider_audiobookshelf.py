@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import requests
 
 from shelfmark.core import library_index
 from shelfmark.core.library_providers import audiobookshelf
@@ -88,6 +89,24 @@ def test_item_to_entry_tokenizes_title_author_and_path() -> None:
     assert entry.isbns == {"9780593820247"}
     assert entry.asins == {"B08BKGYQXW"}
     assert entry.external_ids == frozenset()
+
+
+def test_item_to_entry_keeps_the_id_title_author_and_tags() -> None:
+    item = {
+        "id": "li_8gch9ve09orgn4fdz8",
+        "relPath": "Terry Goodkind/Wizards First Rule",
+        "media": {
+            "metadata": {"title": "SOT 01: Wizards First Rule", "authorName": "Terry Goodkind"},
+            "tags": ["fantasy", "", 3, "ebook-in-library"],
+        },
+    }
+
+    entry = audiobookshelf._item_to_entry(item)
+
+    assert entry.item_id == "li_8gch9ve09orgn4fdz8"
+    assert entry.title == "SOT 01: Wizards First Rule"  # as Audiobookshelf shows it
+    assert entry.author == "Terry Goodkind"
+    assert entry.tags == {"fantasy", "ebook-in-library"}
 
 
 def test_item_to_entry_indexes_both_forms_of_an_isbn10() -> None:
@@ -413,3 +432,52 @@ def test_unsaved_form_values_override_the_saved_settings(config: dict[str, Any])
     provider = audiobookshelf.AudiobookshelfLibrary({"AUDIOBOOKSHELF_URL": "http://form:13378"})
 
     assert provider.describe() == "Audiobookshelf at http://form:13378"
+
+
+class _TagSession:
+    """An Audiobookshelf that answers every item read with one status code."""
+
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+    def get(self, url: str, timeout: int = 0) -> Any:
+        status_code = self.status_code
+
+        class _Answer:
+            def __init__(self) -> None:
+                self.status_code = status_code
+
+            def raise_for_status(self) -> None:
+                if status_code >= 400:
+                    raise requests.HTTPError(f"{status_code} for {url}")
+
+            def json(self) -> dict[str, Any]:
+                return {"media": {"tags": ["favourite"]}}
+
+        return _Answer()
+
+
+def _tag_client(monkeypatch: pytest.MonkeyPatch, status_code: int) -> Any:
+    monkeypatch.setattr(audiobookshelf, "_config", lambda overrides: (True, "http://abs", "t", []))
+    monkeypatch.setattr(audiobookshelf, "_session", lambda url, token: _TagSession(status_code))
+    return audiobookshelf.AudiobookshelfTagClient()
+
+
+def test_a_403_on_the_item_read_is_a_forbidden_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _tag_client(monkeypatch, 403)
+
+    with pytest.raises(audiobookshelf.AudiobookshelfForbiddenError):
+        client.tags("li_1")
+
+
+def test_another_failed_item_read_stays_an_ordinary_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _tag_client(monkeypatch, 500)
+
+    with pytest.raises(requests.HTTPError):
+        client.tags("li_1")
+
+
+def test_the_item_read_returns_the_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _tag_client(monkeypatch, 200).tags("li_1") == ["favourite"]
