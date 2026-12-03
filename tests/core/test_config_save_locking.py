@@ -946,3 +946,37 @@ def test_a_live_value_that_saves_and_a_save_handler_that_refreshes_both_finish(
     assert [result["success"] for result in results] == [True]
     assert _saved_file("live_probe") == {"LIVE_PROBE_SEEN": True}
     assert config.get("LIVE_PROBE") is True
+
+
+def test_a_live_value_saving_after_the_last_disk_read_makes_the_rebuild_read_again(
+    monkeypatch, settings_dir
+):
+    """The last field of a rebuild saves a file an earlier field read; the cache must not keep the old one."""
+    saved: list[None] = []
+
+    def saving_live_value() -> bool:
+        if not saved:  # only the first rebuild pass saves
+            saved.append(None)
+            settings_registry.save_config_file(
+                "prowlarr_config", {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": STORED_KEY}
+            )
+        return True
+
+    tab = settings_registry.SettingsTab(
+        name="late_live_probe",
+        display_name="Late live probe",
+        order=10_000,
+        fields=[
+            settings_registry.CheckboxField(
+                key="LATE_LIVE_PROBE", label="Late live probe", live_value=saving_live_value
+            )
+        ],
+    )
+    # Sorted last (order), so its callback runs after the Prowlarr file was read and
+    # reads nothing from disk itself.
+    monkeypatch.setitem(settings_registry._SETTINGS_REGISTRY, "late_live_probe", tab)
+
+    config._load_settings()
+
+    assert saved == [None]
+    assert config._cache["PROWLARR_URL"] == NEW_URL

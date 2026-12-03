@@ -136,9 +136,9 @@ class Config:
         the save lock, while a save handler holding the save lock may refresh. The
         cache lock only guards swapping in the finished cache.
 
-        Rebuilds are ordered by their reads, not by when they started: the registry
-        notes its config file write count at the first and the last disk read of a
-        rebuild, and a rebuild replaces the cache only when that pair is not lower
+        Rebuilds are ordered by their reads, not by when they started: a rebuild notes
+        the config file write count at its first disk read and when it ends, and a
+        rebuild replaces the cache only when that pair is not lower
         than the cached rebuild's. A rebuild whose reads all came before a write
         therefore never replaces one whose reads all came after it. The settings and
         onboarding saves force a refresh after their writes (``save_config_file``
@@ -167,10 +167,11 @@ class Config:
         """Read every registered setting.
 
         Returns key -> (field, tab name), key -> value, and the config file write
-        counts at the first and the last disk read. A rebuild that read nothing from
-        disk, as inside a save snapshot, brackets the pass with the write counts
-        before and after it so a reentrant write during a ``live_value`` callback is
-        still detected as spanning a write.
+        counts at the start and the end of the pass. A reentrant write during a
+        ``live_value`` callback, including one after the last disk read, is therefore
+        detected as spanning a write. A pass that read from disk starts at the count
+        of its first disk read; one that read nothing from disk, as inside a save
+        snapshot, starts at the count before the pass.
         """
         # Ensure all settings modules are imported before loading
         # This handles cases where config is accessed before settings are registered
@@ -183,9 +184,8 @@ class Config:
             for key, (field, tab_name) in registry.get_settings_field_map().items():
                 field_map[key] = (field, tab_name)
                 cache[key] = registry.get_setting_value(field, tab_name)
-        if reads.write_counts is None:
-            return field_map, cache, (before, registry.config_write_count())
-        return field_map, cache, reads.write_counts
+        first = before if reads.write_counts is None else reads.write_counts[0]
+        return field_map, cache, (first, registry.config_write_count())
 
     def refresh(self, *, force: bool = False) -> None:
         """Refresh all cached settings from config files.
