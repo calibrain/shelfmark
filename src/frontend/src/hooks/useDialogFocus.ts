@@ -35,7 +35,10 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
       // A dialog opened from inside another one returns to its own opener, or to the one
       // the first dialog would return to if that opener has gone, as it has once the first
       // dialog has closed behind this one.
-      const parent = openDialogs.find((open) => opener !== null && open.contains(opener));
+      // With no focused control, such as a button that was disabled while it was pressed,
+      // the dialog on top is taken to be the one this was opened from.
+      const parent =
+        opener === null ? openDialogs.at(-1) : openDialogs.find((open) => open.contains(opener));
       const parentTarget = parent ? dialogReturnTargets.get(parent) : undefined;
       /** The control to give focus back to: the opener, else the opener of the dialog under this one. */
       const returnTarget = () => {
