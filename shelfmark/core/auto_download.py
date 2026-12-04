@@ -500,7 +500,7 @@ def _release_author(release: Release) -> str | None:
 
 def _fill_missing_authors(
     releases: list[Release], book: BookMetadata, match_kwargs: dict[str, Any]
-) -> None:
+) -> str | None:
     """Look up the author of the few releases that fail the strict match only for want of one.
 
     An AudiobookBay listing title without " - Author" ("The Mummy or Ramses the Damned")
@@ -508,20 +508,23 @@ def _fill_missing_authors(
     the author; the source's handler reads it for at most ``MAX_AUTHOR_LOOKUPS`` such
     releases, inside the request's search budget. What it finds goes on the release's
     author field and the ordinary strict match then judges it. Nothing is relaxed: a page
-    that credits nobody, or someone else, leaves the release rejected.
+    that credits nobody, or someone else, leaves the release rejected. Returns a deadline
+    error message if the search budget expired before a required lookup could run.
     """
     from shelfmark.release_sources import get_handler
 
     if not _author_surname_tokens(book):
-        return
+        return None
     looked = 0
     for release in releases:
-        if looked >= MAX_AUTHOR_LOOKUPS or search_deadline.expired():
-            return
+        if looked >= MAX_AUTHOR_LOOKUPS:
+            return None
         if _release_author(release) is not None or _author_match(book, release):
             continue
         if not _matches_besides_author(release, book, **match_kwargs):
             continue
+        if search_deadline.expired():
+            return search_deadline.deadline_message()
         looked += 1
         try:
             authors = get_handler(release.source).list_authors(
@@ -533,6 +536,7 @@ def _fill_missing_authors(
         if authors:
             release.extra["author"] = ", ".join(authors)
             logger.info("auto-download: %s credits %s", release.title, release.extra["author"])
+    return None
 
 
 def _download_count(release: Release) -> int:
@@ -1642,7 +1646,9 @@ def auto_download_request(
             if not any(
                 strict_match(release, searched_book, **match_kwargs) for release in releases
             ):
-                _fill_missing_authors(releases, searched_book, match_kwargs)
+                lookup_error = _fill_missing_authors(releases, searched_book, match_kwargs)
+                if lookup_error:
+                    source_errors.append(f"{source_name}: {lookup_error}")
             candidates = [
                 release
                 for release in releases
