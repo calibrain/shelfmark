@@ -5,6 +5,9 @@ import { FOCUSABLE_SELECTOR, focusEscaped, tabTarget } from '../utils/dialogFocu
 /** The open dialogs, oldest first. Only the last one is in charge of keeping focus. */
 const openDialogs: HTMLElement[] = [];
 
+/** What each open dialog returns focus to when it closes. */
+const dialogOpeners = new Map<HTMLElement, HTMLElement | null>();
+
 interface DialogFocusProps {
   ref: RefCallback<HTMLElement>;
   tabIndex: -1;
@@ -28,9 +31,18 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
         return undefined;
       }
       const active = document.activeElement;
-      const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+      let opener = active instanceof HTMLElement && active !== document.body ? active : null;
+      // A dialog opened from inside another one returns to that one's opener, which is
+      // still there once the first dialog has closed behind it.
+      const parent = openDialogs.find((open) => opener !== null && open.contains(opener));
+      if (parent) {
+        opener = dialogOpeners.get(parent) ?? null;
+      }
       // The dialog takes focus as a whole, so a focus ring around it would only be noise.
       dialog.style.outline = 'none';
+      // Registered first, so the dialog underneath does not pull focus back from this call.
+      openDialogs.push(dialog);
+      dialogOpeners.set(dialog, opener);
       (initialFocusRef?.current ?? dialog).focus();
 
       /**
@@ -72,14 +84,16 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
         }
       };
 
-      openDialogs.push(dialog);
       document.addEventListener('keydown', handleKeyDown);
       document.addEventListener('focusin', handleFocusIn);
       return () => {
+        // A dialog that was covered when it closed leaves focus with the one on top.
+        const wasTopmost = openDialogs.at(-1) === dialog;
         openDialogs.splice(openDialogs.indexOf(dialog), 1);
+        dialogOpeners.delete(dialog);
         document.removeEventListener('keydown', handleKeyDown);
         document.removeEventListener('focusin', handleFocusIn);
-        if (opener?.isConnected) {
+        if (wasTopmost && opener?.isConnected) {
           opener.focus();
         }
       };
