@@ -111,7 +111,8 @@ def _build_provider(user_id: int | None = None) -> Any | None:
     if not token:
         logger.warning("hardcover-sync: no Hardcover token configured")
         return None
-    provider = get_provider("hardcover", api_key=token)
+    # A user's pass reads the shelf of the account the token belongs to, not the instance's.
+    provider = get_provider("hardcover", api_key=token, own_account=user_id is not None)
     if not provider.is_available():
         logger.warning("hardcover-sync: Hardcover provider unavailable (bad token?)")
         return None

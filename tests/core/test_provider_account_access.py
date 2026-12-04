@@ -247,6 +247,47 @@ class TestOwnAccount:
         assert searched.fields["hardcover_list"] == "status:1"
         assert {"name": "hardcover", "api_key": "hc_pat_own", "own_account": True} in created
 
+    def test_a_pasted_list_url_is_searched_on_the_users_own_account(
+        self, main_module, client, provider
+    ) -> None:
+        """A private list's URL is only visible to its owner's token."""
+        from shelfmark.metadata_providers import SearchResult
+
+        sign_in(client, user_id="someone", is_admin=False)
+        own_searches: list[str] = []
+        own = HardcoverProvider(api_key="hc_pat_own", own_account=True)
+        monkey = [
+            patch.object(
+                own,
+                "search_paginated",
+                side_effect=lambda options: (
+                    own_searches.append(options.query)
+                    or SearchResult(books=[], page=1, total_found=0, has_more=False)
+                ),
+            ),
+            patch.object(own, "is_available", return_value=True),
+        ]
+
+        def _get_provider(name, **kwargs):
+            return own if kwargs.get("own_account") else provider
+
+        patches = [
+            patch.object(main_module, "get_auth_mode", return_value="builtin"),
+            patch.object(main_module.app_config, "get_user_override", return_value="hc_pat_own"),
+            patch("shelfmark.metadata_providers.get_provider", side_effect=_get_provider),
+            *monkey,
+        ]
+        self._enter(patches)
+        try:
+            url = "https://hardcover.app/@reader/lists/to-read"
+            client.get(f"/api/metadata/search?provider=hardcover&query={url}")
+            client.get("/api/metadata/search?provider=hardcover&query=dune")
+        finally:
+            self._exit(patches)
+
+        assert own_searches == ["https://hardcover.app/@reader/lists/to-read"]
+        assert [options.query for options in provider.calls["searched"]] == ["dune"]
+
     def test_a_user_with_no_account_of_their_own_still_gets_nothing(
         self, main_module, client, provider
     ) -> None:
@@ -277,3 +318,56 @@ class TestOwnAccount:
 
         assert resp.json == {"options": [{"value": "list:1", "label": "Mine"}]}
         assert all("own_account" not in call for call in created)
+
+
+def test_a_list_fetched_for_one_account_is_not_served_to_another(monkeypatch):
+    """Cached list answers are kept per account, since a list can be private to its owner."""
+    from shelfmark.core.cache import get_metadata_cache
+
+    get_metadata_cache().clear()
+    monkeypatch.setattr("shelfmark.metadata_providers.hardcover._OWN_ACCOUNT_IDENTITIES", {})
+    queried: list[str] = []
+
+    def _execute_query(self, query, variables):
+        del variables
+        if "me {" in query:
+            return {"me": {"id": self.api_key.upper(), "username": "reader"}}
+        queried.append(self.api_key)
+        return {}
+
+    monkeypatch.setattr(HardcoverProvider, "_execute_query", _execute_query)
+
+    def _fetch(token: str, *, own: bool) -> None:
+        HardcoverProvider(api_key=token, own_account=own)._fetch_list_books_by_id(7, 1, 10)
+
+    _fetch("token-a", own=True)
+    _fetch("token-a", own=True)
+    _fetch("token-b", own=True)
+    _fetch("token-a", own=False)
+    _fetch("token-c", own=False)
+
+    # Same account twice is one fetch; another account, and the instance account, each fetch.
+    assert queried == ["token-a", "token-b", "token-a"]
+
+
+def test_a_list_is_not_cached_when_the_account_cannot_be_identified(monkeypatch):
+    """With no identity to key on, two accounts must not share an answer."""
+    from shelfmark.core.cache import get_metadata_cache
+
+    get_metadata_cache().clear()
+    monkeypatch.setattr("shelfmark.metadata_providers.hardcover._OWN_ACCOUNT_IDENTITIES", {})
+    queried: list[str] = []
+
+    def _execute_query(self, query, variables):
+        del variables
+        if "me {" in query:
+            return {}
+        queried.append(self.api_key)
+        return {}
+
+    monkeypatch.setattr(HardcoverProvider, "_execute_query", _execute_query)
+
+    for token in ("token-a", "token-a", "token-b"):
+        HardcoverProvider(api_key=token, own_account=True)._fetch_list_books_by_id(7, 1, 10)
+
+    assert queried == ["token-a", "token-a", "token-b"]

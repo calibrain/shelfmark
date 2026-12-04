@@ -1187,6 +1187,10 @@ class HardcoverProvider(MetadataProvider):
             return f"{title} {author}", BOOK_SEARCH_FIELDS, BOOK_TITLE_AUTHOR_WEIGHTS
         return default_query, None, None
 
+    def is_account_query(self, query: str) -> bool:
+        """Whether a free-text query is a pasted list URL, which a private list needs an account for."""
+        return self._detect_list_url(query) is not None
+
     def _detect_list_url(self, query: str) -> tuple[str | None, str] | None:
         """Detect and extract optional owner username + list slug from a URL string."""
         candidate = query.strip()
@@ -1212,8 +1216,33 @@ class HardcoverProvider(MetadataProvider):
 
         return owner_username, slug
 
-    @cacheable(ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:list:id")
+    def _list_cache_scope(self) -> str | None:
+        """Who a cached list answer was fetched for: the instance, or one user's own account.
+
+        A list can be private to its owner, so an answer fetched with one user's token must
+        not be served to another. None means the account could not be identified, and the
+        answer is then not cached at all.
+        """
+        if not self._own_account:
+            return "instance"
+        identity = self._own_account_identity()
+        return f"own:{identity[0]}" if identity else None
+
     def _fetch_list_books_by_id(self, list_id: int, page: int, limit: int) -> SearchResult:
+        """Fetch list books by unique Hardcover list ID, cached per account."""
+        scope = self._list_cache_scope()
+        if scope is None:
+            return self._load_list_books_by_id(list_id, page, limit)
+        return self._fetch_list_books_by_id_cached(scope, list_id, page, limit)
+
+    @cacheable(ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:list:id")
+    def _fetch_list_books_by_id_cached(
+        self, _cache_scope: str, list_id: int, page: int, limit: int
+    ) -> SearchResult:
+        """The cached form of :meth:`_load_list_books_by_id`, keyed by account."""
+        return self._load_list_books_by_id(list_id, page, limit)
+
+    def _load_list_books_by_id(self, list_id: int, page: int, limit: int) -> SearchResult:
         """Fetch list books by unique Hardcover list ID."""
         if not self.api_key:
             return SearchResult(books=[], page=page, total_found=0, has_more=False)
@@ -1279,10 +1308,25 @@ class HardcoverProvider(MetadataProvider):
             source_title=source_title,
         )
 
+    def _fetch_list_books(
+        self, slug: str, owner_username: str | None, page: int, limit: int
+    ) -> SearchResult:
+        """Fetch list books by slug, optionally disambiguating by owner, cached per account."""
+        scope = self._list_cache_scope()
+        if scope is None:
+            return self._load_list_books(slug, owner_username, page, limit)
+        return self._fetch_list_books_cached(scope, slug, owner_username, page, limit)
+
     @cacheable(
         ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:list:slug"
     )
-    def _fetch_list_books(
+    def _fetch_list_books_cached(
+        self, _cache_scope: str, slug: str, owner_username: str | None, page: int, limit: int
+    ) -> SearchResult:
+        """The cached form of :meth:`_load_list_books`, keyed by account."""
+        return self._load_list_books(slug, owner_username, page, limit)
+
+    def _load_list_books(
         self, slug: str, owner_username: str | None, page: int, limit: int
     ) -> SearchResult:
         """Fetch list books by slug, optionally disambiguating by owner username."""

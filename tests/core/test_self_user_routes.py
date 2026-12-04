@@ -770,7 +770,10 @@ def test_the_hardcover_section_follows_hardcover_sync(
     assert (resp.json["hardcoverPreferences"] is not None) == ("hardcover" in expected)
 
 
-def test_with_hardcover_sync_off_the_token_cannot_be_saved_or_revealed(app, user_db):
+def test_with_hardcover_sync_off_a_saved_token_can_still_be_revealed_replaced_and_removed(
+    app, user_db
+):
+    """The token keeps answering for the user's lists and shelves, so they can manage it."""
     user = user_db.create_user(username="alice")
     user_db.set_user_settings(user["id"], {"HARDCOVER_SYNC_TOKEN": "alice-token-value"})
     client = _authed_client_for_user(app, user)
@@ -778,20 +781,37 @@ def test_with_hardcover_sync_off_the_token_cannot_be_saved_or_revealed(app, user
     with patch("shelfmark.core.self_user_routes.load_active_auth_mode", return_value="builtin"):
         with patch(
             "shelfmark.core.self_user_routes.app_config.get",
-            side_effect=_hardcover_config_get(
-                sync_enabled=False, visible_sections=("delivery", "hardcover")
-            ),
+            side_effect=_hardcover_config_get(sync_enabled=False, visible_sections=("delivery",)),
+        ):
+            context = client.get("/api/users/me/edit-context")
+            revealed = client.get("/api/users/me/secrets/HARDCOVER_SYNC_TOKEN")
+            replaced = client.put(
+                "/api/users/me", json={"settings": {"HARDCOVER_SYNC_TOKEN": "other-token-value"}}
+            )
+
+    assert "hardcover" in context.json["visibleUserSettingsSections"]
+    assert revealed.status_code == 200
+    assert replaced.status_code == 200
+    assert user_db.get_user_settings(user["id"])["HARDCOVER_SYNC_TOKEN"] == "other-token-value"
+
+
+def test_with_hardcover_sync_off_a_user_without_a_token_cannot_save_one(app, user_db):
+    user = user_db.create_user(username="alice")
+    client = _authed_client_for_user(app, user)
+
+    with patch("shelfmark.core.self_user_routes.load_active_auth_mode", return_value="builtin"):
+        with patch(
+            "shelfmark.core.self_user_routes.app_config.get",
+            side_effect=_hardcover_config_get(sync_enabled=False, visible_sections=("delivery",)),
         ):
             saved = client.put(
-                "/api/users/me", json={"settings": {"HARDCOVER_SYNC_TOKEN": "other-token"}}
+                "/api/users/me", json={"settings": {"HARDCOVER_SYNC_TOKEN": "new-token-value"}}
             )
             revealed = client.get("/api/users/me/secrets/HARDCOVER_SYNC_TOKEN")
 
     assert saved.status_code == 400
     assert revealed.status_code == 404
-    assert "alice-token-value" not in revealed.get_data(as_text=True)
-    # Hidden, not deleted: it is there again when sync is turned back on.
-    assert user_db.get_user_settings(user["id"])["HARDCOVER_SYNC_TOKEN"] == "alice-token-value"
+    assert "HARDCOVER_SYNC_TOKEN" not in user_db.get_user_settings(user["id"])
 
 
 @pytest.mark.parametrize("bad", [12345, ["a"], {"token": "a"}, True])
@@ -934,6 +954,8 @@ def test_users_me_secret_rejects_anything_but_a_visible_password_field(app, user
         user["id"], {"HARDCOVER_SYNC_TOKEN": "alice-token-value", "DESTINATION": "/books/alice"}
     )
     client = _authed_client_for_user(app, user)
+    # Sync is off in the hidden-section case and bob has no token, so the section is hidden.
+    bob_client = _authed_client_for_user(app, user_db.create_user(username="bob"))
 
     with patch("shelfmark.core.self_user_routes.load_active_auth_mode", return_value="builtin"):
         with patch(
@@ -946,7 +968,7 @@ def test_users_me_secret_rejects_anything_but_a_visible_password_field(app, user
             "shelfmark.core.self_user_routes.app_config.get",
             side_effect=_visible_sections_config_get(["delivery"]),
         ):
-            hidden_section = client.get("/api/users/me/secrets/HARDCOVER_SYNC_TOKEN")
+            hidden_section = bob_client.get("/api/users/me/secrets/HARDCOVER_SYNC_TOKEN")
         anonymous = app.test_client().get("/api/users/me/secrets/HARDCOVER_SYNC_TOKEN")
 
     assert plain_field.status_code == 404

@@ -398,7 +398,11 @@ def register_metadata_routes(
                 fields=fields,
                 user_id=db_user_id,
             )
-            if account_provider is not None and any(key in fields for key in account_fields):
+            is_account_query = getattr(provider, "is_account_query", None)
+            if account_provider is not None and (
+                any(key in fields for key in account_fields)
+                or (callable(is_account_query) and is_account_query(query))
+            ):
                 provider = account_provider
             search_result = provider.search_paginated(options)
 

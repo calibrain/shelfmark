@@ -604,6 +604,30 @@ class TestSyncWishlist:
 
         assert hardcover_sync._build_provider(5) is None
 
+    def test_a_per_user_provider_is_signed_in_as_the_users_own_account(self, monkeypatch):
+        """Its shelf identity comes from the user's token, not the instance's saved account."""
+        built: list[dict] = []
+
+        class _Available:
+            def is_available(self) -> bool:
+                return True
+
+        def _get_provider(name: str, **kwargs):
+            built.append(kwargs)
+            return _Available()
+
+        monkeypatch.setattr(hardcover_sync, "_user_token", lambda _user_id: "user-token")
+        monkeypatch.setattr(hardcover_sync, "_configured_token", lambda *_a: "app-token")
+        monkeypatch.setattr("shelfmark.metadata_providers.get_provider", _get_provider)
+
+        hardcover_sync._build_provider(5)
+        hardcover_sync._build_provider()
+
+        assert built == [
+            {"api_key": "user-token", "own_account": True},
+            {"api_key": "app-token", "own_account": False},
+        ]
+
     def test_unavailable_provider_counts_as_error(self, user_db, db_path, monkeypatch):
         self._use_provider(monkeypatch, None)
 
