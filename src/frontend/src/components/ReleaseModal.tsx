@@ -6,6 +6,7 @@ import { useHeaderThumbOnScroll } from '../hooks/releaseModal/useHeaderThumbOnSc
 import { useReleaseSearchSession } from '../hooks/releaseModal/useReleaseSearchSession';
 import { useTabIndicator } from '../hooks/ui/useTabIndicator';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { inspectRelease } from '../services/api';
 import type {
@@ -854,6 +855,7 @@ const ReleaseModalSession = ({
     defaultLanguages,
   });
 
+  const dialogFocus = useDialogFocus();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bookSummaryRef = useRef<HTMLDivElement>(null);
   const showHeaderThumb = useHeaderThumbOnScroll({ scrollContainerRef, bookSummaryRef });
@@ -1451,9 +1453,11 @@ const ReleaseModalSession = ({
         type="button"
         className="absolute inset-0 border-0 bg-transparent p-0"
         onClick={handleClose}
+        tabIndex={-1}
         aria-label="Close release modal"
       />
       <div
+        {...dialogFocus}
         className={`details-container relative z-10 h-full w-full sm:h-auto ${modalAnimationClassName}`}
         role="dialog"
         aria-modal="true"

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useMountEffect } from '../../hooks/useMountEffect';
 import type { AdminUser, DeliveryPreferencesResponse } from '../../services/api';
@@ -190,6 +191,7 @@ const SelfSettingsModalSession = ({
   }, [isSaving, onRequestClose]);
 
   useEscapeKey(isOpen, handleClose);
+  const dialogFocus = useDialogFocus();
 
   const hasProfileChanges = Boolean(
     editingUser &&
@@ -303,6 +305,7 @@ const SelfSettingsModalSession = ({
 
       <div
         className={`relative flex h-[85vh] max-h-[750px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"

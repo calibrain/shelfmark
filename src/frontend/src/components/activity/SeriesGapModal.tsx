@@ -354,8 +354,7 @@ const SeriesGapModalSession = ({
   }, [isSubmitting, onRequestClose]);
 
   useEscapeKey(isOpen, handleClose);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialogRef);
+  const dialogFocus = useDialogFocus();
 
   const selectedItems = useMemo(() => Object.values(selection), [selection]);
   const visibleSeries = useMemo(
@@ -473,9 +472,8 @@ const SeriesGapModalSession = ({
       />
 
       <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl outline-none ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
+        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"
