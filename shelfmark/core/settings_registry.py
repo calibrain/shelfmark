@@ -460,6 +460,7 @@ class ConfigFileReads:
 
 # Set while the whole settings cache is being rebuilt. Every field of a tab used to
 # re-read and re-parse that tab's file, so a rebuild parsed each file once per field.
+# Each rebuild pass sets its own (config_files_read_once(fresh=True)).
 _config_file_memo: ContextVar[ConfigFileReads | None] = ContextVar("config_file_memo", default=None)
 
 
@@ -496,19 +497,21 @@ def config_write_count() -> int:
 
 
 @contextmanager
-def config_files_read_once() -> Iterator[ConfigFileReads]:
+def config_files_read_once(*, fresh: bool = False) -> Iterator[ConfigFileReads]:
     """Read each tab's config file at most once inside the block.
 
     Only for a read-only pass such as rebuilding the settings cache; a save inside the
     block would not be seen by reads after it. Nested calls reuse the outer memo and
-    yield its record. Inside ``config_save_snapshot()`` the snapshot already reads
-    each file once, so this adds nothing there, and the record it yields stays empty.
+    yield its record, unless ``fresh`` is set: a cache rebuild reads the files anew,
+    as a ``live_value`` callback may save and refresh inside another rebuild. Inside
+    ``config_save_snapshot()`` the snapshot already reads each file once, so this adds
+    nothing there, and the record it yields stays empty.
     """
     if _save_snapshot.get() is not None:
         yield ConfigFileReads()
         return
     outer = _config_file_memo.get()
-    if outer is not None:
+    if outer is not None and not fresh:
         yield outer
         return
     reads = ConfigFileReads()

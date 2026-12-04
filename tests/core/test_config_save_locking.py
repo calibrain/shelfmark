@@ -980,3 +980,42 @@ def test_a_live_value_saving_after_the_last_disk_read_makes_the_rebuild_read_aga
 
     assert saved == [None]
     assert config._cache["PROWLARR_URL"] == NEW_URL
+
+
+def test_a_refresh_inside_a_live_value_reads_the_files_again(monkeypatch, settings_dir):
+    """A live_value callback saves, refreshes and reads; it gets what it saved, not the outer rebuild's read."""
+    seen: list[object] = []
+
+    def saving_live_value() -> bool:
+        if not seen:  # only the first rebuild pass saves and refreshes
+            outer = settings_registry._config_file_memo.get()
+            assert outer is not None
+            assert str(settings_registry._get_config_file_path("prowlarr_config")) in outer.files
+            seen.append(None)
+            settings_registry.save_config_file(
+                "prowlarr_config", {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": STORED_KEY}
+            )
+            config.refresh(force=True)
+            seen.append(config.get("PROWLARR_URL"))
+        return True
+
+    tab = settings_registry.SettingsTab(
+        name="refreshing_live_probe",
+        display_name="Refreshing live probe",
+        order=10_000,
+        fields=[
+            settings_registry.CheckboxField(
+                key="REFRESHING_LIVE_PROBE",
+                label="Refreshing live probe",
+                live_value=saving_live_value,
+            )
+        ],
+    )
+    # Sorted last (order), so the outer rebuild has read the Prowlarr file already.
+    monkeypatch.setitem(settings_registry._SETTINGS_REGISTRY, "refreshing_live_probe", tab)
+
+    config._load_settings()
+
+    assert seen == [None, NEW_URL]
+    assert config._cache["PROWLARR_URL"] == NEW_URL
+    assert config._cache_reads[0] == config._cache_reads[1]

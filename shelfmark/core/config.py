@@ -180,7 +180,9 @@ class Config:
         before = registry.config_write_count()
         field_map: dict[str, tuple] = {}
         cache: dict[str, Any] = {}
-        with registry.config_files_read_once() as reads:
+        # A fresh memo: a live_value callback that saves and refreshes inside another
+        # rebuild must not get that rebuild's earlier reads.
+        with registry.config_files_read_once(fresh=True) as reads:
             for key, (field, tab_name) in registry.get_settings_field_map().items():
                 field_map[key] = (field, tab_name)
                 cache[key] = registry.get_setting_value(field, tab_name)
