@@ -1,16 +1,30 @@
 import { useEffect } from 'react';
 
+let activeLocks = 0;
+let previousOverflow = '';
+
 export function useBodyScrollLock(isLocked: boolean): void {
   useEffect(() => {
     if (!isLocked) {
       return undefined;
     }
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (activeLocks === 0) {
+      previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    activeLocks += 1;
 
+    let released = false;
     return () => {
-      document.body.style.overflow = previousOverflow;
+      if (released) {
+        return;
+      }
+      released = true;
+      activeLocks = Math.max(0, activeLocks - 1);
+      if (activeLocks === 0) {
+        document.body.style.overflow = previousOverflow;
+      }
     };
   }, [isLocked]);
 }
