@@ -342,7 +342,14 @@ const OnboardingModalSession = ({
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center">
         <div className="absolute inset-0 bg-black/60" />
-        <div className="relative rounded-xl p-8 shadow-2xl" style={{ background: 'var(--bg)' }}>
+        <div
+          className="relative rounded-xl p-8 shadow-2xl"
+          {...dialogFocus}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Setup Wizard"
+          style={{ background: 'var(--bg)' }}
+        >
           <div className="flex items-center gap-3">
             <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24">
               <circle
@@ -380,6 +387,10 @@ const OnboardingModalSession = ({
         />
         <div
           className="relative max-w-md rounded-xl p-8 shadow-2xl"
+          {...dialogFocus}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Setup Wizard"
           style={{ background: 'var(--bg)' }}
         >
           <div className="space-y-4 text-center">

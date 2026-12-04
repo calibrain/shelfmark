@@ -5,8 +5,8 @@ import { FOCUSABLE_SELECTOR, focusEscaped, tabTarget } from '../utils/dialogFocu
 /** The open dialogs, oldest first. Only the last one is in charge of keeping focus. */
 const openDialogs: HTMLElement[] = [];
 
-/** What each open dialog returns focus to when it closes. */
-const dialogOpeners = new Map<HTMLElement, HTMLElement | null>();
+/** Finds what each open dialog returns focus to when it closes, if that is still on the page. */
+const dialogReturnTargets = new Map<HTMLElement, () => HTMLElement | null>();
 
 interface DialogFocusProps {
   ref: RefCallback<HTMLElement>;
@@ -31,18 +31,23 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
         return undefined;
       }
       const active = document.activeElement;
-      let opener = active instanceof HTMLElement && active !== document.body ? active : null;
-      // A dialog opened from inside another one returns to that one's opener, which is
-      // still there once the first dialog has closed behind it.
+      const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+      // A dialog opened from inside another one returns to its own opener, or to the one
+      // the first dialog would return to if that opener has gone, as it has once the first
+      // dialog has closed behind this one.
       const parent = openDialogs.find((open) => opener !== null && open.contains(opener));
-      if (parent) {
-        opener = dialogOpeners.get(parent) ?? null;
-      }
+      const parentTarget = parent ? dialogReturnTargets.get(parent) : undefined;
+      const returnTarget = () => {
+        if (opener?.isConnected) {
+          return opener;
+        }
+        return parentTarget?.() ?? null;
+      };
       // The dialog takes focus as a whole, so a focus ring around it would only be noise.
       dialog.style.outline = 'none';
       // Registered first, so the dialog underneath does not pull focus back from this call.
       openDialogs.push(dialog);
-      dialogOpeners.set(dialog, opener);
+      dialogReturnTargets.set(dialog, returnTarget);
       (initialFocusRef?.current ?? dialog).focus();
 
       /**
@@ -90,11 +95,11 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
         // A dialog that was covered when it closed leaves focus with the one on top.
         const wasTopmost = openDialogs.at(-1) === dialog;
         openDialogs.splice(openDialogs.indexOf(dialog), 1);
-        dialogOpeners.delete(dialog);
+        dialogReturnTargets.delete(dialog);
         document.removeEventListener('keydown', handleKeyDown);
         document.removeEventListener('focusin', handleFocusIn);
-        if (wasTopmost && opener?.isConnected) {
-          opener.focus();
+        if (wasTopmost) {
+          returnTarget()?.focus();
         }
       };
     },
