@@ -90,7 +90,9 @@ class Config:
         self._user_db_load_attempted = False
         self._initialized = True
         self._loaded = False
-        # Config file write counts at the first and last disk read of the cached rebuild.
+        # Config file write counts of the rebuild pass last swapped in: at its first disk
+        # read (or its start when it read nothing from disk, as inside a save snapshot)
+        # and at its end.
         self._cache_reads: tuple[int, int] = (-1, -1)
         self._last_refresh_time: float = 0.0
 

@@ -2,6 +2,7 @@
 
 import contextvars
 import json
+import sys
 import threading
 from collections.abc import Callable
 from importlib import import_module
@@ -336,9 +337,10 @@ def test_a_save_snapshot_reads_the_files_after_taking_the_lock(settings_dir):
         other_save = threading.Thread(
             target=settings_registry.save_config_file,
             args=("general", {"SEARCH_PAGE_TITLE": "New title"}),
+            daemon=True,
         )
         other_save.start()
-        other_save.join()
+        _finish(other_save)
         with settings_registry.config_save_snapshot():
             settings_registry.save_config_file(
                 "search_mode", {"DEFAULT_RELEASE_SOURCE": "prowlarr"}
@@ -396,18 +398,46 @@ def test_a_refresh_while_a_save_serializes_sees_the_previous_settings(monkeypatc
     assert _saved_file("prowlarr_config")["PROWLARR_URL"] == NEW_URL
 
 
-class _ReaderStartsMidWrite:
-    """A file opened for writing that starts a reader after truncation and waits for it to contend."""
+class _ReadPausesAtTheIoLock:
+    """The config I/O lock, where one thread's first ``read_config_json`` waits to be let in.
 
-    def __init__(
-        self,
-        file,
-        start_reader: Callable[[], threading.Thread],
-        io_lock: _WatchedSaveLock,
-        waited: list[bool],
-    ):
+    That read waits for ``go`` before asking for the lock, then notes whether it found
+    the lock held. Other calls, such as ``config_write_count()``, take the lock as usual.
+    """
+
+    def __init__(self, lock) -> None:
+        self._lock = lock
+        self.reader: threading.Thread | None = None
+        self.arrived = threading.Event()
+        self.go = threading.Event()
+        self.attempted = threading.Event()
+        self.blocked_on_entry: bool | None = None
+
+    def __enter__(self):
+        if (
+            threading.current_thread() is self.reader
+            and not self.arrived.is_set()
+            and sys._getframe(1).f_code.co_name == "read_config_json"
+        ):
+            self.arrived.set()
+            self.go.wait(timeout=5)
+            got_it = self._lock.acquire(blocking=False)
+            self.blocked_on_entry = not got_it
+            self.attempted.set()
+            if got_it:
+                return self
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *exc_info):
+        self._lock.release()
+
+
+class _ReaderGoesMidWrite:
+    """A file opened for writing that lets the paused reader in after truncation and waits for it."""
+
+    def __init__(self, file, io_lock: _ReadPausesAtTheIoLock, waited: list[bool]):
         self._file = file
-        self._start_reader = start_reader
         self._io_lock = io_lock
         self._waited = waited
 
@@ -419,7 +449,7 @@ class _ReaderStartsMidWrite:
         return self._file.__exit__(*exc_info)
 
     def write(self, text: str) -> int:
-        self._start_reader()
+        self._io_lock.go.set()
         if not self._io_lock.attempted.wait(timeout=5):
             pytest.fail("the reader never asked for the config I/O lock")
         self._waited.append(self._io_lock.blocked_on_entry is True)
@@ -428,33 +458,33 @@ class _ReaderStartsMidWrite:
 
 def _read_during_the_next_write(
     monkeypatch, file_name: str, read: Callable[[], object]
-) -> tuple[list[bool], list[object], list[threading.Thread]]:
-    """Run ``read`` in another thread while ``file_name`` is truncated but not yet written.
+) -> tuple[list[bool], list[object], threading.Thread]:
+    """Run ``read`` in another thread, letting its first disk read in mid-write of ``file_name``.
 
-    Returns whether the reader had to wait on ``_CONFIG_IO_LOCK``, what it read, and its thread.
+    The reader starts now and waits at the I/O lock in its first ``read_config_json()``
+    call, past anything else that takes the lock, until ``file_name`` is truncated but
+    not yet written. Returns whether that read found ``_CONFIG_IO_LOCK`` held, what the
+    reader returned, and its thread.
     """
-    io_lock = _WatchedSaveLock(settings_registry._CONFIG_IO_LOCK)
+    io_lock = _ReadPausesAtTheIoLock(settings_registry._CONFIG_IO_LOCK)
     monkeypatch.setattr(settings_registry, "_CONFIG_IO_LOCK", io_lock)
     waited: list[bool] = []
     results: list[object] = []
-    threads: list[threading.Thread] = []
     open_path = Path.open
-
-    def start_reader() -> threading.Thread:
-        reader = threading.Thread(target=lambda: results.append(read()), daemon=True)
-        io_lock.watched = reader
-        reader.start()
-        threads.append(reader)
-        return reader
 
     def opening(self: Path, mode: str = "r", *args, **kwargs):
         opened = open_path(self, mode, *args, **kwargs)
-        if self.name == file_name and "w" in mode and not threads:
-            return _ReaderStartsMidWrite(opened, start_reader, io_lock, waited)
+        if self.name == file_name and "w" in mode and not io_lock.go.is_set():
+            return _ReaderGoesMidWrite(opened, io_lock, waited)
         return opened
 
     monkeypatch.setattr(Path, "open", opening)
-    return waited, results, threads
+    reader = threading.Thread(target=lambda: results.append(read()), daemon=True)
+    io_lock.reader = reader
+    reader.start()
+    if not io_lock.arrived.wait(timeout=5):
+        pytest.fail("the reader never reached the config I/O lock in read_config_json")
+    return waited, results, reader
 
 
 def test_a_refresh_during_the_write_waits_for_the_whole_file(monkeypatch, settings_dir):
@@ -464,15 +494,14 @@ def test_a_refresh_during_the_write_waits_for_the_whole_file(monkeypatch, settin
         config.refresh(force=True)
         return config.get("PROWLARR_URL")
 
-    waited, urls, threads = _read_during_the_next_write(
+    waited, urls, reader = _read_during_the_next_write(
         monkeypatch, "prowlarr_config.json", refreshed_url
     )
 
     result = update_settings(
         "prowlarr_config", {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": "new-key"}
     )
-    for reader in threads:
-        _finish(reader)
+    _finish(reader)
 
     assert result["success"] is True, result["message"]
     assert waited == [True]
@@ -486,13 +515,12 @@ def test_onboarding_stays_complete_while_settings_json_is_rewritten(monkeypatch,
     monkeypatch.setattr("shelfmark.config.env.ONBOARDING", True)
     monkeypatch.setattr(onboarding, "_get_config_dir", lambda: settings_dir)
     _replace_file("general", {onboarding.ONBOARDING_STORAGE_KEY: True})
-    waited, answers, threads = _read_during_the_next_write(
+    waited, answers, reader = _read_during_the_next_write(
         monkeypatch, "settings.json", onboarding.is_onboarding_complete
     )
 
     assert settings_registry.save_config_file("general", {"SEARCH_PAGE_TITLE": "New title"})
-    for reader in threads:
-        _finish(reader)
+    _finish(reader)
 
     assert waited == [True]
     assert answers == [True]
@@ -717,6 +745,45 @@ def test_settings_save_without_a_readable_saved_file_writes_nothing(monkeypatch,
     assert result["message"] == "Failed to save settings"
     assert writes == []
     assert path.read_text() == before
+
+
+def test_a_stat_error_is_not_taken_for_a_missing_file(monkeypatch, settings_dir):
+    """Path.exists() returns False for any stat error; a save must not then replace the file."""
+    path = settings_registry._get_config_file_path("prowlarr_config")
+    before = path.read_text()
+    open_path, exists = Path.open, Path.exists
+
+    def failing_open(self: Path, mode: str = "r", *args, **kwargs):
+        if self == path and "r" in mode:
+            raise OSError(5, "Input/output error", str(self))
+        return open_path(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing_open)
+    monkeypatch.setattr(Path, "exists", lambda self, **kw: self != path and exists(self, **kw))
+
+    with pytest.raises(OSError, match="Input/output error"):
+        settings_registry.read_config_json(path)
+    assert settings_registry.save_config_file("prowlarr_config", {"PROWLARR_URL": NEW_URL}) is False
+
+    monkeypatch.setattr(Path, "open", open_path)
+    monkeypatch.setattr(Path, "exists", exists)
+    assert path.read_text() == before
+
+
+def test_a_plugins_path_that_is_a_file_reads_as_no_saved_settings(
+    monkeypatch, settings_dir, tmp_path_factory
+):
+    """POSIX opens raise ENOTDIR under a regular file: no file there, and a save still fails."""
+    config_dir = tmp_path_factory.mktemp("plugins_is_a_file")
+    plugins = config_dir / "plugins"
+    plugins.write_text("not a directory")
+    monkeypatch.setattr(settings_registry, "_get_config_dir", lambda: config_dir)
+    path = settings_registry._get_config_file_path("prowlarr_config")
+
+    assert settings_registry.read_config_json(path) == {}
+    assert settings_registry.load_config_file("prowlarr_config") == {}
+    assert settings_registry.save_config_file("prowlarr_config", {"PROWLARR_URL": NEW_URL}) is False
+    assert plugins.read_text() == "not a directory"
 
 
 def _fail_refreshing(monkeypatch) -> None:

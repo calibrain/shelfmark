@@ -573,14 +573,19 @@ def read_config_json(config_path: Path) -> dict[str, Any]:
 
     Waits for a write of the file in this process to finish. Raises
     ``json.JSONDecodeError`` for invalid JSON and ``OSError`` when it cannot be read.
+    A parent that is not a directory also means no file: there cannot be one there.
     """
     with _CONFIG_IO_LOCK:
         memo = _config_file_memo.get()
         if memo is not None:
             memo.note_disk_read()
-        if not config_path.exists():
+        # Open directly: Path.exists() returns False for a stat error too, and taking
+        # that as no file would let a save replace the settings it could not read.
+        try:
+            f = config_path.open()
+        except FileNotFoundError, NotADirectoryError:
             return {}
-        with config_path.open() as f:
+        with f:
             return json.load(f)
 
 
