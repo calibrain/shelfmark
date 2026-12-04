@@ -90,6 +90,7 @@ export function RequestConfirmationModal({
   );
 }
 
+/** The open confirmation dialog, mounted fresh per request so its form state starts empty. */
 function RequestConfirmationModalSession({
   payload,
   extraPayloads = EMPTY_PAYLOADS,

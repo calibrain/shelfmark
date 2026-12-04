@@ -30,11 +30,14 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
       dialog.style.outline = 'none';
       (initialFocusRef?.current ?? dialog).focus();
 
+      /** Wraps Tab and Shift+Tab at the ends of the dialog's visible controls. */
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key !== 'Tab') {
           return;
         }
-        const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((element) => element.getClientRects().length > 0);
         const current = document.activeElement;
         const target = tabTarget(
           focusable,
@@ -49,6 +52,7 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
       };
 
       // A click on the backdrop moves focus out of the dialog even when the dialog stays open.
+      /** Puts focus back in the dialog when something outside it takes it. */
       const handleFocusIn = (event: FocusEvent) => {
         if (focusEscaped(event.target, dialog)) {
           dialog.focus();
