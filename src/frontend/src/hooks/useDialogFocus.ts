@@ -2,6 +2,9 @@ import { useCallback, type RefCallback, type RefObject } from 'react';
 
 import { FOCUSABLE_SELECTOR, focusEscaped, tabTarget } from '../utils/dialogFocus';
 
+/** The open dialogs, oldest first. Only the last one is in charge of keeping focus. */
+const openDialogs: HTMLElement[] = [];
+
 interface DialogFocusProps {
   ref: RefCallback<HTMLElement>;
   tabIndex: -1;
@@ -36,14 +39,14 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
        * leaves focus on the page body.
        */
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== 'Tab') {
+        if (event.key !== 'Tab' || openDialogs.at(-1) !== dialog) {
           return;
         }
         const current =
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
         const inside = current !== null && dialog.contains(current);
         if (!inside && !focusEscaped(current, dialog)) {
-          // Another dialog or floating panel has focus; the dialog is not in charge.
+          // A floating panel of this dialog has focus.
           return;
         }
         const focusable = Array.from(
@@ -64,14 +67,16 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
 
       /** Puts focus back in the dialog when something outside it takes it, such as a backdrop click. */
       const handleFocusIn = (event: FocusEvent) => {
-        if (focusEscaped(event.target, dialog)) {
+        if (openDialogs.at(-1) === dialog && focusEscaped(event.target, dialog)) {
           dialog.focus();
         }
       };
 
+      openDialogs.push(dialog);
       document.addEventListener('keydown', handleKeyDown);
       document.addEventListener('focusin', handleFocusIn);
       return () => {
+        openDialogs.splice(openDialogs.indexOf(dialog), 1);
         document.removeEventListener('keydown', handleKeyDown);
         document.removeEventListener('focusin', handleFocusIn);
         if (opener?.isConnected) {

@@ -32,16 +32,16 @@ export function tabTarget<T>(
   return active === last ? first : null;
 }
 
-/** Other dialogs, and floating panels marked `data-focus-scope`, may hold focus above a dialog. */
-const OTHER_FOCUS_SCOPE = '[role="dialog"], [data-focus-scope]';
+/** Floating panels marked `data-focus-scope` may hold focus above a dialog. */
+const FLOATING_FOCUS_SCOPE = '[data-focus-scope]';
 
 /**
- * Whether focus that landed on `target` has escaped `dialog`. Focus inside another dialog
- * stacked on top, or in a floating panel marked `data-focus-scope`, is not an escape.
+ * Whether focus that landed on `target` has escaped `dialog`. Focus in a floating panel
+ * marked `data-focus-scope` is not an escape.
  */
 export function focusEscaped(target: EventTarget | null, dialog: HTMLElement): boolean {
   if (!(target instanceof HTMLElement) || dialog.contains(target)) {
     return false;
   }
-  return target.closest(OTHER_FOCUS_SCOPE) === null;
+  return target.closest(FLOATING_FOCUS_SCOPE) === null;
 }
