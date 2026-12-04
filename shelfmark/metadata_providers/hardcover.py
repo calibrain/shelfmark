@@ -29,7 +29,7 @@ from shelfmark.core.settings_registry import (
     SettingsField,
     register_settings,
 )
-from shelfmark.core.text_match import strip_alternate_title
+from shelfmark.core.text_match import is_genre_descriptor, strip_alternate_title
 from shelfmark.download.network import NetworkSession
 from shelfmark.metadata_providers import (
     BookMetadata,
@@ -898,34 +898,6 @@ def _is_series_position(text: str) -> bool:
     )
 
 
-def _is_genre_descriptor(text: str) -> bool:
-    normalized = text.strip().lower()
-
-    # e.g. "A Novel", "An Epic Fantasy", etc. These add noise to indexer queries.
-    if normalized in {"a novel", "a novella", "a story", "a memoir"}:
-        return True
-
-    # Descriptive subtitles like "A [Name] Novel", "An [Name] Mystery", etc.
-    genre_words = (
-        "novel",
-        "novella",
-        "story",
-        "memoir",
-        "tale",
-        "thriller",
-        "mystery",
-        "romance",
-        "adventure",
-        "epic",
-        "saga",
-        "chronicle",
-        "fantasy",
-        "novel-in-stories",
-    )
-    genre_pattern = "|".join(re.escape(w) for w in genre_words)
-    return bool(re.match(rf"^an?\s+.+\s+({genre_pattern})$", normalized))
-
-
 def _strip_parenthetical_suffix(title: str) -> str:
     # Drop trailing qualifiers like "(Unabridged)", "(Illustrated Edition)", etc.
     return re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
@@ -1052,7 +1024,7 @@ def _compute_search_title(
                 return None
             if prefix_is_series:
                 # "Series: A Novel" names no book either.
-                return None if _is_genre_descriptor(suffix) else suffix
+                return None if is_genre_descriptor(suffix) else suffix
             # "Title: A Novel" only describes the book, so the prefix is the title.
             # Returning None here would search the full title, ": A Novel" and all.
             return prefix
