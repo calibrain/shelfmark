@@ -24,7 +24,11 @@ class TestCoreTitle:
                 "Magic: The Gathering",
                 "War of the Spark",
             ),
-            ("Magic: The Gathering - Ravnica - War of the Spark: 1", None, "War of the Spark"),
+            (
+                "Magic: The Gathering - Ravnica - War of the Spark: 1",
+                None,
+                "Magic: The Gathering - Ravnica - War of the Spark",
+            ),
             ("Magic: The Gathering: Time Streams", "Magic: The Gathering", "Time Streams"),
             ("War of the Spark: Ravnica", None, "War of the Spark: Ravnica"),
             ("The Way of Kings, Book 1", None, "The Way of Kings"),
@@ -35,7 +39,17 @@ class TestCoreTitle:
             ("Fahrenheit 451", None, "Fahrenheit 451"),
             ("Catch-22", None, "Catch-22"),
             ("1984", None, "1984"),
-            ("Spider-Man - Forever Young", None, "Forever Young"),
+            ("Spider-Man - Forever Young", "Spider-Man", "Forever Young"),
+            ("Spider-Man - Venom", None, "Spider-Man - Venom"),
+            ("The Hobbit - Or There and Back Again", None, "The Hobbit - Or There and Back Again"),
+            (
+                "The Hobbit - Or There and Back Again",
+                "Middle-earth",
+                "The Hobbit - Or There and Back Again",
+            ),
+            ("Best American Short Stories, 2019", None, "Best American Short Stories, 2019"),
+            ("Star Wars - 1977", None, "Star Wars - 1977"),
+            ("The Expanse, Book 2019", None, "The Expanse"),
             ("Dune - #1", None, "Dune"),
             ("Dune - Vol. 2", None, "Dune"),
             ("Dune - A Novel", None, "Dune"),
@@ -47,6 +61,28 @@ class TestCoreTitle:
     )
     def test_core_title(self, title, series, expected):
         assert core_title(title, series) == expected
+
+    @pytest.mark.parametrize(
+        ("title", "series", "expected"),
+        [
+            # The title was sent first, so the retry tries its last segment.
+            ("The Hobbit - Or There and Back Again", None, ["Or There and Back Again"]),
+            (
+                "Magic: The Gathering - Ravnica - War of the Spark: 1",
+                None,
+                ["War of the Spark"],
+            ),
+            # A colon subtitle is cut only in the last segment, so the series stays whole.
+            (
+                "Magic: The Gathering - Ravnica - War of the Spark: Ravnica",
+                None,
+                ["Magic: The Gathering - Ravnica - War of the Spark", "War of the Spark"],
+            ),
+        ],
+    )
+    def test_fallbacks_after_the_full_title(self, title, series, expected):
+        sent = [core_title(title, series)]
+        assert mam_fallback_queries(title, [], series_name=series, already_sent=sent) == expected
 
     def test_fallbacks_ignore_punctuation_when_skipping_sent_queries(self):
         assert mam_fallback_queries(
@@ -269,3 +305,31 @@ class TestMamQuery:
         client = _Client(hits={(MAM, "Dune")})
         assert len(search(client, book)) == 1
         assert mam_calls(client) == ["Dune A Novel", "Dune"]
+
+    def test_title_with_a_dash_subtitle_is_sent_whole(self, search):
+        book = BookMetadata(
+            provider="hardcover",
+            provider_id="2",
+            title="The Hobbit - Or There and Back Again",
+            authors=["J.R.R. Tolkien"],
+            isbn_13="9780547928227",
+        )
+        client = _Client(hits={(MAM, "The Hobbit - Or There and Back Again")})
+        assert len(search(client, book)) == 1
+        assert mam_calls(client) == ["The Hobbit - Or There and Back Again"]
+
+    def test_dash_subtitle_title_retries_its_last_segment_before_the_isbn(self, search):
+        book = BookMetadata(
+            provider="hardcover",
+            provider_id="2",
+            title="The Hobbit - Or There and Back Again",
+            authors=["J.R.R. Tolkien"],
+            isbn_13="9780547928227",
+        )
+        client = _Client()
+        assert search(client, book) == []
+        assert mam_calls(client) == [
+            "The Hobbit - Or There and Back Again",
+            "Or There and Back Again",
+            "9780547928227",
+        ]
