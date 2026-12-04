@@ -22,6 +22,7 @@ KNOWN_TOKENS = [
     "firstauthor",
     "authorsort",
     "partnumber",
+    "requester",
     "language",
     "narrator",
     "subtitle",

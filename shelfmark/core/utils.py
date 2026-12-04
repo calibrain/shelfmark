@@ -207,6 +207,7 @@ _LEGACY_CONTENT_TYPE_TO_CONFIG_KEY = {
 }
 
 _USER_PLACEHOLDER_PATTERN = re.compile(r"\{user\}", re.IGNORECASE)
+_REQUESTER_PLACEHOLDER_PATTERN = re.compile(r"\{requester\}", re.IGNORECASE)
 _INVALID_USER_PATH_CHARS = re.compile(r'[\\/:*?"<>|]')
 
 
@@ -216,14 +217,7 @@ def _sanitize_user_for_path(username: str) -> str:
     return sanitized.strip(" .")
 
 
-def _resolve_destination_username(
-    user_id: int | None = None,
-    username: str | None = None,
-) -> str:
-    explicit = str(username or "").strip()
-    if explicit:
-        return explicit
-
+def _lookup_username_by_user_id(user_id: int | None) -> str:
     if user_id is None:
         return ""
 
@@ -240,22 +234,78 @@ def _resolve_destination_username(
         return ""
 
 
+def _resolve_destination_username(
+    user_id: int | None = None,
+    username: str | None = None,
+) -> str:
+    explicit = str(username or "").strip()
+    if explicit:
+        return explicit
+
+    return _lookup_username_by_user_id(user_id)
+
+
+def resolve_requester_username(
+    *,
+    request_id: int | None = None,
+    user_id: int | None = None,
+    username: str | None = None,
+) -> str:
+    """Resolve the requesting user's username for `{Requester}` placeholders."""
+    if request_id is None:
+        return ""
+
+    db_path = Path(os.environ.get("CONFIG_DIR", "/config")) / "users.db"
+    if not db_path.exists():
+        return _resolve_destination_username(user_id=user_id, username=username)
+
+    try:
+        from shelfmark.core.user_db import UserDB
+
+        user_db = UserDB(str(db_path))
+        user_db.initialize()
+        request_row = user_db.get_request(request_id)
+        if not request_row:
+            return ""
+        requester_id = request_row.get("user_id")
+        if not isinstance(requester_id, int):
+            return ""
+        requester = user_db.get_user(user_id=requester_id)
+        if not requester:
+            return ""
+        return str(requester.get("username") or "").strip()
+    except ImportError, OSError, sqlite3.Error:
+        return _resolve_destination_username(user_id=user_id, username=username)
+
+
 def _expand_user_destination_placeholder(
     path_value: str,
     user_id: int | None = None,
     username: str | None = None,
+    request_id: int | None = None,
 ) -> str:
-    """Expand `{User}` placeholders in destination paths."""
+    """Expand `{User}` and `{Requester}` placeholders in destination paths."""
     if not isinstance(path_value, str):
         return path_value
 
-    if not _USER_PLACEHOLDER_PATTERN.search(path_value):
-        return path_value
+    result = path_value
+    if _USER_PLACEHOLDER_PATTERN.search(result):
+        resolved_username = _sanitize_user_for_path(
+            _resolve_destination_username(user_id=user_id, username=username)
+        )
+        result = _USER_PLACEHOLDER_PATTERN.sub(resolved_username, result)
 
-    resolved_username = _sanitize_user_for_path(
-        _resolve_destination_username(user_id=user_id, username=username)
-    )
-    return _USER_PLACEHOLDER_PATTERN.sub(resolved_username, path_value)
+    if _REQUESTER_PLACEHOLDER_PATTERN.search(result):
+        resolved_requester = _sanitize_user_for_path(
+            resolve_requester_username(
+                request_id=request_id,
+                user_id=user_id,
+                username=username,
+            )
+        )
+        result = _REQUESTER_PLACEHOLDER_PATTERN.sub(resolved_requester, result)
+
+    return result
 
 
 def get_global_destination(*, is_audiobook: bool = False) -> str:
@@ -278,10 +328,11 @@ def resolve_user_destination_override(
     *,
     user_id: int | None = None,
     username: str | None = None,
+    request_id: int | None = None,
 ) -> Path | None:
     """Resolve a per-user destination against the global one it must stay inside.
 
-    ``{User}`` is expanded in both values. A relative override is taken relative
+    ``{User}`` and ``{Requester}`` are expanded in both values. A relative override is taken relative
     to the global destination. Returns None when the override is empty, contains
     a ``..`` segment, or does not resolve to the global destination or a path
     below it; callers then fall back to the global destination.
@@ -290,14 +341,14 @@ def resolve_user_destination_override(
         return None
 
     base_expanded = _expand_user_destination_placeholder(
-        base.strip(), user_id=user_id, username=username
+        base.strip(), user_id=user_id, username=username, request_id=request_id
     )
     base_path = Path(os.path.normpath(base_expanded))
     if not base_path.is_absolute():
         return None
 
     candidate = _expand_user_destination_placeholder(
-        override.strip(), user_id=user_id, username=username
+        override.strip(), user_id=user_id, username=username, request_id=request_id
     )
     if ".." in Path(candidate).parts:
         return None
@@ -315,6 +366,7 @@ def _get_user_destination_override(
     *,
     user_id: int,
     username: str | None,
+    request_id: int | None = None,
 ) -> Path | None:
     """Return the user's own destination for ``key`` when it stays inside ``base``."""
     from shelfmark.core.config import config
@@ -326,7 +378,7 @@ def _get_user_destination_override(
         return None
 
     resolved = resolve_user_destination_override(
-        user_value, base, user_id=user_id, username=username
+        user_value, base, user_id=user_id, username=username, request_id=request_id
     )
     if resolved is None:
         logger.warning(
@@ -344,6 +396,7 @@ def get_destination(
     is_audiobook: bool = False,
     user_id: int | None = None,
     username: str | None = None,
+    request_id: int | None = None,
 ) -> Path:
     """Get base destination directory. Audiobooks fall back to main destination.
 
@@ -356,26 +409,42 @@ def get_destination(
         audiobook_base = get_global_destination(is_audiobook=True)
         if user_id is not None:
             user_audiobook = _get_user_destination_override(
-                "DESTINATION_AUDIOBOOK", audiobook_base, user_id=user_id, username=username
+                "DESTINATION_AUDIOBOOK",
+                audiobook_base,
+                user_id=user_id,
+                username=username,
+                request_id=request_id,
             )
             if user_audiobook is not None:
                 return user_audiobook
         if audiobook_base != books_base:
             return Path(
                 _expand_user_destination_placeholder(
-                    audiobook_base, user_id=user_id, username=username
+                    audiobook_base,
+                    user_id=user_id,
+                    username=username,
+                    request_id=request_id,
                 )
             )
 
     if user_id is not None:
         user_destination = _get_user_destination_override(
-            "DESTINATION", books_base, user_id=user_id, username=username
+            "DESTINATION",
+            books_base,
+            user_id=user_id,
+            username=username,
+            request_id=request_id,
         )
         if user_destination is not None:
             return user_destination
 
     return Path(
-        _expand_user_destination_placeholder(books_base, user_id=user_id, username=username)
+        _expand_user_destination_placeholder(
+            books_base,
+            user_id=user_id,
+            username=username,
+            request_id=request_id,
+        )
     )
 
 
