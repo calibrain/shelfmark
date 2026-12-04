@@ -30,39 +30,49 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
       dialog.style.outline = 'none';
       (initialFocusRef?.current ?? dialog).focus();
 
-      /** Wraps Tab and Shift+Tab at the ends of the dialog's visible controls. */
+      /**
+       * Wraps Tab and Shift+Tab at the ends of the dialog's visible controls. It listens on
+       * the document so Tab is still caught after the focused control is removed, which
+       * leaves focus on the page body.
+       */
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key !== 'Tab') {
+          return;
+        }
+        const current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const inside = current !== null && dialog.contains(current);
+        if (!inside && !focusEscaped(current, dialog)) {
+          // Another dialog or floating panel has focus; the dialog is not in charge.
           return;
         }
         const focusable = Array.from(
           dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
         ).filter((element) => element.getClientRects().length > 0);
-        const current = document.activeElement;
-        const target = tabTarget(
-          focusable,
-          current instanceof HTMLElement ? current : null,
-          dialog,
-          event.shiftKey,
-        );
+        if (!inside) {
+          event.preventDefault();
+          const entry = event.shiftKey ? focusable.at(-1) : focusable[0];
+          (entry ?? dialog).focus();
+          return;
+        }
+        const target = tabTarget(focusable, current, dialog, event.shiftKey);
         if (target) {
           event.preventDefault();
           target.focus();
         }
       };
 
-      // A click on the backdrop moves focus out of the dialog even when the dialog stays open.
-      /** Puts focus back in the dialog when something outside it takes it. */
+      /** Puts focus back in the dialog when something outside it takes it, such as a backdrop click. */
       const handleFocusIn = (event: FocusEvent) => {
         if (focusEscaped(event.target, dialog)) {
           dialog.focus();
         }
       };
 
-      dialog.addEventListener('keydown', handleKeyDown);
+      document.addEventListener('keydown', handleKeyDown);
       document.addEventListener('focusin', handleFocusIn);
       return () => {
-        dialog.removeEventListener('keydown', handleKeyDown);
+        document.removeEventListener('keydown', handleKeyDown);
         document.removeEventListener('focusin', handleFocusIn);
         if (opener?.isConnected) {
           opener.focus();
