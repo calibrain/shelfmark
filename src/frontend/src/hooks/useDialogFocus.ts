@@ -37,6 +37,7 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
       // dialog has closed behind this one.
       const parent = openDialogs.find((open) => opener !== null && open.contains(opener));
       const parentTarget = parent ? dialogReturnTargets.get(parent) : undefined;
+      /** The control to give focus back to: the opener, else the opener of the dialog under this one. */
       const returnTarget = () => {
         if (opener?.isConnected) {
           return opener;
