@@ -40,7 +40,7 @@ dependencies = [
 browser = [
     "pyvirtualdisplay",
     "pyautogui",
-    "seleniumbase==4.59.1",
+    "seleniumbase==4.59.2",
     "python-xlib",
 ]
 
