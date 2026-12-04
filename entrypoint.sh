@@ -95,22 +95,30 @@ fi
 # only when legacy is unusable and nft works, so hosts that work today are untouched.
 iptables_backend_works() {
     local backend="$1" table
-    for table in filter nat; do
+    shift
+    for table in "$@"; do
         "$backend" -t "$table" -L -n >/dev/null 2>&1 || return 1
     done
 }
 
-select_iptables_backend() {
-    if iptables_backend_works iptables-legacy; then
+# Each family is judged on its own: a host where legacy IPv4 is unusable may still have a
+# working legacy ip6tables, and that one is left alone.
+use_nft_when_legacy_fails() {
+    local tool="$1"
+    shift
+    if iptables_backend_works "${tool}-legacy" "$@"; then
         return 0
     fi
-    if iptables_backend_works iptables-nft; then
-        echo "[*] iptables-legacy is not usable on this kernel; using iptables-nft."
-        update-alternatives --set iptables /usr/sbin/iptables-nft >/dev/null \
-            || echo "[!] Could not switch iptables to the nft backend." >&2
-        update-alternatives --set ip6tables /usr/sbin/ip6tables-nft >/dev/null \
-            || echo "[!] Could not switch ip6tables to the nft backend." >&2
+    if iptables_backend_works "${tool}-nft" "$@"; then
+        echo "[*] ${tool}-legacy is not usable on this kernel; using ${tool}-nft."
+        update-alternatives --set "$tool" "/usr/sbin/${tool}-nft" >/dev/null \
+            || echo "[!] Could not switch ${tool} to the nft backend." >&2
     fi
+}
+
+select_iptables_backend() {
+    use_nft_when_legacy_fails iptables filter nat
+    use_nft_when_legacy_fails ip6tables filter
 }
 # --- end iptables backend selection ---
 

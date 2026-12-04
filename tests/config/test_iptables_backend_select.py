@@ -54,6 +54,8 @@ def _run_selection(tmp_path: Path, **env: str):
     for name, source in (
         ("iptables-legacy", BACKEND_STUB),
         ("iptables-nft", BACKEND_STUB),
+        ("ip6tables-legacy", BACKEND_STUB),
+        ("ip6tables-nft", BACKEND_STUB),
         ("update-alternatives", UPDATE_ALTERNATIVES_STUB),
     ):
         stub = bin_dir / name
@@ -83,23 +85,51 @@ def test_a_working_legacy_backend_is_left_alone(tmp_path):
     assert "iptables-nft" not in result.stdout
 
 
+ALL_LEGACY_BAD = {
+    "FAKE_IPTABLES_LEGACY_BAD_TABLE": "all",
+    "FAKE_IP6TABLES_LEGACY_BAD_TABLE": "all",
+}
+
+
 @pytest.mark.parametrize("bad_table", ["all", "filter", "nat", "filter,nat"])
-def test_nft_is_used_when_legacy_lacks_a_table_and_nft_works(tmp_path, bad_table):
+def test_nft_is_used_for_iptables_when_legacy_lacks_a_table_and_nft_works(tmp_path, bad_table):
     result, calls = _run_selection(tmp_path, FAKE_IPTABLES_LEGACY_BAD_TABLE=bad_table)
+
+    assert result.returncode == 0
+    assert calls == ["--set iptables /usr/sbin/iptables-nft"]
+    assert "iptables-legacy is not usable" in result.stdout
+
+
+def test_both_families_switch_when_both_legacy_backends_are_unusable(tmp_path):
+    result, calls = _run_selection(tmp_path, **ALL_LEGACY_BAD)
 
     assert result.returncode == 0
     assert calls == [
         "--set iptables /usr/sbin/iptables-nft",
         "--set ip6tables /usr/sbin/ip6tables-nft",
     ]
-    assert "using iptables-nft" in result.stdout
+
+
+def test_a_working_legacy_ip6tables_is_left_alone_when_only_iptables_is_unusable(tmp_path):
+    result, calls = _run_selection(tmp_path, FAKE_IPTABLES_LEGACY_BAD_TABLE="nat")
+
+    assert result.returncode == 0
+    assert calls == ["--set iptables /usr/sbin/iptables-nft"]
+
+
+def test_ip6tables_stays_on_legacy_when_nft_ip6tables_is_broken(tmp_path):
+    result, calls = _run_selection(tmp_path, **ALL_LEGACY_BAD, FAKE_IP6TABLES_NFT_BAD_TABLE="all")
+
+    assert result.returncode == 0
+    assert calls == ["--set iptables /usr/sbin/iptables-nft"]
 
 
 def test_nothing_changes_when_neither_backend_works(tmp_path):
     result, calls = _run_selection(
         tmp_path,
-        FAKE_IPTABLES_LEGACY_BAD_TABLE="all",
+        **ALL_LEGACY_BAD,
         FAKE_IPTABLES_NFT_BAD_TABLE="all",
+        FAKE_IP6TABLES_NFT_BAD_TABLE="all",
     )
 
     assert result.returncode == 0
@@ -107,18 +137,18 @@ def test_nothing_changes_when_neither_backend_works(tmp_path):
 
 
 def test_legacy_stays_when_only_nft_is_broken(tmp_path):
-    result, calls = _run_selection(tmp_path, FAKE_IPTABLES_NFT_BAD_TABLE="all")
+    result, calls = _run_selection(
+        tmp_path,
+        FAKE_IPTABLES_NFT_BAD_TABLE="all",
+        FAKE_IP6TABLES_NFT_BAD_TABLE="all",
+    )
 
     assert result.returncode == 0
     assert calls == []
 
 
 def test_a_failed_switch_is_reported_and_does_not_stop_the_entrypoint(tmp_path):
-    result, calls = _run_selection(
-        tmp_path,
-        FAKE_IPTABLES_LEGACY_BAD_TABLE="all",
-        FAKE_ALTERNATIVES_EXIT="1",
-    )
+    result, calls = _run_selection(tmp_path, FAKE_ALTERNATIVES_EXIT="1", **ALL_LEGACY_BAD)
 
     assert result.returncode == 0
     assert len(calls) == 2
