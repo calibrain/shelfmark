@@ -371,3 +371,31 @@ def test_a_list_is_not_cached_when_the_account_cannot_be_identified(monkeypatch)
         HardcoverProvider(api_key=token, own_account=True)._fetch_list_books_by_id(7, 1, 10)
 
     assert queried == ["token-a", "token-a", "token-b"]
+
+
+def test_changing_a_list_clears_that_accounts_cached_list(monkeypatch):
+    """The cached list answer is keyed by account, so the clearing has to be too."""
+    from shelfmark.core.cache import get_metadata_cache
+
+    get_metadata_cache().clear()
+    monkeypatch.setattr("shelfmark.metadata_providers.hardcover._OWN_ACCOUNT_IDENTITIES", {})
+    queried: list[str] = []
+
+    def _execute_query(self, query, variables):
+        del variables
+        if "me {" in query:
+            return {"me": {"id": "7", "username": "reader"}}
+        queried.append(query)
+        return {}
+
+    monkeypatch.setattr(HardcoverProvider, "_execute_query", _execute_query)
+    own = HardcoverProvider(api_key="token-a", own_account=True)
+
+    own._fetch_list_books_by_id(42, 1, 10)
+    own._fetch_list_books_by_id(42, 1, 10)
+    assert len(queried) == 1
+
+    own._invalidate_book_target_caches(connected_user_id="7", status_ids=set(), list_ids={42})
+    own._fetch_list_books_by_id(42, 1, 10)
+
+    assert len(queried) == 2

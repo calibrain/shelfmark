@@ -612,6 +612,9 @@ class TestSyncWishlist:
             def is_available(self) -> bool:
                 return True
 
+            def _resolve_current_user_id(self) -> str:
+                return "7"
+
         def _get_provider(name: str, **kwargs):
             built.append(kwargs)
             return _Available()
@@ -627,6 +630,23 @@ class TestSyncWishlist:
             {"api_key": "user-token", "own_account": True},
             {"api_key": "app-token", "own_account": False},
         ]
+
+    def test_a_token_whose_account_cannot_be_identified_is_not_synced_as_an_empty_shelf(
+        self, monkeypatch
+    ):
+        class _NoIdentity:
+            def is_available(self) -> bool:
+                return True
+
+            def _resolve_current_user_id(self) -> None:
+                return None
+
+        monkeypatch.setattr(hardcover_sync, "_user_token", lambda _user_id: "user-token")
+        monkeypatch.setattr(
+            "shelfmark.metadata_providers.get_provider", lambda *_a, **_k: _NoIdentity()
+        )
+
+        assert hardcover_sync._build_provider(5) is None
 
     def test_unavailable_provider_counts_as_error(self, user_db, db_path, monkeypatch):
         self._use_provider(monkeypatch, None)

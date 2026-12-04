@@ -2467,8 +2467,13 @@ class HardcoverProvider(MetadataProvider):
                     cache_key("hardcover:user_books:status", connected_user_id, status_id)
                 )
 
-        for list_id in list_ids:
-            metadata_cache.invalidate_prefix(cache_key("hardcover:list:id", list_id))
+        scope = self._list_cache_scope()
+        if scope is not None:
+            for list_id in list_ids:
+                # The trailing colon keeps list 42 from also clearing list 421.
+                metadata_cache.invalidate_prefix(
+                    f"{cache_key('hardcover:list:id', scope, list_id)}:"
+                )
 
     @staticmethod
     def _parse_prefixed_int(value: str, label: str = "target") -> int:
