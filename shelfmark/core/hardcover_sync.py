@@ -111,7 +111,13 @@ def _build_provider(user_id: int | None = None) -> Any | None:
     if not token:
         logger.warning("hardcover-sync: no Hardcover token configured")
         return None
-    provider = get_provider("hardcover", api_key=token)
+    # A user's pass reads the shelf of the account the token belongs to, not the instance's.
+    provider: Any = get_provider("hardcover", api_key=token, own_account=user_id is not None)
+    if user_id is not None and not provider._resolve_current_user_id():
+        # With no account to read, the shelf fetch returns nothing and no error, which
+        # would pass for a user with an empty shelf.
+        logger.warning("hardcover-sync: could not identify the Hardcover account for this token")
+        return None
     if not provider.is_available():
         logger.warning("hardcover-sync: Hardcover provider unavailable (bad token?)")
         return None

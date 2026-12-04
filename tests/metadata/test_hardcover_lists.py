@@ -346,8 +346,9 @@ class TestHardcoverLists:
         assert cache_stub.invalidated == [
             cache_key("hardcover:user_lists", "user-123"),
         ]
+        # Keyed by account, with a closing colon so list 42 does not also clear list 421.
         assert cache_stub.invalidated_prefixes == [
-            cache_key("hardcover:list:id", 42),
+            f"{cache_key('hardcover:list:id', 'instance', 42)}:",
         ]
 
     def test_set_book_target_state_rejects_non_writable_targets(self, monkeypatch):

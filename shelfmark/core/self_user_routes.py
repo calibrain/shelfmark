@@ -195,18 +195,22 @@ def _normalize_visible_self_settings_sections(raw_sections: object) -> list[str]
     return normalized_sections
 
 
-def _get_visible_self_settings_sections() -> list[str]:
+def _get_visible_self_settings_sections(user_db: UserDB, user_id: int) -> list[str]:
     """The My Account sections the caller may see and save.
 
     The admin picks delivery, search and notifications. The Hardcover account section is
-    shown exactly when Hardcover sync is on: a user's token does nothing while it is off.
+    shown when Hardcover sync is on, and also to a user who has saved a token, because
+    their lists and shelves keep using it while sync is off and they must be able to
+    replace or remove it.
     """
     raw_sections = app_config.get(
         _VISIBLE_SELF_SETTINGS_SECTIONS_KEY,
         list(_DEFAULT_VISIBLE_SELF_SETTINGS_SECTIONS),
     )
     sections = _normalize_visible_self_settings_sections(raw_sections)
-    if bool(app_config.get("HARDCOVER_SYNC_ENABLED", False)):
+    saved_token = user_db.get_user_settings(user_id).get("HARDCOVER_SYNC_TOKEN")
+    has_own_token = isinstance(saved_token, str) and bool(saved_token.strip())
+    if bool(app_config.get("HARDCOVER_SYNC_ENABLED", False)) or has_own_token:
         sections.append(_SELF_SETTINGS_SECTION_HARDCOVER)
     return sections
 
@@ -314,7 +318,7 @@ def register_self_user_routes(
 
         serialized_user = _serialize_self_user(user, g.auth_mode)
         serialized_user["settings"] = mask_secret_settings(user_db.get_user_settings(user_id))
-        visible_self_settings_sections = _get_visible_self_settings_sections()
+        visible_self_settings_sections = _get_visible_self_settings_sections(user_db, user_id)
 
         delivery_preferences = None
         if _SELF_SETTINGS_SECTION_DELIVERY in visible_self_settings_sections:
@@ -400,7 +404,9 @@ def register_self_user_routes(
         if user_id is None:
             return jsonify({"error": "User not found"}), 404
 
-        allowed_keys = _get_allowed_self_settings_keys(_get_visible_self_settings_sections())
+        allowed_keys = _get_allowed_self_settings_keys(
+            _get_visible_self_settings_sections(user_db, user_id)
+        )
         if key not in allowed_keys or not is_secret_setting(key):
             return jsonify({"error": "Not a user secret setting"}), 404
 
@@ -519,7 +525,7 @@ def register_self_user_routes(
             if not isinstance(settings_payload, dict):
                 return jsonify({"error": "Settings must be an object"}), 400
 
-            visible_self_settings_sections = _get_visible_self_settings_sections()
+            visible_self_settings_sections = _get_visible_self_settings_sections(user_db, user_id)
             allowed_user_settings_keys = _get_allowed_self_settings_keys(
                 visible_self_settings_sections
             )

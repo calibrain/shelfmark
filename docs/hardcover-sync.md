@@ -70,9 +70,10 @@ The check **fails closed** here: if an enabled library cannot be read and has no
 
 Every user can connect their own Hardcover account instead of sharing one. The token
 field is user overridable, so it appears under **My Account, Hardcover Account** for each
-user. The section is shown exactly when **Enable scheduled sync** is on; it is not one of
-the **Visible Self-Settings Sections** on the Users tab. While sync is off the section is
-hidden and a token a user already saved is kept. Scheduled runs don't sync while it is off;
+user. The section is shown when **Enable scheduled sync** is on; it is not one of the
+**Visible Self-Settings Sections** on the Users tab. While sync is off it is hidden for a
+user without a token, and stays for a user who has saved one, because their lists and
+shelves in search keep using it and they need to be able to replace or remove it. Scheduled runs don't sync while it is off;
 an admin can still sync users' accounts by hand with **Sync (all)**.
 
 When a user connects a token, each scheduled run syncs their shelf on their own token and
