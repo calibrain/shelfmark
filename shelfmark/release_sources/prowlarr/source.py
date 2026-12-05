@@ -1284,52 +1284,61 @@ class ProwlarrSource(ReleaseSource):
             failed_searches = 0
             skipped_searches = 0
             last_search_error: str | None = None
+            alias_timeout: TimeoutError | None = None
 
             for idx, variant in enumerate(variants, start=1):
-                _check_timeout()
-                query = variant.title
-
-                if len(variants) > 1:
-                    logger.debug("Prowlarr query %s/%s: '%s'", idx, len(variants), query)
-
-                outcome = search_indexers(query=query, cats=categories)
-
-                # Auto-expand: if no results with categories and auto-expand enabled, retry without.
-                # Only when every indexer actually answered: a failed search says nothing about
-                # whether the category filter is what hid the book, and retrying it stacks a second
-                # request on an indexer that is still busy solving a Cloudflare challenge (#1249).
-                if (
-                    not outcome.results
-                    and not outcome.failed
-                    and outcome.attempted
-                    and categories
-                    and auto_expand_enabled
-                ):
+                try:
                     _check_timeout()
-                    logger.info(
-                        "Prowlarr: no results for query '%s' with category filter, auto-expanding search",
-                        query,
-                    )
-                    expanded = search_indexers(query=query, cats=None)
-                    outcome.results = expanded.results
-                    outcome.attempted += expanded.attempted
-                    outcome.failed += expanded.failed
-                    outcome.skipped += expanded.skipped
-                    outcome.last_error = expanded.last_error or outcome.last_error
-                    self.last_search_type = "expanded"
+                    query = variant.title
 
-                attempted_searches += outcome.attempted
-                failed_searches += outcome.failed
-                skipped_searches += outcome.skipped
-                last_search_error = outcome.last_error or last_search_error
+                    if len(variants) > 1:
+                        logger.debug("Prowlarr query %s/%s: '%s'", idx, len(variants), query)
 
-                for r in outcome.results:
-                    key = _result_dedup_key(r)
-                    if key is not None:
-                        if key in seen_keys:
-                            continue
-                        seen_keys.add(key)
-                    all_results.append(r)
+                    outcome = search_indexers(query=query, cats=categories)
+
+                    # Auto-expand: if no results with categories and auto-expand enabled, retry without.
+                    # Only when every indexer actually answered: a failed search says nothing about
+                    # whether the category filter is what hid the book, and retrying it stacks a second
+                    # request on an indexer that is still busy solving a Cloudflare challenge (#1249).
+                    if (
+                        not outcome.results
+                        and not outcome.failed
+                        and outcome.attempted
+                        and categories
+                        and auto_expand_enabled
+                    ):
+                        _check_timeout()
+                        logger.info(
+                            "Prowlarr: no results for query '%s' with category filter, auto-expanding search",
+                            query,
+                        )
+                        expanded = search_indexers(query=query, cats=None)
+                        outcome.results = expanded.results
+                        outcome.attempted += expanded.attempted
+                        outcome.failed += expanded.failed
+                        outcome.skipped += expanded.skipped
+                        outcome.last_error = expanded.last_error or outcome.last_error
+                        self.last_search_type = "expanded"
+                    attempted_searches += outcome.attempted
+                    failed_searches += outcome.failed
+                    skipped_searches += outcome.skipped
+                    last_search_error = outcome.last_error or last_search_error
+
+                    for r in outcome.results:
+                        key = _result_dedup_key(r)
+                        if key is not None:
+                            if key in seen_keys:
+                                continue
+                            seen_keys.add(key)
+                        all_results.append(r)
+
+                    if variant.edition_alias:
+                        _check_timeout()
+                except TimeoutError as exc:
+                    if not variant.edition_alias:
+                        raise
+                    alias_timeout = exc
+                    break
 
             if failed_searches:
                 logger.warning(
@@ -1441,6 +1450,8 @@ class ProwlarrSource(ReleaseSource):
             )
 
             if results:
+                if alias_timeout is not None:
+                    logger.info("Prowlarr: returning completed results after edition alias timeout")
                 torrent_count = sum(1 for r in results if r.protocol == ReleaseProtocol.TORRENT)
                 nzb_count = sum(1 for r in results if r.protocol == ReleaseProtocol.NZB)
                 indexers = sorted({r.indexer for r in results if r.indexer})
@@ -1466,6 +1477,8 @@ class ProwlarrSource(ReleaseSource):
             logger.exception("Prowlarr search failed")
             return []
         else:
+            if not results and alias_timeout is not None:
+                raise alias_timeout
             # An empty list is the UI's "No releases found for this book", so it has
             # to mean the indexers answered and had nothing. When they failed instead,
             # say so rather than blaming the book (#1249).

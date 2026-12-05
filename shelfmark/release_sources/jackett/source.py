@@ -270,47 +270,57 @@ class JackettSource(ReleaseSource):
         all_results: list[dict] = []
         attempted = failed = 0
         last_error: str | None = None
+        alias_timeout: TimeoutError | None = None
 
         try:
             for idx, variant in enumerate(variants, start=1):
-                _check_timeout()
-                query = variant.title
-                if len(variants) > 1:
-                    logger.debug("Jackett query %s/%s: '%s'", idx, len(variants), query)
-
-                outcome = search_indexers(query, categories)
-
-                # Only auto-expand when every request answered: a failure says nothing
-                # about whether the category filter hid the book.
-                if (
-                    not outcome.results
-                    and not outcome.failed
-                    and categories
-                    and auto_expand_enabled
-                ):
+                try:
                     _check_timeout()
-                    logger.info(
-                        "Jackett: no results for query '%s' with category filter, auto-expanding",
-                        query,
-                    )
-                    expanded = search_indexers(query, None)
-                    outcome.results = expanded.results
-                    outcome.attempted += expanded.attempted
-                    outcome.failed += expanded.failed
-                    outcome.last_error = expanded.last_error or outcome.last_error
-                    self.last_search_type = "expanded"
+                    query = variant.title
+                    if len(variants) > 1:
+                        logger.debug("Jackett query %s/%s: '%s'", idx, len(variants), query)
 
-                attempted += outcome.attempted
-                failed += outcome.failed
-                last_error = outcome.last_error or last_error
+                    outcome = search_indexers(query, categories)
 
-                for raw in outcome.results:
-                    key = _result_dedup_key(raw)
-                    if key is not None:
-                        if key in seen_keys:
-                            continue
-                        seen_keys.add(key)
-                    all_results.append(raw)
+                    # Only auto-expand when every request answered: a failure says nothing
+                    # about whether the category filter hid the book.
+                    if (
+                        not outcome.results
+                        and not outcome.failed
+                        and categories
+                        and auto_expand_enabled
+                    ):
+                        _check_timeout()
+                        logger.info(
+                            "Jackett: no results for query '%s' with category filter, auto-expanding",
+                            query,
+                        )
+                        expanded = search_indexers(query, None)
+                        outcome.results = expanded.results
+                        outcome.attempted += expanded.attempted
+                        outcome.failed += expanded.failed
+                        outcome.last_error = expanded.last_error or outcome.last_error
+                        self.last_search_type = "expanded"
+                    attempted += outcome.attempted
+                    failed += outcome.failed
+                    last_error = outcome.last_error or last_error
+
+                    for raw in outcome.results:
+                        key = _result_dedup_key(raw)
+                        if key is not None:
+                            if key in seen_keys:
+                                continue
+                            seen_keys.add(key)
+                        all_results.append(raw)
+
+                    if variant.edition_alias:
+                        _check_timeout()
+                except TimeoutError as exc:
+                    if not variant.edition_alias:
+                        raise
+                    alias_timeout = exc
+                    break
+
         except TimeoutError as e:
             logger.warning("Jackett search timed out: %s", e)
             raise
@@ -345,8 +355,13 @@ class JackettSource(ReleaseSource):
 
         if results:
             indexers = ", ".join(sorted({r.indexer for r in results if r.indexer})) or "unknown"
+            if alias_timeout is not None:
+                logger.info("Jackett: returning completed results after edition alias timeout")
             logger.info("Jackett: %s results from %s", len(results), indexers)
             return results
+
+        if alias_timeout is not None:
+            raise alias_timeout
 
         logger.debug("Jackett: no results found")
         # An empty list is the UI's "No releases found for this book", so it must

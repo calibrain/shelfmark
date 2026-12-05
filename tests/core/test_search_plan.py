@@ -190,14 +190,14 @@ def test_edition_aliases_keep_their_language_groups_and_respect_all_languages():
     assert [v.title for v in plan.title_variants] == [
         "Primary",
         "Shared",
-        "English only",
         "French only",
+        "English only",
     ]
     assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
         ("Primary", ["en", "fr"]),
         ("Shared", ["en", "fr"]),
-        ("English only", ["en"]),
         ("French only", ["fr"]),
+        ("English only", ["en"]),
     ]
     unfiltered = build_release_search_plan(book, languages=["all"])
     assert [v.title for v in unfiltered.title_variants] == ["Primary"]
@@ -219,17 +219,47 @@ def test_edition_aliases_share_a_small_query_budget_across_languages():
 
     plan = build_release_search_plan(book, languages=["en", "fr"])
 
-    assert [v.title for v in plan.title_variants] == [
-        "Primary",
-        "French first",
-        "Shared",
-        "French 0",
-        "English 0",
+    assert [(v.title, v.edition_alias) for v in plan.title_variants] == [
+        ("Primary", False),
+        ("Shared", True),
+        ("French first", True),
+        ("English 0", True),
+        ("French 0", True),
     ]
     assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
         ("Primary", ["en", "fr"]),
-        ("French first", ["fr"]),
         ("Shared", ["en", "fr"]),
-        ("French 0", ["fr"]),
+        ("French first", ["fr"]),
         ("English 0", ["en"]),
+        ("French 0", ["fr"]),
+    ]
+
+
+def test_repeated_editions_do_not_cost_other_titles_a_round_robin_turn():
+    book = BookMetadata(
+        provider="hardcover",
+        provider_id="duplicate-editions",
+        title="Primary",
+        edition_titles={
+            "ebook": {
+                "en": [
+                    "Primary",
+                    "First English",
+                    " first english ",
+                    "FIRST ENGLISH",
+                    "Next English",
+                ],
+                "fr": ["French one", "French two", "French three"],
+            }
+        },
+    )
+
+    plan = build_release_search_plan(book, languages=["en", "fr"])
+
+    assert [variant.title for variant in plan.title_variants] == [
+        "Primary",
+        "First English",
+        "French one",
+        "Next English",
+        "French two",
     ]

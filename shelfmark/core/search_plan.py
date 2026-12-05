@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from shelfmark.core.config import config
@@ -33,6 +32,7 @@ class ReleaseSearchVariant:
     title: str
     author: str
     languages: list[str] | None = None
+    edition_alias: bool = False
 
     @property
     def query(self) -> str:
@@ -240,30 +240,43 @@ def build_release_search_plan(
     aliases = book.edition_titles.get(content_type, {})
     seen_titles = {title.casefold() for title in expanded_titles}
     groups_by_title = {title.casefold(): langs for title, langs in grouped}
-    alias_languages = [language for language in resolved_languages or [] if aliases.get(language)]
+    pending = {
+        language: iter(aliases[language])
+        for language in resolved_languages or []
+        if aliases.get(language)
+    }
+    additional_titles: set[str] = set()
     remaining_aliases = _MAX_ADDITIONAL_EDITION_TITLES
-    # Round-robin the selected languages so one with many editions cannot fill
-    # the budget before another selected language has offered a title.
-    for titles in zip_longest(*(aliases[language] for language in alias_languages)):
-        for language, title in zip(alias_languages, titles, strict=True):
-            if title is None:
-                continue
-            key = title.casefold()
-            if key not in seen_titles or key not in groups_by_title:
-                if remaining_aliases == 0:
+    # Give each language one new title per round. A blank or already scheduled
+    # title (including a case/whitespace duplicate) doesn't consume its turn.
+    while pending:
+        for language, titles in list(pending.items()):
+            for raw_title in titles:
+                title = raw_title.strip()
+                if not title:
                     continue
-                remaining_aliases -= 1
-            if key not in seen_titles:
-                expanded_titles.append(title)
-                seen_titles.add(key)
-            if key not in groups_by_title:
-                new_group = [language]
-                grouped.append((title, new_group))
-                groups_by_title[key] = new_group
+                key = title.casefold()
+                introduces_query = key not in seen_titles or key not in groups_by_title
+                if introduces_query:
+                    if remaining_aliases == 0:
+                        continue
+                    remaining_aliases -= 1
+                if key not in seen_titles:
+                    expanded_titles.append(title)
+                    additional_titles.add(key)
+                    seen_titles.add(key)
+                if key not in groups_by_title:
+                    new_group = [language]
+                    grouped.append((title, new_group))
+                    groups_by_title[key] = new_group
+                else:
+                    existing_languages = groups_by_title[key]
+                    if existing_languages is not None and language not in existing_languages:
+                        existing_languages.append(language)
+                if introduces_query:
+                    break
             else:
-                existing_languages = groups_by_title[key]
-                if existing_languages is not None and language not in existing_languages:
-                    existing_languages.append(language)
+                del pending[language]
 
     grouped_variants = [
         ReleaseSearchVariant(title=title, author=author, languages=langs)
@@ -272,7 +285,9 @@ def build_release_search_plan(
     ]
 
     title_variants: list[ReleaseSearchVariant] = [
-        ReleaseSearchVariant(title=title, author=author, languages=None)
+        ReleaseSearchVariant(
+            title=title, author=author, edition_alias=title.casefold() in additional_titles
+        )
         for title in expanded_titles
         if title
     ]
