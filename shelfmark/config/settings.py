@@ -1186,7 +1186,7 @@ def download_settings() -> list[SettingsField]:
         TextField(
             key="DESTINATION",
             label="Destination",
-            description="Directory where downloaded files are saved. Use {User} for per-user folders (e.g. /books/{User}).",
+            description="Directory where downloaded files are saved. Use {User} or {Requester} for per-user folders (e.g. /books/{User} or /books/{Requester}).",
             default="/books",
             required=True,
             env_var="INGEST_DIR",  # Legacy env var name for backwards compatibility
@@ -1257,7 +1257,7 @@ def download_settings() -> list[SettingsField]:
             key="TEMPLATE_RENAME",
             label="Naming Template",
             description=(
-                "Variables: {Author}, {FirstAuthor} (first of several authors), {AuthorSort} (first author, surname first), {Title}, {Year}, {Language}, {User}, {OriginalName} "
+                "Variables: {Author}, {FirstAuthor} (first of several authors), {AuthorSort} (first author, surname first), {Title}, {Year}, {Language}, {User}, {Requester}, {OriginalName} "
                 "(source filename without extension). Universal adds: {Series}, "
                 "{SeriesPosition}, {Subtitle}, {PrimaryTitle}. Use arbitrary prefix/suffix: "
                 "{Vol. SeriesPosition - } outputs 'Vol. 2 - ' when set, nothing when empty. "
@@ -1276,7 +1276,7 @@ def download_settings() -> list[SettingsField]:
             key="TEMPLATE_ORGANIZE",
             label="Path Template",
             description=(
-                "Use / to create folders. Variables: {Author}, {FirstAuthor} (first of several authors), {AuthorSort} (first author, surname first), {Title}, {Year}, {Language}, {User}, "
+                "Use / to create folders. Variables: {Author}, {FirstAuthor} (first of several authors), {AuthorSort} (first author, surname first), {Title}, {Year}, {Language}, {User}, {Requester}, "
                 "{OriginalName} (source filename without extension). Universal adds: {Series}, "
                 "{SeriesPosition}, {Subtitle}, {PrimaryTitle}. Use arbitrary prefix/suffix: "
                 "{Vol. SeriesPosition - } outputs 'Vol. 2 - ' when set, nothing when empty."
@@ -1498,7 +1498,7 @@ def download_settings() -> list[SettingsField]:
         TextField(
             key="DESTINATION_AUDIOBOOK",
             label="Destination",
-            description="Directory where downloaded audiobook files are saved. Leave empty to use the Books destination.",
+            description="Directory where downloaded audiobook files are saved. Use {User} or {Requester} for per-user folders. Leave empty to use the Books destination.",
             user_overridable=True,
             universal_only=True,
         ),
@@ -1544,7 +1544,7 @@ def download_settings() -> list[SettingsField]:
             key="TEMPLATE_AUDIOBOOK_RENAME",
             label="Naming Template",
             description=(
-                "Variables: {Author}, {FirstAuthor} (first of several authors), {AuthorSort} (first author, surname first), {Title}, {Year}, {Language}, {User}, {OriginalName} "
+                "Variables: {Author}, {FirstAuthor} (first of several authors), {AuthorSort} (first author, surname first), {Title}, {Year}, {Language}, {User}, {Requester}, {OriginalName} "
                 "(source filename without extension), {Series}, {SeriesPosition}, {Subtitle}, "
                 "{PrimaryTitle}, {PartNumber}, {Narrator}. Use arbitrary prefix/suffix: "
                 "{Vol. SeriesPosition - } outputs 'Vol. 2 - ' when set, nothing when empty. "
@@ -1568,6 +1568,7 @@ def download_settings() -> list[SettingsField]:
                 "{OriginalName} (source filename without extension), {Series}, {SeriesPosition}, "
                 "{Subtitle}, {PrimaryTitle}, {PartNumber}, {Narrator}. Use arbitrary prefix/suffix: "
                 "{Vol. SeriesPosition - } outputs 'Vol. 2 - ' when set, nothing when empty. "
+                "{Requester} expands to the requesting username when fulfilling a request. "
                 "{Narrator} and a Series fallback come from MyAnonamouse results (needs a MAM "
                 "session ID); {{Narrator}} writes Audiobookshelf's '{Name}' style and is left "
                 "out entirely when there is no narrator."

@@ -109,6 +109,14 @@ def get_final_destination(task: DownloadTask) -> Path:
     if override:
         return override
 
+    if task.request_id is not None:
+        return get_destination(
+            is_audiobook=is_audiobook,
+            user_id=task.user_id,
+            username=task.username,
+            request_id=task.request_id,
+        )
+
     return get_destination(
         is_audiobook=is_audiobook,
         user_id=task.user_id,
