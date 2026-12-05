@@ -1207,6 +1207,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
         ),
+        TextField(
+            key="NZBGET_USER_AGENT",
+            label="Custom User-Agent",
+            description="Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default.",
+            placeholder="",
+            default="",
+            show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
+        ),
         # --- SABnzbd Settings ---
         TextField(
             key="SABNZBD_URL",
