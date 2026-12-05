@@ -48,7 +48,7 @@ class NZBGetClient(DownloadClient):
         self.username = config_text(config.get("NZBGET_USERNAME", "nzbget"), "nzbget")
         self.password = config_text(config.get("NZBGET_PASSWORD", ""))
         self._category = config_text(config.get("NZBGET_CATEGORY", "Books"), "Books")
-        self.user_agent = config_text(config.get("NZBGET_USER_AGENT", ""))
+        self.user_agent = config_text(config.get("NZBGET_USER_AGENT", "")).strip()
 
     @staticmethod
     def is_configured() -> bool:

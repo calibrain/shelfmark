@@ -1,7 +1,11 @@
 """Tests for the optional NZBGet User-Agent setting (issue #906)."""
+
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from shelfmark.download.clients.nzbget import NZBGetClient
+from shelfmark.download.clients.settings import _test_nzbget_connection
 
 
 def _client(monkeypatch, user_agent):
@@ -19,7 +23,7 @@ def _client(monkeypatch, user_agent):
 
 
 def test_custom_user_agent_sent_with_rpc(monkeypatch):
-    client = _client(monkeypatch, "MyAllowedClient/1.0")
+    client = _client(monkeypatch, "  MyAllowedClient/1.0  ")
     response = MagicMock()
     response.json.return_value = {"result": {"Version": "1.0"}}
     with patch("shelfmark.download.clients.nzbget.get_session") as session:
@@ -43,11 +47,34 @@ def test_custom_user_agent_sent_with_nzb_fetch(monkeypatch):
         }
 
 
-def test_default_user_agent_is_not_overridden(monkeypatch):
-    client = _client(monkeypatch, "")
+@pytest.mark.parametrize("empty_user_agent", ["", " \t "])
+def test_default_user_agent_is_not_overridden(monkeypatch, empty_user_agent):
+    client = _client(monkeypatch, empty_user_agent)
     response = MagicMock()
     response.json.return_value = {"result": True}
     with patch("shelfmark.download.clients.nzbget.get_session") as session:
         session.return_value.post.return_value = response
         client._rpc_call("status")
         assert "User-Agent" not in session.return_value.post.call_args.kwargs["headers"]
+
+
+@pytest.mark.parametrize(
+    ("form_values", "expected_headers"),
+    [
+        ({}, {"User-Agent": "SavedClient/1.0"}),
+        ({"NZBGET_USER_AGENT": "  FormClient/2.0  "}, {"User-Agent": "FormClient/2.0"}),
+        ({"NZBGET_USER_AGENT": ""}, None),
+        ({"NZBGET_USER_AGENT": "  "}, None),
+    ],
+)
+def test_connection_uses_effective_user_agent(monkeypatch, form_values, expected_headers):
+    _client(monkeypatch, "  SavedClient/1.0  ")
+    response = MagicMock()
+    response.json.return_value = {"result": {"Version": "1.0"}}
+    with patch("shelfmark.download.clients.settings.get_session") as session:
+        session.return_value.post.return_value = response
+        assert _test_nzbget_connection(form_values) == {
+            "success": True,
+            "message": "Connected to NZBGet 1.0",
+        }
+        assert session.return_value.post.call_args.kwargs["headers"] == expected_headers
