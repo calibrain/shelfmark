@@ -257,7 +257,7 @@ def resolve_requester_username(
 
     db_path = Path(os.environ.get("CONFIG_DIR", "/config")) / "users.db"
     if not db_path.exists():
-        return _resolve_destination_username(user_id=user_id, username=username)
+        return ""
 
     try:
         from shelfmark.core.user_db import UserDB
@@ -275,7 +275,7 @@ def resolve_requester_username(
             return ""
         return str(requester.get("username") or "").strip()
     except ImportError, OSError, sqlite3.Error:
-        return _resolve_destination_username(user_id=user_id, username=username)
+        return ""
 
 
 def _expand_user_destination_placeholder(
