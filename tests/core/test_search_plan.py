@@ -173,3 +173,63 @@ class TestSearchAuthorNormalization:
         )
 
         assert build_release_search_plan(book).primary_query == "Elantris Brandon Sanderson"
+
+
+def test_edition_aliases_keep_their_language_groups_and_respect_all_languages():
+    book = BookMetadata(
+        provider="hardcover",
+        provider_id="editions",
+        title="Primary",
+        edition_titles={
+            "ebook": {"en": ["Shared", "English only"], "fr": ["shared", "French only"]},
+            "audiobook": {"en": ["Audio only"]},
+        },
+    )
+
+    plan = build_release_search_plan(book, languages=["en", "fr"])
+    assert [v.title for v in plan.title_variants] == [
+        "Primary",
+        "Shared",
+        "English only",
+        "French only",
+    ]
+    assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
+        ("Primary", ["en", "fr"]),
+        ("Shared", ["en", "fr"]),
+        ("English only", ["en"]),
+        ("French only", ["fr"]),
+    ]
+    unfiltered = build_release_search_plan(book, languages=["all"])
+    assert [v.title for v in unfiltered.title_variants] == ["Primary"]
+
+
+def test_edition_aliases_share_a_small_query_budget_across_languages():
+    book = BookMetadata(
+        provider="hardcover",
+        provider_id="many-editions",
+        title="Primary",
+        edition_titles={
+            "ebook": {
+                "en": ["Primary", "Shared", "shared", *(f"English {i}" for i in range(200))],
+                "fr": ["French first", "SHARED", *(f"French {i}" for i in range(200))],
+            },
+            "audiobook": {"en": ["Audio only"]},
+        },
+    )
+
+    plan = build_release_search_plan(book, languages=["en", "fr"])
+
+    assert [v.title for v in plan.title_variants] == [
+        "Primary",
+        "French first",
+        "Shared",
+        "French 0",
+        "English 0",
+    ]
+    assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
+        ("Primary", ["en", "fr"]),
+        ("French first", ["fr"]),
+        ("Shared", ["en", "fr"]),
+        ("French 0", ["fr"]),
+        ("English 0", ["en"]),
+    ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from shelfmark.core.config import config
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 MANUAL_QUERY_MAX_LEN = 256
+# Each variant can query every configured indexer, sometimes twice. Keep the
+# incremental cost of edition expansion small even if every request is fast.
+_MAX_ADDITIONAL_EDITION_TITLES = 4
 
 
 @dataclass(frozen=True)
@@ -172,6 +176,8 @@ def build_release_search_plan(
     indexers: list[str] | None = None,
     source_filters: SearchFilters | None = None,
     user_id: int | None = None,
+    *,
+    content_type: str = "ebook",
 ) -> ReleaseSearchPlan:
     """Build normalized search variants shared across release sources.
 
@@ -222,18 +228,48 @@ def build_release_search_plan(
         titles_by_language=titles_by_language,
     )
 
-    grouped_variants: list[ReleaseSearchVariant] = [
-        ReleaseSearchVariant(title=title, author=author, languages=langs)
-        for title, langs in grouped
-        if title
-    ]
-
     expanded_titles = build_localized_search_titles(
         base_title=base_title,
         languages=resolved_languages,
         titles_by_language=titles_by_language,
         excluded_languages={"en", "eng", "english"},
     )
+
+    # Keep the existing primary/localized queries and add edition aliases only
+    # for selected languages and the requested kind of release.
+    aliases = book.edition_titles.get(content_type, {})
+    seen_titles = {title.casefold() for title in expanded_titles}
+    groups_by_title = {title.casefold(): langs for title, langs in grouped}
+    alias_languages = [language for language in resolved_languages or [] if aliases.get(language)]
+    remaining_aliases = _MAX_ADDITIONAL_EDITION_TITLES
+    # Round-robin the selected languages so one with many editions cannot fill
+    # the budget before another selected language has offered a title.
+    for titles in zip_longest(*(aliases[language] for language in alias_languages)):
+        for language, title in zip(alias_languages, titles, strict=True):
+            if title is None:
+                continue
+            key = title.casefold()
+            if key not in seen_titles or key not in groups_by_title:
+                if remaining_aliases == 0:
+                    continue
+                remaining_aliases -= 1
+            if key not in seen_titles:
+                expanded_titles.append(title)
+                seen_titles.add(key)
+            if key not in groups_by_title:
+                new_group = [language]
+                grouped.append((title, new_group))
+                groups_by_title[key] = new_group
+            else:
+                existing_languages = groups_by_title[key]
+                if existing_languages is not None and language not in existing_languages:
+                    existing_languages.append(language)
+
+    grouped_variants = [
+        ReleaseSearchVariant(title=title, author=author, languages=langs)
+        for title, langs in grouped
+        if title
+    ]
 
     title_variants: list[ReleaseSearchVariant] = [
         ReleaseSearchVariant(title=title, author=author, languages=None)

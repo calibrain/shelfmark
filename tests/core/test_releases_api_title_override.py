@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from shelfmark.metadata_providers import BookMetadata
+from shelfmark.metadata_providers.hardcover import HardcoverProvider
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +51,9 @@ class _Provider:
         )
 
 
-def _searched_titles(client, main_module, title: str) -> list[str]:
+def _searched_titles(
+    client, main_module, title: str, *, provider=None, **query_params: str
+) -> list[str]:
     """Return the title variants the release source was asked to search for."""
     searched: list[str] = []
 
@@ -68,7 +71,7 @@ def _searched_titles(client, main_module, title: str) -> list[str]:
         patch.object(main_module, "get_auth_mode", return_value="none"),
         patch("shelfmark.metadata_providers.is_provider_registered", return_value=True),
         patch("shelfmark.metadata_providers.get_provider_kwargs", return_value={}),
-        patch("shelfmark.metadata_providers.get_provider", return_value=_Provider()),
+        patch("shelfmark.metadata_providers.get_provider", return_value=provider or _Provider()),
         patch(
             "shelfmark.release_sources.list_available_sources",
             return_value=[{"name": "direct_download", "enabled": True}],
@@ -78,7 +81,8 @@ def _searched_titles(client, main_module, title: str) -> list[str]:
     ):
         resp = client.get(
             "/api/releases",
-            query_string={"provider": "hardcover", "book_id": "369692", "title": title},
+            query_string={"provider": "hardcover", "book_id": "369692", "title": title}
+            | query_params,
         )
     assert resp.status_code == 200
     return searched
@@ -99,3 +103,65 @@ def test_keeps_the_provider_search_title_for_the_original_title(client, main_mod
     searched = _searched_titles(client, main_module, "Mistborn: The Final Empire")
 
     assert searched[0] == "The Final Empire"
+
+
+def test_searches_distinct_editions_for_the_requested_language_and_format(
+    client, main_module, monkeypatch
+):
+    _authenticate(client)
+    provider = HardcoverProvider(api_key="fixture-token")
+    english = {"language": "English", "code3": "eng"}
+    german = {"language": "German", "code2": "de"}
+    book = {"id": 369697, "title": "The House Witch and When the Cat Spells War"}
+
+    def execute_query(query, variables, **kwargs):
+        assert variables == {"id": 369697}
+        if "release_editions:" in query:
+            book["release_editions"] = [
+                {"title": "When the Cat Spells War", "reading_format_id": 2, "language": english},
+                {
+                    "title": "The House Witch 3",
+                    "reading_format_id": 2,
+                    "language": english,
+                    "users_count": 20,
+                },
+                {"title": "  the House Witch 3  ", "reading_format_id": 2, "language": english},
+                {
+                    "title": "The House Witch, Book Three",
+                    "reading_format_id": 4,
+                    "language": english,
+                },
+                {"title": "Die Haushexe 3", "reading_format_id": 2, "language": german},
+                {"title": "Unknown Language", "reading_format_id": 2, "language": None},
+            ]
+        return {"books": [book]}
+
+    monkeypatch.setattr(provider, "_execute_query", execute_query)
+    query_params = {
+        "book_id": "369697",
+        "languages": "English",
+        "content_type": "audiobook",
+    }
+
+    assert _searched_titles(
+        client, main_module, book["title"], provider=provider, **query_params
+    ) == [
+        book["title"],
+        "The House Witch 3",
+        "When the Cat Spells War",
+    ]
+
+    assert _searched_titles(
+        client,
+        main_module,
+        book["title"],
+        provider=provider,
+        **(query_params | {"content_type": "ebook"}),
+    ) == [book["title"], "The House Witch, Book Three"]
+    assert _searched_titles(
+        client,
+        main_module,
+        book["title"],
+        provider=provider,
+        **(query_params | {"manual_query": "exact search"}),
+    ) == ["exact search"]
