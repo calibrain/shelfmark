@@ -1094,8 +1094,7 @@ const ReleaseModalSession = ({
     const supportsIndexerFilter = columnConfig.supported_filters?.includes('indexer');
     const selectedFormat = formatFilter.toLowerCase();
 
-    let hiddenBySupportedFormat = false;
-    let filtered = releases.filter((r) => {
+    const matchingFilters = releases.filter((r) => {
       // Language filtering - use r.language when provided by enriched indexers
       // Releases with no language (null/undefined) always pass
       const releaseLang = r.language;
@@ -1116,15 +1115,15 @@ const ReleaseModalSession = ({
         }
       }
 
-      const releaseFormats = getReleaseFormats(r);
-      if (formatFilter) return releaseFormats.includes(selectedFormat);
-      if (releaseFormats.length > 0 && !releaseFormats.some((fmt) => effectiveLower.has(fmt))) {
-        hiddenBySupportedFormat = true;
-        return false;
-      }
-
       return true;
     });
+
+    let filtered = matchingFilters.filter((r) => {
+      const releaseFormats = getReleaseFormats(r);
+      if (formatFilter) return releaseFormats.includes(selectedFormat);
+      return releaseFormats.length === 0 || releaseFormats.some((fmt) => effectiveLower.has(fmt));
+    });
+    const formatsExcludedReleases = !formatFilter && filtered.length < matchingFilters.length;
 
     // Then, sort by explicit column/format, or default to book-title relevance with exact author boost
     if (currentSort?.key === FORMAT_SORT_KEY && currentSort.value) {
@@ -1138,7 +1137,7 @@ const ReleaseModalSession = ({
       filtered = sortReleasesByBookMatch(filtered, titleCandidates, authorCandidates);
     }
 
-    return { filteredReleases: filtered, hiddenBySupportedFormat };
+    return { filteredReleases: filtered, hiddenBySupportedFormat: formatsExcludedReleases };
   }, [
     releasesBySource,
     activeTab,
