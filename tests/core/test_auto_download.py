@@ -2389,6 +2389,38 @@ class TestAuthorLookup:
 
         assert outcome.status == "no_match"
 
+    def test_a_spent_budget_before_a_needed_lookup_is_a_search_error(self, user_db, monkeypatch):
+        release = self._authorless("The Mummy", "one")
+        asked = self._handler(monkeypatch, {release.download_url: ["Anne Rice"]})
+        # No query variants, so this source walk is the request's only chance to match.
+        book = _book(title="The Mummy", authors=["Anne Rice"])
+        assert auto_download.query_variants(book) == []
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+        _stub_provider(monkeypatch, book)
+
+        def _search(*_args, **_kwargs):
+            search_deadline.current().event.set()  # the search used the whole budget
+            return None, [release], None
+
+        monkeypatch.setattr(auto_download, "search_source_releases", _search)
+
+        outcome = auto_download.auto_download_request(
+            user_db,
+            row,
+            sources=["audiobookbay"],
+            content_type="audiobook",
+            min_seeders=1,
+            queue_release=lambda *_a, **_k: (True, None),
+            admin_user_id=admin["id"],
+        )
+
+        # The release was never judged, so the request is not counted as unmatched.
+        assert asked == []
+        assert outcome.status == "error"
+        assert "audiobookbay: The release search ran out of time" in outcome.detail
+
 
 class TestQueryVariants:
     """Simpler titles searched when the request's own title finds no strict match."""
