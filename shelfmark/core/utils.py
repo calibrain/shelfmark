@@ -230,8 +230,8 @@ def _lookup_username_by_user_id(user_id: int | None) -> str:
         if not user:
             return ""
         return str(user.get("username") or "").strip()
-    except ImportError, OSError, sqlite3.Error:
-        return ""
+    except (ImportError, OSError, sqlite3.Error) as exc:
+        raise RuntimeError(f"Failed to resolve requester for request {request_id}") from exc
 
 
 def _resolve_destination_username(
@@ -257,7 +257,9 @@ def resolve_requester_username(
 
     db_path = Path(os.environ.get("CONFIG_DIR", "/config")) / "users.db"
     if not db_path.exists():
-        return ""
+        raise FileNotFoundError(
+            f"Cannot resolve requester for request {request_id}: users.db is missing"
+        )
 
     try:
         from shelfmark.core.user_db import UserDB
