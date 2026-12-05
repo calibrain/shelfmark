@@ -55,6 +55,9 @@ class BookQueue:
         # that another has replaced it. Never reused.
         self._attempts: dict[str, int] = {}
         self._attempt_numbers = count()
+        # Completion hooks persist by task ID outside the lock. Do not let a
+        # replacement attempt overwrite that row until the old hook finishes.
+        self._completing: set[str] = set()
         self._terminal_status_hook: Callable[[str, QueueStatus, DownloadTask], None] | None = None
         self._queue_hook: Callable[[str, DownloadTask], None] | None = None
 
@@ -68,17 +71,27 @@ class BookQueue:
             )
         )
 
-    def add(self, task: DownloadTask) -> bool:
-        """Add a download task to the queue. Returns False if already exists."""
+    def add(self, task: DownloadTask, *, replace_completed: bool = False) -> bool:
+        """Add a task, or explicitly replace this owner's completed direct attempt."""
         hook: Callable[[str, DownloadTask], None] | None = None
         with self._lock:
             task_id = task.task_id
 
-            # Don't add if already exists and not in error/cancelled state
-            if task_id in self._status and self._status[task_id] not in [
-                QueueStatus.ERROR,
-                QueueStatus.CANCELLED,
-            ]:
+            status = self._status.get(task_id)
+            if task_id in self._completing:
+                return False
+            if replace_completed:
+                previous_task = self._task_data.get(task_id)
+                if (
+                    status != QueueStatus.COMPLETE
+                    or previous_task is None
+                    or previous_task.source != task.source
+                    or previous_task.user_id != task.user_id
+                    or previous_task.request_id is not None
+                    or task.request_id is not None
+                ):
+                    return False
+            elif status not in (None, QueueStatus.ERROR, QueueStatus.CANCELLED):
                 return False
 
             # Ensure added_time is set
@@ -195,6 +208,8 @@ class BookQueue:
                 if self._terminal_status_hook is not None:
                     hook = self._terminal_status_hook
                     hook_task = current_task
+                    if status == QueueStatus.COMPLETE:
+                        self._completing.add(book_id)
 
         # Clean up active download tracking when finished
         if status in TERMINAL_QUEUE_STATUSES:
@@ -203,13 +218,28 @@ class BookQueue:
 
         return hook, hook_task
 
+    def _run_terminal_hook(
+        self,
+        task_id: str,
+        status: QueueStatus,
+        hook: Callable[[str, QueueStatus, DownloadTask], None] | None,
+        task: DownloadTask | None,
+    ) -> None:
+        if hook is None or task is None:
+            return
+        try:
+            hook(task_id, status, task)
+        finally:
+            if status == QueueStatus.COMPLETE:
+                with self._lock:
+                    self._completing.discard(task_id)
+
     def update_status(self, book_id: str, status: QueueStatus) -> None:
         """Update status of a book in the queue."""
         with self._lock:
             hook, hook_task = self._apply_status_locked(book_id, status)
 
-        if hook is not None and hook_task is not None:
-            hook(book_id, status, hook_task)
+        self._run_terminal_hook(book_id, status, hook, hook_task)
 
     def update_download_path(
         self, task_id: str, download_path: str, *, complete: bool = False
@@ -245,8 +275,7 @@ class BookQueue:
             if complete:
                 hook, hook_task = self._apply_status_locked(task_id, QueueStatus.COMPLETE)
 
-        if hook is not None and hook_task is not None:
-            hook(task_id, QueueStatus.COMPLETE, hook_task)
+        self._run_terminal_hook(task_id, QueueStatus.COMPLETE, hook, hook_task)
 
     def update_progress(self, task_id: str, progress: float) -> None:
         """Update download progress for a task."""
@@ -465,6 +494,7 @@ class BookQueue:
                     last_update
                     and (current_time - last_update) > self._status_timeout
                     and status in terminal_statuses
+                    and task_id not in self._completing
                 ):
                     to_remove.append(task_id)
 
