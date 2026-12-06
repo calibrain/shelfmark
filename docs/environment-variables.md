@@ -2250,7 +2250,7 @@ Maximum number of files to request per search (1-200). Results are then filtered
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
 | `ZLIB_SEARCH_ENABLED` | Search the Z-Library catalogue directly, including new books Anna's Archive has not indexed yet, and download them with your Z-Library account. Free accounts have a daily download limit. | boolean | `false` |
-| `ZLIB_SEARCH_DOMAINS` | Z-Library domains to use, tried in the order listed until one answers. Not every domain serves the app API that search and download use, and some refuse requests from VPN or datacenter addresses. | string (comma-separated) | _empty list_ |
+| `ZLIB_SEARCH_DOMAINS` | Z-Library domains to use, tried in the order listed until one answers. Later requests start with the domain that last answered and fall back to the others in this order. Not every domain serves the app API that search and download use, and some refuse requests from VPN or datacenter addresses. | string (comma-separated) | _empty list_ |
 | `ZLIB_EMAIL` | The email address of your Z-Library account. | string | _none_ |
 | `ZLIB_PASSWORD` | Your Z-Library password. | string (secret) | _none_ |
 | `ZLIB_SESSION_USER_ID` | The remix_userid cookie of a browser signed in to Z-Library. Used when Email or Password is empty. | string | _none_ |
@@ -2273,7 +2273,7 @@ Search the Z-Library catalogue directly, including new books Anna's Archive has 
 
 **Domains**
 
-Z-Library domains to use, tried in the order listed until one answers. Not every domain serves the app API that search and download use, and some refuse requests from VPN or datacenter addresses.
+Z-Library domains to use, tried in the order listed until one answers. Later requests start with the domain that last answered and fall back to the others in this order. Not every domain serves the app API that search and download use, and some refuse requests from VPN or datacenter addresses.
 
 - **Type:** string (comma-separated)
 - **Default:** _empty list_
