@@ -81,7 +81,7 @@ export function useUrlSearch({ enabled, nonce = 0 }: UseUrlSearchOptions): UseUr
 
     return { parsed: hasAnything ? parsed : null, fromQueryString, hasAnything };
     // Intentionally read once per enable/nonce - live updates come from useSyncUrlSearchHash.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps, react/memo-dependencies
   }, [enabled, nonce]);
 
   // Migrate a legacy query-string link to the hash form once, so the live sync has a single
