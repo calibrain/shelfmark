@@ -41,19 +41,28 @@ def _config_text(key: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def get_domains() -> list[str]:
-    """Return the configured Z-Library domains as normalized https URLs, in order."""
-    value = config.get("ZLIB_SEARCH_DOMAINS", [])
-    if isinstance(value, str):
-        value = value.split(",")
-    if not isinstance(value, list):
+def normalize_domains(value: object) -> list[str]:
+    """Turn a domain list, or comma-separated text, into unique https URLs, in order.
+
+    Only text entries count: anything else in the list (a null, a number) is dropped
+    rather than turned into a URL such as ``https://None``.
+    """
+    items = value.split(",") if isinstance(value, str) else value
+    if not isinstance(items, list):
         return []
     domains: list[str] = []
-    for item in value:
-        domain = normalize_http_url(str(item), default_scheme="https")
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        domain = normalize_http_url(item, default_scheme="https")
         if domain and domain not in domains:
             domains.append(domain)
     return domains
+
+
+def get_domains() -> list[str]:
+    """Return the configured Z-Library domains as normalized https URLs, in order."""
+    return normalize_domains(config.get("ZLIB_SEARCH_DOMAINS", []))
 
 
 def build_client() -> ZLibraryClient:

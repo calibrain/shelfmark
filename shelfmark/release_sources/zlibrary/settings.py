@@ -2,7 +2,6 @@
 
 from typing import Any
 
-from shelfmark.core.request_helpers import normalize_optional_text
 from shelfmark.core.settings_registry import (
     ActionButton,
     CheckboxField,
@@ -16,30 +15,45 @@ from shelfmark.core.settings_registry import (
 )
 
 
-def _resolve_setting_text(current_values: dict[str, Any], key: str) -> str:
-    """Prefer current form values, then fall back to persisted config text."""
+def _saved_text(key: str) -> str:
     from shelfmark.core.config import config
 
-    current_value = normalize_optional_text(current_values.get(key))
-    if current_value is not None:
-        return current_value
-    return normalize_optional_text(config.get(key, "")) or ""
+    value = config.get(key, "")
+    return value if isinstance(value, str) else ""
+
+
+def _resolve_setting_text(current_values: dict[str, Any], key: str) -> str:
+    """A text field's submitted value, even an empty one, else the saved value, trimmed.
+
+    Clearing Email in the form has to reach the test as empty, so it uses the saved
+    session as the source would after saving.
+    """
+    value = current_values.get(key)
+    if isinstance(value, str):
+        return value.strip()
+    return _saved_text(key).strip()
+
+
+def _resolve_secret(current_values: dict[str, Any], key: str, *, strip: bool) -> str:
+    """A password field's entered value, else the saved one.
+
+    The form sends a password field empty when it is left unchanged, so an empty value
+    means "use the saved one". ``strip`` matches how ``build_client`` reads the setting:
+    the password is sent as entered, the session key trimmed.
+    """
+    value = current_values.get(key)
+    secret = value if isinstance(value, str) and value else _saved_text(key)
+    return secret.strip() if strip else secret
 
 
 def _resolve_domains(current_values: dict[str, Any]) -> list[str]:
     """Prefer the domains in the form, then the saved ones, normalized like the source."""
-    from shelfmark.core.utils import normalize_http_url
-    from shelfmark.release_sources.zlibrary.source import get_domains
+    from shelfmark.release_sources.zlibrary.source import get_domains, normalize_domains
 
     value = current_values.get("ZLIB_SEARCH_DOMAINS")
-    if not isinstance(value, list):
+    if not isinstance(value, str | list):
         return get_domains()
-    domains: list[str] = []
-    for item in value:
-        domain = normalize_http_url(str(item), default_scheme="https")
-        if domain and domain not in domains:
-            domains.append(domain)
-    return domains
+    return normalize_domains(value)
 
 
 def _test_zlibrary_connection(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -54,9 +68,9 @@ def _test_zlibrary_connection(current_values: dict[str, Any] | None = None) -> d
     client = ZLibraryClient(
         domains,
         email=_resolve_setting_text(current_values, "ZLIB_EMAIL"),
-        password=_resolve_setting_text(current_values, "ZLIB_PASSWORD"),
+        password=_resolve_secret(current_values, "ZLIB_PASSWORD", strip=False),
         session_user_id=_resolve_setting_text(current_values, "ZLIB_SESSION_USER_ID"),
-        session_key=_resolve_setting_text(current_values, "ZLIB_SESSION_KEY"),
+        session_key=_resolve_secret(current_values, "ZLIB_SESSION_KEY", strip=True),
     )
     if not client.has_account:
         return {

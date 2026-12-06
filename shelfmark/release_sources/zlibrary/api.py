@@ -122,7 +122,10 @@ def _int_or_none(value: object) -> int | None:
     if isinstance(value, int):
         return value
     if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
+        try:
+            return int(value.strip())
+        except ValueError:  # isdigit() accepts digits int() rejects, such as "²"
+            return None
     return None
 
 
@@ -136,8 +139,12 @@ def _text_or_none(value: object) -> str | None:
 def _http_url_or_none(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    parts = urlsplit(value)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    try:
+        parts = urlsplit(value)
+        hostname = parts.hostname
+    except ValueError:  # e.g. an unbalanced IPv6 bracket
+        return None
+    if parts.scheme not in ("http", "https") or not hostname:
         return None
     return value
 

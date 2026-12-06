@@ -328,3 +328,25 @@ def test_missing_or_non_http_download_link_is_an_error(calls, file_payload):
 
     with pytest.raises(ZLibraryError, match="did not return a download link"):
         client.file_link("1", "ab")
+
+
+def test_malformed_href_and_digit_lookalikes_do_not_break_parsing(calls):
+    """``isdigit()`` accepts "²" and ``urlsplit`` rejects an open IPv6 bracket."""
+    _, routes = calls
+    row = {"id": 1, "hash": "ab", "title": "Example Book", "year": "²", "href": "http://[bad"}
+    routes["handler"] = lambda method, url, kwargs: _response({"success": 1, "books": [row]})
+
+    (book,) = ZLibraryClient(DOMAINS[1:]).search("example")
+
+    assert (book.year, book.info_url) == (None, None)
+
+
+def test_malformed_download_link_is_an_error(calls):
+    _, routes = calls
+    routes["handler"] = lambda method, url, kwargs: _response(
+        {"success": 1, "file": {"downloadLink": "http://[bad"}}
+    )
+    client = ZLibraryClient(DOMAINS[1:], session_user_id="7", session_key="K")
+
+    with pytest.raises(ZLibraryError, match="did not return a download link"):
+        client.file_link("1", "ab")

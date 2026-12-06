@@ -1,12 +1,14 @@
 """Tests for ZLibraryHandler: link resolution, staging, failures and the daily limit."""
 
 import threading
+from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from shelfmark.core.models import DownloadTask
+from shelfmark.core.queue import AttemptFlag
 from shelfmark.release_sources.zlibrary import handler as zlibrary_handler
 from shelfmark.release_sources.zlibrary.api import ZLibraryClient, ZLibraryLimitError
 from shelfmark.release_sources.zlibrary.handler import ZLibraryHandler
@@ -31,7 +33,16 @@ def _spooled(nbytes=20000):
     return buffer
 
 
-def _run(tmp_path, *, file_link=None, download_url=None, limit_check=None, task=None, cancel=None):
+def _run(
+    tmp_path,
+    *,
+    file_link=None,
+    download_url=None,
+    limit_check=None,
+    task=None,
+    cancel=None,
+    file_org="none",
+):
     status = MagicMock()
     cancel = cancel or threading.Event()
     client = MagicMock(spec=ZLibraryClient)
@@ -43,7 +54,7 @@ def _run(tmp_path, *, file_link=None, download_url=None, limit_check=None, task=
         patch.object(
             zlibrary_handler.config,
             "get",
-            side_effect=lambda k, d=None: "none" if k == "FILE_ORGANIZATION" else d,
+            side_effect=lambda k, d=None: file_org if k == "FILE_ORGANIZATION" else d,
         ),
         patch.object(zlibrary_handler, "build_client", return_value=client),
         patch.object(zlibrary_handler.downloader, "download_url", download),
@@ -130,3 +141,51 @@ def test_cancel_before_start_does_nothing(tmp_path):
     assert result is None
     status.assert_called_with("cancelled", "Cancelled")
     client.file_link.assert_not_called()
+
+
+def test_rename_mode_staging_name_keeps_the_book_id_and_fits_the_filesystem(tmp_path):
+    """Two copies of one book share their metadata; the id keeps their staging files apart."""
+    first = _task()
+    second = _task("zlibrary:1000002:d4e5f6")
+    long_title = _task()
+    long_title.title = "\u00e9" * 300
+
+    staged = [
+        _run(tmp_path, task=task, file_org="rename")[0] for task in (first, second, long_title)
+    ]
+
+    assert staged[0].endswith("Jane Example - Example Book [zlibrary-1000001].epub")
+    assert staged[1].endswith("Jane Example - Example Book [zlibrary-1000002].epub")
+    assert staged[2].endswith(" [zlibrary-1000001].epub")
+    for path in staged:
+        assert len(Path(path).name.encode()) <= 255
+
+
+def test_failed_copy_removes_the_partial_file(tmp_path):
+    def copy_then_fail(source, target):
+        target.write(b"partial")
+        raise OSError("disk full")
+
+    with patch.object(zlibrary_handler.shutil, "copyfileobj", side_effect=copy_then_fail):
+        result, status, _, _ = _run(tmp_path)
+
+    assert result is None
+    status.assert_called_with("error", "disk full")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_replaced_attempt_leaves_the_file_at_the_shared_path(tmp_path):
+    cancel = AttemptFlag()
+
+    def replaced_then_fail(source, target):
+        # Queued again during the copy; the file at this path is the retry's now.
+        cancel.replaced = True
+        cancel.set()
+        raise OSError("disk full")
+
+    with patch.object(zlibrary_handler.shutil, "copyfileobj", side_effect=replaced_then_fail):
+        result, status, _, _ = _run(tmp_path, cancel=cancel)
+
+    assert result is None
+    status.assert_called_with("cancelled", "Cancelled")
+    assert (tmp_path / "zlibrary-1000001.epub").exists()
