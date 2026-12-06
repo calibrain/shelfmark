@@ -609,3 +609,33 @@ def test_a_test_waits_while_a_removal_is_not_saved(monkeypatch, settings_dir):
     assert result["success"] is False
     assert "Save before testing" in result["message"]
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("domains", "kept"),
+    [
+        (["https://z-lib.example/"], True),
+        (["https://z-lib.example", "https://evil.example"], False),
+        (["https://evil.example"], False),
+    ],
+    ids=["same", "added", "replaced"],
+)
+def test_zlibrary_domain_list_is_compared_address_by_address(settings_dir, domains, kept):
+    """Every listed domain may receive the password, so adding one asks for it again."""
+    stored = {
+        "ZLIB_SEARCH_DOMAINS": ["https://z-lib.example"],
+        "ZLIB_EMAIL": "me@example.com",
+        "ZLIB_PASSWORD": "stored-password",
+    }
+    _store("zlibrary_config", stored)
+
+    result = update_settings(
+        "zlibrary_config", {"ZLIB_SEARCH_DOMAINS": domains, "ZLIB_PASSWORD": ""}
+    )
+
+    assert result["success"] is kept
+    if kept:
+        assert _saved_file("zlibrary_config")["ZLIB_PASSWORD"] == "stored-password"
+    else:
+        assert "Password" in result["message"]
+        assert _saved_file("zlibrary_config") == stored
