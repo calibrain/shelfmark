@@ -3,6 +3,7 @@
 import re
 import time
 from dataclasses import dataclass
+from functools import partial
 from threading import Lock
 from typing import TYPE_CHECKING, ClassVar, NoReturn
 
@@ -49,6 +50,7 @@ from shelfmark.release_sources.prowlarr.mam import (
     mam_search_options,
     mam_torrent_id,
 )
+from shelfmark.release_sources.prowlarr.mam_query import core_title, mam_fallback_queries
 from shelfmark.release_sources.prowlarr.utils import (
     build_source_id,
     coerce_float_like,
@@ -1238,8 +1240,15 @@ class ProwlarrSource(ReleaseSource):
                     ),
                 )
 
+            unanswered_indexer_ids: set[int] = set()
+
             def search_indexers(
-                query: str, cats: list[int] | None, *, retain_partial: bool
+                query: str,
+                cats: list[int] | None,
+                *,
+                retain_partial: bool = False,
+                mam_query: str | None = None,
+                mam_only: bool = False,
             ) -> _IndexerSearchOutcome:
                 """Search indexers with given categories via Torznab/Newznab.
 
@@ -1250,22 +1259,37 @@ class ProwlarrSource(ReleaseSource):
                 "Tim Ferriss" - and the UI reports the book as missing (#1293). The
                 author still decides ordering below, where a spelling difference
                 costs a release its position rather than its existence.
+
+                MyAnonamouse gets ``mam_query`` instead when one is given: the same
+                title without the series words MAM's own titles leave out.
                 """
                 outcome = _IndexerSearchOutcome(results=[])
                 target_indexer_ids = self._get_search_indexer_ids(client, indexer_ids, cats)
+                if mam_only:
+                    target_indexer_ids = [i for i in target_indexer_ids if i in mam_indexers]
                 if not target_indexer_ids:
                     return outcome
 
                 for indexer_id in target_indexer_ids:
                     if indexer_id in disabled_indexers:
                         outcome.skipped += 1
+                        unanswered_indexer_ids.add(indexer_id)
                         continue
                     try:
-                        _check_timeout()
+                        # A fallback that runs out of budget keeps what it found, and its
+                        # requests may only use what is left of the budget.
+                        torznab_search = client.torznab_search
+                        if mam_only:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            torznab_search = partial(torznab_search, read_timeout=remaining)
+                        else:
+                            _check_timeout()
                         outcome.attempted += 1
-                        raw = client.torznab_search(
+                        raw = torznab_search(
                             indexer_id=indexer_id,
-                            query=query,
+                            query=mam_query if mam_query and indexer_id in mam_indexers else query,
                             categories=cats,
                             search_type="book",
                         )
@@ -1280,6 +1304,7 @@ class ProwlarrSource(ReleaseSource):
                         # report a failed search instead of an empty one.
                         outcome.failed += 1
                         outcome.last_error = str(e)
+                        unanswered_indexer_ids.add(indexer_id)
                         continue
                     if raw:
                         outcome.results.extend(raw)
@@ -1293,17 +1318,35 @@ class ProwlarrSource(ReleaseSource):
             skipped_searches = 0
             last_search_error: str | None = None
             alias_timeout: TimeoutError | None = None
+            # What MAM was sent, and which of those found something: enrichment reruns
+            # the latter against MAM's own API to find the same torrents.
+            mam_queries_sent: list[str] = []
+            mam_queries_with_results: list[str] = []
+
+            def note_mam_query(mam_query: str, outcome: _IndexerSearchOutcome) -> None:
+                if not mam_indexers:
+                    return
+                mam_queries_sent.append(mam_query)
+                if mam_query not in mam_queries_with_results and any(
+                    _coerce_indexer_id(r.get("indexerId")) in mam_indexers for r in outcome.results
+                ):
+                    mam_queries_with_results.append(mam_query)
 
             for idx, variant in enumerate(variants, start=1):
                 try:
                     _check_timeout()
                     query = variant.title
+                    # A manual query is the user's own words and goes out untouched.
+                    mam_query = query if plan.manual_query else core_title(query, book.series_name)
 
                     if len(variants) > 1:
                         logger.debug("Prowlarr query %s/%s: '%s'", idx, len(variants), query)
 
                     outcome = search_indexers(
-                        query, categories, retain_partial=variant.edition_alias
+                        query=query,
+                        cats=categories,
+                        retain_partial=variant.edition_alias,
+                        mam_query=mam_query,
                     )
 
                     # Auto-expand: if no results with categories and auto-expand enabled, retry without.
@@ -1324,7 +1367,10 @@ class ProwlarrSource(ReleaseSource):
                             query,
                         )
                         expanded = search_indexers(
-                            query, None, retain_partial=variant.edition_alias
+                            query=query,
+                            cats=None,
+                            retain_partial=variant.edition_alias,
+                            mam_query=mam_query,
                         )
                         outcome.results = expanded.results
                         outcome.timeout = expanded.timeout
@@ -1333,10 +1379,12 @@ class ProwlarrSource(ReleaseSource):
                         outcome.skipped += expanded.skipped
                         outcome.last_error = expanded.last_error or outcome.last_error
                         self.last_search_type = "expanded"
+
                     attempted_searches += outcome.attempted
                     failed_searches += outcome.failed
                     skipped_searches += outcome.skipped
                     last_search_error = outcome.last_error or last_search_error
+                    note_mam_query(mam_query, outcome)
 
                     for r in outcome.results:
                         key = _result_dedup_key(r)
@@ -1356,6 +1404,42 @@ class ProwlarrSource(ReleaseSource):
                         raise
                     alias_timeout = exc
                     break
+
+            # Retry MAM with looser queries until one finds something, whatever other
+            # indexers found. They come from the provider's full title rather than its
+            # search_title, which providers shorten on their own heuristics: Hardcover cuts
+            # "Magic: The Gathering - Ravnica - War of the Spark: 1" to "Magic". Never after
+            # a failed or backed-off MAM request, and never past the budget: running out
+            # here still means "nothing found".
+            if (
+                mam_indexers
+                and not plan.manual_query
+                and not mam_queries_with_results
+                and not unanswered_indexer_ids & mam_indexers.keys()
+            ):
+                fallback_cats = None if self.last_search_type == "expanded" else categories
+                for fallback_query in mam_fallback_queries(
+                    book.title or variants[0].title,
+                    plan.isbn_candidates,
+                    series_name=book.series_name,
+                    already_sent=mam_queries_sent,
+                ):
+                    if time.monotonic() > deadline:
+                        break
+                    logger.info(
+                        "Prowlarr: no MyAnonamouse results, retrying as '%s'", fallback_query
+                    )
+                    outcome = search_indexers(
+                        query=fallback_query, cats=fallback_cats, mam_only=True
+                    )
+                    attempted_searches += outcome.attempted
+                    failed_searches += outcome.failed
+                    skipped_searches += outcome.skipped
+                    last_search_error = outcome.last_error or last_search_error
+                    note_mam_query(fallback_query, outcome)
+                    all_results.extend(outcome.results)
+                    if outcome.results or outcome.failed or outcome.skipped:
+                        break
 
             if failed_searches:
                 logger.warning(
@@ -1447,7 +1531,7 @@ class ProwlarrSource(ReleaseSource):
                     _enrich_mam_releases(
                         mam_releases,
                         mam_session_id,
-                        [variant.title for variant in variants],
+                        mam_queries_with_results,
                         mam_search_options(mam_indexer, mam_categories),
                         deadline,
                     )

@@ -500,7 +500,7 @@ def _release_author(release: Release) -> str | None:
 
 def _fill_missing_authors(
     releases: list[Release], book: BookMetadata, match_kwargs: dict[str, Any]
-) -> None:
+) -> str | None:
     """Look up the author of the few releases that fail the strict match only for want of one.
 
     An AudiobookBay listing title without " - Author" ("The Mummy or Ramses the Damned")
@@ -508,20 +508,23 @@ def _fill_missing_authors(
     the author; the source's handler reads it for at most ``MAX_AUTHOR_LOOKUPS`` such
     releases, inside the request's search budget. What it finds goes on the release's
     author field and the ordinary strict match then judges it. Nothing is relaxed: a page
-    that credits nobody, or someone else, leaves the release rejected.
+    that credits nobody, or someone else, leaves the release rejected. Returns a deadline
+    error message if the search budget expired before a required lookup could run.
     """
     from shelfmark.release_sources import get_handler
 
     if not _author_surname_tokens(book):
-        return
+        return None
     looked = 0
     for release in releases:
-        if looked >= MAX_AUTHOR_LOOKUPS or search_deadline.expired():
-            return
+        if looked >= MAX_AUTHOR_LOOKUPS:
+            return None
         if _release_author(release) is not None or _author_match(book, release):
             continue
         if not _matches_besides_author(release, book, **match_kwargs):
             continue
+        if search_deadline.expired():
+            return search_deadline.deadline_message()
         looked += 1
         try:
             authors = get_handler(release.source).list_authors(
@@ -533,6 +536,7 @@ def _fill_missing_authors(
         if authors:
             release.extra["author"] = ", ".join(authors)
             logger.info("auto-download: %s credits %s", release.title, release.extra["author"])
+    return None
 
 
 def _download_count(release: Release) -> int:
@@ -958,6 +962,44 @@ def _record_search_outcome(
         logger.debug("auto-download: could not record the search for request %s", request_id)
 
 
+# A request waiting for an admin is only looked up in the library to see whether it can be
+# closed, and that costs a metadata lookup. It is checked again this long after the last check,
+# so a book added to the library closes its request the next day, and a long shelf of such
+# requests does not cost a lookup each every pass. A manual "Sync now" checks them all.
+LIBRARY_CHECK_KEY = "library_checked_at"  # in book_data, beside ``search_backoff``
+LIBRARY_RECHECK_AFTER = timedelta(days=1)
+
+
+def _library_check_is_due(book_data: object, now: datetime) -> bool:
+    """False only while a request was checked against the library recently."""
+    stamp = book_data.get(LIBRARY_CHECK_KEY) if isinstance(book_data, dict) else None
+    last = _parse_timestamp(stamp)
+    if last is None:
+        return True
+    return now - last >= LIBRARY_RECHECK_AFTER - _BACKOFF_SLACK
+
+
+def _record_library_check(user_db: UserDB, request_id: int, now: datetime) -> None:
+    """Note that the request was just checked against the library and was not there.
+
+    Best effort, like the search backoff: a request whose check was not noted is simply
+    checked again next pass.
+    """
+    try:
+        current = user_db.get_request(request_id)
+        if current is None or current.get("status") != RequestStatus.PENDING:
+            return
+        book_data = current.get("book_data")
+        if not isinstance(book_data, dict):
+            return
+        user_db.update_request(
+            request_id,
+            book_data={**book_data, LIBRARY_CHECK_KEY: now.isoformat(timespec="seconds")},
+        )
+    except Exception:  # noqa: BLE001 - bookkeeping must never take the pass with it
+        logger.debug("auto-download: could not note the library check for request %s", request_id)
+
+
 RETRY_DAYS_SETTING = "AUTO_DOWNLOAD_RETRY_DAYS"
 DEFAULT_RETRY_DAYS = 7
 
@@ -1341,6 +1383,9 @@ def _configured_source_priority(content_type: str) -> list[str]:
     return [src["name"] for src in available if src.get("enabled")]
 
 
+FULFIL_BOOK_REQUESTS_SETTING = "AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS"
+
+
 class OwnerPolicy:
     """What a request's owner could download without asking, read once per pass.
 
@@ -1348,12 +1393,15 @@ class OwnerPolicy:
     done alone: the same check the download route makes before it queues a release. An admin,
     an install without login, or a user for whom requests are turned off downloads directly
     from any source. Anyone else may only use the sources whose resolved policy mode is
-    ``download``. A request with no such source is left exactly as it is, pending for an
-    admin, like any other request awaiting review.
+    ``download``. The exception, when ``AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS`` is on, is a user
+    who asked for the book (a book-level request made under request-a-book): they left the
+    choice of release to an admin, which is what this pass does for them, so every source
+    not blocked for them counts. A request with no usable source is left exactly as it is,
+    pending for an admin, like any other request awaiting review.
     """
 
     def __init__(self, user_db: UserDB, *, auth_mode: str | None = None) -> None:
-        """Read nothing yet.
+        """Read the book-request switch; the rest waits for first use.
 
         The policy settings and each owner are loaded on first use and kept for the pass.
         """
@@ -1361,6 +1409,9 @@ class OwnerPolicy:
 
         self._user_db = user_db
         self._bypass = (auth_mode or load_active_auth_mode()) == AUTH_MODE_NONE
+        self._fulfil_book_requests = coerce_bool(
+            app_config.get(FULFIL_BOOK_REQUESTS_SETTING, False), default=False
+        )
         self._global: Mapping[str, Any] | None = None
         self._owners: dict[int, tuple[bool, dict[str, Any]] | None] = {}
 
@@ -1388,7 +1439,7 @@ class OwnerPolicy:
     def download_sources(
         self, row: dict[str, Any], content_type: str, sources: list[str]
     ) -> list[str]:
-        """The sources in ``sources`` the owner of ``row`` may download from directly."""
+        """The sources in ``sources`` the pass may fetch ``row`` from on its owner's behalf."""
         if self._bypass:
             return list(sources)
         user_id = coerce_int(row.get("user_id"), 0)
@@ -1398,6 +1449,20 @@ class OwnerPolicy:
         exempt, settings = owner
         if exempt:
             return list(sources)
+        if self._asked_for_the_book(row, content_type, settings):
+            # They left the choice of release to an admin, and choosing one is what this pass
+            # does, so any source a rule has not blocked for them may be used.
+            return [
+                source
+                for source in sources
+                if resolve_policy_mode(
+                    source=source,
+                    content_type=content_type,
+                    global_settings=self._global,
+                    user_settings=settings,
+                )
+                != PolicyMode.BLOCKED
+            ]
         return [
             source
             for source in sources
@@ -1409,6 +1474,53 @@ class OwnerPolicy:
             )
             == PolicyMode.DOWNLOAD
         ]
+
+    def _asked_for_the_book(
+        self, row: dict[str, Any], content_type: str, settings: Mapping[str, Any]
+    ) -> bool:
+        """True for a book-level request whose owner still leaves the release to an admin.
+
+        The request carries the mode it was made under, and the owner's policy must still be
+        request-a-book: a user now on request-a-release, or blocked, is not asked for, and one
+        who downloads directly keeps the per-source rules that apply to a direct download.
+        """
+        if not self._fulfil_book_requests:
+            return False
+        if row.get("request_level") != "book" or row.get("policy_mode") != (
+            PolicyMode.REQUEST_BOOK.value
+        ):
+            return False
+        return (
+            resolve_policy_mode(
+                source="*",
+                content_type=content_type,
+                global_settings=self._global,
+                user_settings=settings,
+            )
+            == PolicyMode.REQUEST_BOOK
+        )
+
+    def may_request(self, row: dict[str, Any], content_type: str, sources: list[str]) -> bool:
+        """True when the owner of ``row`` can ask an admin for this content type.
+
+        That is the case when at least one source resolves to a request mode rather than
+        ``blocked``. An owner who may download directly is not asked about here.
+        """
+        user_id = coerce_int(row.get("user_id"), 0)
+        owner = self._owner(user_id) if user_id > 0 else None
+        if owner is None:
+            return False
+        _exempt, settings = owner
+        return any(
+            resolve_policy_mode(
+                source=source,
+                content_type=content_type,
+                global_settings=self._global,
+                user_settings=settings,
+            )
+            in (PolicyMode.REQUEST_BOOK, PolicyMode.REQUEST_RELEASE)
+            for source in sources
+        )
 
     def may_fulfil(self, row: dict[str, Any]) -> bool:
         """True when auto-download could fulfil ``row`` from at least one configured source.
@@ -1508,6 +1620,107 @@ def query_variants(book: BookMetadata) -> list[tuple[str, str]]:
     return variants[:MAX_QUERY_VARIANTS]
 
 
+def _close_if_in_library(
+    user_db: UserDB,
+    request_row: dict[str, Any],
+    book: BookMetadata,
+    content_type: str,
+    *,
+    admin_user_id: int,
+) -> AutoDownloadOutcome | None:
+    """Close the request when ``book`` is already in a library checked for ``content_type``.
+
+    Returns the outcome when the library check could not run (``error``, the request stays
+    pending) or the book is there (``in_library``), and None when it is not, so the caller
+    carries on.
+    """
+    from shelfmark.core import library_index
+
+    request_id = int(request_row["id"])
+    try:
+        in_library = library_index.is_in_library(book, content_type, strict=True)
+    except library_index.LibraryUnavailableError as exc:
+        # Unattended: do not download blind. The request stays pending for the next cycle.
+        logger.warning(
+            "auto-download: request %s held, library check unavailable: %s", request_id, exc
+        )
+        return AutoDownloadOutcome(request_id, "error", f"library check unavailable: {exc}")
+    if not in_library:
+        return None
+    # Close it, or it sits in Needs Review and is looked up again every pass.
+    # Same end state as an admin approving it with no release.
+    try:
+        user_db.update_request(
+            request_id,
+            expected_current_status=RequestStatus.PENDING,
+            status=RequestStatus.FULFILLED,
+            delivery_state=QueueStatus.COMPLETE,
+            delivery_updated_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            admin_note=IN_LIBRARY_NOTE,
+            reviewed_by=admin_user_id,
+            reviewed_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+    except ValueError as exc:
+        # Changed under us (an admin acted on it mid-pass); leave it as it now is.
+        logger.info("auto-download: request %s already in library, not closed: %s", request_id, exc)
+        return AutoDownloadOutcome(request_id, "in_library", "already in library")
+    logger.info("auto-download: request %s (%s) already in library; closed", request_id, book.title)
+    return AutoDownloadOutcome(request_id, "in_library", "already in library; closed")
+
+
+def close_awaiting_request_in_library(
+    user_db: UserDB,
+    request_row: dict[str, Any],
+    content_type: str,
+    *,
+    admin_user_id: int,
+    providers: dict[str, Any],
+) -> AutoDownloadOutcome | None:
+    """Close a request that needs an admin's approval when its book is already in a library.
+
+    Nothing is downloaded or searched, so no policy is bypassed: the book is there, and the
+    admin would only have approved it with no release. Returns the ``in_library`` outcome
+    when it was closed, an ``error`` outcome when it could not be checked (metadata or
+    library unreadable; the request stays pending and is tried again next pass), and None
+    when it was left pending because there was nothing to check or the book is not there.
+    """
+    from shelfmark.metadata_providers import (
+        get_provider,
+        get_provider_kwargs,
+        is_provider_registered,
+    )
+
+    book_data = request_row.get("book_data") or {}
+    if not isinstance(book_data, dict):
+        return None
+    provider_name = book_data.get("provider")
+    provider_id = book_data.get("provider_id") or book_data.get("id")
+    if not provider_name or not provider_id or not is_provider_registered(provider_name):
+        return None
+    try:
+        prov = providers.get(provider_name)
+        if prov is None:
+            prov = get_provider(provider_name, **get_provider_kwargs(provider_name))
+            providers[provider_name] = prov
+        book = prov.get_book(str(provider_id))
+    except Exception as exc:  # noqa: BLE001 - provider/network errors shouldn't kill the loop
+        logger.warning(
+            "auto-download: metadata lookup failed for request %s: %s", request_row.get("id"), exc
+        )
+        return AutoDownloadOutcome(
+            int(request_row["id"]), "error", f"metadata lookup failed: {exc}"
+        )
+    if book is None or _acted_on_since_listed(user_db, int(request_row["id"])):
+        return None
+    outcome = _close_if_in_library(
+        user_db, request_row, book, content_type, admin_user_id=admin_user_id
+    )
+    if outcome is None:
+        # The library answered and the book is not there: not worth another lookup today.
+        _record_library_check(user_db, int(request_row["id"]), datetime.now(UTC))
+    return outcome
+
+
 def auto_download_request(
     user_db: UserDB,
     request_row: dict[str, Any],
@@ -1562,42 +1775,11 @@ def auto_download_request(
         return AutoDownloadOutcome(request_id, "skipped", "book not found in provider")
 
     # Final guard: skip if the book is already in a library that is checked for this content type.
-    from shelfmark.core import library_index
-
-    try:
-        in_library = library_index.is_in_library(book, content_type, strict=True)
-    except library_index.LibraryUnavailableError as exc:
-        # Unattended: do not download blind. The request stays pending for the next cycle.
-        logger.warning(
-            "auto-download: request %s held, library check unavailable: %s", request_id, exc
-        )
-        return AutoDownloadOutcome(request_id, "error", f"library check unavailable: {exc}")
-    if in_library:
-        # Close it, or it sits in Needs Review and is looked up again every pass.
-        # Same end state as an admin approving it with no release.
-        try:
-            user_db.update_request(
-                request_id,
-                expected_current_status=RequestStatus.PENDING,
-                status=RequestStatus.FULFILLED,
-                delivery_state=QueueStatus.COMPLETE,
-                delivery_updated_at=datetime.now(UTC).isoformat(timespec="seconds"),
-                admin_note=IN_LIBRARY_NOTE,
-                reviewed_by=admin_user_id,
-                reviewed_at=datetime.now(UTC).isoformat(timespec="seconds"),
-            )
-        except ValueError as exc:
-            # Changed under us (an admin acted on it mid-pass); leave it as it now is.
-            logger.info(
-                "auto-download: request %s already in library, not closed: %s", request_id, exc
-            )
-            return AutoDownloadOutcome(request_id, "in_library", "already in library")
-        logger.info(
-            "auto-download: request %s (%s) already in library; closed",
-            request_id,
-            book.title,
-        )
-        return AutoDownloadOutcome(request_id, "in_library", "already in library; closed")
+    closed = _close_if_in_library(
+        user_db, request_row, book, content_type, admin_user_id=admin_user_id
+    )
+    if closed is not None:
+        return closed
 
     audiobook_formats = _audiobook_formats()
     ebook_formats = _ebook_formats()
@@ -1642,7 +1824,9 @@ def auto_download_request(
             if not any(
                 strict_match(release, searched_book, **match_kwargs) for release in releases
             ):
-                _fill_missing_authors(releases, searched_book, match_kwargs)
+                lookup_error = _fill_missing_authors(releases, searched_book, match_kwargs)
+                if lookup_error:
+                    source_errors.append(f"{source_name}: {lookup_error}")
             candidates = [
                 release
                 for release in releases
@@ -1821,12 +2005,15 @@ def auto_download_pending(
     defaults to the lowest-id admin, who fulfils the requests.
 
     A request is only searched from the sources its owner could download from directly
-    (``OwnerPolicy``); one with none is left untouched for an admin to review and counted
-    under ``awaiting_approval``.
+    (``OwnerPolicy``); one with none is left for an admin to review and counted under
+    ``awaiting_approval``, untouched unless its book is already in a library that is checked
+    for its content type, when it is closed with no release (``in_library``).
     """
     zeros = {"queued": 0, "no_match": 0, "in_library": 0, "skipped": 0, "error": 0}
     if not bool(app_config.get("AUTO_DOWNLOAD_ENABLED", False)):
         return zeros
+
+    from shelfmark.core import library_index
 
     if admin_user_id is None:
         from shelfmark.core.hardcover_sync import resolve_request_owner
@@ -1901,8 +2088,33 @@ def auto_download_pending(
             summary["skipped"] += 1
             continue
         # Only what the owner could download without asking; the rest waits for an admin.
+        configured_sources = sources
         sources = owner_policy.download_sources(row, content_type, sources)
         if not sources:
+            if (
+                content_type in library_index.enabled_content_types()
+                and owner_policy.may_request(row, content_type, configured_sources)
+                and (ignore_backoff or _library_check_is_due(book_data, datetime.now(UTC)))
+                and not cycle_expired()
+            ):
+                # Nothing to approve if the book is already on the shelf.
+                try:
+                    closed = close_awaiting_request_in_library(
+                        user_db,
+                        row,
+                        content_type,
+                        admin_user_id=admin_user_id,
+                        providers=providers,
+                    )
+                except Exception:
+                    # One bad request must not take the rest of the pass with it.
+                    logger.exception("auto-download: request %s failed unexpectedly", row.get("id"))
+                    summary["error"] += 1
+                    continue
+                if closed is not None:
+                    # Closed, or could not be checked and is tried again next pass.
+                    summary[closed.status] = summary.get(closed.status, 0) + 1
+                    continue
             logger.debug(
                 "auto-download: request %s needs an admin's approval under its owner's policy",
                 row.get("id"),

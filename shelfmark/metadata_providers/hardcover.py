@@ -30,7 +30,7 @@ from shelfmark.core.settings_registry import (
     SettingsField,
     register_settings,
 )
-from shelfmark.core.text_match import strip_alternate_title
+from shelfmark.core.text_match import is_genre_descriptor, strip_alternate_title
 from shelfmark.download.network import NetworkSession
 from shelfmark.metadata_providers import (
     BookMetadata,
@@ -901,34 +901,6 @@ def _is_series_position(text: str) -> bool:
     )
 
 
-def _is_genre_descriptor(text: str) -> bool:
-    normalized = text.strip().lower()
-
-    # e.g. "A Novel", "An Epic Fantasy", etc. These add noise to indexer queries.
-    if normalized in {"a novel", "a novella", "a story", "a memoir"}:
-        return True
-
-    # Descriptive subtitles like "A [Name] Novel", "An [Name] Mystery", etc.
-    genre_words = (
-        "novel",
-        "novella",
-        "story",
-        "memoir",
-        "tale",
-        "thriller",
-        "mystery",
-        "romance",
-        "adventure",
-        "epic",
-        "saga",
-        "chronicle",
-        "fantasy",
-        "novel-in-stories",
-    )
-    genre_pattern = "|".join(re.escape(w) for w in genre_words)
-    return bool(re.match(rf"^an?\s+.+\s+({genre_pattern})$", normalized))
-
-
 def _strip_parenthetical_suffix(title: str) -> str:
     # Drop trailing qualifiers like "(Unabridged)", "(Illustrated Edition)", etc.
     return re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
@@ -1055,7 +1027,7 @@ def _compute_search_title(
                 return None
             if prefix_is_series:
                 # "Series: A Novel" names no book either.
-                return None if _is_genre_descriptor(suffix) else suffix
+                return None if is_genre_descriptor(suffix) else suffix
             # "Title: A Novel" only describes the book, so the prefix is the title.
             # Returning None here would search the full title, ": A Novel" and all.
             return prefix
@@ -2798,7 +2770,16 @@ class HardcoverProvider(MetadataProvider):
             if not books:
                 return None
 
-            return self._parse_book(books[0])
+            book = books[0]
+            if isinstance(book, dict) and isinstance(book.get("release_editions"), list):
+                book = {
+                    **book,
+                    "release_editions": self._fetch_remaining_release_editions(
+                        book_id_int, book["release_editions"]
+                    ),
+                }
+
+            return self._parse_book(book)
 
         except HardcoverGraphQLError:
             logger.exception("Hardcover rejected the book lookup for %s", book_id)
@@ -2809,6 +2790,57 @@ class HardcoverProvider(MetadataProvider):
         except AttributeError, KeyError, TypeError:
             logger.exception("Hardcover get_book error")
             return None
+
+    def _fetch_remaining_release_editions(
+        self, book_id_int: int, initial_rows: list[Any]
+    ) -> list[Any]:
+        """Page additional release editions when the initial 200-row cap is reached."""
+        if len(initial_rows) < 200:
+            return initial_rows
+
+        rows = list(initial_rows)
+        paged_query = """
+        query GetBookReleaseEditions($id: Int!, $offset: Int!) {
+            books(where: {id: {_eq: $id}}, limit: 1) {
+                release_editions: editions(
+                    where: {reading_format_id: {_in: [2, 4]}, title: {_is_null: false}}
+                    distinct_on: [language_id, reading_format_id, title]
+                    order_by: [
+                        {language_id: asc}, {reading_format_id: asc}, {title: asc}
+                        {users_count: desc_nulls_last}
+                    ]
+                    limit: 200
+                    offset: $offset
+                ) {
+                    title
+                    reading_format_id
+                    users_count
+                    language {
+                        language
+                        code2
+                        code3
+                    }
+                }
+            }
+        }
+        """
+        for offset in range(200, 2000, 200):
+            try:
+                page_result = self._execute_query(
+                    paged_query, {"id": book_id_int, "offset": offset}, raise_on_error=True
+                )
+            except HardcoverGraphQLError:
+                break
+            page_books = (page_result or {}).get("books") or []
+            if not page_books:
+                break
+            page_rows = page_books[0].get("release_editions") or []
+            if not page_rows:
+                break
+            rows.extend(page_rows)
+            if len(page_rows) < 200:
+                break
+        return rows
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="hardcover:isbn")
     def search_by_isbn(self, isbn: str) -> BookMetadata | None:

@@ -165,3 +165,57 @@ def test_searches_distinct_editions_for_the_requested_language_and_format(
         provider=provider,
         **(query_params | {"manual_query": "exact search"}),
     ) == ["exact search"]
+
+
+def test_pages_release_editions_beyond_initial_200_row_limit(
+    client, main_module, monkeypatch
+):
+    _authenticate(client)
+    provider = HardcoverProvider(api_key="fixture-token")
+    french = {"language": "French", "code2": "fr"}
+    english = {"language": "English", "code2": "en"}
+    first_page = [
+        {
+            "title": f"Edition {i}",
+            "reading_format_id": 2,
+            "language": english,
+            "users_count": 1,
+        }
+        for i in range(200)
+    ]
+    second_page = [
+        {
+            "title": "Titre Francais",
+            "reading_format_id": 4,
+            "language": french,
+            "users_count": 50,
+        }
+    ]
+    seen_offsets = []
+
+    def execute_query(query, variables, **kwargs):
+        if "GetBookReleaseEditions" in query:
+            seen_offsets.append(variables["offset"])
+            return {"books": [{"release_editions": second_page}]}
+        return {
+            "books": [
+                {
+                    "id": 369698,
+                    "title": "Primary Title",
+                    "release_editions": list(first_page),
+                }
+            ]
+        }
+
+    monkeypatch.setattr(provider, "_execute_query", execute_query)
+    searched = _searched_titles(
+        client,
+        main_module,
+        "Primary Title",
+        provider=provider,
+        book_id="369698",
+        languages="French",
+        content_type="ebook",
+    )
+    assert seen_offsets == [200]
+    assert searched == ["Primary Title", "Titre Francais"]
