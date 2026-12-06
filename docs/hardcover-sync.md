@@ -37,7 +37,7 @@ AudiobookBay requires every word of a query, and its posts for one volume of a m
 
 When no source yields a strict match for the request's own search title, up to three simpler titles are tried in turn, each across the sources in priority order and all within the request's search budget: the title without a subtitle after `:` or ` - `, the title without an alternate title (*The Hobbit, or There and Back Again* becomes *The Hobbit*), and the title with its numbers written as digits (*Part II* becomes *Part 2*). The first one that yields a strict match wins, and the log names it. A simpler title is matched by exactly the rules above, so a release has to name the shorter title, the right author, and no sequel, edition, derivative or pack. The subtitle is only dropped when the book's metadata says it is one (a series name is known, or the book's subtitle is what follows the separator), and never when what is left is only the series or author name: *Star Wars: Thrawn* is not searched as *Star Wars*.
 
-Among matching releases from the winning source, format ranks first (`m4b` over `mp3` for audiobooks; `epub` over `azw3` over `mobi` for ebooks), then the copy other people chose — more downloads (direct-download sources report them), then more seeders — then larger size. The exception is an audiobook copy far smaller than the others for the same book, which is probably a lower-bitrate copy: it is tried after the others (see **Smallest acceptable audiobook copy** below). If no source produces a confident match the request stays **pending** for manual review; nothing is guessed.
+Among matching releases from the winning source, format ranks first (`m4b` over `mp3` for audiobooks; `epub` over `azw3` over `mobi` for ebooks), then the copy other people chose — more downloads (direct-download sources report them), then more seeders — then larger size. The exception is an audiobook copy far smaller than the others for the same book, which is probably a lower-bitrate copy: it is tried after the others (see **Smallest acceptable audiobook copy** below). If no source produces a confident match the request stays **pending** for manual review; nothing is guessed. A search that runs out of time before it could look up a release's missing author is recorded as a search error, not as a pass with no match, so the request is searched again on the next pass.
 
 A request whose book turns out to be in your library already is closed, not left pending: it is marked fulfilled with the admin note `[auto] Already in the library.`, so it stops being looked up every pass. Before this it sat in Needs Review indefinitely. **Clear Completed** clears these too.
 
@@ -66,6 +66,14 @@ Both shelf sync and automatic downloads ask the libraries you have enabled under
 
 The check **fails closed** here: if an enabled library cannot be read and has not been read before, the sync cycle is skipped and an automatic download is held, and the request stays pending until the next cycle. Skipping is the safe side, because carrying on would request or download books the library already holds. Badges in search results still fail open.
 
+### Series gaps
+
+The Hardcover token also powers a report of the series where you own some volumes but not all. Admins open it from the stacked-books button in the activity sidebar (with login turned off, everyone sees it). It groups the entries of your enabled [Library Check](library-check.md) libraries by series, looks each series up on Hardcover, and lists its volumes in one table per series, with an ebook column and an audiobook column. Each volume is marked owned, in a collection, requested or missing. A volume missing in either format counts as a gap, even when the series is complete in the other.
+
+Tick the missing volumes and press **Request selected**. They go through the normal request path as pending book requests owned by the lowest-id admin, so automatic downloads, duplicate checks and request policies apply as they do to synced requests. Complete series are hidden until you ask for them, and **Refresh** forgets the Hardcover answers kept for the series.
+
+Hardcover's answers are kept for a day. A report is built within about 20 seconds, so on a large library the series it has not reached yet show as pending and the report keeps asking until they are done. A series needs a series name and position on the library entry to appear, so it only covers libraries that provide them. Hardcover sometimes lists a series twice, once as an empty copy, and the one with volumes is used.
+
 ## Per-user accounts
 
 Every user can connect their own Hardcover account instead of sharing one. The token
@@ -75,6 +83,8 @@ user. The section is shown when **Enable scheduled sync** is on; it is not one o
 user without a token, and stays for a user who has saved one, because their lists and
 shelves in search keep using it and they need to be able to replace or remove it. Scheduled runs don't sync while it is off;
 an admin can still sync users' accounts by hand with **Sync (all)**.
+
+The same account answers for the user in search. With a token of their own, a user sees their own lists in the **List** filter, their own lists and reading statuses on search results, can change those lists, and can paste a link to one of their private lists. A user without an account of their own sees none of that, and an admin without one uses the account of the **Hardcover Account** token on this tab. Public search fields and suggestions are the same for everyone. Lists are kept apart per account, so one user's lists never appear in another's search.
 
 When a user connects a token, each scheduled run syncs their shelf on their own token and
 the requests it creates are owned by them, deduplicated against their own requests rather
