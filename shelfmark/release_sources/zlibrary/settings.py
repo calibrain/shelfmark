@@ -120,8 +120,9 @@ def zlibrary_config_settings() -> list[SettingsField]:
             label="Domains",
             description=(
                 "Z-Library domains to use, tried in the order listed until one answers. "
-                "Not every domain serves the app API that search and download use, and "
-                "some refuse requests from VPN or datacenter addresses."
+                "Later requests start with the domain that last answered and fall back to "
+                "the others in this order. Not every domain serves the app API that search "
+                "and download use, and some refuse requests from VPN or datacenter addresses."
             ),
             placeholder="https://your-zlibrary-domain.example",
             show_when=enabled,
