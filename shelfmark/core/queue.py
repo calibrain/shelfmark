@@ -58,7 +58,7 @@ class BookQueue:
         # Completion hooks persist by task ID outside the lock. Do not let a
         # replacement attempt overwrite that row until the old hook finishes.
         self._completing: set[str] = set()
-        self._terminal_status_hook: Callable[[str, QueueStatus, DownloadTask], None] | None = None
+        self._terminal_status_hook: Callable[[str, QueueStatus, DownloadTask], bool | None] | None = None
         self._queue_hook: Callable[[str, DownloadTask], None] | None = None
 
     @property
@@ -168,7 +168,7 @@ class BookQueue:
 
     def set_terminal_status_hook(
         self,
-        hook: Callable[[str, QueueStatus, DownloadTask], None] | None,
+        hook: Callable[[str, QueueStatus, DownloadTask], bool | None] | None,
     ) -> None:
         """Register a callback invoked when a task first enters a terminal status."""
         with self._lock:
@@ -184,9 +184,9 @@ class BookQueue:
 
     def _apply_status_locked(
         self, book_id: str, status: QueueStatus
-    ) -> tuple[Callable[[str, QueueStatus, DownloadTask], None] | None, DownloadTask | None]:
+    ) -> tuple[Callable[[str, QueueStatus, DownloadTask], bool | None] | None, DownloadTask | None]:
         """Apply a status change; returns the terminal hook to run after releasing the lock."""
-        hook: Callable[[str, QueueStatus, DownloadTask], None] | None = None
+        hook: Callable[[str, QueueStatus, DownloadTask], bool | None] | None = None
         hook_task: DownloadTask | None = None
         previous_status = self._status.get(book_id)
         if previous_status in TERMINAL_QUEUE_STATUSES and previous_status != status:
@@ -222,15 +222,16 @@ class BookQueue:
         self,
         task_id: str,
         status: QueueStatus,
-        hook: Callable[[str, QueueStatus, DownloadTask], None] | None,
+        hook: Callable[[str, QueueStatus, DownloadTask], bool | None] | None,
         task: DownloadTask | None,
     ) -> None:
         if hook is None or task is None:
             return
+        finalized = False
         try:
-            hook(task_id, status, task)
+            finalized = hook(task_id, status, task) is not False
         finally:
-            if status == QueueStatus.COMPLETE:
+            if status == QueueStatus.COMPLETE and finalized:
                 with self._lock:
                     self._completing.discard(task_id)
 

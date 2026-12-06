@@ -228,3 +228,25 @@ def test_no_identity_is_kept_when_the_file_list_changes_while_it_is_taken(tmp_pa
     recorded = queue.get_task("changing-task")
     assert recorded.download_path == str(book)
     assert recorded.download_identities == {}
+
+
+@pytest.mark.parametrize("failure_mode", ["false", "exception"])
+def test_failed_terminal_hook_keeps_completed_task_blocked_from_replacement(failure_mode):
+    """A hook that raises or returns False keeps the task protected from replacement."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+
+    def failing_hook(_task_id, _status, _task):
+        if failure_mode == "false":
+            return False
+        raise KeyError("boom")
+
+    queue.set_terminal_status_hook(failing_hook)
+    if failure_mode == "false":
+        queue.update_status("task-1", QueueStatus.COMPLETE)
+    else:
+        with pytest.raises(KeyError):
+            queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    assert queue.add(_make_task("task-1"), replace_completed=True) is False
