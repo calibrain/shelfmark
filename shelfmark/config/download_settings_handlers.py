@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-_USER_PLACEHOLDER_PATTERN = re.compile(r"\{user\}", re.IGNORECASE)
+_USER_PLACEHOLDER_PATTERN = re.compile(r"\{(?:user|requester)\}", re.IGNORECASE)
 
 
 def _get_download_setting_value(

@@ -18,6 +18,7 @@ from shelfmark.core.naming import (
     sanitize_filename,
 )
 from shelfmark.core.utils import is_audiobook as check_audiobook
+from shelfmark.core.utils import resolve_requester_username
 from shelfmark.download.archive import is_archive
 from shelfmark.download.fs import (
     atomic_copy,
@@ -80,6 +81,11 @@ def build_metadata_dict(task: DownloadTask) -> dict:
         "Narrator": task.narrator,
         "Language": normalize_language_code(task.language),
         "User": task.username,
+        "Requester": resolve_requester_username(
+            request_id=task.request_id,
+            user_id=task.user_id,
+            username=task.username,
+        ),
     }
 
 
