@@ -245,12 +245,14 @@ class JackettSource(ReleaseSource):
                 msg = f"Jackett search timed out after {int(search_budget)}s"
                 raise TimeoutError(msg)
 
-        def search_indexers(query: str, cats: list[int] | None) -> _IndexerSearchOutcome:
+        def search_indexers(
+            query: str, cats: list[int] | None, *, retain_partial: bool
+        ) -> _IndexerSearchOutcome:
             outcome = _IndexerSearchOutcome(results=[])
             for indexer_id in targets:
-                _check_timeout()
-                outcome.attempted += 1
                 try:
+                    _check_timeout()
+                    outcome.attempted += 1
                     outcome.results.extend(
                         client.torznab_search(
                             indexer_id=indexer_id,
@@ -259,6 +261,11 @@ class JackettSource(ReleaseSource):
                             search_type="book",
                         )
                     )
+                except TimeoutError as exc:
+                    if not retain_partial:
+                        raise
+                    outcome.timeout = exc
+                    break
                 except JackettSearchError as e:
                     # One failing indexer must not sink the others, but it is not
                     # "no results" either.
@@ -280,12 +287,15 @@ class JackettSource(ReleaseSource):
                     if len(variants) > 1:
                         logger.debug("Jackett query %s/%s: '%s'", idx, len(variants), query)
 
-                    outcome = search_indexers(query, categories)
+                    outcome = search_indexers(
+                        query, categories, retain_partial=variant.edition_alias
+                    )
 
                     # Only auto-expand when every request answered: a failure says nothing
                     # about whether the category filter hid the book.
                     if (
-                        not outcome.results
+                        outcome.timeout is None
+                        and not outcome.results
                         and not outcome.failed
                         and categories
                         and auto_expand_enabled
@@ -295,8 +305,11 @@ class JackettSource(ReleaseSource):
                             "Jackett: no results for query '%s' with category filter, auto-expanding",
                             query,
                         )
-                        expanded = search_indexers(query, None)
+                        expanded = search_indexers(
+                            query, None, retain_partial=variant.edition_alias
+                        )
                         outcome.results = expanded.results
+                        outcome.timeout = expanded.timeout
                         outcome.attempted += expanded.attempted
                         outcome.failed += expanded.failed
                         outcome.last_error = expanded.last_error or outcome.last_error
@@ -313,6 +326,9 @@ class JackettSource(ReleaseSource):
                             seen_keys.add(key)
                         all_results.append(raw)
 
+                    if outcome.timeout is not None:
+                        alias_timeout = outcome.timeout
+                        break
                     if variant.edition_alias:
                         _check_timeout()
                 except TimeoutError as exc:

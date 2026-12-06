@@ -433,6 +433,7 @@ class _IndexerSearchOutcome:
     failed: int = 0
     skipped: int = 0
     last_error: str | None = None
+    timeout: TimeoutError | None = None
 
 
 def _extract_format(title: str) -> str | None:
@@ -1237,7 +1238,9 @@ class ProwlarrSource(ReleaseSource):
                     ),
                 )
 
-            def search_indexers(query: str, cats: list[int] | None) -> _IndexerSearchOutcome:
+            def search_indexers(
+                query: str, cats: list[int] | None, *, retain_partial: bool
+            ) -> _IndexerSearchOutcome:
                 """Search indexers with given categories via Torznab/Newznab.
 
                 Every indexer gets the same title-only query. Enriched indexers used
@@ -1257,15 +1260,20 @@ class ProwlarrSource(ReleaseSource):
                     if indexer_id in disabled_indexers:
                         outcome.skipped += 1
                         continue
-                    _check_timeout()
-                    outcome.attempted += 1
                     try:
+                        _check_timeout()
+                        outcome.attempted += 1
                         raw = client.torznab_search(
                             indexer_id=indexer_id,
                             query=query,
                             categories=cats,
                             search_type="book",
                         )
+                    except TimeoutError as exc:
+                        if not retain_partial:
+                            raise
+                        outcome.timeout = exc
+                        break
                     except ProwlarrSearchError as e:
                         # One unreachable indexer must not sink the others, but it
                         # is not "no results" either - record it so the caller can
@@ -1294,14 +1302,17 @@ class ProwlarrSource(ReleaseSource):
                     if len(variants) > 1:
                         logger.debug("Prowlarr query %s/%s: '%s'", idx, len(variants), query)
 
-                    outcome = search_indexers(query=query, cats=categories)
+                    outcome = search_indexers(
+                        query, categories, retain_partial=variant.edition_alias
+                    )
 
                     # Auto-expand: if no results with categories and auto-expand enabled, retry without.
                     # Only when every indexer actually answered: a failed search says nothing about
                     # whether the category filter is what hid the book, and retrying it stacks a second
                     # request on an indexer that is still busy solving a Cloudflare challenge (#1249).
                     if (
-                        not outcome.results
+                        outcome.timeout is None
+                        and not outcome.results
                         and not outcome.failed
                         and outcome.attempted
                         and categories
@@ -1312,8 +1323,11 @@ class ProwlarrSource(ReleaseSource):
                             "Prowlarr: no results for query '%s' with category filter, auto-expanding search",
                             query,
                         )
-                        expanded = search_indexers(query=query, cats=None)
+                        expanded = search_indexers(
+                            query, None, retain_partial=variant.edition_alias
+                        )
                         outcome.results = expanded.results
+                        outcome.timeout = expanded.timeout
                         outcome.attempted += expanded.attempted
                         outcome.failed += expanded.failed
                         outcome.skipped += expanded.skipped
@@ -1332,6 +1346,9 @@ class ProwlarrSource(ReleaseSource):
                             seen_keys.add(key)
                         all_results.append(r)
 
+                    if outcome.timeout is not None:
+                        alias_timeout = outcome.timeout
+                        break
                     if variant.edition_alias:
                         _check_timeout()
                 except TimeoutError as exc:
