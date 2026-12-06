@@ -89,6 +89,10 @@ ACTION_SECRET_DESTINATIONS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[s
         ("SLSKD_API_KEY",),
         ("SLSKD_URL",),
     ),
+    ("zlibrary_config", "test_zlibrary"): (
+        ("ZLIB_PASSWORD", "ZLIB_SESSION_KEY"),
+        ("ZLIB_SEARCH_DOMAINS",),
+    ),
 }
 
 # Password fields whose Test action sends them only to a host fixed in code, so
@@ -152,9 +156,22 @@ def _as_whole_number(value: object) -> int | None:
         return None
 
 
+def _address_list(value: object) -> list[str]:
+    """The addresses of a list field, in order, whether saved as a list or as text."""
+    items = value.split(",") if isinstance(value, str) else value
+    if not isinstance(items, list):
+        return []
+    return [address for address in map(normalize_address, items) if address]
+
+
 def _same_destination(field: FieldBase | None, posted: object, stored: object) -> bool:
     """Return whether a posted destination value names the stored destination."""
-    from shelfmark.core.settings_registry import CheckboxField, NumberField, SelectField
+    from shelfmark.core.settings_registry import (
+        CheckboxField,
+        NumberField,
+        SelectField,
+        TagListField,
+    )
 
     if isinstance(field, CheckboxField):
         # A checkbox callback reads its value with bool(), so the strings
@@ -173,6 +190,10 @@ def _same_destination(field: FieldBase | None, posted: object, stored: object) -
     elif isinstance(field, SelectField):
         # A choice is one of fixed options; "STARTTLS" is the "starttls" option.
         return normalize_address(posted).casefold() == normalize_address(stored).casefold()
+    elif isinstance(field, TagListField):
+        # Every listed address may receive the secret, so any change to the list,
+        # an added address included, is a new destination.
+        return _address_list(posted) == _address_list(stored)
     return normalize_address(posted) == normalize_address(stored)
 
 

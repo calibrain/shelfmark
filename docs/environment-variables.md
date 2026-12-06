@@ -22,6 +22,7 @@ This document lists all configuration options that can be set via environment va
 - [AudiobookBay](#audiobookbay)
 - [Libgen Search](#libgen-search)
 - [Webshare.cz](#websharecz)
+- [Z-Library Search](#z-library-search)
 - [IRC](#irc)
 - [Download Clients](#download-clients)
 - [Metadata Providers](#metadata-providers)
@@ -2241,6 +2242,87 @@ Maximum number of files to request per search (1-200). Results are then filtered
 - **Type:** number
 - **Default:** `50`
 - **Constraints:** min: 1, max: 200
+
+</details>
+
+## Z-Library Search
+
+| Variable | Description | Type | Default |
+|----------|-------------|------|---------|
+| `ZLIB_SEARCH_ENABLED` | Search the Z-Library catalogue directly, including new books Anna's Archive has not indexed yet, and download them with your Z-Library account. Free accounts have a daily download limit. | boolean | `false` |
+| `ZLIB_SEARCH_DOMAINS` | Z-Library domains to use, tried in the order listed until one answers. Not every domain serves the app API that search and download use, and some refuse requests from VPN or datacenter addresses. | string (comma-separated) | _empty list_ |
+| `ZLIB_EMAIL` | The email address of your Z-Library account. | string | _none_ |
+| `ZLIB_PASSWORD` | Your Z-Library password. | string (secret) | _none_ |
+| `ZLIB_SESSION_USER_ID` | The remix_userid cookie of a browser signed in to Z-Library. Used when Email or Password is empty. | string | _none_ |
+| `ZLIB_SESSION_KEY` | The remix_userkey cookie from the same browser session. | string (secret) | _none_ |
+| `ZLIB_SEARCH_MAX_RESULTS` | Maximum number of results to request per search (1-100). | number | `25` |
+
+<details>
+<summary>Detailed descriptions</summary>
+
+#### `ZLIB_SEARCH_ENABLED`
+
+**Enable Z-Library Search**
+
+Search the Z-Library catalogue directly, including new books Anna's Archive has not indexed yet, and download them with your Z-Library account. Free accounts have a daily download limit.
+
+- **Type:** boolean
+- **Default:** `false`
+
+#### `ZLIB_SEARCH_DOMAINS`
+
+**Domains**
+
+Z-Library domains to use, tried in the order listed until one answers. Not every domain serves the app API that search and download use, and some refuse requests from VPN or datacenter addresses.
+
+- **Type:** string (comma-separated)
+- **Default:** _empty list_
+
+#### `ZLIB_EMAIL`
+
+**Email**
+
+The email address of your Z-Library account.
+
+- **Type:** string
+- **Default:** _none_
+
+#### `ZLIB_PASSWORD`
+
+**Password**
+
+Your Z-Library password.
+
+- **Type:** string (secret)
+- **Default:** _none_
+
+#### `ZLIB_SESSION_USER_ID`
+
+**User ID**
+
+The remix_userid cookie of a browser signed in to Z-Library. Used when Email or Password is empty.
+
+- **Type:** string
+- **Default:** _none_
+
+#### `ZLIB_SESSION_KEY`
+
+**User Key**
+
+The remix_userkey cookie from the same browser session.
+
+- **Type:** string (secret)
+- **Default:** _none_
+
+#### `ZLIB_SEARCH_MAX_RESULTS`
+
+**Max Results**
+
+Maximum number of results to request per search (1-100).
+
+- **Type:** number
+- **Default:** `25`
+- **Constraints:** min: 1, max: 100
 
 </details>
 
