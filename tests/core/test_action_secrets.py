@@ -590,8 +590,9 @@ def _zlibrary_recorder(monkeypatch):
         ["https://evil.example"],
         ["https://z-lib.example", "https://evil.example"],
         "https://z-lib.example,https://evil.example",
+        [None, "https://evil.example"],
     ],
-    ids=["replaced", "added", "added-as-text"],
+    ids=["replaced", "added", "added-as-text", "added-after-null"],
 )
 def test_zlibrary_changed_domain_list_without_password_is_blocked(monkeypatch, domains):
     """Any domain added to the list could receive the stored password, so it is a new address."""
@@ -610,7 +611,14 @@ def test_zlibrary_changed_domain_list_without_password_is_blocked(monkeypatch, d
 
 
 @pytest.mark.parametrize(
-    "domains", [["https://z-lib.example"], ["https://z-lib.example/ "], "https://z-lib.example"]
+    "domains",
+    [
+        ["https://z-lib.example"],
+        ["https://z-lib.example/ "],
+        "https://z-lib.example",
+        # A null entry is no address: it is neither compared nor tested as https://None.
+        [None, "https://z-lib.example"],
+    ],
 )
 def test_zlibrary_same_domain_list_tests_the_saved_account(monkeypatch, domains):
     _stored_config(monkeypatch, ZLIB_STORED)

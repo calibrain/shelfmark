@@ -31,6 +31,8 @@ logger = setup_logger(__name__)
 
 # Files under this size are almost certainly an error page, not a book.
 _MIN_VALID_FILE_SIZE = 10 * 1024
+# Longest file name, in bytes, that common filesystems accept.
+_MAX_NAME_BYTES = 255
 
 
 def _book_ref(task_id: str) -> tuple[str, str] | None:
@@ -42,12 +44,19 @@ def _book_ref(task_id: str) -> tuple[str, str] | None:
 
 
 def _target_path(task: DownloadTask, book_id: str) -> Path:
-    """Staging path: the naming template, or the Z-Library id for "none"."""
+    """Staging path, unique per Z-Library book.
+
+    Two copies of one book share title, author and year, and both may be downloading at
+    once, so the Z-Library id is part of the name in every mode. In the rename modes the
+    orchestrator names the file from the template afterwards, so the id stays out of it.
+    """
+    extension = normalize_format(task.format) or "bin"
     if config.get("FILE_ORGANIZATION", "rename") == "none":
-        name = f"zlibrary-{book_id}.{normalize_format(task.format) or 'bin'}"
-    else:
-        name = build_filename(task.title, task.author, task.year, task.format)
-    return resolve_staged_path(TMP_DIR, name)
+        return resolve_staged_path(TMP_DIR, f"zlibrary-{book_id}.{extension}")
+    suffix = f" [zlibrary-{book_id}].{extension}"
+    stem = build_filename(task.title, task.author, task.year).encode()
+    stem = stem[: _MAX_NAME_BYTES - len(suffix.encode())].decode(errors="ignore")
+    return resolve_staged_path(TMP_DIR, stem + suffix)
 
 
 @register_handler("zlibrary")
@@ -105,8 +114,12 @@ class ZLibraryHandler(DownloadHandler):
                     return None
                 book_path = _target_path(task, book_id)
                 data.seek(0)
-                with book_path.open("wb") as file:
-                    shutil.copyfileobj(data, file)
+                try:
+                    with book_path.open("wb") as file:
+                        shutil.copyfileobj(data, file)
+                except OSError:
+                    book_path.unlink(missing_ok=True)
+                    raise
             return str(book_path)
         except (ZLibraryError, requests.exceptions.RequestException, OSError, ValueError) as exc:
             if cancel_flag.is_set():

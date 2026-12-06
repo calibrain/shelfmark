@@ -157,11 +157,19 @@ def _as_whole_number(value: object) -> int | None:
 
 
 def _address_list(value: object) -> list[str]:
-    """The addresses of a list field, in order, whether saved as a list or as text."""
+    """The addresses of a list field, in order, whether saved as a list or as text.
+
+    Only text entries are addresses, as for the callbacks that read the list: a null
+    or a number in it is dropped, never compared as the text ``"None"``.
+    """
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, list):
         return []
-    return [address for address in map(normalize_address, items) if address]
+    return [
+        address
+        for address in (normalize_address(item) for item in items if isinstance(item, str))
+        if address
+    ]
 
 
 def _same_destination(field: FieldBase | None, posted: object, stored: object) -> bool:

@@ -172,3 +172,18 @@ def test_disabled_or_audiobook_search_does_not_query(config_values, overrides, c
         )
     assert releases == []
     search.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            [None, 1, "z-lib.example", " https://zlib.example/ "],
+            ["https://z-lib.example", "https://zlib.example"],
+        ),
+        ("z-lib.example, https://zlib.example", ["https://z-lib.example", "https://zlib.example"]),
+        (None, []),
+    ],
+)
+def test_normalize_domains_keeps_only_text_entries(value, expected):
+    assert zlibrary_source.normalize_domains(value) == expected
