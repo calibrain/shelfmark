@@ -917,13 +917,58 @@ class TestOIDCCallbackEndpoint:
             {"userinfo": {**claims, "nickname": "ShelfNick"}},
             {"userinfo": claims},
         ]
+        fake_client.userinfo.return_value = {}
         mock_get_client.return_value = (fake_client, config)
 
         assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
         assert user_db.get_user(username="nickuser")["display_name"] == "ShelfNick"
+        fake_client.userinfo.assert_not_called()
 
         assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
         assert user_db.get_user(username="nickuser")["display_name"] == "Real Name"
+        fake_client.userinfo.assert_called_once()
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_fetches_userinfo_for_custom_display_name_claim(
+        self, mock_get_client, client, user_db
+    ):
+        config = {**MOCK_OIDC_CONFIG, "OIDC_DISPLAY_NAME_CLAIM": "nickname"}
+        token = {
+            "userinfo": {
+                "sub": "info-sub",
+                "email": "info@example.com",
+                "name": "Real Name",
+                "preferred_username": "infouser",
+                "groups": [],
+            }
+        }
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = token
+        fake_client.userinfo.return_value = {"sub": "info-sub", "nickname": "InfoNick"}
+        mock_get_client.return_value = (fake_client, config)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+
+        fake_client.userinfo.assert_called_once_with(token=token)
+        assert user_db.get_user(username="infouser")["display_name"] == "InfoNick"
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_does_not_fetch_userinfo_for_missing_default_name_claim(
+        self, mock_get_client, client
+    ):
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "sub": "plain-sub",
+                "email": "plain@example.com",
+                "preferred_username": "plainuser",
+                "groups": [],
+            }
+        }
+        mock_get_client.return_value = (fake_client, MOCK_OIDC_CONFIG)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+        fake_client.userinfo.assert_not_called()
 
     @patch("shelfmark.core.oidc_routes._get_oidc_client")
     def test_callback_grants_admin_from_groups_without_request_group_scope(

@@ -77,13 +77,15 @@ def _normalize_claims(raw_claims: object) -> dict[str, Any]:
     return {}
 
 
+def _has_claim_value(claims: dict[str, Any], key: str) -> bool:
+    """Return True when claims include a non-blank string for key."""
+    value = claims.get(key)
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _has_username_or_email(claims: dict[str, Any]) -> bool:
     """Return True when claims include a usable username or email."""
-    for key in ("preferred_username", "email"):
-        value = claims.get(key)
-        if isinstance(value, str) and value.strip():
-            return True
-    return False
+    return any(_has_claim_value(claims, key) for key in ("preferred_username", "email"))
 
 
 def _is_email_verified(claims: dict[str, Any]) -> bool:
@@ -324,9 +326,18 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                     return redirect(_login_error_url(_EMPTY_JWKS_MESSAGE))
                 raise
             claims = _normalize_claims(token.get("userinfo"))
+            display_name_claim = str(config.get("OIDC_DISPLAY_NAME_CLAIM", "name") or "name")
 
             # If userinfo is missing or claims are too sparse, request it explicitly.
-            if not claims or not _has_username_or_email(claims):
+            # A custom display-name claim may only be served by the userinfo endpoint.
+            if (
+                not claims
+                or not _has_username_or_email(claims)
+                or (
+                    display_name_claim != "name"
+                    and not _has_claim_value(claims, display_name_claim)
+                )
+            ):
                 fetched_claims: dict[str, Any] = {}
                 try:
                     fetched_claims = _normalize_claims(client.userinfo(token=token))
@@ -343,7 +354,6 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                 return redirect(_login_error_url(msg))
 
             group_claim = config.get("OIDC_GROUP_CLAIM", "groups")
-            display_name_claim = str(config.get("OIDC_DISPLAY_NAME_CLAIM", "name") or "name")
             admin_group = config.get("OIDC_ADMIN_GROUP", "")
             use_admin_group = config.get("OIDC_USE_ADMIN_GROUP", True)
             auto_provision = config.get("OIDC_AUTO_PROVISION", True)
