@@ -20,6 +20,7 @@ from shelfmark.core.settings_registry import (
 )
 from shelfmark.core.utils import get_hardened_xmlrpc_client, normalize_http_url
 from shelfmark.download.activity import STALL_TIMEOUT_SECONDS
+from shelfmark.download.clients._coercion import config_text
 from shelfmark.download.network import NetworkSession, get_session, get_ssl_verify
 
 try:
@@ -459,6 +460,12 @@ def _test_nzbget_connection(current_values: dict[str, Any] | None = None) -> dic
         default="nzbget",
     )
     password = _resolve_string_setting(current_values, config.get, "NZBGET_PASSWORD")
+    # An explicitly blank form value previews clearing the saved override.
+    user_agent = config_text(
+        current_values["NZBGET_USER_AGENT"]
+        if "NZBGET_USER_AGENT" in current_values
+        else config.get("NZBGET_USER_AGENT", "")
+    ).strip()
 
     if not raw_url:
         return {"success": False, "message": "NZBGet URL is required"}
@@ -473,6 +480,7 @@ def _test_nzbget_connection(current_values: dict[str, Any] | None = None) -> dic
         response = get_session().post(
             rpc_url,
             json=payload,
+            headers={"User-Agent": user_agent} if user_agent else None,
             auth=(username, password),
             timeout=30,
         )
@@ -1203,6 +1211,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             key="NZBGET_CATEGORY_AUDIOBOOK",
             label="Audiobook Category",
             description="Category for audiobook downloads. Leave empty to use the book category.",
+            placeholder="",
+            default="",
+            show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
+        ),
+        TextField(
+            key="NZBGET_USER_AGENT",
+            label="Custom User-Agent",
+            description="Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
