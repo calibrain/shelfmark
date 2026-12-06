@@ -39,7 +39,7 @@ from shelfmark.metadata_providers import (
     TextSearchField,
     register_provider,
 )
-from shelfmark.metadata_providers.openlibrary import RateLimiter
+from shelfmark.metadata_providers.openlibrary import COVERS_BASE_URL, RateLimiter
 
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element
@@ -48,7 +48,6 @@ logger = setup_logger(__name__)
 
 DNB_SRU_URL = "https://services.dnb.de/sru/dnb"
 DNB_PERMALINK_URL = "https://d-nb.info/"
-# No covers: DNB's cover service is behind bot protection (Anubis)
 
 # Allowed hosts for blurb links in field 856 (deposit.dnb.de is legacy)
 _BLURB_URL_PREFIXES = (
@@ -483,6 +482,13 @@ def _as_isbn13(isbn: str) -> str:
     return core + str(-checksum % 10)
 
 
+def _with_openlibrary_cover(book: BookMetadata) -> BookMetadata:
+    isbn = book.isbn_13 or book.isbn_10
+    if book.cover_url or not isbn:
+        return book
+    return replace(book, cover_url=f"{COVERS_BASE_URL}/b/isbn/{isbn}-M.jpg?default=false")
+
+
 @register_provider("dnb")
 class DNBProvider(MetadataProvider):
     """Deutsche Nationalbibliothek metadata provider (SRU API, MARC21-XML)."""
@@ -626,9 +632,12 @@ class DNBProvider(MetadataProvider):
                 for probe, cql in queries
             ]
         author = dict(terms).get("per")
-        return self._search_cached(cache_key, queries, author, options) or SearchResult(
+        result = self._search_cached(cache_key, queries, author, options) or SearchResult(
             books=[], page=options.page
         )
+        if app_config.get("DNB_OPENLIBRARY_COVERS", False):
+            return replace(result, books=[_with_openlibrary_cover(book) for book in result.books])
+        return result
 
     def _search_terms(self, options: MetadataSearchOptions) -> list[tuple[str, str]]:
         """(SRU index, value) pairs for the search: person, title, or search-box text."""
@@ -702,9 +711,15 @@ class DNBProvider(MetadataProvider):
         result = self._query(cql, limit=limit, start=start, sort=sort)
         return None if result is None else (cql, *result)
 
-    @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="dnb:book")
     def get_book(self, book_id: str) -> BookMetadata | None:
         """Get book details by DNB IDN (e.g. '1420086006')."""
+        book = self._get_book_cached(book_id)
+        if book is not None and app_config.get("DNB_OPENLIBRARY_COVERS", False):
+            return _with_openlibrary_cover(book)
+        return book
+
+    @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="dnb:book")
+    def _get_book_cached(self, book_id: str) -> BookMetadata | None:
         idn = book_id.strip().upper()
         if not re.fullmatch(r"\d+[\dX]", idn):
             return None
@@ -713,9 +728,15 @@ class DNBProvider(MetadataProvider):
         record = next((record for record in records if _record_idn(record) == idn), None)
         return self._parse_full_record(record) if record is not None else None
 
-    @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="dnb:isbn")
     def search_by_isbn(self, isbn: str) -> BookMetadata | None:
         """Search for a book by ISBN-10 or ISBN-13."""
+        book = self._search_by_isbn_cached(isbn)
+        if book is not None and app_config.get("DNB_OPENLIBRARY_COVERS", False):
+            return _with_openlibrary_cover(book)
+        return book
+
+    @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="dnb:isbn")
+    def _search_by_isbn_cached(self, isbn: str) -> BookMetadata | None:
         clean_isbn = _valid_isbn(isbn.replace(" ", ""))
         if not clean_isbn:
             return None
@@ -1016,6 +1037,12 @@ def dnb_settings() -> list[SettingsField]:
             description="Default sort order for DNB search results.",
             options=_DNB_SORT_OPTIONS,
             default="relevance",
+        ),
+        CheckboxField(
+            key="DNB_OPENLIBRARY_COVERS",
+            label="Use Open Library covers",
+            description="Look up missing covers by ISBN in Open Library for DNB results.",
+            default=False,
         ),
         CheckboxField(
             key="DNB_USE_BOOK_LANGUAGES",
