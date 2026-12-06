@@ -228,3 +228,61 @@ def test_no_identity_is_kept_when_the_file_list_changes_while_it_is_taken(tmp_pa
     recorded = queue.get_task("changing-task")
     assert recorded.download_path == str(book)
     assert recorded.download_identities == {}
+
+
+def test_transient_false_terminal_hook_stays_blocked_while_failing_then_recovers():
+    """Repeated operational failure keeps blocking replacement until retry returns True."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+
+    results = [False, False, True]
+    queue.set_terminal_status_hook(lambda *_args: results.pop(0))
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    # Second attempt still fails finalization -> replacement remains blocked.
+    assert queue.add(_make_task("task-1"), replace_completed=True) is False
+    assert queue.get_task_status("task-1") == QueueStatus.COMPLETE
+    # Third attempt succeeds -> marker clears and replacement proceeds.
+    assert queue.add(_make_task("task-1"), replace_completed=True) is True
+    assert queue.get_task_status("task-1") == QueueStatus.QUEUED
+
+
+def test_exception_in_terminal_hook_keeps_task_blocked_until_retry_succeeds():
+    """Unhandled terminal hook exceptions retain _completing and retry before allowing reuse."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+
+    should_raise = True
+
+    def hook(*_args):
+        if should_raise:
+            raise KeyError("boom")
+        return True
+
+    queue.set_terminal_status_hook(hook)
+    with pytest.raises(KeyError):
+        queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    with pytest.raises(KeyError):
+        queue.add(_make_task("task-1"), replace_completed=True)
+
+    should_raise = False
+    assert queue.add(_make_task("task-1"), replace_completed=True) is True
+
+
+def test_worker_passes_over_replacement_until_queue_hook_finishes():
+    """get_next skips a queued task while its queue-time recording hook is running."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    seen_during_hook = []
+    queue.set_queue_hook(lambda _id, _task: seen_during_hook.append(queue.get_next()))
+
+    assert queue.add(_make_task("task-1"), replace_completed=True) is True
+    assert seen_during_hook == [None]
+    next_item = queue.get_next()
+    assert next_item is not None and next_item[0] == "task-1"
