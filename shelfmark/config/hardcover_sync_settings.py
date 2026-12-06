@@ -183,6 +183,19 @@ def hardcover_sync_settings() -> list[SettingsField]:
             ),
             default=False,
         ),
+        CheckboxField(
+            key="AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS",
+            label="Also fulfil users' book requests",
+            description=(
+                "For users on Request Book, who leave the choice of release to an admin, "
+                "pick the release automatically as an admin would: the same strict match, "
+                "library check and retries as above, on every source not blocked for them. "
+                "A request nothing matches stays pending for an admin. Requests under "
+                "Request Release, and blocked ones, are not touched. Needs automatic "
+                "downloads to be on."
+            ),
+            default=False,
+        ),
         OrderableListField(
             key="AUTO_DOWNLOAD_SOURCE_PRIORITY",
             label="Audiobook source priority",

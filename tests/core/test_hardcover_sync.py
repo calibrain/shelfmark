@@ -348,6 +348,35 @@ class TestSyncWishlist:
     def _use_provider(self, monkeypatch, provider):
         monkeypatch.setattr(hardcover_sync, "_build_provider", lambda *_args: provider)
 
+    def test_a_synced_request_is_one_the_book_request_setting_acts_for(
+        self, user_db, db_path, monkeypatch
+    ):
+        """A shelf book synced for a Request Book user is what automatic downloads stand in for."""
+        from shelfmark.core import auto_download
+
+        user = user_db.create_user(username="reader", role="user")
+        self._use_provider(monkeypatch, _Provider({1: [[_book(1, "Dungeon Crawler Carl")]]}))
+        hardcover_sync.sync_wishlist(user_db, db_path=db_path, user_id=user["id"])
+        row = user_db.list_requests(user_id=user["id"])[0]
+        monkeypatch.setattr(
+            auto_download, "app_config", _Config(AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS=True)
+        )
+        monkeypatch.setattr(
+            auto_download,
+            "load_users_request_policy_settings",
+            lambda: {
+                "REQUESTS_ENABLED": True,
+                "REQUEST_POLICY_DEFAULT_EBOOK": "request_book",
+                "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "request_book",
+            },
+        )
+
+        sources = auto_download.OwnerPolicy(user_db, auth_mode="builtin").download_sources(
+            row, row["content_type"], ["first", "second"]
+        )
+
+        assert sources == ["first", "second"]
+
     def test_a_shelf_is_left_unfinished_once_the_scheduler_gives_up_on_the_cycle(
         self, user_db, db_path, monkeypatch
     ):
