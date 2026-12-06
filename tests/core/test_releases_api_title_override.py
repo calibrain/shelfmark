@@ -59,7 +59,9 @@ def _searched_titles(
 
     class _Source:
         def search(self, book, plan, *, expand_search=False, content_type="ebook"):
-            searched.extend(variant.title for variant in [*plan.title_variants, *plan.edition_alias_variants])
+            searched.extend(
+                variant.title for variant in [*plan.title_variants, *plan.edition_alias_variants]
+            )
             return []
 
         def get_column_config(self):
