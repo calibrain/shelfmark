@@ -23,10 +23,12 @@ Configure in **Settings → Security → Authentication Method → OIDC**.
 | Discovery URL | `/.well-known/openid-configuration` endpoint | — |
 | Client ID | OAuth2 client ID | — |
 | Client Secret | OAuth2 client secret | — |
-| Scopes | Scopes to request. The group claim is added automatically when admin group authorization is enabled | `openid email profile` |
+| Scopes | Scopes to request. The group claim is added automatically when admin group authorization and **Request Group Claim as Scope** are enabled | `openid email profile` |
 | Group Claim Name | Claim containing user groups | `groups` |
+| Display Name Claim | Claim used for the user's display name (falls back to `name` if missing) | `name` |
 | Admin Group Name | Group granted admin access. Leave empty for database-only roles | — |
 | Use Admin Group for Authorization | Toggle group-based admin detection | `true` |
+| Request Group Claim as Scope | Automatically request the Group Claim Name as a scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp) | `true` |
 | Auto-Provision Users | Create accounts on first login | `true` |
 | Login Button Label | Custom text for the sign-in button | — |
 

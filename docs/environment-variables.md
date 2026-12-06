@@ -993,10 +993,12 @@ How long to keep completed/failed downloads in the queue display.
 | `OIDC_DISCOVERY_URL` | OpenID Connect discovery endpoint URL. Usually ends with /.well-known/openid-configuration. | string | _none_ |
 | `OIDC_CLIENT_ID` | OAuth2 client ID from your identity provider. | string | _none_ |
 | `OIDC_CLIENT_SECRET` | OAuth2 client secret from your identity provider. | string (secret) | _none_ |
-| `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization. | string (comma-separated) | `openid,email,profile` |
+| `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled. | string (comma-separated) | `openid,email,profile` |
 | `OIDC_GROUP_CLAIM` | The name of the claim in the ID token that contains user groups. | string | `groups` |
+| `OIDC_DISPLAY_NAME_CLAIM` | The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing. | string | `name` |
 | `OIDC_ADMIN_GROUP` | Users in this group will be given admin access (if enabled below). Leave empty to use database roles only. | string | _empty string_ |
 | `OIDC_USE_ADMIN_GROUP` | When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles. | boolean | `true` |
+| `OIDC_REQUEST_GROUP_SCOPE` | Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). | boolean | `true` |
 | `OIDC_AUTO_PROVISION` | Automatically create a user account on first OIDC login. When disabled, users must be pre-created by an admin. | boolean | `true` |
 | `OIDC_BUTTON_LABEL` | Custom label for the OIDC sign-in button on the login page. | string | _empty string_ |
 
@@ -1093,7 +1095,7 @@ OAuth2 client secret from your identity provider.
 
 **Scopes**
 
-OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization.
+OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled.
 
 - **Type:** string (comma-separated)
 - **Default:** `openid,email,profile`
@@ -1106,6 +1108,15 @@ The name of the claim in the ID token that contains user groups.
 
 - **Type:** string
 - **Default:** `groups`
+
+#### `OIDC_DISPLAY_NAME_CLAIM`
+
+**Display Name Claim**
+
+The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing.
+
+- **Type:** string
+- **Default:** `name`
 
 #### `OIDC_ADMIN_GROUP`
 
@@ -1121,6 +1132,15 @@ Users in this group will be given admin access (if enabled below). Leave empty t
 **Use Admin Group for Authorization**
 
 When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles.
+
+- **Type:** boolean
+- **Default:** `true`
+
+#### `OIDC_REQUEST_GROUP_SCOPE`
+
+**Request Group Claim as Scope**
+
+Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp).
 
 - **Type:** boolean
 - **Default:** `true`

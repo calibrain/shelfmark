@@ -77,13 +77,36 @@ def _normalize_claims(raw_claims: object) -> dict[str, Any]:
     return {}
 
 
+def _has_claim_value(claims: dict[str, Any], key: str) -> bool:
+    """Return True when claims include a non-blank string for key."""
+    value = claims.get(key)
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _has_username_or_email(claims: dict[str, Any]) -> bool:
     """Return True when claims include a usable username or email."""
-    for key in ("preferred_username", "email"):
-        value = claims.get(key)
-        if isinstance(value, str) and value.strip():
-            return True
-    return False
+    return any(_has_claim_value(claims, key) for key in ("preferred_username", "email"))
+
+
+def _merge_userinfo_claims(
+    claims: dict[str, Any], fetched_claims: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge fetched userinfo claims over the ID token claims.
+
+    Userinfo for a different subject is ignored, as OpenID Connect Core 5.3.2
+    requires, so it cannot change which account is selected. When userinfo
+    returns a different email, the token's ``email_verified`` is dropped so it
+    cannot vouch for an address it was not issued for.
+    """
+    token_subject = claims.get("sub")
+    if token_subject and fetched_claims.get("sub") != token_subject:
+        logger.error(
+            "OIDC userinfo subject does not match the ID token subject; ignoring userinfo claims"
+        )
+        return claims
+    if fetched_claims.get("email") not in (None, claims.get("email")):
+        claims = {key: value for key, value in claims.items() if key != "email_verified"}
+    return {**claims, **fetched_claims}
 
 
 def _is_email_verified(claims: dict[str, Any]) -> bool:
@@ -198,8 +221,22 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
         else "groups"
     )
     use_admin_group = app_config.get("OIDC_USE_ADMIN_GROUP", True)
-    if admin_group and use_admin_group and group_claim and group_claim not in scopes:
+    request_group_scope = bool(app_config.get("OIDC_REQUEST_GROUP_SCOPE", True))
+    if (
+        admin_group
+        and use_admin_group
+        and request_group_scope
+        and group_claim
+        and group_claim not in scopes
+    ):
         scopes.append(group_claim)
+
+    display_name_claim_value = app_config.get("OIDC_DISPLAY_NAME_CLAIM", "name")
+    display_name_claim = (
+        display_name_claim_value.strip()
+        if isinstance(display_name_claim_value, str) and display_name_claim_value.strip()
+        else "name"
+    )
 
     oauth._clients.pop("shelfmark_idp", None)
     oauth.register(
@@ -226,9 +263,11 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
     return client, {
         "OIDC_DISCOVERY_URL": discovery_url,
         "OIDC_GROUP_CLAIM": group_claim,
+        "OIDC_DISPLAY_NAME_CLAIM": display_name_claim,
         "OIDC_ADMIN_GROUP": admin_group,
         "OIDC_AUTO_PROVISION": app_config.get("OIDC_AUTO_PROVISION", True),
         "OIDC_USE_ADMIN_GROUP": use_admin_group,
+        "OIDC_REQUEST_GROUP_SCOPE": request_group_scope,
     }
 
 
@@ -308,9 +347,18 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                     return redirect(_login_error_url(_EMPTY_JWKS_MESSAGE))
                 raise
             claims = _normalize_claims(token.get("userinfo"))
+            display_name_claim = str(config.get("OIDC_DISPLAY_NAME_CLAIM", "name") or "name")
 
             # If userinfo is missing or claims are too sparse, request it explicitly.
-            if not claims or not _has_username_or_email(claims):
+            # A custom display-name claim may only be served by the userinfo endpoint.
+            if (
+                not claims
+                or not _has_username_or_email(claims)
+                or (
+                    display_name_claim != "name"
+                    and not _has_claim_value(claims, display_name_claim)
+                )
+            ):
                 fetched_claims: dict[str, Any] = {}
                 try:
                     fetched_claims = _normalize_claims(client.userinfo(token=token))
@@ -319,7 +367,7 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                 except Exception:
                     logger.exception("Failed to fetch OIDC userinfo")
                 if fetched_claims:
-                    claims = {**claims, **fetched_claims}
+                    claims = _merge_userinfo_claims(claims, fetched_claims)
 
             if not claims:
                 msg = "OIDC authentication failed: missing user claims"
@@ -331,7 +379,7 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
             use_admin_group = config.get("OIDC_USE_ADMIN_GROUP", True)
             auto_provision = config.get("OIDC_AUTO_PROVISION", True)
 
-            user_info = extract_user_info(claims)
+            user_info = extract_user_info(claims, display_name_claim=display_name_claim)
             groups = parse_group_claims(claims, group_claim)
 
             is_admin = None
