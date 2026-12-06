@@ -58,6 +58,17 @@ class BookQueue:
         # Completion hooks persist by task ID outside the lock. Do not let a
         # replacement attempt overwrite that row until the old hook finishes.
         self._completing: set[str] = set()
+        self._pending_completion_hooks: dict[
+            str,
+            tuple[
+                QueueStatus,
+                Callable[[str, QueueStatus, DownloadTask], bool | None],
+                DownloadTask,
+            ],
+        ] = {}
+        # Queue hooks record or reset history rows outside the lock. Keep workers from
+        # picking up a queued replacement until that recording step has finished.
+        self._recording: set[str] = set()
         self._terminal_status_hook: (
             Callable[[str, QueueStatus, DownloadTask], bool | None] | None
         ) = None
@@ -73,14 +84,37 @@ class BookQueue:
             )
         )
 
+    def _retry_pending_completion(self, task_id: str) -> bool:
+        """Retry a previously failed completion hook; returns True once cleared."""
+        with self._lock:
+            if task_id not in self._completing:
+                self._pending_completion_hooks.pop(task_id, None)
+                return True
+            pending = self._pending_completion_hooks.pop(task_id, None)
+        if pending is None:
+            return False
+
+        pending_status, pending_hook, pending_task = pending
+        finalized = False
+        try:
+            finalized = pending_hook(task_id, pending_status, pending_task) is not False
+        finally:
+            with self._lock:
+                if finalized:
+                    self._completing.discard(task_id)
+                elif task_id in self._completing:
+                    self._pending_completion_hooks.setdefault(task_id, pending)
+        return finalized
+
     def add(self, task: DownloadTask, *, replace_completed: bool = False) -> bool:
         """Add a task, or explicitly replace this owner's completed direct attempt."""
+        self._retry_pending_completion(task.task_id)
         hook: Callable[[str, DownloadTask], None] | None = None
         with self._lock:
             task_id = task.task_id
 
             status = self._status.get(task_id)
-            if task_id in self._completing:
+            if task_id in self._completing or task_id in self._recording:
                 return False
             if replace_completed:
                 previous_task = self._task_data.get(task_id)
@@ -107,12 +141,17 @@ class BookQueue:
             self._attempts[task_id] = next(self._attempt_numbers)
             self._update_status(task_id, QueueStatus.QUEUED)
             hook = self._queue_hook
+            if hook is not None:
+                self._recording.add(task_id)
 
         if hook is not None:
             try:
                 hook(task_id, task)
             except _QUEUE_HOOK_ERRORS as exc:
                 logger.warning("Queue hook failed while adding task %s: %s", task_id, exc)
+            finally:
+                with self._lock:
+                    self._recording.discard(task_id)
         return True
 
     def get_next(
@@ -138,6 +177,10 @@ class BookQueue:
                     # Check if task was cancelled while in queue
                     if task_id in self._status and self._status[task_id] == QueueStatus.CANCELLED:
                         continue  # Skip cancelled items, try next
+
+                    if task_id in self._recording:
+                        passed_over.append(queue_item)
+                        continue
 
                     task = self._task_data.get(task_id)
                     if accept is not None and task is not None and not accept(task):
@@ -233,9 +276,13 @@ class BookQueue:
         try:
             finalized = hook(task_id, status, task) is not False
         finally:
-            if status == QueueStatus.COMPLETE and finalized:
+            if status == QueueStatus.COMPLETE:
                 with self._lock:
-                    self._completing.discard(task_id)
+                    if finalized:
+                        self._completing.discard(task_id)
+                        self._pending_completion_hooks.pop(task_id, None)
+                    elif task_id in self._completing:
+                        self._pending_completion_hooks[task_id] = (status, hook, task)
 
     def update_status(self, book_id: str, status: QueueStatus) -> None:
         """Update status of a book in the queue."""
