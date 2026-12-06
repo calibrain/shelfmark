@@ -1479,7 +1479,7 @@ wheels = [
 
 [[package]]
 name = "seleniumbase"
-version = "4.59.1"
+version = "4.59.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
@@ -1541,9 +1541,9 @@ dependencies = [
     { name = "wheel" },
     { name = "wsproto" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d4/18/4a9b1c51c3718948ab6360eb20d3597f1f3fd53d6e4a189cfbeec5ab4c5c/seleniumbase-4.59.1.tar.gz", hash = "sha256:2bc5dc3366b9b6ac33a1c01796ffa309b363869143d83379173948a18e325cca", size = 708278, upload-time = "2026-11-25T22:46:43.036Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/e9/74a82ba67a8cd0019258f93c780439d86fd92d1da150b140b8ff8fec4593/seleniumbase-4.59.2.tar.gz", hash = "sha256:d42e278dd6edf625c3ee59a957d8dec7b6615bf69531df8e4c144dcce583df21", size = 710415, upload-time = "2026-11-29T06:09:32.526Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/72/7133dea7c4caf490dd4db2c8692151c6a7cba8480393913b45931ca86e8b/seleniumbase-4.59.1-py3-none-any.whl", hash = "sha256:ba4152fe0fe3dac14634ad45928679fde72fbce794c2ec81a006d212addb0fa0", size = 704488, upload-time = "2026-11-25T22:46:40.042Z" },
+    { url = "https://files.pythonhosted.org/packages/79/12/bed4037055bc9466c407dce5d1ab5ac4cb58bbafa08f56ecc283a203f7c4/seleniumbase-4.59.2-py3-none-any.whl", hash = "sha256:9c183ab635a7601bd347363d410d812c7f982ea51aace44d9e3dc7e3723ba549", size = 706470, upload-time = "2026-11-29T06:09:28.757Z" },
 ]
 
 [[package]]
@@ -1629,7 +1629,7 @@ requires-dist = [
     { name = "qbittorrent-api", specifier = ">=2026.11.0" },
     { name = "rarfile" },
     { name = "requests", extras = ["socks"] },
-    { name = "seleniumbase", marker = "extra == 'browser'", specifier = "==4.59.1" },
+    { name = "seleniumbase", marker = "extra == 'browser'", specifier = "==4.59.2" },
     { name = "supervisor", specifier = "==4.3.0" },
     { name = "tqdm" },
     { name = "transmission-rpc" },
