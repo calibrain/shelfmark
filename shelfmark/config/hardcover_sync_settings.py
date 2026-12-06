@@ -178,7 +178,8 @@ def hardcover_sync_settings() -> list[SettingsField]:
             description=(
                 "Auto-approve and auto-download matching releases for Hardcover requests. "
                 "Another user's request is only approved this way where their request "
-                "policy already lets them download directly; the rest wait for an admin."
+                "policy already lets them download directly; the rest wait for an admin, "
+                "unless the book is already in a library you check, which closes them."
             ),
             default=False,
         ),

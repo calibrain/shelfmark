@@ -17,6 +17,7 @@ import requests
 from shelfmark.config.env import TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
+from shelfmark.download.archive import is_archive
 from shelfmark.download.clients import (
     DownloadClient,
     DownloadState,
@@ -28,6 +29,7 @@ from shelfmark.download.clients.torrent_utils import (
     DebridMagnet,
     DebridUpload,
     resolve_debrid_upload,
+    safe_relative_path,
 )
 from shelfmark.download.http import download_url
 from shelfmark.download.network import NetworkSession
@@ -451,16 +453,23 @@ class RealDebridClient(DownloadClient):
                 msg = "No download links returned by Real-Debrid"
                 _raise_runtime_error(msg)
 
-            # Match selected files with links
-            selected_files = [f for f in files if f.get("selected") == 1]
-
-            # Filter relevant ebook / audiobook files
-            relevant_indices: list[int] = []
-            for i, f_info in enumerate(selected_files):
-                path_str = f_info.get("path", "").lower()
-                if path_str.endswith(_BOOK_EXTENSIONS):
-                    relevant_indices.append(i)
-
+            selected_paths = [
+                str(file.get("path") or "").lstrip("/")
+                for file in files
+                if file.get("selected") == 1
+            ]
+            # Real-Debrid may compress multiple selected files into a single link.
+            # Only use torrent file positions when the links map one-to-one.
+            files_are_mapped = len(selected_paths) == len(links)
+            relevant_indices = (
+                [
+                    i
+                    for i, path in enumerate(selected_paths)
+                    if path.lower().endswith(_BOOK_EXTENSIONS)
+                ]
+                if files_are_mapped
+                else []
+            )
             if not relevant_indices:
                 relevant_indices = list(range(len(links)))
 
@@ -469,8 +478,6 @@ class RealDebridClient(DownloadClient):
 
             total = len(relevant_indices)
             for idx, rel_idx in enumerate(relevant_indices):
-                if rel_idx >= len(links):
-                    continue
                 link = links[rel_idx]
 
                 # Unrestrict the Real-Debrid link to get direct CDN download URL
@@ -485,17 +492,24 @@ class RealDebridClient(DownloadClient):
                 unl_data = unl_resp.json()
 
                 direct_url = unl_data.get("download")
-                filename = unl_data.get("filename")
+                filename = str(unl_data.get("filename") or "")
                 if not direct_url:
-                    msg = f"Failed to unrestrict Real-Debrid link: {link}"
+                    msg = "Real-Debrid did not return a direct download URL"
                     _raise_runtime_error(msg)
 
-                # Determine relative file path
-                if rel_idx < len(selected_files):
-                    rel_path_str = selected_files[rel_idx].get("path", "").lstrip("/")
-                    rel_path = Path(rel_path_str)
-                else:
-                    rel_path = Path(filename or f"file_{idx + 1}")
+                selected_path = selected_paths[rel_idx] if files_are_mapped else ""
+                # Preserve the archive extension so Shelfmark can extract it at import.
+                if is_archive(Path(filename)) and (
+                    Path(filename).suffix.lower() != Path(selected_path).suffix.lower()
+                ):
+                    selected_path = filename
+                rel_path = safe_relative_path(
+                    selected_path or filename, state.target_dir, "Real-Debrid"
+                )
+                if not files_are_mapped and total > 1:
+                    rel_path = safe_relative_path(
+                        f"link_{idx + 1}/{rel_path}", state.target_dir, "Real-Debrid"
+                    )
 
                 dest = state.target_dir / rel_path
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -513,7 +527,7 @@ class RealDebridClient(DownloadClient):
                     spool_to_disk=True,
                 )
                 if not buf:
-                    msg = f"Failed to download from {direct_url}"
+                    msg = f"Failed to download {rel_path} from Real-Debrid"
                     _raise_runtime_error(msg)
 
                 with buf, dest.open("wb") as fh:
