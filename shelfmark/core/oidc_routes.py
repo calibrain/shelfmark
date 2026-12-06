@@ -88,6 +88,27 @@ def _has_username_or_email(claims: dict[str, Any]) -> bool:
     return any(_has_claim_value(claims, key) for key in ("preferred_username", "email"))
 
 
+def _merge_userinfo_claims(
+    claims: dict[str, Any], fetched_claims: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge fetched userinfo claims over the ID token claims.
+
+    Userinfo for a different subject is ignored, as OpenID Connect Core 5.3.2
+    requires, so it cannot change which account is selected. When userinfo
+    returns a different email, the token's ``email_verified`` is dropped so it
+    cannot vouch for an address it was not issued for.
+    """
+    token_subject = claims.get("sub")
+    if token_subject and fetched_claims.get("sub") != token_subject:
+        logger.error(
+            "OIDC userinfo subject does not match the ID token subject; ignoring userinfo claims"
+        )
+        return claims
+    if fetched_claims.get("email") not in (None, claims.get("email")):
+        claims = {key: value for key, value in claims.items() if key != "email_verified"}
+    return {**claims, **fetched_claims}
+
+
 def _is_email_verified(claims: dict[str, Any]) -> bool:
     """Return True when claims explicitly mark the email address as verified."""
     email_verified = claims.get("email_verified")
@@ -346,7 +367,7 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                 except Exception:
                     logger.exception("Failed to fetch OIDC userinfo")
                 if fetched_claims:
-                    claims = {**claims, **fetched_claims}
+                    claims = _merge_userinfo_claims(claims, fetched_claims)
 
             if not claims:
                 msg = "OIDC authentication failed: missing user claims"

@@ -953,6 +953,99 @@ class TestOIDCCallbackEndpoint:
         assert user_db.get_user(username="infouser")["display_name"] == "InfoNick"
 
     @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_ignores_userinfo_for_a_different_subject(
+        self, mock_get_client, client, user_db
+    ):
+        config = {**MOCK_OIDC_CONFIG, "OIDC_DISPLAY_NAME_CLAIM": "nickname"}
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "sub": "token-sub",
+                "email": "token@example.com",
+                "name": "Token Name",
+                "preferred_username": "tokenuser",
+                "groups": [],
+            }
+        }
+        fake_client.userinfo.return_value = {
+            "sub": "other-sub",
+            "email": "other@example.com",
+            "preferred_username": "otheruser",
+            "nickname": "OtherNick",
+        }
+        mock_get_client.return_value = (fake_client, config)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+
+        fake_client.userinfo.assert_called_once()
+        with client.session_transaction() as sess:
+            assert sess["user_id"] == "tokenuser"
+        user = user_db.get_user(username="tokenuser")
+        assert user["oidc_subject"] == "token-sub"
+        assert user["display_name"] == "Token Name"
+        assert user_db.get_user(username="otheruser") is None
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_does_not_carry_email_verified_to_a_changed_userinfo_email(
+        self, mock_get_client, client, user_db
+    ):
+        user_db.create_user(username="localuser", email="victim@example.com", password_hash="hash")
+        config = {**MOCK_OIDC_CONFIG, "OIDC_DISPLAY_NAME_CLAIM": "nickname"}
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "sub": "verified-sub",
+                "email": "verified@example.com",
+                "email_verified": True,
+                "preferred_username": "verifieduser",
+                "groups": [],
+            }
+        }
+        fake_client.userinfo.return_value = {
+            "sub": "verified-sub",
+            "email": "victim@example.com",
+            "nickname": "Nick",
+        }
+        mock_get_client.return_value = (fake_client, config)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+
+        with client.session_transaction() as sess:
+            assert sess["user_id"] == "verifieduser"
+        assert user_db.get_user(username="localuser")["oidc_subject"] is None
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_keeps_email_verified_when_userinfo_email_matches(
+        self, mock_get_client, client, user_db
+    ):
+        user_db.create_user(username="localuser", email="shared@example.com", password_hash="hash")
+        config = {**MOCK_OIDC_CONFIG, "OIDC_DISPLAY_NAME_CLAIM": "nickname"}
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "sub": "shared-sub",
+                "email": "shared@example.com",
+                "email_verified": True,
+                "preferred_username": "shareduser",
+                "groups": [],
+            }
+        }
+        fake_client.userinfo.return_value = {
+            "sub": "shared-sub",
+            "email": "shared@example.com",
+            "nickname": "SharedNick",
+        }
+        mock_get_client.return_value = (fake_client, config)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+
+        with client.session_transaction() as sess:
+            assert sess["user_id"] == "localuser"
+        linked = user_db.get_user(username="localuser")
+        assert linked["oidc_subject"] == "shared-sub"
+        assert linked["display_name"] == "SharedNick"
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
     def test_callback_does_not_fetch_userinfo_for_missing_default_name_claim(
         self, mock_get_client, client
     ):
