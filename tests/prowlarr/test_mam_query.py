@@ -333,3 +333,19 @@ class TestMamQuery:
             "Or There and Back Again",
             "9780547928227",
         ]
+
+    def test_edition_aliases_skip_mam_when_core_title_matches_sent_query(self, search):
+        book = BookMetadata(
+            provider="hardcover",
+            provider_id="1",
+            title="Dune",
+            authors=["Frank Herbert"],
+            edition_titles={"ebook": {"en": ["Dune - A Novel", "Arrakis"]}},
+        )
+        client = _Client(hits={(MAM, "Arrakis"), (OTHER, "Dune")})
+        assert len(search(client, book)) == 2
+        assert client.calls == [
+            (MAM, "Dune"),
+            (OTHER, "Dune"),
+            (MAM, "Arrakis"),
+        ]

@@ -588,3 +588,58 @@ class TestSearch:
         book = _make_book()
         results = src.search(book, _make_plan(book))
         assert results == []
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_required_queries_reach_all_connections_before_optional_expansion(monkeypatch, manual):
+    from types import SimpleNamespace
+
+    from shelfmark.core.search_plan import build_release_search_plan
+    from shelfmark.release_sources.newznab import source as newznab_source
+
+    book = _make_book(
+        titles_by_language={"fr": "Dune localized"},
+        edition_titles={"ebook": {"en": ["Dune alternate", "Dune alternate 2"]}},
+    )
+    plan = build_release_search_plan(
+        book, languages=["en", "fr"], manual_query="Manual Dune" if manual else None
+    )
+    clock = SimpleNamespace(now=0.0)
+    calls = []
+
+    def search(connection, *, query, categories):
+        calls.append((connection, query))
+        if query == "Dune alternate":
+            clock.now = 121.0
+        if connection == "B" and query in {"Dune", "Manual Dune"}:
+            return [_make_result(title="Dune from B.epub")]
+        return []
+
+    clients = [
+        newznab_source._NamedClient(
+            name=name,
+            connection_id=name,
+            client=MagicMock(
+                search=lambda *, query, categories, n=name: search(
+                    n, query=query, categories=categories
+                )
+            ),
+        )
+        for name in ("A", "B")
+    ]
+    source = NewznabSource()
+    monkeypatch.setattr(source, "_get_clients", lambda: clients)
+    monkeypatch.setattr(newznab_source, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(newznab_source.config, "get", lambda _key, default=None: default)
+
+    assert [result.title for result in source.search(book, plan)] == ["Dune from B.epub"]
+    if manual:
+        assert calls == [("A", "Manual Dune"), ("B", "Manual Dune")]
+    else:
+        assert calls == [
+            ("A", "Dune"),
+            ("A", "Dune localized"),
+            ("B", "Dune"),
+            ("B", "Dune localized"),
+            ("A", "Dune alternate"),
+        ]

@@ -18,6 +18,7 @@ from urllib3.util import Retry
 
 from shelfmark.core.cache import cache_key, cacheable, get_metadata_cache
 from shelfmark.core.config import config as app_config
+from shelfmark.core.languages import normalize_language
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, coerce_int, normalize_optional_text
 from shelfmark.core.settings_registry import (
@@ -54,6 +55,8 @@ if TYPE_CHECKING:
 
 HARDCOVER_API_URL = "https://api.hardcover.app/v1/graphql"
 HARDCOVER_PAGE_SIZE = 25  # Hardcover API returns max 25 results per page
+# Hardcover reading formats: 2 = audiobook, 4 = ebook. Physical editions are not release aliases.
+_RELEASE_FORMATS = {2: "audiobook", 4: "ebook"}
 HARDCOVER_MIN_AUTHOR_PARTS = 2
 HARDCOVER_MIN_TYPEAHEAD_QUERY_LENGTH = 2
 HARDCOVER_MAX_SERIES_OPTIONS = 7
@@ -2733,6 +2736,24 @@ class HardcoverProvider(MetadataProvider):
                         code3
                     }
                 }
+                release_editions: editions(
+                    where: {reading_format_id: {_in: [2, 4]}, title: {_is_null: false}}
+                    distinct_on: [language_id, reading_format_id, title]
+                    order_by: [
+                        {language_id: asc}, {reading_format_id: asc}, {title: asc}
+                        {users_count: desc_nulls_last}
+                    ]
+                    limit: 200
+                ) {
+                    title
+                    reading_format_id
+                    users_count
+                    language {
+                        language
+                        code2
+                        code3
+                    }
+                }
             }
         }
         """
@@ -2749,7 +2770,16 @@ class HardcoverProvider(MetadataProvider):
             if not books:
                 return None
 
-            return self._parse_book(books[0])
+            book = books[0]
+            if isinstance(book, dict) and isinstance(book.get("release_editions"), list):
+                book = {
+                    **book,
+                    "release_editions": self._fetch_remaining_release_editions(
+                        book_id_int, book["release_editions"]
+                    ),
+                }
+
+            return self._parse_book(book)
 
         except HardcoverGraphQLError:
             logger.exception("Hardcover rejected the book lookup for %s", book_id)
@@ -2760,6 +2790,57 @@ class HardcoverProvider(MetadataProvider):
         except AttributeError, KeyError, TypeError:
             logger.exception("Hardcover get_book error")
             return None
+
+    def _fetch_remaining_release_editions(
+        self, book_id_int: int, initial_rows: list[Any]
+    ) -> list[Any]:
+        """Page additional release editions when the initial 200-row cap is reached."""
+        if len(initial_rows) < 200:
+            return initial_rows
+
+        rows = list(initial_rows)
+        paged_query = """
+        query GetBookReleaseEditions($id: Int!, $offset: Int!) {
+            books(where: {id: {_eq: $id}}, limit: 1) {
+                release_editions: editions(
+                    where: {reading_format_id: {_in: [2, 4]}, title: {_is_null: false}}
+                    distinct_on: [language_id, reading_format_id, title]
+                    order_by: [
+                        {language_id: asc}, {reading_format_id: asc}, {title: asc}
+                        {users_count: desc_nulls_last}
+                    ]
+                    limit: 200
+                    offset: $offset
+                ) {
+                    title
+                    reading_format_id
+                    users_count
+                    language {
+                        language
+                        code2
+                        code3
+                    }
+                }
+            }
+        }
+        """
+        for offset in range(200, 2000, 200):
+            try:
+                page_result = self._execute_query(
+                    paged_query, {"id": book_id_int, "offset": offset}, raise_on_error=True
+                )
+            except HardcoverGraphQLError:
+                break
+            page_books = (page_result or {}).get("books") or []
+            if not page_books:
+                break
+            page_rows = page_books[0].get("release_editions") or []
+            if not page_rows:
+                break
+            rows.extend(page_rows)
+            if len(page_rows) < 200:
+                break
+        return rows
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="hardcover:isbn")
     def search_by_isbn(self, isbn: str) -> BookMetadata | None:
@@ -3185,6 +3266,33 @@ class HardcoverProvider(MetadataProvider):
                 if code3 and code3 not in titles_by_language:
                     titles_by_language[code3] = edition_title
 
+        edition_titles: dict[str, dict[str, list[str]]] = {}
+        # Distinct-on ordering groups titles first; give the limited search
+        # budget to editions with more Hardcover readers, with stable ties.
+        release_editions = sorted(
+            book.get("release_editions") or [],
+            key=lambda edition: coerce_int(edition.get("users_count"), 0),
+            reverse=True,
+        )
+        for edition in release_editions:
+            content_type = _RELEASE_FORMATS.get(edition.get("reading_format_id"))
+            edition_title = (edition.get("title") or "").strip()
+            if not content_type or not edition_title:
+                continue
+            language = edition.get("language") or {}
+            code = next(
+                (
+                    normalized
+                    for key in ("code2", "code3", "language")
+                    if (normalized := normalize_language(language.get(key)))
+                ),
+                None,
+            )
+            if code:
+                edition_titles.setdefault(content_type, {}).setdefault(code, []).append(
+                    edition_title
+                )
+
         # Build display fields from Hardcover-specific metrics
         display_fields: list[DisplayField] = []
 
@@ -3231,6 +3339,7 @@ class HardcoverProvider(MetadataProvider):
             series_position=series_position,
             series_count=series_count,
             titles_by_language=titles_by_language,
+            edition_titles=edition_titles,
             display_fields=display_fields,
         )
 

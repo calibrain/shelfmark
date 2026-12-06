@@ -371,13 +371,16 @@ class NewznabSource(ReleaseSource):
             logger.warning("Newznab not configured - skipping search")
             return []
 
-        queries = [v.title for v in plan.title_variants if v.title]
-        queries = [q for q in queries if q]
+        required_queries = [v.title for v in plan.title_variants if v.title and not v.edition_alias]
+        edition_queries = [
+            v.title
+            for v in [*plan.title_variants, *plan.edition_alias_variants]
+            if v.title and v.edition_alias
+        ]
+        if not required_queries and not edition_queries:
+            required_queries = list(plan.isbn_candidates)
 
-        if not queries and plan.isbn_candidates:
-            queries = list(plan.isbn_candidates)
-
-        if not queries:
+        if not required_queries and not edition_queries:
             logger.warning("Newznab: no search query available")
             return []
 
@@ -396,8 +399,23 @@ class NewznabSource(ReleaseSource):
         seen_keys: set = set()
         all_results: list[dict] = []
 
+        # Optional queries on a slow connection must not spend the budget
+        # needed for another connection's regular title searches.
+        batches = (
+            (is_optional, connection, queries)
+            for is_optional, queries in ((False, required_queries), (True, edition_queries))
+            if queries
+            for connection in clients
+        )
+        failed_connections: set[str] = set()
+        connections_with_regular_results: set[str] = set()
         try:
-            for connection in clients:
+            for is_optional, connection, queries in batches:
+                if is_optional and (
+                    connection.connection_id in failed_connections
+                    or connection.connection_id in connections_with_regular_results
+                ):
+                    continue
                 try:
                     for idx, query in enumerate(queries, start=1):
                         _check_timeout()
@@ -423,6 +441,9 @@ class NewznabSource(ReleaseSource):
                             )
                             raw = connection.client.search(query=query, categories=None)
 
+                        if not is_optional and raw:
+                            connections_with_regular_results.add(connection.connection_id)
+
                         for raw_result in raw:
                             r = dict(raw_result)
                             # Aggregators can identify the underlying indexer. Plain feeds
@@ -442,6 +463,7 @@ class NewznabSource(ReleaseSource):
                 except TimeoutError:
                     raise
                 except Exception:
+                    failed_connections.add(connection.connection_id)
                     logger.exception("Newznab search failed for %s", connection.name)
 
         except TimeoutError as e:
