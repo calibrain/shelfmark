@@ -2197,9 +2197,10 @@ function App() {
       if (activeQueryOption.field) {
         if (activeQueryOption.field.type === 'TextSearchField') {
           setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
-          if (label !== undefined) {
-            updateSearchFieldValue(activeQueryOption.field.key, value, label);
-          }
+          // A picked suggestion stores its label, and the search bar shows that label in place
+          // of the value while one is set. Typing replaces the pick, so drop the label with it,
+          // or every keystroke is overwritten by the old pick.
+          updateSearchFieldValue(activeQueryOption.field.key, value, label ?? '');
           return;
         }
         updateSearchFieldValue(activeQueryOption.field.key, value, label);
