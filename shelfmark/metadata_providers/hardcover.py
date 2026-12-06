@@ -2829,7 +2829,7 @@ class HardcoverProvider(MetadataProvider):
                 page_result = self._execute_query(
                     paged_query, {"id": book_id_int, "offset": offset}, raise_on_error=True
                 )
-            except HardcoverGraphQLError:
+            except HardcoverGraphQLError, RuntimeError:
                 break
             page_books = (page_result or {}).get("books") or []
             if not page_books:

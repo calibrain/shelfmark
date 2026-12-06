@@ -643,3 +643,33 @@ def test_required_queries_reach_all_connections_before_optional_expansion(monkey
             ("B", "Dune localized"),
             ("A", "Dune alternate"),
         ]
+
+
+def test_unselected_indexer_regular_results_do_not_skip_aliases(monkeypatch):
+    from shelfmark.core.search_plan import build_release_search_plan
+    from shelfmark.release_sources.newznab import source as newznab_source
+
+    book = _make_book(edition_titles={"ebook": {"en": ["Dune alternate"]}})
+    plan = build_release_search_plan(book, languages=["en"], indexers=["Wanted"])
+    calls = []
+
+    def search(*, query, categories):
+        calls.append(query)
+        if query == "Dune":
+            return [_make_result(guid="guid-1", title="Ignored.epub", indexer="Unselected")]
+        if query == "Dune alternate":
+            return [_make_result(guid="guid-2", title="Wanted.epub", indexer="Wanted")]
+        return []
+
+    client = newznab_source._NamedClient(
+        name="Agg",
+        connection_id="agg-1",
+        client=MagicMock(search=search),
+    )
+    source = NewznabSource()
+    monkeypatch.setattr(source, "_get_clients", lambda: [client])
+    monkeypatch.setattr(newznab_source.config, "get", lambda _key, default=None: default)
+
+    results = source.search(book, plan)
+    assert [result.title for result in results] == ["Wanted.epub"]
+    assert calls == ["Dune", "Dune alternate"]

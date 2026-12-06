@@ -219,3 +219,44 @@ def test_pages_release_editions_beyond_initial_200_row_limit(client, main_module
     )
     assert seen_offsets == [200]
     assert searched == ["Primary Title", "Titre Francais"]
+
+
+def test_keeps_initial_release_editions_when_pagination_times_out(client, main_module, monkeypatch):
+    _authenticate(client)
+    provider = HardcoverProvider(api_key="fixture-token")
+    french = {"language": "French", "code2": "fr"}
+    first_page = [
+        {
+            "title": "Titre Francais" if i == 0 else f"Edition {i}",
+            "reading_format_id": 2,
+            "language": french,
+            "users_count": 50 if i == 0 else 1,
+        }
+        for i in range(200)
+    ]
+
+    def execute_query(query, variables, **kwargs):
+        if "GetBookReleaseEditions" in query:
+            raise RuntimeError("Hardcover API request timed out")
+        return {
+            "books": [
+                {
+                    "id": 369698,
+                    "title": "Primary Title",
+                    "release_editions": list(first_page),
+                }
+            ]
+        }
+
+    monkeypatch.setattr(provider, "_execute_query", execute_query)
+    searched = _searched_titles(
+        client,
+        main_module,
+        "Primary Title",
+        provider=provider,
+        book_id="369698",
+        languages="French",
+        content_type="ebook",
+    )
+    assert searched[0] == "Primary Title"
+    assert "Titre Francais" in searched

@@ -409,6 +409,7 @@ class NewznabSource(ReleaseSource):
         )
         failed_connections: set[str] = set()
         connections_with_regular_results: set[str] = set()
+        selected_indexers = set(plan.indexers) if plan.indexers else None
         try:
             for is_optional, connection, queries in batches:
                 if is_optional and (
@@ -441,7 +442,18 @@ class NewznabSource(ReleaseSource):
                             )
                             raw = connection.client.search(query=query, categories=None)
 
-                        if not is_optional and raw:
+                        if (
+                            not is_optional
+                            and raw
+                            and (
+                                selected_indexers is None
+                                or any(
+                                    (raw_result.get("indexer") or connection.name)
+                                    in selected_indexers
+                                    for raw_result in raw
+                                )
+                            )
+                        ):
                             connections_with_regular_results.add(connection.connection_id)
 
                         for raw_result in raw:
@@ -470,8 +482,7 @@ class NewznabSource(ReleaseSource):
             logger.warning("Newznab search timed out: %s", e)
 
         results = [_newznab_result_to_release(r, content_type, categories) for r in all_results]
-        if plan.indexers:
-            selected_indexers = set(plan.indexers)
+        if selected_indexers is not None:
             results = [r for r in results if r.indexer in selected_indexers]
 
         if results:
