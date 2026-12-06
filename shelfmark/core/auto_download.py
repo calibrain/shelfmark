@@ -1383,6 +1383,9 @@ def _configured_source_priority(content_type: str) -> list[str]:
     return [src["name"] for src in available if src.get("enabled")]
 
 
+FULFIL_BOOK_REQUESTS_SETTING = "AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS"
+
+
 class OwnerPolicy:
     """What a request's owner could download without asking, read once per pass.
 
@@ -1390,12 +1393,15 @@ class OwnerPolicy:
     done alone: the same check the download route makes before it queues a release. An admin,
     an install without login, or a user for whom requests are turned off downloads directly
     from any source. Anyone else may only use the sources whose resolved policy mode is
-    ``download``. A request with no such source is left exactly as it is, pending for an
-    admin, like any other request awaiting review.
+    ``download``. The exception, when ``AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS`` is on, is a user
+    who asked for the book (a book-level request made under request-a-book): they left the
+    choice of release to an admin, which is what this pass does for them, so every source
+    not blocked for them counts. A request with no usable source is left exactly as it is,
+    pending for an admin, like any other request awaiting review.
     """
 
     def __init__(self, user_db: UserDB, *, auth_mode: str | None = None) -> None:
-        """Read nothing yet.
+        """Read the book-request switch; the rest waits for first use.
 
         The policy settings and each owner are loaded on first use and kept for the pass.
         """
@@ -1403,6 +1409,9 @@ class OwnerPolicy:
 
         self._user_db = user_db
         self._bypass = (auth_mode or load_active_auth_mode()) == AUTH_MODE_NONE
+        self._fulfil_book_requests = coerce_bool(
+            app_config.get(FULFIL_BOOK_REQUESTS_SETTING, False), default=False
+        )
         self._global: Mapping[str, Any] | None = None
         self._owners: dict[int, tuple[bool, dict[str, Any]] | None] = {}
 
@@ -1430,7 +1439,7 @@ class OwnerPolicy:
     def download_sources(
         self, row: dict[str, Any], content_type: str, sources: list[str]
     ) -> list[str]:
-        """The sources in ``sources`` the owner of ``row`` may download from directly."""
+        """The sources in ``sources`` the pass may fetch ``row`` from on its owner's behalf."""
         if self._bypass:
             return list(sources)
         user_id = coerce_int(row.get("user_id"), 0)
@@ -1440,6 +1449,20 @@ class OwnerPolicy:
         exempt, settings = owner
         if exempt:
             return list(sources)
+        if self._asked_for_the_book(row, content_type, settings):
+            # They left the choice of release to an admin, and choosing one is what this pass
+            # does, so any source a rule has not blocked for them may be used.
+            return [
+                source
+                for source in sources
+                if resolve_policy_mode(
+                    source=source,
+                    content_type=content_type,
+                    global_settings=self._global,
+                    user_settings=settings,
+                )
+                != PolicyMode.BLOCKED
+            ]
         return [
             source
             for source in sources
@@ -1451,6 +1474,31 @@ class OwnerPolicy:
             )
             == PolicyMode.DOWNLOAD
         ]
+
+    def _asked_for_the_book(
+        self, row: dict[str, Any], content_type: str, settings: Mapping[str, Any]
+    ) -> bool:
+        """True for a book-level request whose owner still leaves the release to an admin.
+
+        The request carries the mode it was made under, and the owner's policy must still be
+        request-a-book: a user now on request-a-release, or blocked, is not asked for, and one
+        who downloads directly keeps the per-source rules that apply to a direct download.
+        """
+        if not self._fulfil_book_requests:
+            return False
+        if row.get("request_level") != "book" or row.get("policy_mode") != (
+            PolicyMode.REQUEST_BOOK.value
+        ):
+            return False
+        return (
+            resolve_policy_mode(
+                source="*",
+                content_type=content_type,
+                global_settings=self._global,
+                user_settings=settings,
+            )
+            == PolicyMode.REQUEST_BOOK
+        )
 
     def may_request(self, row: dict[str, Any], content_type: str, sources: list[str]) -> bool:
         """True when the owner of ``row`` can ask an admin for this content type.
