@@ -87,7 +87,7 @@ Each content type (ebook, audiobook) has a default mode that sets the baseline:
 |------|-----------|
 | **Download** | Users download directly, no approval needed |
 | **Request Release** | Users pick a specific release, then submit it for admin approval |
-| **Request Book** | Users request the book itself — an admin picks the release and fulfils it |
+| **Request Book** | Users request the book itself — an admin picks the release and fulfils it (or [automatic downloads](hardcover-sync.md#automatic-downloads) do, with **Also fulfil users' book requests** on) |
 | **Blocked** | No downloads or requests allowed |
 
 ### Settings
