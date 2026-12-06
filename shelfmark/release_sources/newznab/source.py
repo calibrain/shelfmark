@@ -372,7 +372,11 @@ class NewznabSource(ReleaseSource):
             return []
 
         required_queries = [v.title for v in plan.title_variants if v.title and not v.edition_alias]
-        edition_queries = [v.title for v in plan.title_variants if v.title and v.edition_alias]
+        edition_queries = [
+            v.title
+            for v in [*plan.title_variants, *plan.edition_alias_variants]
+            if v.title and v.edition_alias
+        ]
         if not required_queries and not edition_queries:
             required_queries = list(plan.isbn_candidates)
 
@@ -404,9 +408,13 @@ class NewznabSource(ReleaseSource):
             for connection in clients
         )
         failed_connections: set[str] = set()
+        connections_with_regular_results: set[str] = set()
         try:
             for is_optional, connection, queries in batches:
-                if is_optional and connection.connection_id in failed_connections:
+                if is_optional and (
+                    connection.connection_id in failed_connections
+                    or connection.connection_id in connections_with_regular_results
+                ):
                     continue
                 try:
                     for idx, query in enumerate(queries, start=1):
@@ -432,6 +440,9 @@ class NewznabSource(ReleaseSource):
                                 query,
                             )
                             raw = connection.client.search(query=query, categories=None)
+
+                        if not is_optional and raw:
+                            connections_with_regular_results.add(connection.connection_id)
 
                         for raw_result in raw:
                             r = dict(raw_result)

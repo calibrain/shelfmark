@@ -175,7 +175,7 @@ class TestSearchAuthorNormalization:
         assert build_release_search_plan(book).primary_query == "Elantris Brandon Sanderson"
 
 
-def test_edition_aliases_keep_their_language_groups_and_respect_all_languages():
+def test_edition_aliases_stay_off_regular_variants_and_respect_all_languages():
     book = BookMetadata(
         provider="hardcover",
         provider_id="editions",
@@ -187,20 +187,18 @@ def test_edition_aliases_keep_their_language_groups_and_respect_all_languages():
     )
 
     plan = build_release_search_plan(book, languages=["en", "fr"])
-    assert [v.title for v in plan.title_variants] == [
-        "Primary",
-        "Shared",
-        "French only",
-        "English only",
-    ]
+    assert [v.title for v in plan.title_variants] == ["Primary"]
     assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
         ("Primary", ["en", "fr"]),
-        ("Shared", ["en", "fr"]),
-        ("French only", ["fr"]),
-        ("English only", ["en"]),
+    ]
+    assert [(v.title, v.edition_alias) for v in plan.edition_alias_variants] == [
+        ("Shared", True),
+        ("French only", True),
+        ("English only", True),
     ]
     unfiltered = build_release_search_plan(book, languages=["all"])
     assert [v.title for v in unfiltered.title_variants] == ["Primary"]
+    assert unfiltered.edition_alias_variants == []
 
 
 def test_edition_aliases_share_a_small_query_budget_across_languages():
@@ -221,6 +219,8 @@ def test_edition_aliases_share_a_small_query_budget_across_languages():
 
     assert [(v.title, v.edition_alias) for v in plan.title_variants] == [
         ("Primary", False),
+    ]
+    assert [(v.title, v.edition_alias) for v in plan.edition_alias_variants] == [
         ("Shared", True),
         ("French first", True),
         ("English 0", True),
@@ -228,10 +228,6 @@ def test_edition_aliases_share_a_small_query_budget_across_languages():
     ]
     assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
         ("Primary", ["en", "fr"]),
-        ("Shared", ["en", "fr"]),
-        ("French first", ["fr"]),
-        ("English 0", ["en"]),
-        ("French 0", ["fr"]),
     ]
 
 
@@ -244,8 +240,10 @@ def test_repeated_editions_do_not_cost_other_titles_a_round_robin_turn():
             "ebook": {
                 "en": [
                     "Primary",
+                    "Primary.",
                     "First English",
                     " first english ",
+                    "First-English.",
                     "FIRST ENGLISH",
                     "Next English",
                 ],
@@ -256,8 +254,8 @@ def test_repeated_editions_do_not_cost_other_titles_a_round_robin_turn():
 
     plan = build_release_search_plan(book, languages=["en", "fr"])
 
-    assert [variant.title for variant in plan.title_variants] == [
-        "Primary",
+    assert [variant.title for variant in plan.title_variants] == ["Primary"]
+    assert [variant.title for variant in plan.edition_alias_variants] == [
         "First English",
         "French one",
         "Next English",

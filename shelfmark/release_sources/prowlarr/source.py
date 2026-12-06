@@ -49,6 +49,7 @@ from shelfmark.release_sources.prowlarr.mam import (
     lookup_torrent_details,
     mam_search_options,
     mam_torrent_id,
+    prowlarr_search_text,
 )
 from shelfmark.release_sources.prowlarr.mam_query import core_title, mam_fallback_queries
 from shelfmark.release_sources.prowlarr.utils import (
@@ -1127,7 +1128,7 @@ class ProwlarrSource(ReleaseSource):
             logger.warning("Prowlarr not configured - skipping search")
             return []
 
-        variants = [v for v in plan.title_variants if v.title]
+        variants = [v for v in [*plan.title_variants, *plan.edition_alias_variants] if v.title]
 
         if not variants and plan.isbn_candidates:
             variants = [
@@ -1249,6 +1250,9 @@ class ProwlarrSource(ReleaseSource):
                 retain_partial: bool = False,
                 mam_query: str | None = None,
                 mam_only: bool = False,
+                skip_indexers: set[int] | None = None,
+                skip_mam: bool = False,
+                record_regular_hits: bool = False,
             ) -> _IndexerSearchOutcome:
                 """Search indexers with given categories via Torznab/Newznab.
 
@@ -1267,6 +1271,10 @@ class ProwlarrSource(ReleaseSource):
                 target_indexer_ids = self._get_search_indexer_ids(client, indexer_ids, cats)
                 if mam_only:
                     target_indexer_ids = [i for i in target_indexer_ids if i in mam_indexers]
+                elif skip_mam and mam_indexers:
+                    target_indexer_ids = [i for i in target_indexer_ids if i not in mam_indexers]
+                if skip_indexers:
+                    target_indexer_ids = [i for i in target_indexer_ids if i not in skip_indexers]
                 if not target_indexer_ids:
                     return outcome
 
@@ -1308,6 +1316,8 @@ class ProwlarrSource(ReleaseSource):
                         continue
                     if raw:
                         outcome.results.extend(raw)
+                        if record_regular_hits:
+                            indexers_with_regular_results.add(indexer_id)
 
                 return outcome
 
@@ -1318,6 +1328,7 @@ class ProwlarrSource(ReleaseSource):
             skipped_searches = 0
             last_search_error: str | None = None
             alias_timeout: TimeoutError | None = None
+            indexers_with_regular_results: set[int] = set()
             # What MAM was sent, and which of those found something: enrichment reruns
             # the latter against MAM's own API to find the same torrents.
             mam_queries_sent: list[str] = []
@@ -1338,6 +1349,13 @@ class ProwlarrSource(ReleaseSource):
                     query = variant.title
                     # A manual query is the user's own words and goes out untouched.
                     mam_query = query if plan.manual_query else core_title(query, book.series_name)
+                    skip_indexers = indexers_with_regular_results if variant.edition_alias else None
+                    skip_mam = bool(
+                        variant.edition_alias
+                        and mam_indexers
+                        and prowlarr_search_text(mam_query).lower()
+                        in {prowlarr_search_text(q).lower() for q in mam_queries_sent}
+                    )
 
                     if len(variants) > 1:
                         logger.debug("Prowlarr query %s/%s: '%s'", idx, len(variants), query)
@@ -1347,6 +1365,9 @@ class ProwlarrSource(ReleaseSource):
                         cats=categories,
                         retain_partial=variant.edition_alias,
                         mam_query=mam_query,
+                        skip_indexers=skip_indexers,
+                        skip_mam=skip_mam,
+                        record_regular_hits=not variant.edition_alias,
                     )
 
                     # Auto-expand: if no results with categories and auto-expand enabled, retry without.
@@ -1371,6 +1392,9 @@ class ProwlarrSource(ReleaseSource):
                             cats=None,
                             retain_partial=variant.edition_alias,
                             mam_query=mam_query,
+                            skip_indexers=skip_indexers,
+                            skip_mam=skip_mam,
+                            record_regular_hits=not variant.edition_alias,
                         )
                         outcome.results = expanded.results
                         outcome.timeout = expanded.timeout
@@ -1384,7 +1408,8 @@ class ProwlarrSource(ReleaseSource):
                     failed_searches += outcome.failed
                     skipped_searches += outcome.skipped
                     last_search_error = outcome.last_error or last_search_error
-                    note_mam_query(mam_query, outcome)
+                    if not skip_mam:
+                        note_mam_query(mam_query, outcome)
 
                     for r in outcome.results:
                         key = _result_dedup_key(r)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from shelfmark.core.config import config
@@ -23,6 +25,23 @@ MANUAL_QUERY_MAX_LEN = 256
 # Each variant can query every configured indexer, sometimes twice. Keep the
 # incremental cost of edition expansion small even if every request is fast.
 _MAX_ADDITIONAL_EDITION_TITLES = 4
+_PROWLARR_KEPT_PUNCTUATION = frozenset("-._()@/'[]+%`´‘’")
+_NON_WORD_RE = re.compile(r"[^\w]+")
+
+
+def _edition_dedup_key(title: str) -> str:
+    """Normalize a title for edition-alias deduplication (punctuation-insensitive)."""
+    kept = "".join(
+        char
+        for char in title
+        if char.isalpha()
+        or char.isdecimal()
+        or char.isspace()
+        or char in _PROWLARR_KEPT_PUNCTUATION
+        or unicodedata.category(char) == "Pd"
+    )
+    normalized = _NON_WORD_RE.sub(" ", kept).strip().casefold()
+    return normalized or title.strip().casefold()
 
 
 @dataclass(frozen=True)
@@ -49,6 +68,7 @@ class ReleaseSearchPlan:
     author: str
     title_variants: list[ReleaseSearchVariant]
     grouped_title_variants: list[ReleaseSearchVariant]
+    edition_alias_variants: list[ReleaseSearchVariant] = field(default_factory=list)
     manual_query: str | None = None
     indexers: list[str] | None = None  # Indexer names for Prowlarr (overrides settings)
     source_filters: SearchFilters | None = None
@@ -235,48 +255,39 @@ def build_release_search_plan(
         excluded_languages={"en", "eng", "english"},
     )
 
-    # Keep the existing primary/localized queries and add edition aliases only
-    # for selected languages and the requested kind of release.
+    # Keep the existing primary/localized queries and collect edition aliases only
+    # for selected languages and the requested kind of release. Aliases live on
+    # edition_alias_variants so only Torznab/Newznab sources opt into them.
     aliases = book.edition_titles.get(content_type, {})
-    seen_titles = {title.casefold() for title in expanded_titles}
-    groups_by_title = {title.casefold(): langs for title, langs in grouped}
+    seen_titles = {_edition_dedup_key(title) for title in expanded_titles}
     pending = {
         language: iter(aliases[language])
         for language in resolved_languages or []
         if aliases.get(language)
     }
-    additional_titles: set[str] = set()
+    edition_alias_variants: list[ReleaseSearchVariant] = []
     remaining_aliases = _MAX_ADDITIONAL_EDITION_TITLES
     # Give each language one new title per round. A blank or already scheduled
-    # title (including a case/whitespace duplicate) doesn't consume its turn.
-    while pending:
+    # title (including a case/whitespace/punctuation duplicate) doesn't consume its turn.
+    while pending and remaining_aliases > 0:
         for language, titles in list(pending.items()):
             for raw_title in titles:
                 title = raw_title.strip()
                 if not title:
                     continue
-                key = title.casefold()
-                introduces_query = key not in seen_titles or key not in groups_by_title
-                if introduces_query:
-                    if remaining_aliases == 0:
-                        continue
-                    remaining_aliases -= 1
-                if key not in seen_titles:
-                    expanded_titles.append(title)
-                    additional_titles.add(key)
-                    seen_titles.add(key)
-                if key not in groups_by_title:
-                    new_group = [language]
-                    grouped.append((title, new_group))
-                    groups_by_title[key] = new_group
-                else:
-                    existing_languages = groups_by_title[key]
-                    if existing_languages is not None and language not in existing_languages:
-                        existing_languages.append(language)
-                if introduces_query:
-                    break
+                key = _edition_dedup_key(title)
+                if key in seen_titles:
+                    continue
+                seen_titles.add(key)
+                edition_alias_variants.append(
+                    ReleaseSearchVariant(title=title, author=author, edition_alias=True)
+                )
+                remaining_aliases -= 1
+                break
             else:
                 del pending[language]
+            if remaining_aliases == 0:
+                break
 
     grouped_variants = [
         ReleaseSearchVariant(title=title, author=author, languages=langs)
@@ -285,11 +296,7 @@ def build_release_search_plan(
     ]
 
     title_variants: list[ReleaseSearchVariant] = [
-        ReleaseSearchVariant(
-            title=title, author=author, edition_alias=title.casefold() in additional_titles
-        )
-        for title in expanded_titles
-        if title
+        ReleaseSearchVariant(title=title, author=author) for title in expanded_titles if title
     ]
 
     # If no titles could be built, fall back to ISBN queries.
@@ -304,6 +311,7 @@ def build_release_search_plan(
         author=author,
         title_variants=title_variants,
         grouped_title_variants=grouped_variants,
+        edition_alias_variants=edition_alias_variants,
         manual_query=None,
         indexers=indexers,
         source_filters=source_filters,

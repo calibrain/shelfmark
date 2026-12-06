@@ -88,8 +88,15 @@ def test_budget_expiration(monkeypatch, source_module, case, expiration, prior_r
 
     first_title = "My query" if case == "manual" else "Dune"
     next_title = "Dune localized" if case == "localized" else "Dune alternate"
-    expected = [("1", first_title), ("2", first_title), ("1", next_title), ("2", next_title)]
-    assert requested == expected[:expiration]
+    expected = [("1", first_title), ("2", first_title)]
+    if case != "alias" or prior_result == "empty":
+        expected.append(("1", next_title))
+    expected.append(("2", next_title))
+    assert requested == expected[: len(requested)]
+    if case == "alias" and prior_result != "empty" and expiration == 4:
+        assert requested == expected
+    else:
+        assert requested == expected[:expiration]
 
 
 @pytest.mark.parametrize("source_module", [jackett_source, prowlarr_source])

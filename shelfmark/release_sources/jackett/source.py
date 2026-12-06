@@ -205,7 +205,7 @@ class JackettSource(ReleaseSource):
             logger.warning("Jackett not configured - skipping search")
             return []
 
-        variants = [v for v in plan.title_variants if v.title]
+        variants = [v for v in [*plan.title_variants, *plan.edition_alias_variants] if v.title]
         if not variants and plan.isbn_candidates:
             variants = [
                 ReleaseSearchVariant(title=isbn, author="", languages=None)
@@ -246,21 +246,30 @@ class JackettSource(ReleaseSource):
                 raise TimeoutError(msg)
 
         def search_indexers(
-            query: str, cats: list[int] | None, *, retain_partial: bool
+            query: str,
+            cats: list[int] | None,
+            *,
+            retain_partial: bool,
+            skip_indexers: set[str] | None = None,
+            record_regular_hits: bool = False,
         ) -> _IndexerSearchOutcome:
             outcome = _IndexerSearchOutcome(results=[])
             for indexer_id in targets:
+                if skip_indexers and indexer_id in skip_indexers:
+                    continue
                 try:
                     _check_timeout()
                     outcome.attempted += 1
-                    outcome.results.extend(
-                        client.torznab_search(
-                            indexer_id=indexer_id,
-                            query=query,
-                            categories=cats,
-                            search_type="book",
-                        )
+                    raw = client.torznab_search(
+                        indexer_id=indexer_id,
+                        query=query,
+                        categories=cats,
+                        search_type="book",
                     )
+                    if raw:
+                        outcome.results.extend(raw)
+                        if record_regular_hits:
+                            indexers_with_regular_results.add(indexer_id)
                 except TimeoutError as exc:
                     if not retain_partial:
                         raise
@@ -278,17 +287,23 @@ class JackettSource(ReleaseSource):
         attempted = failed = 0
         last_error: str | None = None
         alias_timeout: TimeoutError | None = None
+        indexers_with_regular_results: set[str] = set()
 
         try:
             for idx, variant in enumerate(variants, start=1):
                 try:
                     _check_timeout()
                     query = variant.title
+                    skip_indexers = indexers_with_regular_results if variant.edition_alias else None
                     if len(variants) > 1:
                         logger.debug("Jackett query %s/%s: '%s'", idx, len(variants), query)
 
                     outcome = search_indexers(
-                        query, categories, retain_partial=variant.edition_alias
+                        query,
+                        categories,
+                        retain_partial=variant.edition_alias,
+                        skip_indexers=skip_indexers,
+                        record_regular_hits=not variant.edition_alias,
                     )
 
                     # Only auto-expand when every request answered: a failure says nothing
@@ -297,6 +312,7 @@ class JackettSource(ReleaseSource):
                         outcome.timeout is None
                         and not outcome.results
                         and not outcome.failed
+                        and outcome.attempted
                         and categories
                         and auto_expand_enabled
                     ):
@@ -306,7 +322,11 @@ class JackettSource(ReleaseSource):
                             query,
                         )
                         expanded = search_indexers(
-                            query, None, retain_partial=variant.edition_alias
+                            query,
+                            None,
+                            retain_partial=variant.edition_alias,
+                            skip_indexers=skip_indexers,
+                            record_regular_hits=not variant.edition_alias,
                         )
                         outcome.results = expanded.results
                         outcome.timeout = expanded.timeout
