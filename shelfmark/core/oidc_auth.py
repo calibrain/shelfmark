@@ -29,15 +29,32 @@ def parse_group_claims(id_token: dict[str, Any], group_claim: str) -> list[str]:
     return []
 
 
-def extract_user_info(id_token: dict[str, Any]) -> dict[str, Any]:
+def extract_user_info(
+    id_token: dict[str, Any],
+    *,
+    display_name_claim: str = "name",
+) -> dict[str, Any]:
     """Extract user info from OIDC ID token claims.
 
     Returns a dict with keys: oidc_subject, username, email, display_name.
+    Reads display_name from `display_name_claim`, falling back to `name`.
     Falls back through preferred_username -> email -> sub for username.
     """
     sub = id_token.get("sub", "")
     email = id_token.get("email")
-    display_name = id_token.get("name")
+    claim_name = (display_name_claim or "").strip() or "name"
+    raw_display_name = id_token.get(claim_name)
+    if isinstance(raw_display_name, str) and raw_display_name.strip():
+        display_name: str | None = raw_display_name.strip()
+    elif claim_name != "name":
+        fallback_name = id_token.get("name")
+        display_name = (
+            fallback_name.strip()
+            if isinstance(fallback_name, str) and fallback_name.strip()
+            else None
+        )
+    else:
+        display_name = None
     username = id_token.get("preferred_username") or email or sub
 
     return {

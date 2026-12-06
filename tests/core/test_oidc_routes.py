@@ -123,6 +123,43 @@ class TestOIDCClientRegistration:
         scope_str = mock_register.call_args.kwargs["client_kwargs"]["scope"]
         assert "groups" not in scope_str.split()
 
+    @pytest.mark.parametrize(
+        ("request_group_scope", "expected_scopes"),
+        [
+            (False, ["openid", "email", "profile"]),
+            (True, ["openid", "email", "profile", "groups"]),
+        ],
+    )
+    @patch("shelfmark.core.oidc_routes.app_config.get")
+    @patch("shelfmark.core.oidc_routes.oauth.create_client")
+    @patch("shelfmark.core.oidc_routes.oauth.register")
+    def test_request_group_scope_controls_group_claim_in_scopes(
+        self,
+        mock_register,
+        mock_create_client,
+        mock_config,
+        request_group_scope,
+        expected_scopes,
+    ):
+        from shelfmark.core.oidc_routes import _get_oidc_client
+
+        config = {
+            **MOCK_OIDC_CONFIG,
+            "OIDC_SCOPES": ["openid", "email", "profile"],
+            "OIDC_USE_ADMIN_GROUP": True,
+            "OIDC_REQUEST_GROUP_SCOPE": request_group_scope,
+            "OIDC_GROUP_CLAIM": "groups",
+            "OIDC_ADMIN_GROUP": "shelfmark-admins",
+        }
+        mock_config.side_effect = _config_getter(config)
+        mock_create_client.return_value = Mock()
+
+        _, registered_config = _get_oidc_client()
+
+        scope_str = mock_register.call_args.kwargs["client_kwargs"]["scope"]
+        assert scope_str.split() == expected_scopes
+        assert registered_config["OIDC_REQUEST_GROUP_SCOPE"] is request_group_scope
+
 
 class TestOIDCOutboundRequests:
     """authlib's own sessions follow the Settings → Network proxy and TLS rules (#1687)."""
@@ -862,3 +899,52 @@ class TestOIDCCallbackEndpoint:
 
         original = user_db.get_user(username="existing")
         assert original["oidc_subject"] is None
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_uses_custom_display_name_claim_and_falls_back_to_name(
+        self, mock_get_client, client, user_db
+    ):
+        config = {**MOCK_OIDC_CONFIG, "OIDC_DISPLAY_NAME_CLAIM": "nickname"}
+        claims = {
+            "sub": "nick-sub",
+            "email": "nick@example.com",
+            "name": "Real Name",
+            "preferred_username": "nickuser",
+            "groups": [],
+        }
+        fake_client = Mock()
+        fake_client.authorize_access_token.side_effect = [
+            {"userinfo": {**claims, "nickname": "ShelfNick"}},
+            {"userinfo": claims},
+        ]
+        mock_get_client.return_value = (fake_client, config)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+        assert user_db.get_user(username="nickuser")["display_name"] == "ShelfNick"
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+        assert user_db.get_user(username="nickuser")["display_name"] == "Real Name"
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_grants_admin_from_groups_without_request_group_scope(
+        self, mock_get_client, client
+    ):
+        config = {
+            **MOCK_OIDC_CONFIG,
+            "OIDC_SCOPES": ["openid", "email", "profile"],
+            "OIDC_REQUEST_GROUP_SCOPE": False,
+        }
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "sub": "tsidp-admin",
+                "email": "tsidp@example.com",
+                "preferred_username": "tsidp",
+                "groups": ["shelfmark-admins"],
+            }
+        }
+        mock_get_client.return_value = (fake_client, config)
+
+        assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
+        with client.session_transaction() as sess:
+            assert sess["is_admin"] is True

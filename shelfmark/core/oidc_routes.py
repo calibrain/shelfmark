@@ -198,8 +198,22 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
         else "groups"
     )
     use_admin_group = app_config.get("OIDC_USE_ADMIN_GROUP", True)
-    if admin_group and use_admin_group and group_claim and group_claim not in scopes:
+    request_group_scope = bool(app_config.get("OIDC_REQUEST_GROUP_SCOPE", True))
+    if (
+        admin_group
+        and use_admin_group
+        and request_group_scope
+        and group_claim
+        and group_claim not in scopes
+    ):
         scopes.append(group_claim)
+
+    display_name_claim_value = app_config.get("OIDC_DISPLAY_NAME_CLAIM", "name")
+    display_name_claim = (
+        display_name_claim_value.strip()
+        if isinstance(display_name_claim_value, str) and display_name_claim_value.strip()
+        else "name"
+    )
 
     oauth._clients.pop("shelfmark_idp", None)
     oauth.register(
@@ -226,9 +240,11 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
     return client, {
         "OIDC_DISCOVERY_URL": discovery_url,
         "OIDC_GROUP_CLAIM": group_claim,
+        "OIDC_DISPLAY_NAME_CLAIM": display_name_claim,
         "OIDC_ADMIN_GROUP": admin_group,
         "OIDC_AUTO_PROVISION": app_config.get("OIDC_AUTO_PROVISION", True),
         "OIDC_USE_ADMIN_GROUP": use_admin_group,
+        "OIDC_REQUEST_GROUP_SCOPE": request_group_scope,
     }
 
 
@@ -327,11 +343,12 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                 return redirect(_login_error_url(msg))
 
             group_claim = config.get("OIDC_GROUP_CLAIM", "groups")
+            display_name_claim = str(config.get("OIDC_DISPLAY_NAME_CLAIM", "name") or "name")
             admin_group = config.get("OIDC_ADMIN_GROUP", "")
             use_admin_group = config.get("OIDC_USE_ADMIN_GROUP", True)
             auto_provision = config.get("OIDC_AUTO_PROVISION", True)
 
-            user_info = extract_user_info(claims)
+            user_info = extract_user_info(claims, display_name_claim=display_name_claim)
             groups = parse_group_claims(claims, group_claim)
 
             is_admin = None
