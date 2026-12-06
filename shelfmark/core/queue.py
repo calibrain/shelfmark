@@ -58,7 +58,9 @@ class BookQueue:
         # Completion hooks persist by task ID outside the lock. Do not let a
         # replacement attempt overwrite that row until the old hook finishes.
         self._completing: set[str] = set()
-        self._terminal_status_hook: Callable[[str, QueueStatus, DownloadTask], bool | None] | None = None
+        self._terminal_status_hook: (
+            Callable[[str, QueueStatus, DownloadTask], bool | None] | None
+        ) = None
         self._queue_hook: Callable[[str, DownloadTask], None] | None = None
 
     @property
@@ -260,7 +262,7 @@ class BookQueue:
         # Outside the lock: a stat on a slow mount must not hold up every other download.
         identities = {path: identity for path in delivered if (identity := file_identity(path))}
 
-        hook: Callable[[str, QueueStatus, DownloadTask], None] | None = None
+        hook: Callable[[str, QueueStatus, DownloadTask], bool | None] | None = None
         hook_task: DownloadTask | None = None
         with self._lock:
             task = self._task_data.get(task_id)
