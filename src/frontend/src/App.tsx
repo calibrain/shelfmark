@@ -2197,10 +2197,14 @@ function App() {
       if (activeQueryOption.field) {
         if (activeQueryOption.field.type === 'TextSearchField') {
           setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
-          // A picked suggestion stores its label, and the search bar shows that label in place
-          // of the value while one is set. Typing replaces the pick, so drop the label with it,
-          // or every keystroke is overwritten by the old pick.
-          updateSearchFieldValue(activeQueryOption.field.key, value, label ?? '');
+          if (label !== undefined) {
+            updateSearchFieldValue(activeQueryOption.field.key, value, label);
+          } else {
+            // Typing replaces a picked suggestion, so clear the pick. The typed text lives in
+            // searchInput; a stale label would be shown over it on every keystroke, and a stale
+            // value would be sent by searches that fall back to the stored field values.
+            updateSearchFieldValue(activeQueryOption.field.key, '');
+          }
           return;
         }
         updateSearchFieldValue(activeQueryOption.field.key, value, label);
