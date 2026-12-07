@@ -340,3 +340,28 @@ def test_a_replaced_attempt_cannot_record_a_download_path_on_the_retry(tmp_path)
     task = queue.get_task("retried")
     assert task is not None
     assert task.download_path is None
+
+
+def test_adding_a_task_keeps_the_others_when_a_worker_takes_the_last_entry_meanwhile():
+    """get_next takes entries without the queue lock, so the queue can run out mid-drain."""
+    import queue as queue_module
+
+    queue = BookQueue()
+    assert queue.add(_make_task("waiting")) is True
+    assert queue.add(_make_task("taken")) is True
+    real_get = queue._queue.get_nowait
+    calls = [0]
+
+    def get_nowait():
+        calls[0] += 1
+        if calls[0] == 1:
+            return real_get()
+        # Another thread took "taken" between empty() and this call.
+        real_get()
+        raise queue_module.Empty
+
+    with patch.object(queue._queue, "get_nowait", side_effect=get_nowait):
+        assert queue.add(_make_task("new")) is True
+
+    handed_out = [queue.get_next(), queue.get_next(), queue.get_next()]
+    assert [item[0] for item in handed_out if item is not None] == ["waiting", "new"]

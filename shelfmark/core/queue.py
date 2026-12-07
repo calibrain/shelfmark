@@ -182,8 +182,13 @@ class BookQueue:
 
     def _remove_queue_entries_locked(self, task_id: str) -> None:
         kept: list[QueueItem] = []
-        while not self._queue.empty():
-            item = self._queue.get_nowait()
+        while True:
+            try:
+                # get_next takes entries without holding _lock, so the queue can run out
+                # between an empty() check and the get.
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                break
             if item.book_id != task_id:
                 kept.append(item)
         for item in kept:
