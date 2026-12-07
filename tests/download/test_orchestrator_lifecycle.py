@@ -302,7 +302,11 @@ def test_download_task_completes_blackhole_handoff_without_post_processing(
         # The publication is already out of our hands, so a bare "Cancelled" would
         # misdescribe what the watcher is about to do with it.
         assert (
-            call(task.task_id, "Cancelled, but the torrent was already handed off to blackhole")
+            call(
+                task.task_id,
+                "Cancelled, but the torrent was already handed off to blackhole",
+                attempt=cancel,
+            )
             in queue.update_status_message.call_args_list
         )
 

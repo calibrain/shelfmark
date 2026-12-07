@@ -152,6 +152,10 @@ def download_dcc(
         received = 0
         last_progress = -1
 
+        if cancel_flag and cancel_flag.is_set():
+            # Before opening: a retry may already be writing to the same path.
+            logger.info("DCC download cancelled")
+            return
         with dest_path.open("wb") as f:
             while received < offer.size:
                 # Check for cancellation

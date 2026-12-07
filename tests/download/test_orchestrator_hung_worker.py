@@ -306,16 +306,16 @@ def test_an_attempt_replaced_by_a_retry_is_told_to_stop(monkeypatch):
     assert not second.is_set()
 
 
-def test_a_stall_cancel_the_queue_refuses_does_not_start_the_abandon_timer(monkeypatch):
-    """A refused cancel leaves the worker unsignalled, so it may still be working and its
-    slot is not handed to another download."""
+def test_a_worker_that_stalls_after_its_final_status_is_still_given_up_on(monkeypatch):
+    """The queue refuses to cancel a task that already failed, but the worker that set the
+    status has stopped reporting and not returned, for example inside the terminal hook."""
     import shelfmark.download.orchestrator as orchestrator
 
     def finish_without_returning(n, queue, _pool, _now):
         if n == 1:
             queue.update_status("a", QueueStatus.ERROR)
 
-    _queue, pool = _run(
+    queue, pool = _run(
         monkeypatch,
         [_t("a"), _t("b")],
         passes=_passes_until(
@@ -327,34 +327,69 @@ def test_a_stall_cancel_the_queue_refuses_does_not_start_the_abandon_timer(monke
         on_pass=finish_without_returning,
     )
 
-    assert not pool.flags("a")[0].is_set()
-    assert pool.ids() == ["a"]
+    assert pool.flags("a")[0].is_set()
+    assert pool.ids() == ["a", "b"]
+    assert queue.get_task_status("a") == QueueStatus.ERROR
 
 
-def test_a_given_up_worker_that_returns_with_no_retry_releases_its_tracking(monkeypatch):
+def test_a_stalled_attempt_does_not_cancel_the_retry_queued_after_it(monkeypatch):
+    """a fails but its worker blocks before returning. The user retries, and the retry waits
+    for the slot. The old attempt's stall must not cancel the retry."""
     import shelfmark.download.orchestrator as orchestrator
 
-    returned: list[bool] = []
+    def fail_then_retry(n, queue, _pool, _now):
+        if n == 1:
+            queue.update_status("a", QueueStatus.ERROR)
+        elif n == 2:
+            assert queue.enqueue_existing("a") is True
 
-    def release_once_given_up(_n, _queue, pool, _now):
-        _task_id, flag, future = pool.started[0]
-        if not returned and orchestrator._is_retired(flag):
-            future.set_result(None)
-            returned.append(True)
-
-    _run(
+    queue, pool = _run(
         monkeypatch,
         [_t("a")],
-        passes=_passes_until(
-            orchestrator.STALL_TIMEOUT
-            + orchestrator.CANCELLED_WORKER_GRACE_SECONDS
-            + 4 * MAIN_LOOP_SLEEP
-        ),
+        passes=_passes_until(orchestrator.STALL_TIMEOUT + 2 * MAIN_LOOP_SLEEP),
         limit=1,
-        on_pass=release_once_given_up,
+        on_pass=fail_then_retry,
     )
 
-    assert returned
+    first, second = pool.flags("a")
+    assert first.is_set()
+    assert not second.is_set()
+    assert queue.get_task_status("a") != QueueStatus.CANCELLED
+
+
+def test_a_replaced_worker_that_returns_leaves_the_running_retry_its_tracking(monkeypatch):
+    import shelfmark.download.orchestrator as orchestrator
+
+    def retry_then_release_the_first(n, queue, pool, _now):
+        if n == 1:
+            assert queue.enqueue_existing("a") is True
+        elif n == 3:
+            pool.started[0][2].set_result(None)
+
+    _run(monkeypatch, [_t("a")], passes=4, limit=2, on_pass=retry_then_release_the_first)
+
+    assert "a" in orchestrator._last_activity
+
+
+def test_a_replaced_worker_that_returns_with_no_retry_running_releases_its_tracking(
+    monkeypatch,
+):
+    import shelfmark.download.orchestrator as orchestrator
+
+    def retry_cancel_then_release_the_first(n, queue, pool, _now):
+        if n == 1:
+            assert queue.enqueue_existing("a") is True
+        elif n == 2:
+            # With a limit of one the retry is still waiting behind the first attempt.
+            assert queue.cancel_download("a") is True
+        elif n == 3:
+            pool.started[0][2].set_result(None)
+
+    _queue, pool = _run(
+        monkeypatch, [_t("a")], passes=4, limit=1, on_pass=retry_cancel_then_release_the_first
+    )
+
+    assert pool.ids() == ["a"]
     assert "a" not in orchestrator._last_activity
     assert "a" not in orchestrator._last_status_event
 
@@ -363,6 +398,7 @@ def _late_worker(monkeypatch, *, retired: bool, returns: str | None = None):
     """Run one worker whose handler reports and returns a file, as a blocked one might once
     it is finally released, with the task already on a newer attempt."""
     import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.core.queue import AttemptFlag
 
     _reset(orchestrator)
     task = DownloadTask(task_id="t", source="prowlarr", title="Book")
@@ -384,15 +420,14 @@ def _late_worker(monkeypatch, *, retired: bool, returns: str | None = None):
 
     # The newer attempt's tracking, which the late worker must leave alone.
     orchestrator._begin_progress_tracking("t", 123.0)
-    flag = Event()
-    if retired:
-        orchestrator._retire_attempt(flag)
+    flag = AttemptFlag()
+    flag.replaced = retired
     orchestrator._process_single_download("t", flag)
-    return orchestrator, queue, task
+    return orchestrator, queue, task, flag
 
 
 def test_a_replaced_worker_that_returns_late_does_not_touch_the_new_attempt(monkeypatch):
-    orchestrator, queue, task = _late_worker(monkeypatch, retired=True)
+    orchestrator, queue, task, _flag = _late_worker(monkeypatch, retired=True)
 
     assert orchestrator._last_activity["t"] == 123.0
     queue.update_progress.assert_not_called()
@@ -402,7 +437,7 @@ def test_a_replaced_worker_that_returns_late_does_not_touch_the_new_attempt(monk
 
 
 def test_a_replaced_worker_returning_a_missing_file_records_nothing(monkeypatch, tmp_path):
-    _orchestrator, queue, task = _late_worker(
+    _orchestrator, queue, task, _flag = _late_worker(
         monkeypatch, retired=True, returns=str(tmp_path / "gone.epub")
     )
 
@@ -412,11 +447,11 @@ def test_a_replaced_worker_returning_a_missing_file_records_nothing(monkeypatch,
 
 
 def test_a_worker_that_was_not_replaced_still_reports_as_before(monkeypatch):
-    orchestrator, queue, task = _late_worker(monkeypatch, retired=False)
+    orchestrator, queue, task, flag = _late_worker(monkeypatch, retired=False)
 
     assert "t" not in orchestrator._last_activity
     queue.update_progress.assert_called_once_with("t", 42.0)
-    queue.update_status.assert_called_with("t", QueueStatus.ERROR)
+    queue.update_status.assert_called_with("t", QueueStatus.ERROR, attempt=flag)
     assert task.last_error_message == "late failure"
 
 
@@ -450,9 +485,134 @@ def test_the_log_names_the_call_a_given_up_worker_is_blocked_in(monkeypatch):
         )
 
         assert attempt.abandoned is True
-        assert orchestrator._is_retired(flag)
         stack = warning.call_args[0][-1]
         assert "_blocked_in_a_call_that_ignores_cancel" in stack
     finally:
         release.set()
         worker.join(timeout=5)
+
+
+def _worker_with_real_queue(monkeypatch, download):
+    """Hand out task "a" from a real queue and return a runner for its worker."""
+    import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.core.queue import BookQueue
+
+    _reset(orchestrator)
+    queue = BookQueue()
+    assert queue.add(_t("a")) is True
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    handler = MagicMock()
+    handler.download.side_effect = download
+    monkeypatch.setattr(orchestrator, "book_queue", queue)
+    monkeypatch.setattr(orchestrator, "ws_manager", None)
+    monkeypatch.setattr(orchestrator, "get_handler", lambda _source: handler)
+    monkeypatch.setattr(orchestrator, "_source_unavailable_message", lambda _source: None)
+    return orchestrator, queue, handler, handed_out[1]
+
+
+def test_an_old_worker_returning_after_a_retry_is_queued_leaves_the_retry_waiting(monkeypatch):
+    def download(_task, _cancel, _progress_callback, status_callback):
+        status_callback("downloading", "Downloading")
+        return None
+
+    orchestrator, queue, _handler, flag = _worker_with_real_queue(monkeypatch, download)
+    assert queue.cancel_download("a") is True
+    assert queue.enqueue_existing("a") is True
+
+    orchestrator._process_single_download("a", flag)
+
+    assert queue.get_task_status("a") == QueueStatus.QUEUED
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    assert handed_out[0] == "a"
+
+
+def test_a_replaced_worker_leaves_the_staged_file_to_the_newer_attempt(monkeypatch, tmp_path):
+    """A newer attempt at the same release downloads to the same staging path."""
+    staged = tmp_path / "Author - Book.epub"
+    staged.write_text("newer attempt's download")
+
+    def download(_task, _cancel, _progress_callback, _status_callback):
+        # Cancelled and queued again while it was downloading.
+        assert queue.cancel_download("a") is True
+        assert queue.enqueue_existing("a") is True
+        return str(staged)
+
+    from shelfmark.download.postprocess import workspace
+
+    orchestrator, queue, _handler, flag = _worker_with_real_queue(monkeypatch, download)
+    monkeypatch.setattr(orchestrator, "is_torrent_source", lambda _path, _task: False)
+    # As if tmp_path were Shelfmark's TMP_DIR, where staging files live.
+    monkeypatch.setattr(workspace, "is_managed_workspace_path", lambda _path: True)
+
+    orchestrator._process_single_download("a", flag)
+
+    assert staged.exists()
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_only_an_attempt_that_was_not_replaced_cleans_up_its_client_job(
+    monkeypatch, tmp_path, replaced
+):
+    """A worker given up on that finally finishes its import still cleans up its client job,
+    as any download cancelled during its import does. The job of a replaced attempt is the
+    newer attempt's: they share it, and the handler keeps its cleanup by task id."""
+    staged = tmp_path / "Book.epub"
+    staged.write_text("book")
+
+    def download(_task, _cancel, _progress_callback, _status_callback):
+        return str(staged)
+
+    orchestrator, queue, handler, flag = _worker_with_real_queue(monkeypatch, download)
+
+    def post_process_cancelled_meanwhile(*_args, **_kwargs):
+        assert queue.cancel_download("a") is True
+        orchestrator._abandon_unresponsive_attempts(
+            [orchestrator._Attempt("a", flag, 0.0, cancelled_at=0.0)],
+            orchestrator.CANCELLED_WORKER_GRACE_SECONDS,
+        )
+        if replaced:
+            assert queue.enqueue_existing("a") is True
+        return str(tmp_path / "library" / "Book.epub")
+
+    monkeypatch.setattr(orchestrator, "post_process_download", post_process_cancelled_meanwhile)
+
+    orchestrator._process_single_download("a", flag)
+
+    if replaced:
+        handler.post_process_cleanup.assert_not_called()
+        assert queue.get_task_status("a") == QueueStatus.QUEUED
+    else:
+        handler.post_process_cleanup.assert_called_once()
+        assert handler.post_process_cleanup.call_args.kwargs == {"success": True}
+        assert queue.get_task_status("a") == QueueStatus.CANCELLED
+
+
+def test_a_replaced_worker_leaves_a_staged_file_kept_for_the_retry(monkeypatch, tmp_path):
+    from shelfmark.download.postprocess import workspace
+
+    staged = tmp_path / "Book.epub"
+    staged.write_text("staged for a retry")
+    orchestrator, queue, _handler, flag = _worker_with_real_queue(
+        monkeypatch, lambda *_args: pytest.fail("the staged file should be reused")
+    )
+    task = queue.get_task("a")
+    assert task is not None
+    task.staged_path = str(staged)
+
+    def replaced_while_checking(fn, *args):
+        # Cancelled and queued again while the worker looked for its staged file.
+        if queue.get_task_status("a") != QueueStatus.CANCELLED:
+            assert queue.cancel_download("a") is True
+            assert queue.enqueue_existing("a") is True
+        return fn(*args)
+
+    monkeypatch.setattr(orchestrator, "run_blocking_io", replaced_while_checking)
+    monkeypatch.setattr(orchestrator, "is_torrent_source", lambda _path, _task: False)
+    monkeypatch.setattr(workspace, "is_managed_workspace_path", lambda _path: True)
+
+    orchestrator._process_single_download("a", flag)
+
+    assert staged.exists()
+    assert task.staged_path == str(staged)
