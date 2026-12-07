@@ -228,3 +228,18 @@ def test_no_identity_is_kept_when_the_file_list_changes_while_it_is_taken(tmp_pa
     recorded = queue.get_task("changing-task")
     assert recorded.download_path == str(book)
     assert recorded.download_identities == {}
+
+
+def test_a_cancel_reaches_a_worker_that_has_not_reported_yet():
+    """get_next leaves a task "queued" until its worker's first status update; cancelling it
+    then must still set the worker's flag, or a worker that never reports never stops."""
+    queue = BookQueue()
+    assert queue.add(_make_task("handed-out")) is True
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    _task_id, cancel_flag = handed_out
+
+    assert queue.cancel_download("handed-out") is True
+
+    assert cancel_flag.is_set()
+    assert queue.get_task_status("handed-out") == QueueStatus.CANCELLED

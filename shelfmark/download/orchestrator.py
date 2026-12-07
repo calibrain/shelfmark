@@ -919,6 +919,16 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
         if not temp_path:
             return None
 
+        if _is_retired(cancel_flag):
+            # A newer attempt owns the task now. Drop this file as a cancel would, without
+            # checking it or recording anything on the task.
+            logger.info("Task %s: discarding the download of a replaced attempt", task_id)
+            if not isinstance(temp_path, HandoffResult):
+                stale_file = Path(temp_path)
+                if not is_torrent_source(stale_file, task):
+                    safe_cleanup_path(stale_file, task)
+            return None
+
         if isinstance(temp_path, HandoffResult):
             handoff_path = Path(temp_path.path)
             status_callback("complete", temp_path.message)
@@ -957,6 +967,9 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
         preserve_source_on_failure=preserve_source_on_failure,
     )
 
+    if _is_retired(cancel_flag):
+        # The task belongs to a newer attempt now, so its error state is left alone.
+        return None
     if cancel_flag.is_set():
         logger.info("Task %s: post-processing cancelled", task_id)
     elif result:
@@ -1291,12 +1304,8 @@ def _find_stalled_tasks(
     return stalled
 
 
-def _cancel_stalled_task(task_id: str, cancel_flag: Event | None = None) -> None:
+def _cancel_stalled_task(task_id: str) -> None:
     """Cancel a stalled download.
-
-    ``cancel_flag`` is the running attempt's own flag. It is set here as well, because the
-    queue only sets it for a task whose status has moved past "queued", and a worker that
-    stalls before its first status update has not.
 
     Must be called WITHOUT `_progress_lock` held. `book_queue.cancel_download` runs the
     terminal-status hooks, which reach a sqlite write that gevent does not patch; holding
@@ -1311,8 +1320,7 @@ def _cancel_stalled_task(task_id: str, cancel_flag: Event | None = None) -> None
         task_id,
         f"Download stalled (no activity for {int(window)}s)",
     )
-    if book_queue.cancel_download(task_id) and cancel_flag is not None:
-        cancel_flag.set()
+    book_queue.cancel_download(task_id)
 
 
 @dataclass
@@ -1322,8 +1330,9 @@ class _Attempt:
     task_id: str
     cancel_flag: Event
     started_at: float
-    # When the coordinator first saw this attempt cancelled, and whether it has stopped
-    # counting it against the limit because its worker has not returned since.
+    stall_cancelled: bool = False
+    # When the coordinator first saw this attempt's cancel flag set, and whether it has
+    # stopped counting it against the limit because its worker has not returned since.
     cancelled_at: float | None = None
     abandoned: bool = False
 
@@ -1409,7 +1418,10 @@ def concurrent_download_loop() -> None:
                         logger.info("Task %s: a worker given up on has returned", task_id)
                     if _is_retired(cancel_flag):
                         # Its outcome was recorded when it was cancelled, and anything it
-                        # changed now would land on the attempt that replaced it.
+                        # changed now would land on the attempt that replaced it. With no
+                        # newer attempt running, its tracking is released here.
+                        if all(a.task_id != task_id for a in active_futures.values()):
+                            _cleanup_progress_tracking(task_id)
                         continue
                     if future.cancelled():
                         _cleanup_progress_tracking(task_id)
@@ -1461,14 +1473,14 @@ def concurrent_download_loop() -> None:
                 watched = {
                     attempt.task_id: attempt
                     for attempt in active_futures.values()
-                    if attempt.cancelled_at is None
+                    if not attempt.stall_cancelled
                     and not attempt.cancel_flag.is_set()
                     and not _is_retired(attempt.cancel_flag)
                 }
                 started_at = {task_id: a.started_at for task_id, a in watched.items()}
                 for task_id in _find_stalled_tasks(started_at, current_time, started_at):
-                    _cancel_stalled_task(task_id, watched[task_id].cancel_flag)
-                    watched[task_id].cancelled_at = current_time
+                    _cancel_stalled_task(task_id)
+                    watched[task_id].stall_cancelled = True
 
                 # Start new downloads if we have capacity. Only attempts still working
                 # count against the limit; the spare threads bound the ones given up on.
@@ -1518,9 +1530,11 @@ def concurrent_download_loop() -> None:
                         time.sleep(stagger_delay)
 
                     # An earlier attempt at this task still in flight is replaced: whatever
-                    # it reports from now on would be mistaken for this one's.
+                    # it reports from now on would be mistaken for this one's. Its flag is
+                    # set so it stops, or is given up on if it does not.
                     for earlier in active_futures.values():
                         if earlier.task_id == task_id:
+                            earlier.cancel_flag.set()
                             _retire_attempt(earlier.cancel_flag)
                     started = time.time()
                     _begin_progress_tracking(task_id, started)

@@ -316,17 +316,19 @@ class BookQueue:
         with self._lock:
             current_status = self._status.get(task_id)
 
-            if current_status in [
+            if current_status not in (
+                QueueStatus.QUEUED,
                 QueueStatus.RESOLVING,
                 QueueStatus.LOCATING,
                 QueueStatus.DOWNLOADING,
-            ]:
-                # Signal active download to stop
-                if task_id in self._cancel_flags:
-                    self._cancel_flags[task_id].set()
-            elif current_status != QueueStatus.QUEUED:
+            ):
                 # Not in a cancellable state
                 return False
+
+            # Signal a running download to stop. A task handed to a worker stays "queued"
+            # until the worker's first status update, so its flag is set too.
+            if task_id in self._cancel_flags:
+                self._cancel_flags[task_id].set()
 
             # Write under the same lock so a download that finishes first is not overwritten
             hook, hook_task = self._apply_status_locked(task_id, QueueStatus.CANCELLED)
