@@ -398,7 +398,7 @@ def test_the_pool_is_big_enough_for_every_source_at_its_limit(monkeypatch):
 
     pool = _run_one_pass(monkeypatch, [], per_source=2)
 
-    assert pool.max_workers == 2 * orchestrator._MAX_SOURCES
+    assert pool.max_workers == 2 * orchestrator._MAX_SOURCES + orchestrator._MAX_ABANDONED_WORKERS
 
 
 def test_a_source_has_room_only_below_its_limit():

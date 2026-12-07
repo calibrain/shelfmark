@@ -6,9 +6,13 @@ with archive extraction and custom script support.
 
 import os
 import random
+import sys
 import threading
 import time
+import traceback
+import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from threading import Event, Lock
@@ -36,8 +40,14 @@ from shelfmark.release_sources import (
     get_source_display_name,
 )
 
+try:
+    from gevent import getcurrent as _getcurrent_greenlet
+except ImportError:
+    _getcurrent_greenlet = None
+
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable, Mapping
+    from types import FrameType
 
 logger = setup_logger(__name__)
 _RNG = random.SystemRandom()
@@ -85,6 +95,23 @@ _MAX_ACTIVITY_GRACE_SECONDS = 3600.0
 COORDINATOR_LOOP_ERROR_RETRY_DELAY = 1.0
 # Ceiling for the exponential backoff applied to repeated coordinator loop failures.
 _COORDINATOR_LOOP_ERROR_MAX_DELAY = 30.0
+# A cancelled download (stalled, or cancelled by the user) should see its cancel flag and
+# return within a poll or two. A worker blocked in a call that never checks the flag, such as a
+# read with no timeout, keeps its slot until that call returns. Once every slot is held that
+# way, no download starts again and the app still looks healthy. After this long the
+# coordinator stops counting such a worker against the limit.
+CANCELLED_WORKER_GRACE_SECONDS = 60.0
+# A worker given up on still holds a thread, so the pool keeps this many spare threads for them.
+# Once they are all used, new downloads wait again and the log says a restart is needed.
+_MAX_ABANDONED_WORKERS = 8
+# Attempts whose worker must no longer report anything: given up on after a cancel, or replaced
+# by a newer attempt at the same task. Keyed by the attempt's cancel flag, which is unique to it;
+# weak, so an entry goes once its worker returns.
+_retired_attempts: weakref.WeakSet[Event] = weakref.WeakSet()
+# How to find what each running worker is doing, for the log line when one is given up on.
+_worker_frames: weakref.WeakKeyDictionary[Event, Callable[[], FrameType | None]] = (
+    weakref.WeakKeyDictionary()
+)
 _PROGRESS_BROADCAST_START_PERCENT = 1
 _PROGRESS_BROADCAST_COMPLETE_PERCENT = 99
 _PROGRESS_BROADCAST_MIN_DELTA = 10
@@ -830,9 +857,15 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
     )
 
     def progress_callback(progress: float) -> None:
+        if _is_retired(cancel_flag):
+            return
         update_download_progress(task_id, progress)
 
     def status_callback(status: str, message: str | None = None) -> None:
+        # A worker given up on, or replaced by a newer attempt, shares this task id; what it
+        # reports now would land on the attempt that replaced it.
+        if _is_retired(cancel_flag):
+            return
         # Liveness hint from a long single-shot operation, not a user-visible status.
         # Handled here so it never reaches update_download_status (which dedupes status
         # transitions on purpose). See shelfmark.download.activity.
@@ -1093,13 +1126,57 @@ def get_active_downloads() -> list[str]:
 def _cleanup_progress_tracking(task_id: str) -> None:
     """Clean up progress tracking data for a completed/cancelled download."""
     with _progress_lock:
-        _progress_last_broadcast.pop(task_id, None)
-        _progress_last_broadcast.pop(f"{task_id}_progress", None)
-        _last_activity.pop(task_id, None)
-        _last_progress_value.pop(task_id, None)
-        _last_status_event.pop(task_id, None)
-        _activity_grace.pop(task_id, None)
-        _activity_grace_seconds.pop(task_id, None)
+        _clear_progress_tracking_locked(task_id)
+
+
+def _clear_progress_tracking_locked(task_id: str) -> None:
+    _progress_last_broadcast.pop(task_id, None)
+    _progress_last_broadcast.pop(f"{task_id}_progress", None)
+    _last_activity.pop(task_id, None)
+    _last_progress_value.pop(task_id, None)
+    _last_status_event.pop(task_id, None)
+    _activity_grace.pop(task_id, None)
+    _activity_grace_seconds.pop(task_id, None)
+
+
+def _begin_progress_tracking(task_id: str, now: float) -> None:
+    """Start a new attempt on a clean stall clock.
+
+    An earlier attempt at the same task may have left its tracking behind, and is still
+    running if its worker never returned. The new attempt must not inherit that tracking: a
+    stale last activity would cancel it at once.
+    """
+    with _progress_lock:
+        _clear_progress_tracking_locked(task_id)
+        _last_activity[task_id] = now
+
+
+def _retire_attempt(cancel_flag: Event) -> None:
+    with _progress_lock:
+        _retired_attempts.add(cancel_flag)
+
+
+def _is_retired(cancel_flag: Event) -> bool:
+    with _progress_lock:
+        return cancel_flag in _retired_attempts
+
+
+def _current_worker_frame() -> Callable[[], FrameType | None]:
+    """Return a way to read the calling worker's current frame from another thread."""
+    greenlet = _getcurrent_greenlet() if _getcurrent_greenlet is not None else None
+    if greenlet is not None and getattr(greenlet, "parent", None) is not None:
+        # A gevent worker: a greenlet that is blocked has its frame on the greenlet.
+        return lambda: getattr(greenlet, "gr_frame", None)
+    ident = threading.get_ident()
+    return lambda: sys._current_frames().get(ident)
+
+
+def _describe_worker_stack(cancel_flag: Event) -> str:
+    frame_of = _worker_frames.get(cancel_flag)
+    frame = frame_of() if frame_of is not None else None
+    if frame is None:
+        return "  (stack unavailable)"
+    return "".join(traceback.format_stack(frame)).rstrip()
 
 
 def _finalize_download_failure(task_id: str) -> None:
@@ -1122,9 +1199,23 @@ def _finalize_download_failure(task_id: str) -> None:
 
 def _process_single_download(task_id: str, cancel_flag: Event) -> None:
     """Process a single download job."""
+    _worker_frames[cancel_flag] = _current_worker_frame()
+    try:
+        _run_single_download(task_id, cancel_flag)
+    finally:
+        _worker_frames.pop(cancel_flag, None)
+
+
+def _run_single_download(task_id: str, cancel_flag: Event) -> None:
     # Status will be updated through callbacks during download process
     # (resolving -> downloading -> complete)
     download_path = _download_task(task_id, cancel_flag)
+
+    if _is_retired(cancel_flag):
+        # Its cancel was recorded when it was given up on, and the task may have been queued
+        # again since: tracking and status now belong to the newer attempt.
+        logger.info("Task %s: a worker given up on has returned; ignoring its result", task_id)
+        return
 
     # Clean up progress tracking
     _cleanup_progress_tracking(task_id)
@@ -1178,24 +1269,34 @@ def clear_activity_grace(book_id: str) -> None:
         _last_activity[book_id] = time.time()
 
 
-def _find_stalled_tasks(task_ids: Iterable[str], now: float) -> list[str]:
+def _find_stalled_tasks(
+    task_ids: Iterable[str], now: float, started_at: Mapping[str, float] | None = None
+) -> list[str]:
     """Return the task ids with no activity inside STALL_TIMEOUT and no active grace.
+
+    ``started_at`` gives when each task's attempt started, which counts as its activity when
+    none is recorded; without it such a task is never found stalled.
 
     Holds `_progress_lock` for dict reads only - never call into `book_queue` from here,
     see _cancel_stalled_task().
     """
+    started_at = started_at or {}
     stalled: list[str] = []
     with _progress_lock:
         for task_id in task_ids:
-            last_active = _last_activity.get(task_id, now)
+            last_active = _last_activity.get(task_id, started_at.get(task_id, now))
             deadline = max(last_active + STALL_TIMEOUT, _activity_grace.get(task_id, 0.0))
             if now > deadline:
                 stalled.append(task_id)
     return stalled
 
 
-def _cancel_stalled_task(task_id: str) -> None:
+def _cancel_stalled_task(task_id: str, cancel_flag: Event | None = None) -> None:
     """Cancel a stalled download.
+
+    ``cancel_flag`` is the running attempt's own flag. It is set here as well, because the
+    queue only sets it for a task whose status has moved past "queued", and a worker that
+    stalls before its first status update has not.
 
     Must be called WITHOUT `_progress_lock` held. `book_queue.cancel_download` runs the
     terminal-status hooks, which reach a sqlite write that gevent does not patch; holding
@@ -1210,7 +1311,44 @@ def _cancel_stalled_task(task_id: str) -> None:
         task_id,
         f"Download stalled (no activity for {int(window)}s)",
     )
-    book_queue.cancel_download(task_id)
+    if book_queue.cancel_download(task_id) and cancel_flag is not None:
+        cancel_flag.set()
+
+
+@dataclass
+class _Attempt:
+    """One run of a task on a worker. A task queued again gets a new attempt."""
+
+    task_id: str
+    cancel_flag: Event
+    started_at: float
+    # When the coordinator first saw this attempt cancelled, and whether it has stopped
+    # counting it against the limit because its worker has not returned since.
+    cancelled_at: float | None = None
+    abandoned: bool = False
+
+
+def _abandon_unresponsive_attempts(attempts: Iterable[_Attempt], now: float) -> None:
+    """Stop counting cancelled attempts whose worker has not returned within the grace."""
+    for attempt in attempts:
+        if attempt.abandoned:
+            continue
+        if attempt.cancelled_at is None:
+            if attempt.cancel_flag.is_set():
+                attempt.cancelled_at = now
+            continue
+        waited = now - attempt.cancelled_at
+        if waited < CANCELLED_WORKER_GRACE_SECONDS:
+            continue
+        attempt.abandoned = True
+        _retire_attempt(attempt.cancel_flag)
+        logger.warning(
+            "Task %s: worker still running %.0fs after it was cancelled; it no longer "
+            "counts against the download limit. It is blocked in:\n%s",
+            attempt.task_id,
+            waited,
+            _describe_worker_stack(attempt.cancel_flag),
+        )
 
 
 # With a per-source limit the pool must hold every source's downloads at once.
@@ -1251,9 +1389,13 @@ def concurrent_download_loop() -> None:
     else:
         logger.info("Starting concurrent download loop with %s workers", max_workers)
 
-    with ThreadPoolExecutor(max_workers=pool_size, thread_name_prefix="Download") as executor:
-        active_futures: dict[Future, tuple[str, Event]] = {}  # Track active download futures
-        stalled_tasks: set[str] = set()  # Track tasks already cancelled due to stall
+    # Spare threads for workers that ignore a cancel; see CANCELLED_WORKER_GRACE_SECONDS.
+    thread_limit = pool_size + _MAX_ABANDONED_WORKERS
+    with ThreadPoolExecutor(max_workers=thread_limit, thread_name_prefix="Download") as executor:
+        # Keyed by future. A task queued again while an earlier attempt's worker is still
+        # running has two attempts in flight with the same task id.
+        active_futures: dict[Future, _Attempt] = {}
+        out_of_spare_threads = False
         consecutive_errors = 0
 
         while True:
@@ -1261,8 +1403,14 @@ def concurrent_download_loop() -> None:
                 # Clean up completed futures
                 completed_futures = [f for f in active_futures if f.done()]
                 for future in completed_futures:
-                    task_id, cancel_flag = active_futures.pop(future)
-                    stalled_tasks.discard(task_id)
+                    attempt = active_futures.pop(future)
+                    task_id, cancel_flag = attempt.task_id, attempt.cancel_flag
+                    if attempt.abandoned:
+                        logger.info("Task %s: a worker given up on has returned", task_id)
+                    if _is_retired(cancel_flag):
+                        # Its outcome was recorded when it was cancelled, and anything it
+                        # changed now would land on the attempt that replaced it.
+                        continue
                     if future.cancelled():
                         _cleanup_progress_tracking(task_id)
                         if cancel_flag.is_set():
@@ -1303,23 +1451,46 @@ def concurrent_download_loop() -> None:
                     if ws_manager:
                         ws_manager.broadcast_status_update(queue_status())
 
-                # Check for stalled downloads (no activity in STALL_TIMEOUT seconds)
                 current_time = time.time()
-                candidates = [
-                    task_id
-                    for _future, (task_id, _cancel_flag) in list(active_futures.items())
-                    if task_id not in stalled_tasks
-                ]
-                for task_id in _find_stalled_tasks(candidates, current_time):
-                    _cancel_stalled_task(task_id)
-                    stalled_tasks.add(task_id)
+                # A cancelled worker that has not returned stops holding a slot.
+                _abandon_unresponsive_attempts(active_futures.values(), current_time)
 
-                # Start new downloads if we have capacity
-                while len(active_futures) < pool_size:
+                # Check for stalled downloads (no activity in STALL_TIMEOUT seconds). Every
+                # attempt still running is checked, including one whose task was cancelled
+                # before and queued again while the earlier worker was still blocked.
+                watched = {
+                    attempt.task_id: attempt
+                    for attempt in active_futures.values()
+                    if attempt.cancelled_at is None
+                    and not attempt.cancel_flag.is_set()
+                    and not _is_retired(attempt.cancel_flag)
+                }
+                started_at = {task_id: a.started_at for task_id, a in watched.items()}
+                for task_id in _find_stalled_tasks(started_at, current_time, started_at):
+                    _cancel_stalled_task(task_id, watched[task_id].cancel_flag)
+                    watched[task_id].cancelled_at = current_time
+
+                # Start new downloads if we have capacity. Only attempts still working
+                # count against the limit; the spare threads bound the ones given up on.
+                while True:
+                    working = [a for a in active_futures.values() if not a.abandoned]
+                    if len(working) >= pool_size:
+                        break
+                    if len(active_futures) >= thread_limit:
+                        if not out_of_spare_threads:
+                            out_of_spare_threads = True
+                            logger.error(
+                                "%s download workers ignored their cancel and are still "
+                                "blocked; no more downloads can start until they return or "
+                                "Shelfmark is restarted",
+                                len(active_futures) - len(working),
+                            )
+                        break
+                    out_of_spare_threads = False
                     running_by_source: dict[str | None, int] = {}
                     if per_source:
-                        for running_id, _flag in active_futures.values():
-                            key = _working_source_of(running_id)
+                        for running in working:
+                            key = _working_source_of(running.task_id)
                             if key is not None:
                                 running_by_source[key] = running_by_source.get(key, 0) + 1
                     accept = (
@@ -1339,16 +1510,24 @@ def concurrent_download_loop() -> None:
                     sharing_a_server = (
                         running_by_source.get(_source_of(task_id), 0) > 0
                         if per_source
-                        else bool(active_futures)
+                        else bool(working)
                     )
                     if sharing_a_server:
                         stagger_delay = _RNG.uniform(2, 5)
                         logger.debug("Staggering download start by %.1fs", stagger_delay)
                         time.sleep(stagger_delay)
 
+                    # An earlier attempt at this task still in flight is replaced: whatever
+                    # it reports from now on would be mistaken for this one's.
+                    for earlier in active_futures.values():
+                        if earlier.task_id == task_id:
+                            _retire_attempt(earlier.cancel_flag)
+                    started = time.time()
+                    _begin_progress_tracking(task_id, started)
+
                     # Submit download job to thread pool
                     future = executor.submit(_process_single_download, task_id, cancel_flag)
-                    active_futures[future] = (task_id, cancel_flag)
+                    active_futures[future] = _Attempt(task_id, cancel_flag, started)
 
                 # Brief sleep to prevent busy waiting
                 time.sleep(main_loop_sleep_time)
