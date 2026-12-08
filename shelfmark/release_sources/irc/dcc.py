@@ -3,6 +3,7 @@
 Handles DCC SEND file transfers used by IRC bots to send files.
 """
 
+import contextlib
 import re
 import socket
 import struct
@@ -172,6 +173,11 @@ def download_dcc(
 
                 f.write(chunk)
                 received += len(chunk)
+
+                # Acknowledge the running total (32 bits, network order) as DCC SEND expects.
+                # Senders that wait for acks stop at their send-ahead window without them.
+                with contextlib.suppress(OSError):  # some senders close right after the last byte
+                    sock.sendall(struct.pack("!I", received & 0xFFFFFFFF))
 
                 # Report progress (every 1%)
                 if progress_callback:
