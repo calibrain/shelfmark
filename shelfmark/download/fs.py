@@ -8,6 +8,7 @@ import contextlib
 import errno
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -679,7 +680,7 @@ def atomic_move(source_path: Path, dest_path: Path, max_attempts: int = 100) -> 
 
 
 def atomic_hardlink(source_path: Path, dest_path: Path, max_attempts: int = 100) -> Path:
-    """Create a hardlink with atomic collision detection.
+    """Create or reuse a hardlink with atomic collision detection.
 
     Args:
         source_path: Source file to link from
@@ -687,7 +688,7 @@ def atomic_hardlink(source_path: Path, dest_path: Path, max_attempts: int = 100)
         max_attempts: Maximum collision retries before raising error
 
     Returns:
-        Path where link was actually created (may differ from dest_path)
+        Path of the resulting link (may differ from dest_path)
 
     Raises:
         RuntimeError: If no unique path found after max_attempts
@@ -704,6 +705,18 @@ def atomic_hardlink(source_path: Path, dest_path: Path, max_attempts: int = 100)
             if attempt > 0:
                 logger.info("File collision resolved: %s", try_path.name)
         except FileExistsError:
+            with contextlib.suppress(OSError):
+                existing = run_blocking_io(try_path.lstat)
+                if stat.S_ISREG(existing.st_mode) and os.path.samestat(
+                    existing, run_blocking_io(source_path.lstat)
+                ):
+                    # Delivery must have its own directory entry so source cleanup cannot remove it.
+                    same_entry = (
+                        source_path.name.casefold() == try_path.name.casefold()
+                        and run_blocking_io(source_path.parent.samefile, try_path.parent)
+                    )
+                    if not same_entry:
+                        return try_path
             continue
         except OSError as e:
             permission_error = _is_permission_error(e)
