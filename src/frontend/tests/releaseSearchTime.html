@@ -1,0 +1,59 @@
+<!doctype html>
+<title>Release modal search timing test</title>
+<div id="root"></div>
+<output id="result">Running</output>
+<script type="module">
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { ReleaseModal } from '../src/components/ReleaseModal';
+
+  const sources = [
+    { name: 'direct_download', display_name: 'Direct Download', enabled: true },
+    { name: 'other', display_name: 'Other', enabled: true },
+  ];
+  const book = { id: '1', provider: 'test', provider_id: '1', title: 'Test', author: 'Author' };
+  const empty = { releases: [], book, sources_searched: [] };
+  let finish;
+  window.fetch = async (url) => {
+    if (String(url).endsWith('/release-sources')) return Response.json(sources);
+    if (String(url).includes('source=direct_download')) {
+      return new Promise(resolve => { finish = resolve; });
+    }
+    return Response.json(empty);
+  };
+  const root = createRoot(document.querySelector('#root'));
+  const open = key => root.render(React.createElement(ReleaseModal, {
+    key, book, contentType: 'ebook', supportedFormats: [], defaultLanguages: [],
+    bookLanguages: [], currentStatus: {}, onClose() {}, onDownload() {},
+    defaultReleaseSource: 'direct_download',
+  }));
+  const prefix = 'Searching Direct Download…';
+  const visible = text => document.body.innerText.includes(text);
+  async function until(check, description) {
+    const start = performance.now();
+    while (!check()) {
+      if (performance.now() - start > 4000) throw Error(description);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+  try {
+    open(1);
+    for (const seconds of [0, 1, 2]) {
+      await until(() => visible(prefix + ' ' + seconds + 's'), 'Missing tick ' + seconds);
+    }
+    finish(Response.json({}, { status: 500 }));
+    await until(() => visible('Error Loading Releases') && !visible(prefix), 'Error state');
+    open(2);
+    await until(() => visible(prefix + ' 0s'), 'Retry timer');
+    const tab = name => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === name);
+    tab('Other').click();
+    await until(() => !visible(prefix), 'Timer on other tab');
+    tab('Direct Download').click();
+    await until(() => visible(prefix), 'Missing pending search');
+    finish(Response.json(empty));
+    await until(() => !visible(prefix), 'Timer after success');
+    document.querySelector('#result').textContent = 'Passed';
+  } catch (error) {
+    document.querySelector('#result').textContent = String(error);
+  }
+</script>
