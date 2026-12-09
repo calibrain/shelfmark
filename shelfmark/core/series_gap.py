@@ -68,6 +68,7 @@ INVALID_ITEMS_MESSAGE = (
     "('ebook' or 'audiobook')."
 )
 NO_OWNER_MESSAGE = "No admin user exists to own the requests"
+INVALID_SERIES_MESSAGE = "The series id must be a positive integer."
 
 
 class SeriesGapError(ValueError):
@@ -178,8 +179,9 @@ def _resolution_key(series: LibrarySeries) -> str:
     return f"{_CACHE_PREFIX}resolve:{series.key}|{author_surname(series.author) or ''}"
 
 
-def _volumes_key(series_id: int) -> str:
-    return f"{_CACHE_PREFIX}volumes:{series_id}"
+def _volumes_key(series_id: int, *, include_compilations: bool = False) -> str:
+    suffix = ":all" if include_compilations else ""
+    return f"{_CACHE_PREFIX}volumes:{series_id}{suffix}"
 
 
 def _hit_document(hit: object) -> dict[str, Any] | None:
@@ -264,13 +266,20 @@ def _position(value: object) -> float | None:
         return None
 
 
-def _fetch_volumes(provider: Any, series_id: int) -> list[BookMetadata]:
-    """Hardcover's released, non-compilation volumes for a series, in series order."""
+def _fetch_volumes(
+    provider: Any, series_id: int, *, include_compilations: bool = False
+) -> list[BookMetadata]:
+    """Hardcover's released volumes for a series, in series order.
+
+    Compilations are left out unless asked for: Hardcover also flags some real volumes
+    (a series' first book, say) as compilations, so a caller that must not lose a volume
+    the series view shows passes ``include_compilations``.
+    """
     result = provider._fetch_series_books_by_id(
         series_id,
         1,
         _MAX_VOLUMES,
-        exclude_compilations=True,
+        exclude_compilations=not include_compilations,
         exclude_unreleased=True,
     )
     volumes: list[BookMetadata] = []
@@ -291,7 +300,9 @@ def _volumes_by_author(volumes: list[BookMetadata], author: str | None) -> bool:
     return any(surname in tokens(name) for book in volumes for name in book.authors)
 
 
-def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookMetadata] | None:
+def _cached_volumes(
+    provider: Any, series_id: int, *, fetch: bool, include_compilations: bool = False
+) -> list[BookMetadata] | None:
     """Cached volumes for a Hardcover series id, fetched when allowed and not cached.
 
     An empty answer is not cached: Hardcover answering nothing is a failed call (rate
@@ -299,14 +310,15 @@ def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookM
     the series.
     """
     cache = get_metadata_cache()
-    cached = cache.get(_volumes_key(series_id))
+    key = _volumes_key(series_id, include_compilations=include_compilations)
+    cached = cache.get(key)
     if isinstance(cached, list):
         return list(cached)
     if not fetch:
         return None
-    volumes = _fetch_volumes(provider, series_id)
+    volumes = _fetch_volumes(provider, series_id, include_compilations=include_compilations)
     if volumes:
-        cache.set(_volumes_key(series_id), volumes, VOLUME_CACHE_TTL)
+        cache.set(key, volumes, VOLUME_CACHE_TTL)
     return volumes
 
 
@@ -426,6 +438,23 @@ def volume_status(
     return "missing"
 
 
+def _format_status(
+    book: BookMetadata,
+    content_type: str,
+    *,
+    entries_by_type: Mapping[str, list[LibraryEntry]],
+    positions: set[float],
+    requested: RequestedIndex,
+) -> str:
+    """A volume's status in one format; a format with no enabled library has no entries."""
+    entries = entries_by_type.get(content_type)
+    if entries is None:
+        return "requested" if _is_requested(requested, book, content_type) else "missing"
+    return volume_status(
+        book, content_type, entries=entries, positions=positions, requested=requested
+    )
+
+
 def _volume_row(
     book: BookMetadata,
     series: LibrarySeries,
@@ -505,6 +534,39 @@ def _library_entries() -> dict[str, list[LibraryEntry]]:
     }
 
 
+def series_report(user_db: UserDB, provider: Any, series_id: int) -> dict[str, Any]:
+    """One Hardcover series by id, in the report's shape, whether or not a library holds it.
+
+    This backs requesting a series from the series view: every released volume, with its
+    status in each format (a format with no library has nothing owned, so a volume is
+    missing unless a request names it). Compilation-flagged volumes are included, since
+    the series view shows them. Raises SeriesGapError for an id that cannot be one and
+    LibraryUnavailableError when a library cannot be read.
+    """
+    if series_id < 1:
+        raise SeriesGapError(INVALID_SERIES_MESSAGE)
+    generated_at = datetime.now(UTC).isoformat(timespec="seconds")
+    entries_by_type = _library_entries()
+    requested = requested_index(user_db)
+    volumes = _cached_volumes(provider, series_id, fetch=True, include_compilations=True) or []
+    # Every format is offered, so a series can be requested as an audiobook with no audiobook library.
+    shown = {content_type: entries_by_type.get(content_type, []) for content_type in FORMATS}
+    if not volumes:
+        listing = Listing(message="Hardcover listed no released volumes for this series")
+        name = ""
+    else:
+        name = next((book.series_name for book in volumes if book.series_name), "") or ""
+        listing = Listing(series=HardcoverSeries(series_id, name, volumes))
+    held = LibrarySeries(series_key(name) or str(series_id), name or f"Series {series_id}", None)
+    row = _series_row(held, listing, entries_by_type=shown, requested=requested)
+    return {
+        "formats": list(FORMATS),
+        "series": [row],
+        "pending": 0,
+        "generated_at": generated_at,
+    }
+
+
 def build_report(
     user_db: UserDB,
     provider: Any,
@@ -544,6 +606,25 @@ def build_report(
         "pending": pending,
         "generated_at": generated_at,
     }
+
+
+def _find_volume(provider: Any, series_id: int, provider_id: str) -> BookMetadata | None:
+    """A series' volume by Hardcover id, from the usual listing or, failing that, the full one.
+
+    The series view lists a volume Hardcover flags as a compilation when nothing else
+    holds its position, so the full listing must be able to answer too.
+    """
+    for include_compilations in (False, True):
+        volumes = (
+            _cached_volumes(
+                provider, series_id, fetch=True, include_compilations=include_compilations
+            )
+            or []
+        )
+        book = next((b for b in volumes if str(b.provider_id) == provider_id), None)
+        if book is not None:
+            return book
+    return None
 
 
 def _parse_item(raw: object) -> tuple[int, str, str]:
@@ -600,18 +681,18 @@ def request_volumes(user_db: UserDB, provider: Any, items: object) -> dict[str, 
             "result": None,
         }
         summary["items"].append(outcome)
-        volumes = _cached_volumes(provider, series_id, fetch=True) or []
-        book = next((b for b in volumes if str(b.provider_id) == provider_id), None)
+        book = _find_volume(provider, series_id, provider_id)
         if book is None:
             outcome["result"] = "unknown_volume"
             summary["errors"] += 1
             continue
         outcome["title"] = book.search_title or book.title
-        entries = entries_by_type.get(content_type)
-        status = (
-            volume_status(book, content_type, entries=entries, positions=set(), requested=requested)
-            if entries is not None
-            else ("requested" if _is_requested(requested, book, content_type) else "missing")
+        status = _format_status(
+            book,
+            content_type,
+            entries_by_type=entries_by_type,
+            positions=set(),
+            requested=requested,
         )
         if status != "missing":
             outcome["result"] = "owned" if status == "collection" else status

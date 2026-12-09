@@ -116,6 +116,8 @@ import {
   shouldShowRequestsTab,
 } from './utils/requestPolicyUi';
 import { getSearchByPreference, setSearchByPreference } from './utils/searchByPreference';
+import type { BrowsedSeries } from './utils/seriesGaps';
+import { browsedSeries, leadingSeries } from './utils/seriesGaps';
 import { buildUrlSearchHash } from './utils/urlSearchHash';
 
 // eslint-disable-next-line import/no-unassigned-import -- global app stylesheet is loaded for side effects
@@ -687,6 +689,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selfSettingsOpen, setSelfSettingsOpen] = useState(false);
   const [seriesGapsOpen, setSeriesGapsOpen] = useState(false);
+  const [seriesToRequest, setSeriesToRequest] = useState<BrowsedSeries | null>(null);
   const [configBannerOpen, setConfigBannerOpen] = useState(false);
 
   // Wire up logout callback to clear search state
@@ -2159,6 +2162,11 @@ function App() {
     activeQueryOption.field?.type === 'DynamicSelectSearchField' &&
     activeQueryValue !== '' &&
     activeQueryValue !== false;
+  // The series a series view lists, or the one most search results belong to, so an admin can
+  // request its volumes in one go.
+  const browsedSeriesNow = activeQueryUsesSeriesBrowse
+    ? browsedSeries(books)
+    : leadingSeries(books);
   const effectiveMetadataSort = getEffectiveMetadataSort({
     currentSort: advancedFilters.sort,
     defaultSort: resolvedMetadataDefaultSort,
@@ -2658,6 +2666,12 @@ function App() {
             showSortControl={
               !activeQueryUsesSeriesBrowse && !activeQueryUsesListBrowse && !resultsSourceUrl
             }
+            requestSeriesName={activeQueryUsesSeriesBrowse ? undefined : browsedSeriesNow?.name}
+            onRequestSeries={
+              browsedSeriesNow && (requestRoleIsAdmin || !authRequired)
+                ? () => setSeriesToRequest(browsedSeriesNow)
+                : undefined
+            }
             onSortChange={(value) => {
               const request = buildCurrentSearchRequest(value);
               const shouldPersistAppliedSort = !(
@@ -2871,6 +2885,17 @@ function App() {
       <SeriesGapModal
         isOpen={seriesGapsOpen}
         onClose={() => setSeriesGapsOpen(false)}
+        onShowToast={showToast}
+        onRequested={() => {
+          void refreshActivitySnapshot();
+        }}
+      />
+
+      <SeriesGapModal
+        isOpen={seriesToRequest !== null}
+        seriesId={seriesToRequest?.id}
+        seriesName={seriesToRequest?.name}
+        onClose={() => setSeriesToRequest(null)}
         onShowToast={showToast}
         onRequested={() => {
           void refreshActivitySnapshot();

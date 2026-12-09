@@ -75,10 +75,12 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> object:
 class TestGate:
     def test_a_non_admin_is_refused(self, regular_client) -> None:
         assert regular_client.get("/api/admin/series-gaps").status_code == 403
+        assert regular_client.get("/api/admin/series-gaps/series/77").status_code == 403
         assert regular_client.post("/api/admin/series-gaps/requests", json={}).status_code == 403
 
     def test_no_session_is_refused_when_auth_is_on(self, no_session_auth_client) -> None:
         assert no_session_auth_client.get("/api/admin/series-gaps").status_code == 401
+        assert no_session_auth_client.get("/api/admin/series-gaps/series/77").status_code == 401
         assert (
             no_session_auth_client.post("/api/admin/series-gaps/requests", json={}).status_code
             == 401
@@ -134,6 +136,50 @@ class TestReport:
         assert resp.status_code == 503
         assert resp.json == {"error": LIBRARY_UNAVAILABLE_MESSAGE}
         assert "/x" not in resp.get_data(as_text=True)
+
+
+class TestSeriesView:
+    def test_returns_one_series_by_id(self, admin_client, provider, user_db, monkeypatch) -> None:
+        seen = {}
+
+        def _series_report(db, prov, series_id):
+            seen["args"] = (db, prov, series_id)
+            return REPORT
+
+        monkeypatch.setattr(series_gap, "series_report", _series_report)
+
+        resp = admin_client.get("/api/admin/series-gaps/series/6571")
+
+        assert resp.status_code == 200
+        assert resp.json == REPORT
+        assert seen["args"] == (user_db, provider, 6571)
+
+    def test_a_series_id_that_cannot_be_one_is_a_400_with_a_fixed_message(
+        self, admin_client, provider
+    ) -> None:
+        resp = admin_client.get("/api/admin/series-gaps/series/0")
+
+        assert resp.status_code == 400
+        assert resp.json == {"error": series_gap.INVALID_SERIES_MESSAGE}
+
+    def test_without_a_hardcover_token_there_is_no_series(self, admin_client, monkeypatch) -> None:
+        monkeypatch.setattr(series_gap, "hardcover_provider", lambda: None)
+
+        assert admin_client.get("/api/admin/series-gaps/series/77").status_code == 503
+
+    def test_an_unreadable_library_is_a_503_without_the_exception_text(
+        self, admin_client, provider, monkeypatch
+    ) -> None:
+        def _boom(*_args):
+            raise library_index.LibraryUnavailableError("cannot read /srv/secret/library")
+
+        monkeypatch.setattr(series_gap, "series_report", _boom)
+
+        resp = admin_client.get("/api/admin/series-gaps/series/77")
+
+        assert resp.status_code == 503
+        assert resp.json == {"error": LIBRARY_UNAVAILABLE_MESSAGE}
+        assert "secret" not in resp.get_data(as_text=True)
 
 
 class TestRequests:
