@@ -5,6 +5,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -774,6 +775,12 @@ def _normalize_hardcover_api_key(value: object) -> str:
 def _normalize_search_text(value: str) -> str:
     """Normalize free-text search input for matching and caching."""
     return " ".join(value.split()).strip()
+
+
+def _fold_name(value: str) -> str:
+    """A name for comparing what someone typed with Hardcover's: case and accents dropped."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(char for char in decomposed if not unicodedata.combining(char)).casefold()
 
 
 def _unwrap_hit_document(hit: Any) -> dict[str, Any] | None:
@@ -1677,7 +1684,7 @@ class HardcoverProvider(MetadataProvider):
         if not hits:
             return None
 
-        normalized_lookup = normalized_value.lower()
+        normalized_lookup = _fold_name(normalized_value)
         candidates: list[dict[str, Any]] = []
         for hit in hits:
             item = _unwrap_hit_document(hit)
@@ -1689,20 +1696,32 @@ class HardcoverProvider(MetadataProvider):
             name = str(item.get("name") or "").strip()
             if not name:
                 continue
-            candidates.append({"id": series_id, "name": name})
+            candidates.append(
+                {
+                    "id": series_id,
+                    "name": name,
+                    "readers": coerce_int(item.get("readers_count"), 0),
+                    "books": coerce_int(item.get("books_count"), 0),
+                }
+            )
 
         if not candidates:
             return None
 
-        exact_match = next(
-            (
-                candidate
-                for candidate in candidates
-                if candidate["name"].lower() == normalized_lookup
-            ),
-            None,
+        # Hardcover often lists one series several times (accented and plain spellings, copies
+        # credited to another author), so the name alone does not name one series: of those
+        # that match, the most read wins, and Hardcover's own order breaks a tie.
+        exact_matches = [
+            candidate
+            for candidate in candidates
+            if _fold_name(candidate["name"]) == normalized_lookup
+        ]
+        chosen = (
+            max(exact_matches, key=lambda candidate: (candidate["readers"], candidate["books"]))
+            if exact_matches
+            else candidates[0]
         )
-        return exact_match or candidates[0]
+        return {"id": chosen["id"], "name": chosen["name"]}
 
     @cacheable(
         ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v4"
