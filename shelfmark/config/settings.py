@@ -408,6 +408,13 @@ def _test_audiobookshelf_library(current_values: dict[str, Any] | None = None) -
     return library_index.test_connection("audiobookshelf", current_values)
 
 
+def _test_opds_library(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Action-button callback: walk the OPDS catalog and count the ebooks it lists."""
+    from shelfmark.core.library_providers import opds
+
+    return opds.check_connection(current_values)
+
+
 def _preview_cross_format_tags(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Action-button callback: dry-run the Audiobookshelf tag sync with the form's values."""
     from shelfmark.core import cross_format
@@ -512,6 +519,62 @@ def general_settings() -> list[SettingsField]:
             label="Test Audiobookshelf library",
             description="Check that Shelfmark can reach Audiobookshelf and count the items.",
             callback=_test_audiobookshelf_library,
+        ),
+        CheckboxField(
+            key="LIBRARY_CHECK_OPDS_ENABLED",
+            label="Mark ebooks already in your OPDS catalog",
+            description=(
+                "Ask your OPDS catalog (Grimmory, Calibre, Kavita, etc.) "
+                "which ebooks you already own, so synced and automatic downloads "
+                "skip them. Read only, nothing is written to the catalog."
+            ),
+            default=False,
+        ),
+        TextField(
+            key="OPDS_URL",
+            label="OPDS URL",
+            description=(
+                "OPDS feed URL reachable from the Shelfmark container (not the public URL). For "
+                "Grimmory, e.g. http://grimmory-server:6060/api/v1/opds."
+            ),
+            placeholder="http://grimmory-server:6060/api/v1/opds",
+        ),
+        TextField(
+            key="OPDS_USERNAME",
+            label="OPDS Username (optional)",
+            description=(
+                "Username of an OPDS account (in Grimmory, an OPDS user). Leave blank for an open "
+                "catalog."
+            ),
+            placeholder="Blank = no sign-in",
+        ),
+        PasswordField(
+            key="OPDS_PASSWORD",
+            label="OPDS Password (optional)",
+            description="Password of the OPDS username above.",
+        ),
+        PasswordField(
+            key="OPDS_TOKEN",
+            label="OPDS API Token (optional)",
+            description=(
+                "API token from your catalog server's settings, for one that signs in with a token. "
+                "Leave blank to use the username and password above."
+            ),
+        ),
+        TextField(
+            key="OPDS_FEED_PATHS",
+            label="OPDS Feed Paths (optional)",
+            description=(
+                "Comma-separated feed URLs or paths to check. Leave blank for every feed under the "
+                "OPDS URL."
+            ),
+            placeholder="Blank = all feeds under the OPDS URL",
+        ),
+        ActionButton(
+            key="test_opds_library",
+            label="Test OPDS catalog",
+            description="Check that Shelfmark can reach the OPDS catalog and count the ebooks.",
+            callback=_test_opds_library,
         ),
         HeadingField(
             key="cross_format_heading",

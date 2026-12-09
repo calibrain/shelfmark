@@ -87,5 +87,6 @@ def all_providers(overrides: Mapping[str, Any] | None = None) -> list[LibraryPro
     """
     from shelfmark.core.library_providers.audiobookshelf import AudiobookshelfLibrary
     from shelfmark.core.library_providers.calibre import CalibreLibrary
+    from shelfmark.core.library_providers.opds import OpdsLibrary
 
-    return [CalibreLibrary(overrides), AudiobookshelfLibrary(overrides)]
+    return [CalibreLibrary(overrides), AudiobookshelfLibrary(overrides), OpdsLibrary(overrides)]
