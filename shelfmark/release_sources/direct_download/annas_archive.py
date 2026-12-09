@@ -833,10 +833,19 @@ _download_count_cache = CacheService(max_size=2000)
 _inline_info_session = network.NetworkSession()
 
 
-def _fetch_download_count_inline(book_id: str) -> int | None:
-    """Fetch the download count for a single book from Anna's Archive inline_info API."""
+# inline_info field -> record.info key. Besides the download count, the same response
+# says how many AA lists hold the file and how many file issues users reported on it.
+_INLINE_INFO_COUNTS = {
+    "downloads_total": "Downloads",
+    "lists_count": "Lists",
+    "reports_count": "Reports",
+}
+
+
+def _fetch_inline_counts(book_id: str) -> dict[str, int] | None:
+    """Fetch the download, list and reported-issue counts for one book from inline_info."""
     cached = _download_count_cache.get(book_id)
-    if isinstance(cached, int):
+    if isinstance(cached, dict):
         return cached
     try:
         url = f"{network.get_aa_base_url()}/dyn/md5/inline_info/{book_id}"
@@ -847,17 +856,30 @@ def _fetch_download_count_inline(book_id: str) -> int | None:
         )
         if resp.status_code == 200:
             data = resp.json()
-            count = data.get("downloads_total")
-            if count is not None:
-                _download_count_cache.set(book_id, count, _DOWNLOAD_COUNT_TTL)
-                return count
+            counts = {
+                info_key: value
+                for field_name, info_key in _INLINE_INFO_COUNTS.items()
+                if isinstance(value := data.get(field_name), int)
+            }
+            if "Downloads" in counts:
+                _download_count_cache.set(book_id, counts, _DOWNLOAD_COUNT_TTL)
+                return counts
     except Exception:
         logger.debug("Failed to fetch download count for %s", book_id, exc_info=True)
     return None
 
 
+def _fetch_download_count_inline(book_id: str) -> int | None:
+    """Fetch the download count for a single book from Anna's Archive inline_info API."""
+    counts = _fetch_inline_counts(book_id)
+    return counts.get("Downloads") if counts else None
+
+
 def _enrich_search_results_with_downloads(books: list[BrowseRecord]) -> None:
-    """Fetch download counts for search results in batch and add them to each record's info."""
+    """Fetch download, list and reported-issue counts for search results in batch.
+
+    Each count found is added to the record's info under its `_INLINE_INFO_COUNTS` key.
+    """
     if not books:
         return
 
@@ -866,24 +888,25 @@ def _enrich_search_results_with_downloads(books: list[BrowseRecord]) -> None:
         return
 
     # Fetch counts in parallel using the inline_info API (cheaper than summary)
-    counts: dict[str, int] = {}
+    counts_by_id: dict[str, dict[str, int]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=_DOWNLOAD_COUNT_WORKERS) as executor:
-        futures = {executor.submit(_fetch_download_count_inline, bid): bid for bid in book_ids}
+        futures = {executor.submit(_fetch_inline_counts, bid): bid for bid in book_ids}
         for future in concurrent.futures.as_completed(futures):
             bid = futures[future]
             try:
-                count = future.result()
-                if count is not None:
-                    counts[bid] = count
+                counts = future.result()
+                if counts:
+                    counts_by_id[bid] = counts
             except Exception:
                 logger.debug("Failed to fetch download count for %s", bid, exc_info=True)
 
     # Add counts to each record's info
     for book in books:
-        if book.id in counts:
+        if book.id in counts_by_id:
             if book.info is None:
                 book.info = {}
-            book.info["Downloads"] = [str(counts[book.id])]
+            for info_key, value in counts_by_id[book.id].items():
+                book.info[info_key] = [str(value)]
 
 
 def get_book_info(book_id: str, *, fetch_download_count: bool = True) -> BrowseRecord:

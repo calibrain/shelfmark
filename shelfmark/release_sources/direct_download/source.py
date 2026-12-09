@@ -10,6 +10,7 @@ from shelfmark.core import search_deadline
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.utils import get_aa_content_type_dir
 from shelfmark.core.utils import is_audiobook as check_audiobook
+from shelfmark.download.http import parse_size_string
 from shelfmark.release_sources import (
     BrowseRecord,
     ColumnAlign,
@@ -39,17 +40,23 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 
-def _extract_downloads(record: BrowseRecord) -> int | None:
-    """Extract download count from record info for Release.extra.downloads."""
-    downloads = None
-    if record.info and "Downloads" in record.info:
-        downloads_value = record.info["Downloads"]
-        if isinstance(downloads_value, list) and len(downloads_value) > 0:
+def _extract_info_count(record: BrowseRecord, key: str) -> int | None:
+    """Extract a count (Downloads, Lists, Reports) from record info for Release.extra."""
+    count = None
+    if record.info and key in record.info:
+        value = record.info[key]
+        if isinstance(value, list) and len(value) > 0:
             with contextlib.suppress(ValueError, TypeError):
-                downloads = int(downloads_value[0])
-        elif isinstance(downloads_value, (int, float)):
-            downloads = int(downloads_value)
-    return downloads
+                count = int(value[0])
+        elif isinstance(value, (int, float)):
+            count = int(value)
+    return count
+
+
+def _size_to_bytes(size: str | None) -> int | None:
+    """Parse a display size such as "1.0MB" into bytes, so the Size column sorts numerically."""
+    parsed = parse_size_string(size) if size else None
+    return int(parsed) if parsed is not None else None
 
 
 def _browse_record_to_release(record: BrowseRecord) -> Release:
@@ -66,6 +73,7 @@ def _browse_record_to_release(record: BrowseRecord) -> Release:
         format=record.format,
         language=record.language,  # Top-level language for filtering
         size=record.size,
+        size_bytes=_size_to_bytes(record.size),
         download_url=record.source_url
         or (record.download_urls[0] if record.download_urls else None),
         info_url=record.source_url,
@@ -82,7 +90,9 @@ def _browse_record_to_release(record: BrowseRecord) -> Release:
             "download_urls": record.download_urls,
             "info": record.info,
             "direct_download_provider": provider_id,
-            "downloads": _extract_downloads(record),
+            "downloads": _extract_info_count(record, "Downloads"),
+            "lists": _extract_info_count(record, "Lists"),
+            "reports": _extract_info_count(record, "Reports"),
             # Kept for older frontends and persisted request payloads.
             "web_provider": provider_id if provider_id != "annas_archive" else None,
         },
@@ -120,8 +130,9 @@ class DirectDownloadSource(ReleaseSource):
     def get_column_config(self) -> ReleaseColumnConfig:
         """Column configuration for Direct Download source.
 
-        Shows language, format, size, and downloads for each release.
-        Language, format, size, and downloads are all shown on mobile.
+        Shows language, format, size, downloads, and AA list / reported-issue counts for each
+        release. Size and downloads can be sorted. Language, format, size, and downloads are
+        all shown on mobile.
         """
         return ReleaseColumnConfig(
             columns=[
@@ -152,6 +163,8 @@ class DirectDownloadSource(ReleaseSource):
                     align=ColumnAlign.CENTER,
                     width="80px",
                     hide_mobile=False,  # Size shown on mobile
+                    sortable=True,
+                    sort_key="size_bytes",
                 ),
                 ColumnSchema(
                     key="extra.downloads",
@@ -160,9 +173,19 @@ class DirectDownloadSource(ReleaseSource):
                     align=ColumnAlign.CENTER,
                     width="80px",
                     hide_mobile=False,  # Downloads shown on mobile
+                    sortable=True,
+                ),
+                ColumnSchema(
+                    key="extra.lists",
+                    label="Lists and issues",
+                    render_type=ColumnRenderType.LIST_ISSUE_COUNTS,
+                    align=ColumnAlign.CENTER,
+                    width="90px",
+                    hide_mobile=True,
+                    fallback="",
                 ),
             ],
-            grid_template="minmax(0,2fr) 60px 80px 80px 80px",
+            grid_template="minmax(0,2fr) 60px 80px 80px 80px 90px",
             supported_filters=["format", "language"],  # AA has reliable language metadata
         )
 
