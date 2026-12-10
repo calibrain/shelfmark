@@ -96,10 +96,20 @@ def test_list_and_issue_counts_come_from_the_cached_lookup(monkeypatch):
         ("", None),
         (None, None),
         ("unknown", None),
+        ("NaN", None),
+        ("inf MB", None),
+        ("1e400 MB", None),
     ],
 )
 def test_size_is_parsed_to_bytes(size, expected):
     assert _size_to_bytes(size) == expected
+
+
+def test_a_size_that_is_not_a_finite_number_keeps_the_release():
+    release = _browse_record_to_release(_record(size="inf MB"))
+
+    assert release.size == "inf MB"
+    assert release.size_bytes is None
 
 
 def test_release_carries_size_in_bytes():

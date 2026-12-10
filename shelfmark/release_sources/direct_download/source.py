@@ -1,6 +1,7 @@
 """Direct Download search and release-source integration."""
 
 import contextlib
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
@@ -56,7 +57,8 @@ def _extract_info_count(record: BrowseRecord, key: str) -> int | None:
 def _size_to_bytes(size: str | None) -> int | None:
     """Parse a display size such as "1.0MB" into bytes, so the Size column sorts numerically."""
     parsed = parse_size_string(size) if size else None
-    return int(parsed) if parsed is not None else None
+    # "NaN" or "inf MB" parse to a float that int() rejects; such a size just stays unsorted.
+    return int(parsed) if parsed is not None and math.isfinite(parsed) else None
 
 
 def _browse_record_to_release(record: BrowseRecord) -> Release:
