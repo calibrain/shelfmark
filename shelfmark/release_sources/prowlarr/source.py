@@ -1284,9 +1284,6 @@ class ProwlarrSource(ReleaseSource):
                 if not searchable_ids:
                     return outcome
 
-                if not mam_only:
-                    _check_timeout()
-
                 def search_one(indexer_id: int) -> list[dict] | None:
                     torznab_search = client.torznab_search
                     if mam_only:
@@ -1296,6 +1293,8 @@ class ProwlarrSource(ReleaseSource):
                         if remaining <= 0:
                             return None
                         torznab_search = partial(torznab_search, read_timeout=remaining)
+                    else:
+                        _check_timeout()
                     return torznab_search(
                         indexer_id=indexer_id,
                         query=mam_query if mam_query and indexer_id in mam_indexers else query,

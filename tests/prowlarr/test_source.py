@@ -1733,3 +1733,38 @@ class TestProwlarrParallelIndexers:
         releases = source.search(book, build_release_search_plan(book, languages=["en"]))
 
         assert sorted(r.title for r in releases) == ["Release 1", "Release 2", "Release 3"]
+
+    def test_a_queued_search_past_the_budget_times_out(self, monkeypatch):
+        import shelfmark.release_sources.prowlarr.source as prowlarr_source
+        from shelfmark.core.search_plan import build_release_search_plan
+
+        values = {"PROWLARR_INDEXERS": "", "PROWLARR_AUTO_EXPAND": False}
+        monkeypatch.setattr(
+            prowlarr_source.config, "get", lambda key, default=None: values.get(key, default)
+        )
+        clock = [0.0]
+        monkeypatch.setattr(prowlarr_source.time, "monotonic", lambda: clock[0])
+        indexer_ids = range(1, prowlarr_source._MAX_PARALLEL_INDEXER_SEARCHES + 2)
+
+        # Every answer comes after the budget, so the indexer left in the queue
+        # must not be searched.
+        class SlowClient(FakeTorznabClient):
+            def get_enabled_indexers_detailed(self, *, raise_on_error=False):
+                indexer = super().get_enabled_indexers_detailed()[0]
+                return [{**indexer, "id": indexer_id} for indexer_id in indexer_ids]
+
+            def torznab_search(self, *, indexer_id: int, **kwargs):
+                self.calls.append((indexer_id, None))
+                clock[0] = 1e9
+                return []
+
+        client = SlowClient()
+        source = ProwlarrSource()
+        monkeypatch.setattr(source, "_get_client", lambda: client)
+        book = BookMetadata(
+            provider="hardcover", provider_id="1", title="Anything", authors=["Someone"]
+        )
+
+        with pytest.raises(TimeoutError):
+            source.search(book, build_release_search_plan(book, languages=["en"]))
+        assert (indexer_ids[-1], None) not in client.calls
