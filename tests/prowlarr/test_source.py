@@ -1691,3 +1691,45 @@ class TestEbookMaxSize:
         releases = self._search(monkeypatch, [5 * self.MB, 4000 * self.MB], limit="lots")
 
         assert len(releases) == 2
+
+
+class TestProwlarrParallelIndexers:
+    def test_indexers_are_searched_at_the_same_time(self, monkeypatch):
+        import threading
+
+        import shelfmark.release_sources.prowlarr.source as prowlarr_source
+        from shelfmark.core.search_plan import build_release_search_plan
+
+        values = {"PROWLARR_INDEXERS": "", "PROWLARR_AUTO_EXPAND": False}
+        monkeypatch.setattr(
+            prowlarr_source.config, "get", lambda key, default=None: values.get(key, default)
+        )
+
+        # Each search waits until all three are running, so searching the
+        # indexers one after another breaks the barrier.
+        barrier = threading.Barrier(3, timeout=5)
+
+        class ParallelClient(FakeTorznabClient):
+            def get_enabled_indexers_detailed(self, *, raise_on_error=False):
+                indexer = super().get_enabled_indexers_detailed()[0]
+                return [{**indexer, "id": indexer_id} for indexer_id in (1, 2, 3)]
+
+            def torznab_search(self, *, indexer_id: int, **kwargs):
+                barrier.wait()
+                return [
+                    {
+                        "guid": f"r{indexer_id}",
+                        "title": f"Release {indexer_id}",
+                        "indexerId": indexer_id,
+                    }
+                ]
+
+        source = ProwlarrSource()
+        monkeypatch.setattr(source, "_get_client", lambda: ParallelClient())
+        book = BookMetadata(
+            provider="hardcover", provider_id="1", title="Anything", authors=["Someone"]
+        )
+
+        releases = source.search(book, build_release_search_plan(book, languages=["en"]))
+
+        assert sorted(r.title for r in releases) == ["Release 1", "Release 2", "Release 3"]
