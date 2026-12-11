@@ -552,6 +552,88 @@ def test_rtorrent_changed_url_with_a_stored_password_of_slashes_or_spaces_is_blo
     assert urls == []
 
 
+ZLIB_STORED = {
+    "ZLIB_SEARCH_DOMAINS": ["https://z-lib.example"],
+    "ZLIB_EMAIL": "me@example.com",
+    "ZLIB_PASSWORD": "stored-password",
+}
+
+
+def _zlibrary_recorder(monkeypatch):
+    """Replace ZLibraryClient with one that records the domains and password it got."""
+    built: list[tuple[list[str], str]] = []
+
+    class _RecordingClient:
+        def __init__(self, domains, *, email, password, session_user_id, session_key):
+            built.append((domains, password))
+            self.email, self.password = email, password
+            self.has_account = bool(email and password) or bool(session_user_id and session_key)
+
+        def login(self):
+            return None
+
+        def profile(self):
+            return types.SimpleNamespace(
+                name="me", downloads_today=1, downloads_limit=10, limit_reached=False
+            )
+
+        def search(self, query, *, limit):
+            return []
+
+    monkeypatch.setattr("shelfmark.release_sources.zlibrary.api.ZLibraryClient", _RecordingClient)
+    return built
+
+
+@pytest.mark.parametrize(
+    "domains",
+    [
+        ["https://evil.example"],
+        ["https://z-lib.example", "https://evil.example"],
+        "https://z-lib.example,https://evil.example",
+        [None, "https://evil.example"],
+    ],
+    ids=["replaced", "added", "added-as-text", "added-after-null"],
+)
+def test_zlibrary_changed_domain_list_without_password_is_blocked(monkeypatch, domains):
+    """Any domain added to the list could receive the stored password, so it is a new address."""
+    _stored_config(monkeypatch, ZLIB_STORED)
+    built = _zlibrary_recorder(monkeypatch)
+
+    result = execute_action(
+        "zlibrary_config",
+        "test_zlibrary",
+        {"ZLIB_SEARCH_DOMAINS": domains, "ZLIB_PASSWORD": ""},
+    )
+
+    assert result["success"] is False
+    assert "Password" in result["message"]
+    assert built == []
+
+
+@pytest.mark.parametrize(
+    "domains",
+    [
+        ["https://z-lib.example"],
+        ["https://z-lib.example/ "],
+        "https://z-lib.example",
+        # A null entry is no address: it is neither compared nor tested as https://None.
+        [None, "https://z-lib.example"],
+    ],
+)
+def test_zlibrary_same_domain_list_tests_the_saved_account(monkeypatch, domains):
+    _stored_config(monkeypatch, ZLIB_STORED)
+    built = _zlibrary_recorder(monkeypatch)
+
+    result = execute_action(
+        "zlibrary_config",
+        "test_zlibrary",
+        {"ZLIB_SEARCH_DOMAINS": domains, "ZLIB_PASSWORD": ""},
+    )
+
+    assert result == {"success": True, "message": "Logged in as me. Downloads today: 1 of 10"}
+    assert built == [(["https://z-lib.example"], "stored-password")]
+
+
 def _action_accepts_current_values(field):
     if not isinstance(field, ActionButton) or field.callback is None:
         return False

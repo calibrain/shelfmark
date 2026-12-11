@@ -536,3 +536,33 @@ def test_table_restore_and_plain_secret_check_share_one_read(monkeypatch, settin
     stored = json.loads(settings_registry._get_config_file_path("newznab_config").read_text())
     assert stored["NEWZNAB_API_KEY"] == "plain-secret"
     assert stored["NEWZNAB_INDEXERS"][0]["api_key"] == "row-secret"
+
+
+@pytest.mark.parametrize(
+    ("domains", "kept"),
+    [
+        (["https://z-lib.example/"], True),
+        (["https://z-lib.example", "https://evil.example"], False),
+        (["https://evil.example"], False),
+    ],
+    ids=["same", "added", "replaced"],
+)
+def test_zlibrary_domain_list_is_compared_address_by_address(settings_dir, domains, kept):
+    """Every listed domain may receive the password, so adding one asks for it again."""
+    stored = {
+        "ZLIB_SEARCH_DOMAINS": ["https://z-lib.example"],
+        "ZLIB_EMAIL": "me@example.com",
+        "ZLIB_PASSWORD": "stored-password",
+    }
+    _store("zlibrary_config", stored)
+
+    result = update_settings(
+        "zlibrary_config", {"ZLIB_SEARCH_DOMAINS": domains, "ZLIB_PASSWORD": ""}
+    )
+
+    assert result["success"] is kept
+    if kept:
+        assert _saved_file("zlibrary_config")["ZLIB_PASSWORD"] == "stored-password"
+    else:
+        assert "Password" in result["message"]
+        assert _saved_file("zlibrary_config") == stored
