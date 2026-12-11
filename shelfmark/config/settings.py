@@ -1782,7 +1782,11 @@ def download_source_settings() -> list[SettingsField]:
         PasswordField(
             key="AA_DONATOR_KEY",
             label="Account Donator Key",
-            description="Enables fast download access on AA. Get this from your donator account page.",
+            description=(
+                "Enables fast download access and signed-in Anna's Archive sessions "
+                "(skipping bot checks on search and book pages). Get this from your "
+                "account page."
+            ),
         ),
         HeadingField(
             key="source_priority_heading",
