@@ -196,6 +196,52 @@ class TestAtomicHardlink:
         assert result.read_text() == "new content"
         assert dest.read_text() == "existing"
 
+    def test_reuses_matching_suffixed_hardlink(self, tmp_path):
+        from shelfmark.download.fs import atomic_hardlink
+
+        source = tmp_path / "source.m4b"
+        source.write_bytes(b"new recording")
+        dest = tmp_path / "book.m4b"
+        dest.write_bytes(b"other recording")
+        delivered = tmp_path / "book_1.m4b"
+        delivered.hardlink_to(source)
+
+        assert atomic_hardlink(source, dest) == delivered
+        assert not (tmp_path / "book_2.m4b").exists()
+        assert dest.read_bytes() == b"other recording"
+        assert source.stat().st_nlink == 2
+
+    def test_symlink_to_source_does_not_count_as_a_hardlink(self, tmp_path):
+        from shelfmark.download.fs import atomic_hardlink
+
+        source = tmp_path / "source.m4b"
+        source.write_bytes(b"recording")
+        dest = tmp_path / "book.m4b"
+        dest.symlink_to(source)
+
+        result = atomic_hardlink(source, dest)
+
+        assert result == tmp_path / "book_1.m4b"
+        assert result.samefile(source)
+        assert not result.is_symlink()
+        assert dest.is_symlink()
+
+    def test_destination_alias_of_source_still_creates_a_separate_link(self, tmp_path):
+        from shelfmark.download.fs import atomic_hardlink
+
+        downloads = tmp_path / "downloads"
+        downloads.mkdir()
+        source = downloads / "book.m4b"
+        source.write_bytes(b"recording")
+        alias = tmp_path / "alias"
+        alias.symlink_to(downloads, target_is_directory=True)
+
+        result = atomic_hardlink(source, alias / source.name)
+
+        assert result == alias / "book_1.m4b"
+        assert result.samefile(source)
+        assert source.stat().st_nlink == 2
+
     def test_multiple_collisions(self, tmp_path):
         """Increments counter until finding free slot."""
         from shelfmark.download.fs import atomic_hardlink as _atomic_hardlink
@@ -794,6 +840,29 @@ class TestHardlinkDecisionLogic:
 
         assert result is not None
         assert Path(result).stat().st_ino == source.stat().st_ino
+
+    def test_retry_reuses_existing_audiobook_delivery(self, tmp_path, sample_task):
+        library = tmp_path / "library"
+        library.mkdir()
+        source = tmp_path / "downloads" / "book.m4b"
+        source.parent.mkdir()
+        source.write_bytes(b"synthetic audiobook")
+        sample_task.content_type = "audiobook"
+        sample_task.format = "m4b"
+        sample_task.original_download_path = str(source)
+
+        delivered_path, _ = _run_organize_post_process(source, sample_task, library)
+        assert delivered_path is not None
+        delivered = Path(delivered_path)
+        assert delivered.samefile(source)
+        assert source.stat().st_nlink == 2
+
+        retried_path, status = _run_organize_post_process(source, sample_task, library)
+
+        assert retried_path == delivered_path
+        assert list(library.rglob("*.m4b")) == [delivered]
+        assert source.stat().st_nlink == 2
+        status.assert_any_call("complete", "Complete")
 
 
 class TestHardlinkInodeVerification:
