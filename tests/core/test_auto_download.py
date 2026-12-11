@@ -435,7 +435,7 @@ class TestAutoDownloadRequest:
         searched = []
 
         def _search(source_name, _book_arg, **kwargs):
-            searched.append((source_name, kwargs["user_id"]))
+            searched.append((source_name, kwargs["user_id"], kwargs["expand_search"]))
             if source_name == "first":
                 epub = _release(source="first", title="Dungeon Crawler Carl.epub", format="epub")
                 return None, [epub], None
@@ -452,8 +452,12 @@ class TestAutoDownloadRequest:
 
         assert outcome.status == "queued"
         assert outcome.source == "second"
-        # Searched as the requester, so their default languages apply.
-        assert searched == [("first", reader["id"]), ("second", reader["id"])]
+        # Searched as the requester with content categories, so their default
+        # languages apply and unfiltered results cannot crowd out book releases.
+        assert searched == [
+            ("first", reader["id"], False),
+            ("second", reader["id"], False),
+        ]
 
         stored = user_db.get_request(row["id"])
         assert stored["status"] == "fulfilled"
