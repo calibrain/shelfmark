@@ -152,6 +152,10 @@ def download_dcc(
         received = 0
         last_progress = -1
 
+        if cancel_flag and cancel_flag.is_set():
+            # Before opening: a retry may already be writing to the same path.
+            logger.info("DCC download cancelled")
+            return
         with dest_path.open("wb") as f:
             while received < offer.size:
                 # Check for cancellation
@@ -169,6 +173,10 @@ def download_dcc(
                 if not chunk:
                     # Connection closed prematurely
                     break
+                if cancel_flag and cancel_flag.is_set():
+                    # Cancelled while waiting: a retry may be writing to this path by now.
+                    logger.info("DCC download cancelled")
+                    return
 
                 f.write(chunk)
                 received += len(chunk)

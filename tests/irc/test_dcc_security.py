@@ -98,3 +98,28 @@ def test_download_dcc_turns_a_reset_mid_transfer_into_a_dcc_error(monkeypatch, t
 
     with pytest.raises(DCCError):
         download_dcc(offer, tmp_path / "a.epub", timeout=1.0)
+
+
+def test_download_dcc_does_not_write_a_chunk_that_arrives_after_a_cancel(
+    monkeypatch, tmp_path
+) -> None:
+    """A retry may already be writing to the same path when the late chunk arrives."""
+    from threading import Event
+
+    cancel = Event()
+
+    class SlowSocket:
+        def settimeout(self, _t: float) -> None: ...
+        def connect(self, _addr: object) -> None: ...
+        def close(self) -> None: ...
+        def recv(self, _n: int) -> bytes:
+            cancel.set()  # cancelled while this call was waiting
+            return b"late"
+
+    monkeypatch.setattr(socket, "socket", lambda *_a: SlowSocket())
+    offer = DCCOffer(filename="a.epub", ip="8.8.8.8", port=443, size=10)
+    dest = tmp_path / "a.epub"
+
+    download_dcc(offer, dest, cancel_flag=cancel, timeout=1.0)
+
+    assert dest.read_bytes() == b""

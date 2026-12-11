@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.queue import is_replaced
 from shelfmark.core.utils import is_audiobook
 from shelfmark.release_sources import DownloadHandler, register_handler
 
@@ -189,8 +190,9 @@ class IRCDownloadHandler(DownloadHandler):
             )
 
             if cancel_flag.is_set():
-                # Clean up partial download
-                staging_path.unlink(missing_ok=True)
+                # Clean up partial download, unless a newer attempt is using the same path
+                if not is_replaced(cancel_flag):
+                    staging_path.unlink(missing_ok=True)
                 status_callback("cancelled", "Cancelled")
                 return None
 
