@@ -20,7 +20,13 @@ from typing import TYPE_CHECKING, Any
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.models import DownloadTask, QueueStatus, SearchMode, normalize_format
+from shelfmark.core.models import (
+    TERMINAL_QUEUE_STATUSES,
+    DownloadTask,
+    QueueStatus,
+    SearchMode,
+    normalize_format,
+)
 from shelfmark.core.queue import book_queue, is_replaced
 from shelfmark.core.request_helpers import (
     is_plain_email_address,
@@ -1155,12 +1161,15 @@ def _clear_progress_tracking_locked(task_id: str) -> None:
     _activity_grace_seconds.pop(task_id, None)
 
 
-def _begin_progress_tracking(task_id: str, now: float) -> None:
-    """Start a new attempt on a clean stall clock.
+def _restart_progress_tracking(task_id: str, now: float) -> None:
+    """Drop the task's tracking and count ``now`` as its last activity.
 
-    An earlier attempt at the same task may have left its tracking behind, and is still
-    running if its worker never returned. The new attempt must not inherit that tracking: a
-    stale last activity would cancel it at once.
+    For a new attempt: an earlier attempt at the same task may have left its tracking
+    behind, and is still running if its worker never returned. The new attempt must not
+    inherit that tracking, as a stale last activity would cancel it at once.
+
+    Also for a worker about to record its result: it keeps a full STALL_TIMEOUT for that,
+    and the coordinator releases the tracking once the worker has returned.
     """
     with _progress_lock:
         _clear_progress_tracking_locked(task_id)
@@ -1222,8 +1231,11 @@ def _run_single_download(task_id: str, cancel_flag: Event) -> None:
         logger.info("Task %s: a replaced attempt has returned; ignoring its result", task_id)
         return
 
-    # Clean up progress tracking
-    _cleanup_progress_tracking(task_id)
+    # The download is over, so its progress and grace no longer count. The stall clock is
+    # restarted, not removed: recording the result stats the delivered files and runs the
+    # terminal hook, and with no activity recorded the coordinator would measure from the
+    # attempt's start and call a long download stalled while its result is being recorded.
+    _restart_progress_tracking(task_id, time.time())
 
     if cancel_flag.is_set():
         book_queue.update_status(task_id, QueueStatus.CANCELLED, attempt=cancel_flag)
@@ -1303,16 +1315,22 @@ def _cancel_stalled_task(task_id: str, cancel_flag: Event) -> None:
     terminal-status hooks, which reach a sqlite write that gevent does not patch; holding
     the progress lock across that blocks the hub and every other download worker.
     """
-    logger.warning("Download stalled for %s, cancelling", task_id)
+    finished = book_queue.get_task_status(task_id) in TERMINAL_QUEUE_STATUSES
+    if finished:
+        logger.warning("Worker for %s stopped reporting after its final status", task_id)
+    else:
+        logger.warning("Download stalled for %s, cancelling", task_id)
     # The message goes first: the terminal hook copies it into the history row, and a cancel
     # that records the last poll's message ("Queued") hides that the timer ended the download.
     with _progress_lock:
         window = max(STALL_TIMEOUT, _activity_grace_seconds.get(task_id, 0.0))
-    book_queue.update_status_message(
-        task_id,
-        f"Download stalled (no activity for {int(window)}s)",
-        attempt=cancel_flag,
-    )
+    # A task that already has its final status keeps the message it ended with.
+    if not finished:
+        book_queue.update_status_message(
+            task_id,
+            f"Download stalled (no activity for {int(window)}s)",
+            attempt=cancel_flag,
+        )
     book_queue.cancel_download(task_id, attempt=cancel_flag)
     # Also when the queue refused the cancel: the task may already have a final status, or a
     # newer attempt. Either way this worker stopped reporting, and once its flag is set it is
@@ -1411,14 +1429,17 @@ def concurrent_download_loop() -> None:
                     task_id, cancel_flag = attempt.task_id, attempt.cancel_flag
                     if attempt.abandoned:
                         logger.info("Task %s: a worker given up on has returned", task_id)
+                    # The worker has returned, so its tracking is released, unless a newer
+                    # attempt at the task is running and the tracking is that one's.
+                    if not any(
+                        a.task_id == task_id and not is_replaced(a.cancel_flag)
+                        for a in active_futures.values()
+                    ):
+                        _cleanup_progress_tracking(task_id)
                     if is_replaced(cancel_flag):
                         # Anything it changed now would land on the attempt that replaced it.
-                        # With no newer attempt running, its tracking is released here.
-                        if all(a.task_id != task_id for a in active_futures.values()):
-                            _cleanup_progress_tracking(task_id)
                         continue
                     if future.cancelled():
-                        _cleanup_progress_tracking(task_id)
                         if cancel_flag.is_set():
                             logger.info("Download cancelled: %s", task_id)
                             book_queue.update_status(
@@ -1442,7 +1463,6 @@ def concurrent_download_loop() -> None:
                     if worker_error is None:
                         continue
 
-                    _cleanup_progress_tracking(task_id)
                     if cancel_flag.is_set():
                         logger.info("Download cancelled: %s", task_id)
                         book_queue.update_status(
@@ -1527,7 +1547,7 @@ def concurrent_download_loop() -> None:
                         time.sleep(stagger_delay)
 
                     started = time.time()
-                    _begin_progress_tracking(task_id, started)
+                    _restart_progress_tracking(task_id, started)
 
                     # Submit download job to thread pool
                     future = executor.submit(_process_single_download, task_id, cancel_flag)

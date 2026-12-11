@@ -89,6 +89,7 @@ def _run(monkeypatch, tasks, *, passes, limit=3, on_pass=None, reports_first=Tru
         assert queue.add(task) is True
     clock = [1_000_000.0]
     done = [0]
+    failed: list[Exception] = []
 
     def sleep(delay: float) -> None:
         clock[0] += delay
@@ -96,7 +97,12 @@ def _run(monkeypatch, tasks, *, passes, limit=3, on_pass=None, reports_first=Tru
             return
         done[0] += 1
         if on_pass is not None:
-            on_pass(done[0], queue, _HungPool.last, clock[0])
+            try:
+                on_pass(done[0], queue, _HungPool.last, clock[0])
+            except Exception as exc:
+                # The loop logs an Exception and carries on, which would hide a failed assert.
+                failed.append(exc)
+                raise _StopLoop from exc
         if done[0] >= passes:
             raise _StopLoop
 
@@ -112,6 +118,8 @@ def _run(monkeypatch, tasks, *, passes, limit=3, on_pass=None, reports_first=Tru
     monkeypatch.setattr(orchestrator.config, "MAIN_LOOP_SLEEP_TIME", MAIN_LOOP_SLEEP, raising=False)
     with pytest.raises(_StopLoop):
         orchestrator.concurrent_download_loop()
+    if failed:
+        raise failed[0]
     return queue, _HungPool.last
 
 
@@ -330,6 +338,78 @@ def test_a_worker_that_stalls_after_its_final_status_is_still_given_up_on(monkey
     assert pool.flags("a")[0].is_set()
     assert pool.ids() == ["a", "b"]
     assert queue.get_task_status("a") == QueueStatus.ERROR
+    assert queue.get_task("a").status_message == "Sending to sabnzbd"
+
+
+def _record_a_long_download(monkeypatch, tmp_path, *, slow: str):
+    """Run a download that stays active for longer than STALL_TIMEOUT, then have its worker
+    record the result while the coordinator polls once more.
+
+    `slow` picks what holds the worker up meanwhile: the "stat" of the delivered file, or
+    the terminal "hook" that runs once the task is complete.
+    """
+    import shelfmark.core.queue as queue_module
+    import shelfmark.download.orchestrator as orchestrator
+
+    book = tmp_path / "book.epub"
+    book.write_bytes(b"book")
+    entered = threading.Event()
+    release = threading.Event()
+    workers: list[threading.Thread] = []
+    finishing = _passes_until(orchestrator.STALL_TIMEOUT) + 2
+
+    def hold_up(*_args) -> None:
+        entered.set()
+        assert release.wait(timeout=5)
+
+    if slow == "stat":
+        monkeypatch.setattr(queue_module, "file_identity", hold_up)
+    monkeypatch.setattr(orchestrator, "_download_task", lambda _task_id, _flag: str(book))
+
+    def download_then_record(n, queue, pool, _now):
+        if n == 1:
+            orchestrator.update_download_status("a", "downloading", "Downloading")
+            if slow == "hook":
+                queue.set_terminal_status_hook(hold_up)
+        if n < finishing:
+            orchestrator.update_download_progress("a", float(n))
+        elif n == finishing:
+            worker = threading.Thread(
+                target=orchestrator._run_single_download,
+                args=("a", pool.flags("a")[0]),
+                daemon=True,
+            )
+            worker.start()
+            workers.append(worker)
+            assert entered.wait(timeout=5)
+        elif n == finishing + 1:
+            release.set()
+            workers[0].join(timeout=5)
+            assert not workers[0].is_alive()
+            pool.started[0][2].set_result(None)
+
+    queue, pool = _run(monkeypatch, [_t("a")], passes=finishing + 2, on_pass=download_then_record)
+    return orchestrator, queue, pool
+
+
+def test_a_long_download_is_not_called_stalled_while_its_file_is_read(monkeypatch, tmp_path):
+    """A poll that lands while the worker reads the delivered file, with the task still
+    downloading, used to cancel the book that had just arrived."""
+    orchestrator, queue, pool = _record_a_long_download(monkeypatch, tmp_path, slow="stat")
+
+    assert queue.get_task_status("a") == QueueStatus.COMPLETE
+    assert not pool.flags("a")[0].is_set()
+    assert queue.get_task("a").status_message == "Downloading"
+    assert "a" not in orchestrator._last_activity
+
+
+def test_a_long_download_is_not_called_stalled_while_its_terminal_hook_runs(monkeypatch, tmp_path):
+    orchestrator, queue, pool = _record_a_long_download(monkeypatch, tmp_path, slow="hook")
+
+    assert queue.get_task_status("a") == QueueStatus.COMPLETE
+    assert not pool.flags("a")[0].is_set()
+    assert queue.get_task("a").status_message == "Downloading"
+    assert "a" not in orchestrator._last_activity
 
 
 def test_a_stalled_attempt_does_not_cancel_the_retry_queued_after_it(monkeypatch):
@@ -369,6 +449,26 @@ def test_a_replaced_worker_that_returns_leaves_the_running_retry_its_tracking(mo
     _run(monkeypatch, [_t("a")], passes=4, limit=2, on_pass=retry_then_release_the_first)
 
     assert "a" in orchestrator._last_activity
+
+
+def test_a_retry_that_returns_while_the_replaced_worker_hangs_releases_its_tracking(
+    monkeypatch,
+):
+    import shelfmark.download.orchestrator as orchestrator
+
+    def retry_then_release_the_retry(n, queue, pool, _now):
+        if n == 1:
+            assert queue.enqueue_existing("a") is True
+        elif n == 3:
+            pool.started[1][2].set_result(None)
+
+    _queue, pool = _run(
+        monkeypatch, [_t("a")], passes=4, limit=2, on_pass=retry_then_release_the_retry
+    )
+
+    assert len(pool.flags("a")) == 2
+    assert "a" not in orchestrator._last_activity
+    assert "a" not in orchestrator._last_status_event
 
 
 def test_a_replaced_worker_that_returns_with_no_retry_running_releases_its_tracking(
@@ -419,7 +519,7 @@ def _late_worker(monkeypatch, *, retired: bool, returns: str | None = None):
     monkeypatch.setattr(orchestrator, "_source_unavailable_message", lambda _source: None)
 
     # The newer attempt's tracking, which the late worker must leave alone.
-    orchestrator._begin_progress_tracking("t", 123.0)
+    orchestrator._restart_progress_tracking("t", 123.0)
     flag = AttemptFlag()
     flag.replaced = retired
     orchestrator._process_single_download("t", flag)
@@ -449,7 +549,9 @@ def test_a_replaced_worker_returning_a_missing_file_records_nothing(monkeypatch,
 def test_a_worker_that_was_not_replaced_still_reports_as_before(monkeypatch):
     orchestrator, queue, task, flag = _late_worker(monkeypatch, retired=False)
 
-    assert "t" not in orchestrator._last_activity
+    # Its own tracking is gone, and the stall clock runs from when the download ended.
+    assert "t" not in orchestrator._last_status_event
+    assert orchestrator._last_activity["t"] > 123.0
     queue.update_progress.assert_called_once_with("t", 42.0)
     queue.update_status.assert_called_with("t", QueueStatus.ERROR, attempt=flag)
     assert task.last_error_message == "late failure"

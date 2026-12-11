@@ -312,6 +312,22 @@ def test_the_stall_reason_is_set_before_the_cancel_finalises_history(monkeypatch
     assert names.index("update_status_message") < names.index("cancel_download")
 
 
+def test_a_task_that_already_finished_keeps_its_message_when_its_worker_stalls(monkeypatch):
+    import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.core.models import QueueStatus
+
+    _reset(orchestrator)
+    mock_queue = MagicMock()
+    mock_queue.get_task_status.return_value = QueueStatus.COMPLETE
+    monkeypatch.setattr(orchestrator, "book_queue", mock_queue)
+
+    flag = Event()
+    orchestrator._cancel_stalled_task("book", flag)
+
+    mock_queue.update_status_message.assert_not_called()
+    assert flag.is_set()
+
+
 def test_the_stall_message_reports_the_window_the_task_was_given(monkeypatch):
     import shelfmark.download.orchestrator as orchestrator
 
