@@ -26,8 +26,8 @@ from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import SearchFilters
 from shelfmark.core.utils import CONTENT_TYPES
+from shelfmark.download import aa_session, network
 from shelfmark.download import http as downloader
-from shelfmark.download import network
 from shelfmark.release_sources import BrowseRecord
 from shelfmark.release_sources.direct_download.common import (
     MIN_VALID_FILE_SIZE as _MIN_VALID_FILE_SIZE,
@@ -840,11 +840,20 @@ def _fetch_download_count_inline(book_id: str) -> int | None:
         return cached
     try:
         url = f"{network.get_aa_base_url()}/dyn/md5/inline_info/{book_id}"
-        resp = _inline_info_session.get(
-            url,
-            timeout=5,
-            headers={"Accept": "application/json"},
-        )
+        aa_cookies = aa_session.get_aa_session_cookies(url)
+        if aa_cookies:
+            resp = _inline_info_session.get(
+                url,
+                timeout=5,
+                headers={"Accept": "application/json"},
+                cookies=aa_session.build_domain_scoped_cookies(url, aa_cookies),
+            )
+        else:
+            resp = _inline_info_session.get(
+                url,
+                timeout=5,
+                headers={"Accept": "application/json"},
+            )
         if resp.status_code == 200:
             data = resp.json()
             count = data.get("downloads_total")

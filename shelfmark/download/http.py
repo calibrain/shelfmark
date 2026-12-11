@@ -1,5 +1,7 @@
 """HTTP download with retry, resume, and Cloudflare bypass support."""
 
+from __future__ import annotations
+
 import random
 import time
 from http import HTTPStatus
@@ -18,13 +20,15 @@ from shelfmark.core import search_deadline
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, normalize_positive_int
-from shelfmark.download import network
+from shelfmark.download import aa_session, network
 from shelfmark.download.activity import release_activity_grace, request_activity_grace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from threading import Event
     from types import ModuleType
+
+    from requests.cookies import RequestsCookieJar
 
 logger = setup_logger(__name__)
 _RNG = random.SystemRandom()
@@ -530,6 +534,7 @@ def html_get_page(
     # Survives across attempts so a cookie won once is still presented on later retries.
     handshake_cookies: dict[str, str] = {}
     handshake_retries = 0
+    aa_session_refreshed = False
     # Last transport error seen, so the exhausted-retries path can name the real
     # cause (timeout, connection refused, DNS, ...) instead of a generic message.
     last_error: Exception | None = None
@@ -556,14 +561,49 @@ def html_get_page(
             # AA mirrors sometimes redirect to other (seized/dead) mirror domains. If we let
             # requests follow those redirects, the request fails on DNS and we rotate away
             # from an otherwise working mirror. Handle AA redirects manually instead.
-            is_aa_url = network.should_rotate_dns_for_url(current_url)
+            is_aa_url = network.should_rotate_dns_for_url(
+                current_url
+            ) or aa_session.is_configured_aa_url(current_url)
             allow_redirects = not is_aa_url
 
             redirects_followed = 0
+
+            def _try_refresh_aa_session(
+                target_url: str,
+                sent_aa_cookies: dict[str, str],
+                client: network.NetworkSession,
+                req_headers: dict[str, str],
+            ) -> bool:
+                nonlocal aa_session_refreshed, current_url, redirects_followed
+                if aa_session_refreshed or not sent_aa_cookies:
+                    return False
+                aa_session_refreshed = True
+                fresh = aa_session.get_aa_session_cookies(
+                    target_url,
+                    user_agent=req_headers.get("User-Agent"),
+                    session=client,
+                    cancel_flag=cancel_flag,
+                    force_refresh=True,
+                )
+                if not fresh:
+                    return False
+                handshake_cookies.clear()
+                current_url = _solvable_url(target_url)
+                redirects_followed = 0
+                logger.info("Refreshed AA session cookie; retrying: %s", current_url)
+                return True
+
             while True:
                 # Try with CF cookies/UA if available (from previous bypass)
                 cookies = _apply_cf_bypass(current_url, headers)
                 request_client = session or network.get_session()
+                aa_cookies = aa_session.get_aa_session_cookies(
+                    current_url,
+                    user_agent=headers.get("User-Agent"),
+                    session=request_client,
+                    cancel_flag=cancel_flag,
+                )
+
                 response = request_client.get(
                     current_url,
                     timeout=REQUEST_TIMEOUT,
@@ -575,7 +615,7 @@ def html_get_page(
                     # every hop and the freshly issued value never left this process - the
                     # ?check=1 probe could then never terminate, so every request ended in
                     # the redirect-loop handoff and paid for a full browser solve.
-                    cookies={**cookies, **handshake_cookies},
+                    cookies={**cookies, **aa_cookies, **handshake_cookies},
                     headers=headers,
                     allow_redirects=allow_redirects,
                     hooks=network.REDIRECT_GUARD_HOOKS,
@@ -607,6 +647,10 @@ def html_get_page(
                 # genuine overloaded-origin 503 keeps its retry path.
                 if response.status_code == _HTTP_STATUS_SERVICE_UNAVAILABLE:
                     marker = _response_challenge_marker(response)
+                    if marker and _try_refresh_aa_session(
+                        current_url, aa_cookies, request_client, headers
+                    ):
+                        continue
                     if marker and _bypass_handoff_allowed():
                         if cookies:
                             # Challenged while presenting clearance means those cookies
@@ -630,6 +674,10 @@ def html_get_page(
 
                 if response.status_code == _HTTP_STATUS_CHALLENGE:
                     marker = _response_challenge_marker(response)
+                    if marker and _try_refresh_aa_session(
+                        current_url, aa_cookies, request_client, headers
+                    ):
+                        continue
                     if marker and _bypass_handoff_allowed():
                         if cookies:
                             logger.debug(
@@ -683,7 +731,10 @@ def html_get_page(
                             # Reset per-request state for the new host.
                             headers = {"User-Agent": DOWNLOAD_HEADERS["User-Agent"]}
                             handshake_cookies.clear()
-                            is_aa_url = network.should_rotate_dns_for_url(current_url)
+                            aa_session_refreshed = False
+                            is_aa_url = network.should_rotate_dns_for_url(
+                                current_url
+                            ) or aa_session.is_configured_aa_url(current_url)
                             allow_redirects = not is_aa_url
                             redirects_followed = 0
                             continue
@@ -701,6 +752,12 @@ def html_get_page(
                         )
 
                     # Same-host redirect (relative or absolute) - follow manually.
+                    # An expired AA session cookie is answered with a 302 to ?check=1.
+                    # Refresh the session once before walking DDoS-Guard's probe.
+                    if "check=1" in location and _try_refresh_aa_session(
+                        current_url, aa_cookies, request_client, headers
+                    ):
+                        continue
                     # DDoS-Guard gates AA /search behind a cookie probe: the 302 to
                     # ?check=1 carries Set-Cookie (__ddg*) which must be echoed back on
                     # the next hop, or the server just re-issues the redirect forever.
@@ -738,6 +795,10 @@ def html_get_page(
                     current_url = redirect_url
                     continue
 
+                if response.status_code == _HTTP_STATUS_FORBIDDEN and _try_refresh_aa_session(
+                    current_url, aa_cookies, request_client, headers
+                ):
+                    continue
                 response.raise_for_status()
                 if (
                     _bypass_handoff_allowed()
@@ -846,6 +907,7 @@ def html_get_page(
                 if new_url:
                     current_url = new_url
                     handshake_cookies.clear()
+                    aa_session_refreshed = False
                     continue
 
             # Retry with backoff
@@ -969,11 +1031,21 @@ def download_url(
                 logger.info("Downloading (attempt %s/%s)", attempt + 1, MAX_DOWNLOAD_RETRIES)
                 # Try with CF cookies/UA if available
                 cookies = _apply_cf_bypass(current_url, headers)
+                aa_cookies = aa_session.get_aa_session_cookies(
+                    current_url,
+                    user_agent=headers.get("User-Agent"),
+                    cancel_flag=cancel_flag,
+                )
+                request_cookies: dict[str, str] | RequestsCookieJar = (
+                    aa_session.build_domain_scoped_cookies(current_url, {**cookies, **aa_cookies})
+                    if aa_cookies
+                    else cookies
+                )
                 response = network.get_session().get(
                     current_url,
                     stream=True,
                     timeout=REQUEST_TIMEOUT,
-                    cookies=cookies,
+                    cookies=request_cookies,
                     headers=headers,
                     hooks=network.REDIRECT_GUARD_HOOKS,
                 )
@@ -1141,12 +1213,22 @@ def _try_resume(
                 "Range": f"bytes={start_byte}-",
             }
             cookies = _apply_cf_bypass(url, resume_headers)
+            aa_cookies = aa_session.get_aa_session_cookies(
+                url,
+                user_agent=resume_headers.get("User-Agent"),
+                cancel_flag=cancel_flag,
+            )
+            request_cookies: dict[str, str] | RequestsCookieJar = (
+                aa_session.build_domain_scoped_cookies(url, {**cookies, **aa_cookies})
+                if aa_cookies
+                else cookies
+            )
             response = network.get_session().get(
                 url,
                 stream=True,
                 timeout=REQUEST_TIMEOUT,
                 headers=resume_headers,
-                cookies=cookies,
+                cookies=request_cookies,
                 hooks=network.REDIRECT_GUARD_HOOKS,
             )
 
