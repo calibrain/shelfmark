@@ -117,6 +117,7 @@ class ColumnRenderType(StrEnum):
     INDEXER_PROTOCOL = "indexer_protocol"  # Text + colored dot for torrent/usenet
     FLAG_ICON = "flag_icon"  # Icon with tooltip (VIP, freeleech, etc.)
     FORMAT_CONTENT_TYPE = "format_content_type"  # Content type icon + format badge
+    LIST_ISSUE_COUNTS = "list_issue_counts"  # Bookmark + list count, warning + issue count
 
 
 class ColumnAlign(StrEnum):

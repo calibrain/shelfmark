@@ -411,7 +411,8 @@ type ColumnRenderType =
   | 'peers'
   | 'indexer_protocol'
   | 'flag_icon'
-  | 'format_content_type';
+  | 'format_content_type'
+  | 'list_issue_counts';
 type ColumnAlign = 'left' | 'center' | 'right';
 
 export interface ColumnColorHint {
