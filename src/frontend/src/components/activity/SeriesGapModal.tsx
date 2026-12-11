@@ -12,7 +12,11 @@ import type {
   SeriesGapStatus,
   SeriesGapVolume,
 } from '../../services/api';
-import { getSeriesGapReport, requestSeriesGapVolumes } from '../../services/api';
+import {
+  getSeriesGapReport,
+  getSeriesGapSeries,
+  requestSeriesGapVolumes,
+} from '../../services/api';
 import type { SeriesGapSelection } from '../../utils/seriesGaps';
 import {
   formatPosition,
@@ -20,6 +24,7 @@ import {
   missingItemsForFormat,
   selectionKey,
   seriesHasGaps,
+  statusLabels,
   summarizeRequestResult,
   toggleItem,
   volumeItem,
@@ -30,6 +35,12 @@ type ToastType = 'success' | 'error' | 'info';
 
 interface SeriesGapModalProps {
   isOpen: boolean;
+  /**
+   * Show one Hardcover series to request from, instead of the report of the series the
+   * libraries collect. Opened from the series view, where the library may hold none of it.
+   */
+  seriesId?: number;
+  seriesName?: string;
   onClose: () => void;
   onShowToast?: (message: string, type: ToastType) => void;
   // Called after at least one request was created, so the activity view can refresh.
@@ -43,19 +54,15 @@ const FORMAT_LABELS: Record<SeriesGapFormat, string> = {
   audiobook: 'Audiobook',
 };
 
-const STATUS_LABELS: Record<SeriesGapStatus, string> = {
-  owned: 'Owned',
-  collection: 'In a collection',
-  requested: 'Requested',
-  missing: 'Missing',
-};
-
 const STATUS_CLASSES: Record<SeriesGapStatus, string> = {
   owned: 'text-green-700 dark:text-green-300',
   collection: 'text-green-700 dark:text-green-300',
   requested: 'text-amber-700 dark:text-amber-300',
   missing: 'text-red-700 dark:text-red-300',
 };
+
+// Requesting a series: a volume no library holds is the normal case, not a problem.
+const SINGLE_SERIES_MISSING_CLASS = 'text-gray-800 dark:text-gray-200';
 
 const getErrorMessage = (error: unknown, fallback: string): string => {
   if (error instanceof Error && error.message) {
@@ -113,22 +120,30 @@ interface StatusCellProps {
   format: SeriesGapFormat;
   selection: SeriesGapSelection;
   onToggle: (item: SeriesGapRequestItem) => void;
+  singleSeries: boolean;
 }
 
-const StatusCell = ({ series, volume, format, selection, onToggle }: StatusCellProps) => {
+const StatusCell = ({
+  series,
+  volume,
+  format,
+  selection,
+  onToggle,
+  singleSeries,
+}: StatusCellProps) => {
+  const labels = statusLabels(singleSeries);
+  const missingClass = singleSeries ? SINGLE_SERIES_MISSING_CLASS : STATUS_CLASSES.missing;
   const status = volume.statuses[format];
   if (status === undefined || status === null) {
     return <td className="py-1 pr-3 opacity-40">-</td>;
   }
   const item = status === 'missing' ? volumeItem(series, volume, format) : null;
   if (!item) {
-    return <td className={`py-1 pr-3 ${STATUS_CLASSES[status]}`}>{STATUS_LABELS[status]}</td>;
+    return <td className={`py-1 pr-3 ${STATUS_CLASSES[status]}`}>{labels[status]}</td>;
   }
   return (
     <td className="py-1 pr-3">
-      <label
-        className={`inline-flex cursor-pointer items-center gap-1.5 ${STATUS_CLASSES.missing}`}
-      >
+      <label className={`inline-flex cursor-pointer items-center gap-1.5 ${missingClass}`}>
         <input
           type="checkbox"
           className="h-4 w-4 accent-sky-600"
@@ -136,7 +151,7 @@ const StatusCell = ({ series, volume, format, selection, onToggle }: StatusCellP
           onChange={() => onToggle(item)}
           aria-label={`Request the ${FORMAT_LABELS[format].toLowerCase()} of ${volume.title}`}
         />
-        {STATUS_LABELS.missing}
+        {labels.missing}
       </label>
     </td>
   );
@@ -149,6 +164,7 @@ interface SeriesSectionProps {
   onToggle: (item: SeriesGapRequestItem) => void;
   onSelectAll: (series: SeriesGapSeries, selected: boolean) => void;
   onSelectFormat: (series: SeriesGapSeries, format: SeriesGapFormat, selected: boolean) => void;
+  singleSeries: boolean;
 }
 
 const SeriesSection = ({
@@ -158,6 +174,7 @@ const SeriesSection = ({
   onToggle,
   onSelectAll,
   onSelectFormat,
+  singleSeries,
 }: SeriesSectionProps) => {
   const missing = missingItems(series);
   const allSelected =
@@ -240,6 +257,7 @@ const SeriesSection = ({
                     format={format}
                     selection={selection}
                     onToggle={onToggle}
+                    singleSeries={singleSeries}
                   />
                 ))}
               </tr>
@@ -253,6 +271,8 @@ const SeriesSection = ({
 
 export const SeriesGapModal = ({
   isOpen,
+  seriesId,
+  seriesName,
   onClose,
   onShowToast,
   onRequested,
@@ -279,6 +299,8 @@ export const SeriesGapModal = ({
     <SeriesGapModalSession
       key={sessionVersion}
       isOpen={isOpen}
+      seriesId={seriesId}
+      seriesName={seriesName}
       isClosing={isClosing}
       onRequestClose={handleRequestClose}
       onShowToast={onShowToast}
@@ -289,6 +311,8 @@ export const SeriesGapModal = ({
 
 interface SeriesGapModalSessionProps {
   isOpen: boolean;
+  seriesId?: number;
+  seriesName?: string;
   isClosing: boolean;
   onRequestClose: () => void;
   onShowToast?: (message: string, type: ToastType) => void;
@@ -297,6 +321,8 @@ interface SeriesGapModalSessionProps {
 
 const SeriesGapModalSession = ({
   isOpen,
+  seriesId,
+  seriesName,
   isClosing,
   onRequestClose,
   onShowToast,
@@ -306,38 +332,52 @@ const SeriesGapModalSession = ({
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selection, setSelection] = useState<SeriesGapSelection>({});
-  const [onlyGaps, setOnlyGaps] = useState(true);
+  const singleSeries = seriesId !== undefined;
+  const [onlyGaps, setOnlyGaps] = useState(!singleSeries);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Set when the session unmounts, so a load still polling for pending series stops.
   const cancelledRef = useRef(false);
 
-  const load = useCallback(async (refresh: boolean) => {
-    setIsLoading(true);
-    setLoadError(null);
-    // The server answers within its time budget and says how many series it did not
-    // reach; ask again until it has reached them all.
-    const fetchUntilComplete = async (askAgain: boolean): Promise<void> => {
-      const next = await getSeriesGapReport(askAgain);
-      if (cancelledRef.current) {
-        return;
+  const load = useCallback(
+    async (refresh: boolean) => {
+      setIsLoading(true);
+      setLoadError(null);
+      // The server answers within its time budget and says how many series it did not
+      // reach; ask again until it has reached them all.
+      const fetchUntilComplete = async (askAgain: boolean): Promise<void> => {
+        const next =
+          seriesId === undefined
+            ? await getSeriesGapReport(askAgain)
+            : await getSeriesGapSeries(seriesId);
+        if (cancelledRef.current) {
+          return;
+        }
+        setReport(next);
+        if (next.pending > 0) {
+          await fetchUntilComplete(false);
+        }
+      };
+      try {
+        await fetchUntilComplete(refresh);
+      } catch (error) {
+        if (!cancelledRef.current) {
+          setLoadError(
+            getErrorMessage(
+              error,
+              seriesId === undefined
+                ? 'Failed to load the series report'
+                : 'Failed to load the series',
+            ),
+          );
+        }
+      } finally {
+        if (!cancelledRef.current) {
+          setIsLoading(false);
+        }
       }
-      setReport(next);
-      if (next.pending > 0) {
-        await fetchUntilComplete(false);
-      }
-    };
-    try {
-      await fetchUntilComplete(refresh);
-    } catch (error) {
-      if (!cancelledRef.current) {
-        setLoadError(getErrorMessage(error, 'Failed to load the series report'));
-      }
-    } finally {
-      if (!cancelledRef.current) {
-        setIsLoading(false);
-      }
-    }
-  }, []);
+    },
+    [seriesId],
+  );
 
   useMountEffect(() => {
     void load(false);
@@ -419,7 +459,7 @@ const SeriesGapModalSession = ({
       }
       return (
         <div className="flex h-full items-center justify-center text-sm opacity-60">
-          Reading the libraries and asking Hardcover...
+          {singleSeries ? 'Asking Hardcover...' : 'Reading the libraries and asking Hardcover...'}
         </div>
       );
     }
@@ -452,12 +492,24 @@ const SeriesGapModalSession = ({
             onToggle={handleToggle}
             onSelectAll={handleSelectAll}
             onSelectFormat={handleSelectFormat}
+            singleSeries={singleSeries}
           />
         ))}
       </>
     );
   };
 
+  const dialogName = singleSeries ? 'Request series' : 'Series gaps';
+  const emptyHint = singleSeries
+    ? 'Tick the volumes to request'
+    : 'Tick the missing volumes to request';
+  const footerHint = selectedItems.length === 0 ? emptyHint : `${selectedItems.length} selected`;
+  const reportSubtitle = report
+    ? reportSummary(report)
+    : 'Which volumes of the series you collect are missing';
+  const headerSubtitle = singleSeries
+    ? 'Pick the volumes to request. "Not in library" means no library has it and it is not requested yet; the sources are searched once you request it.'
+    : reportSubtitle;
   const requestLabel =
     selectedItems.length > 0 ? `Request selected (${selectedItems.length})` : 'Request selected';
 
@@ -468,7 +520,7 @@ const SeriesGapModalSession = ({
         className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
-        aria-label="Close series gaps"
+        aria-label={`Close ${dialogName.toLowerCase()}`}
       />
 
       <div
@@ -482,40 +534,41 @@ const SeriesGapModalSession = ({
         <header className="flex items-center justify-between gap-3 border-b border-(--border-muted) px-6 py-4">
           <div className="min-w-0">
             <h3 id={TITLE_ID} className="text-sm font-medium">
-              Series gaps
+              {dialogName}
+              {singleSeries && seriesName ? `: ${seriesName}` : ''}
             </h3>
-            <p className="text-xs opacity-60">
-              {report
-                ? reportSummary(report)
-                : 'Which volumes of the series you collect are missing'}
-            </p>
+            <p className="text-xs opacity-60">{headerSubtitle}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-              <input
-                type="checkbox"
-                className="h-4 w-4 accent-sky-600"
-                checked={onlyGaps}
-                onChange={(event) => setOnlyGaps(event.target.checked)}
-              />
-              Only series with gaps
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                void load(true);
-              }}
-              disabled={isLoading || isSubmitting}
-              className="rounded-lg border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
-              title="Forget the cached Hardcover answers and ask again"
-            >
-              {isLoading ? 'Loading...' : 'Refresh'}
-            </button>
+            {!singleSeries && (
+              <>
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-sky-600"
+                    checked={onlyGaps}
+                    onChange={(event) => setOnlyGaps(event.target.checked)}
+                  />
+                  Only series with gaps
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void load(true);
+                  }}
+                  disabled={isLoading || isSubmitting}
+                  className="rounded-lg border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Forget the cached Hardcover answers and ask again"
+                >
+                  {isLoading ? 'Loading...' : 'Refresh'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleClose}
               className="hover-action rounded-full p-2 text-gray-500 transition-colors hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-100"
-              aria-label="Close series gaps"
+              aria-label={`Close ${dialogName.toLowerCase()}`}
               disabled={isSubmitting}
             >
               <svg
@@ -534,11 +587,7 @@ const SeriesGapModalSession = ({
         <div className="flex-1 overflow-y-auto px-6 py-2">{renderBody()}</div>
 
         <footer className="flex items-center justify-between border-t border-(--border-muted) px-6 py-3">
-          <span className="text-xs opacity-60">
-            {selectedItems.length === 0
-              ? 'Tick the missing volumes to request'
-              : `${selectedItems.length} selected`}
-          </span>
+          <span className="text-xs opacity-60">{footerHint}</span>
           <button
             type="button"
             onClick={() => {

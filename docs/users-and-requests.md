@@ -124,6 +124,14 @@ Admins can override the default ebook/audiobook modes and request rules for indi
 
 An admin sees who declined a request and when on its card, with the admin note if one was given.
 
+### Requesting a whole series
+
+With Hardcover as the metadata provider (Universal search mode), searching a series (or **View series** on a book) lists its volumes in series order. An admin sees a **Request series** button above the results. Other searches (general, title, combined) offer it too when at least two of the results belong to the same series, naming the series the most results belong to. It opens a list of every released volume, one row per position, with an **Ebook** and an **Audiobook** column that read In library, Requested or Not in library. "Not in library" only means no connected library holds the book and no request names it; the release sources are searched after you request it. Tick the volumes you want, or use **Select all ebook** / **Select all audiobook**, and press **Request selected**.
+
+Each ticked volume becomes a pending book request owned by the first admin, the same way a [Hardcover shelf sync](hardcover-sync.md) request is, so automatic downloads, duplicate checks and request policy apply as usual. Volumes already in a library or already requested are skipped. Nothing is ticked by default, so a series is never requested by surprise.
+
+Hardcover lists one book per position, picked by popularity, so check the titles before requesting: a position can occasionally show a translation or an omnibus. Volumes Hardcover flags as a compilation are shown too, because it sometimes flags a real volume (a series' first book, for one).
+
 ### Retrying a failed release
 
 When a release fails for a request and the request goes back to pending, its owner can press **Download** on that release again, if their [policy](#policy-modes) lets them download it directly. The download goes through the request, so the request doesn't stay pending.
