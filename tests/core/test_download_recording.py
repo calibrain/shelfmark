@@ -481,3 +481,15 @@ def test_history_gets_the_identity_recorded_for_the_delivered_path():
     assert _delivered_identity(task) == "1:2:3"
     assert _delivered_identity(SimpleNamespace(download_path=None, download_identities={})) is None
     assert _delivered_identity(SimpleNamespace(download_path="/books/c.epub")) is None
+
+
+def test_terminal_hook_returns_false_when_history_finalization_fails_operationally(
+    main_module, services
+):
+    """Swallowed operational finalization errors signal the queue to keep _completing."""
+    services.history.finalize_download.side_effect = sqlite3.OperationalError("locked")
+    with (
+        patch.object(_recording(), "notify_admin"),
+        patch.object(_recording(), "notify_user"),
+    ):
+        assert _terminal_hook()("t-op", QueueStatus.COMPLETE, _task()) is False
