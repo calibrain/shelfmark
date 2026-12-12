@@ -2199,6 +2199,11 @@ function App() {
           setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
           if (label !== undefined) {
             updateSearchFieldValue(activeQueryOption.field.key, value, label);
+          } else {
+            // Typing replaces a picked suggestion, so clear the pick. The typed text lives in
+            // searchInput; a stale label would be shown over it on every keystroke, and a stale
+            // value would be sent by searches that fall back to the stored field values.
+            updateSearchFieldValue(activeQueryOption.field.key, '');
           }
           return;
         }
