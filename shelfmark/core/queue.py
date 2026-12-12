@@ -2,6 +2,7 @@
 
 import queue
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
@@ -87,11 +88,16 @@ class BookQueue:
         ] = {}
         # Queue hooks record or reset history rows outside the lock. Keep workers from
         # picking up a queued replacement until that recording step has finished.
-        self._recording: set[str] = set()
+        # The value indicates whether this is a replacement that needs the existing
+        # history row reset before any worker can complete it.
+        self._recording: dict[str, bool] = {}
+        self._pending_recording_hooks: dict[
+            str, tuple[Callable[[str, DownloadTask], bool | None], DownloadTask]
+        ] = {}
         self._terminal_status_hook: (
             Callable[[str, QueueStatus, DownloadTask], bool | None] | None
         ) = None
-        self._queue_hook: Callable[[str, DownloadTask], None] | None = None
+        self._queue_hook: Callable[[str, DownloadTask], bool | None] | None = None
 
     @property
     def _status_timeout(self) -> timedelta:
@@ -128,7 +134,7 @@ class BookQueue:
     def add(self, task: DownloadTask, *, replace_completed: bool = False) -> bool:
         """Add a task, or explicitly replace this owner's completed direct attempt."""
         self._retry_pending_completion(task.task_id)
-        hook: Callable[[str, DownloadTask], None] | None = None
+        hook: Callable[[str, DownloadTask], bool | None] | None = None
         with self._lock:
             task_id = task.task_id
 
@@ -165,17 +171,29 @@ class BookQueue:
             self._update_status(task_id, QueueStatus.QUEUED)
             hook = self._queue_hook
             if hook is not None:
-                self._recording.add(task_id)
+                self._recording[task_id] = replace_completed
 
         if hook is not None:
-            try:
-                hook(task_id, task)
-            except _QUEUE_HOOK_ERRORS as exc:
-                logger.warning("Queue hook failed while adding task %s: %s", task_id, exc)
-            finally:
-                with self._lock:
-                    self._recording.discard(task_id)
+            self._record_queued_task(task_id, task, hook)
         return True
+
+    def _record_queued_task(
+        self,
+        task_id: str,
+        task: DownloadTask,
+        hook: Callable[[str, DownloadTask], bool | None],
+    ) -> None:
+        recorded = False
+        try:
+            recorded = hook(task_id, task) is not False
+        except _QUEUE_HOOK_ERRORS as exc:
+            logger.warning("Queue hook failed while adding task %s: %s", task_id, exc)
+        finally:
+            with self._lock:
+                if not recorded and self._recording.get(task_id):
+                    self._pending_recording_hooks[task_id] = (hook, task)
+                else:
+                    self._recording.pop(task_id, None)
 
     def get_next(
         self, accept: Callable[[DownloadTask], bool] | None = None
@@ -203,20 +221,25 @@ class BookQueue:
 
                     if task_id in self._recording:
                         passed_over.append(queue_item)
-                        continue
+                        pending = self._pending_recording_hooks.pop(task_id, None)
+                    else:
+                        task = self._task_data.get(task_id)
+                        if accept is not None and task is not None and not accept(task):
+                            passed_over.append(queue_item)
+                            continue
 
-                    task = self._task_data.get(task_id)
-                    if accept is not None and task is not None and not accept(task):
-                        passed_over.append(queue_item)
-                        continue
-
-                    # Create cancellation flag for this download
-                    self._replace_attempt_locked(task_id)
-                    cancel_flag = AttemptFlag()
-                    self._attempt_flags[task_id] = cancel_flag
-                    self._cancel_flags[task_id] = cancel_flag
-                    self._active_downloads[task_id] = True
-                return task_id, cancel_flag
+                        # Create cancellation flag for this download
+                        self._replace_attempt_locked(task_id)
+                        cancel_flag = AttemptFlag()
+                        self._attempt_flags[task_id] = cancel_flag
+                        self._cancel_flags[task_id] = cancel_flag
+                        self._active_downloads[task_id] = True
+                        return task_id, cancel_flag
+                # Only the poll that claimed the pending write can retry it.
+                # Keep the work outside the queue lock and try at most once per poll.
+                if pending is not None:
+                    hook, recording_task = pending
+                    self._record_queued_task(task_id, recording_task, hook)
         finally:
             for item in passed_over:
                 self._queue.put(item)
@@ -267,7 +290,7 @@ class BookQueue:
 
     def set_queue_hook(
         self,
-        hook: Callable[[str, DownloadTask], None] | None,
+        hook: Callable[[str, DownloadTask], bool | None] | None,
     ) -> None:
         """Register a callback invoked when a task is added to the queue."""
         with self._lock:
@@ -300,6 +323,13 @@ class BookQueue:
                     hook = self._terminal_status_hook
                     hook_task = current_task
                     if status == QueueStatus.COMPLETE:
+                        # The live display task may clear a missing path while history
+                        # is being finalized or retried. Keep the delivered snapshot.
+                        hook_task = replace(
+                            current_task,
+                            download_paths=list(current_task.download_paths),
+                            download_identities=current_task.download_identities.copy(),
+                        )
                         self._completing.add(book_id)
 
         # Clean up active download tracking when finished
@@ -457,7 +487,9 @@ class BookQueue:
         With ``attempt``, a task that a newer attempt has taken over is left alone.
         """
         with self._lock:
-            if is_replaced(attempt):
+            if is_replaced(attempt) or self._recording.get(task_id):
+                # A terminal cancellation cannot precede the replacement's initial
+                # history write. The caller may retry once recording completes.
                 return False
             current_status = self._status.get(task_id)
 
@@ -516,11 +548,11 @@ class BookQueue:
 
         This is used for retries where task metadata should be preserved.
         """
-        hook: Callable[[str, DownloadTask], None] | None = None
+        hook: Callable[[str, DownloadTask], bool | None] | None = None
         hook_task: DownloadTask | None = None
         with self._lock:
             task = self._task_data.get(task_id)
-            if task is None:
+            if task is None or task_id in self._recording:
                 return False
 
             if priority is not None:

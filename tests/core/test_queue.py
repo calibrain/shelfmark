@@ -249,6 +249,32 @@ def test_transient_false_terminal_hook_stays_blocked_while_failing_then_recovers
     assert queue.get_task_status("task-1") == QueueStatus.QUEUED
 
 
+def test_completion_retry_retains_delivered_path_after_queue_refresh(tmp_path):
+    queue = BookQueue()
+    task = _make_task()
+    assert queue.add(task)
+    assert queue.get_next() is not None
+
+    book = tmp_path / "book.epub"
+    book.write_bytes(b"book")
+    recorded = []
+
+    def record_terminal(_task_id, _status, finished_task):
+        recorded.append((finished_task.download_path, finished_task.download_identities.copy()))
+        return len(recorded) == 2
+
+    queue.set_terminal_status_hook(record_terminal)
+    queue.update_download_path(task.task_id, str(book), complete=True)
+    assert recorded[0][0] == str(book)
+    assert str(book) in recorded[0][1]
+
+    book.unlink()
+    assert queue.get_status()[QueueStatus.COMPLETE][task.task_id].download_path is None
+    assert queue.add(_make_task(), replace_completed=True)
+
+    assert recorded == [recorded[0], recorded[0]]
+
+
 def test_exception_in_terminal_hook_keeps_task_blocked_until_retry_succeeds():
     """Unhandled terminal hook exceptions retain _completing and retry before allowing reuse."""
     queue = BookQueue()
@@ -287,6 +313,20 @@ def test_worker_passes_over_replacement_until_queue_hook_finishes():
     assert seen_during_hook == [None]
     next_item = queue.get_next()
     assert next_item is not None and next_item[0] == "task-1"
+
+
+def test_failed_replacement_history_write_does_not_block_other_tasks():
+    queue = BookQueue()
+    assert queue.add(_make_task())
+    assert queue.get_next() is not None
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+    queue.set_queue_hook(lambda task_id, _task: task_id != "task-1")
+    assert queue.add(_make_task(), replace_completed=True)
+    assert queue.add(_make_task("other"))
+
+    next_item = queue.get_next()
+    assert next_item is not None and next_item[0] == "other"
+    assert queue.get_next() is None
 
 
 def test_a_cancel_reaches_a_worker_that_has_not_reported_yet():
