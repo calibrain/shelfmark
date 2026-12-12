@@ -293,7 +293,8 @@ def security_settings() -> list[SettingsField]:
                 "description": (
                     "Automatically request the Group Claim Name as an OAuth2 scope when admin "
                     "group authorization is enabled. Disable if your provider returns the group "
-                    "claim without accepting it as a scope (e.g. Tailscale tsidp)."
+                    "claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is "
+                    "already listed in Scopes, remove it there too."
                 ),
                 "default": True,
             },

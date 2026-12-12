@@ -28,7 +28,7 @@ Configure in **Settings → Security → Authentication Method → OIDC**.
 | Display Name Claim | Claim used for the user's display name (falls back to `name` if missing) | `name` |
 | Admin Group Name | Group granted admin access. Leave empty for database-only roles | — |
 | Use Admin Group for Authorization | Toggle group-based admin detection | `true` |
-| Request Group Claim as Scope | Automatically request the Group Claim Name as a scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp) | `true` |
+| Request Group Claim as Scope | Automatically request the Group Claim Name as a scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). If the group claim is already listed in **Scopes** (older versions added it there automatically), remove it there too: turning this off in the UI does that for you, but setting `OIDC_REQUEST_GROUP_SCOPE=false` as an environment variable does not | `true` |
 | Auto-Provision Users | Create accounts on first login | `true` |
 | Login Button Label | Custom text for the sign-in button | — |
 
