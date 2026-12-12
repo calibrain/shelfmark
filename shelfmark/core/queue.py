@@ -204,28 +204,28 @@ class BookQueue:
         limit). A task passed over keeps its place: it goes back with the same priority and
         arrival time, so it is first in line once there is room.
         """
-        passed_over: list[QueueItem] = []
+        passed_over: list[tuple[QueueItem, int | None]] = []
         try:
             # Use iterative approach to avoid stack overflow if many items are cancelled
             while True:
-                try:
-                    queue_item = self._queue.get_nowait()
-                except queue.Empty:
-                    return None
-                task_id = queue_item.book_id  # QueueItem uses book_id as the ID field
-
                 with self._lock:
+                    try:
+                        queue_item = self._queue.get_nowait()
+                    except queue.Empty:
+                        return None
+                    task_id = queue_item.book_id  # QueueItem uses book_id as the ID field
+
                     # Check if task was cancelled while in queue
                     if task_id in self._status and self._status[task_id] == QueueStatus.CANCELLED:
                         continue  # Skip cancelled items, try next
 
                     if task_id in self._recording:
-                        passed_over.append(queue_item)
+                        passed_over.append((queue_item, self._attempts.get(task_id)))
                         pending = self._pending_recording_hooks.pop(task_id, None)
                     else:
                         task = self._task_data.get(task_id)
                         if accept is not None and task is not None and not accept(task):
-                            passed_over.append(queue_item)
+                            passed_over.append((queue_item, self._attempts.get(task_id)))
                             continue
 
                         # Create cancellation flag for this download
@@ -241,8 +241,12 @@ class BookQueue:
                     hook, recording_task = pending
                     self._record_queued_task(task_id, recording_task, hook)
         finally:
-            for item in passed_over:
-                self._queue.put(item)
+            with self._lock:
+                for item, number in passed_over:
+                    # A cancel/retry may have queued a new attempt while this
+                    # item was held out of the priority queue.
+                    if self._attempts.get(item.book_id) == number:
+                        self._queue.put(item)
 
     def get_task(self, task_id: str) -> DownloadTask | None:
         """Get a task by its ID."""

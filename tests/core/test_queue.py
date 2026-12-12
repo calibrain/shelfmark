@@ -329,6 +329,31 @@ def test_failed_replacement_history_write_does_not_block_other_tasks():
     assert queue.get_next() is None
 
 
+def test_retry_during_replacement_recording_does_not_restore_old_queue_item():
+    queue = BookQueue()
+    assert queue.add(_make_task())
+    assert queue.get_next() is not None
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    queue.set_queue_hook(lambda *_: False)
+    assert queue.add(_make_task(), replace_completed=True)
+    queue.set_queue_hook(lambda *_: True)
+    record = queue._record_queued_task
+
+    def record_then_retry(task_id, task, hook):
+        # Another request can cancel and retry between successful recording and
+        # the polling worker restoring its temporarily held item.
+        record(task_id, task, lambda *_: True)
+        assert queue.cancel_download(task_id)
+        assert queue.enqueue_existing(task_id)
+
+    with patch.object(queue, "_record_queued_task", side_effect=record_then_retry):
+        assert queue.get_next()[0] == "task-1"
+
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+    assert queue.get_next() is None
+
+
 def test_a_cancel_reaches_a_worker_that_has_not_reported_yet():
     """get_next leaves a task "queued" until its worker's first status update; cancelling it
     then must still set the worker's flag, or a worker that never reports never stops."""
