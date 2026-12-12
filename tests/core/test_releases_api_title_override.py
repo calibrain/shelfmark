@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
+from shelfmark.core.cache import get_metadata_cache
 from shelfmark.metadata_providers import BookMetadata
 from shelfmark.metadata_providers.hardcover import HardcoverProvider
 
@@ -222,21 +223,25 @@ def test_pages_release_editions_beyond_initial_200_row_limit(client, main_module
 
 
 def test_keeps_initial_release_editions_when_pagination_times_out(client, main_module, monkeypatch):
+    get_metadata_cache().clear()
     _authenticate(client)
     provider = HardcoverProvider(api_key="fixture-token")
     french = {"language": "French", "code2": "fr"}
     first_page = [
         {
             "title": "Titre Francais" if i == 0 else f"Edition {i}",
-            "reading_format_id": 2,
+            "reading_format_id": 4 if i == 0 else 2,
             "language": french,
             "users_count": 50 if i == 0 else 1,
         }
         for i in range(200)
     ]
 
+    seen_offsets = []
+
     def execute_query(query, variables, **kwargs):
         if "GetBookReleaseEditions" in query:
+            seen_offsets.append(variables["offset"])
             raise RuntimeError("Hardcover API request timed out")
         return {
             "books": [
@@ -258,5 +263,5 @@ def test_keeps_initial_release_editions_when_pagination_times_out(client, main_m
         languages="French",
         content_type="ebook",
     )
-    assert searched[0] == "Primary Title"
-    assert "Titre Francais" in searched
+    assert seen_offsets == [200]
+    assert searched == ["Primary Title", "Titre Francais"]
