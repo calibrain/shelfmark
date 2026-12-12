@@ -171,6 +171,7 @@ def test_searches_distinct_editions_for_the_requested_language_and_format(
 
 
 def test_pages_release_editions_beyond_initial_200_row_limit(client, main_module, monkeypatch):
+    get_metadata_cache().clear()
     _authenticate(client)
     provider = HardcoverProvider(api_key="fixture-token")
     french = {"language": "French", "code2": "fr"}
