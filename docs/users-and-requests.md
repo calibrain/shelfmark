@@ -63,6 +63,8 @@ Users can configure personal notification routes, separate from the global notif
 
 Route URLs can use `{User}` and `{Email}` in their path or query, filled in from each user's account when a notification is sent. A route is skipped for users without the value it needs, or whose value contains spaces or any of `, ; / \ "` (or is only dots, such as `..`), since those would split it into several targets or change the URL path. The default routes an admin sets under **Settings > Notifications > Default Routes for Users** apply to every user who hasn't set routes of their own and can use any service, so one default such as `mailtos://user:pass@smtp.example.com?to={Email}` reaches each user at their own address. The service a default points to then receives each user's email address, so only use one you trust with it. Routes a user sets themselves stay limited to the personal-route services, e.g. `ntfys://ntfy.sh/shelfmark-{User}`.
 
+The global notification routes on the Notifications tab have no user to fill these in for, so a global route that contains `{User}` or `{Email}` is skipped, and the log says so. Put per-user addresses in **Default Routes for Users**, just below them on the same tab.
+
 ### Request Policy (admin-only)
 
 Admins can override the default ebook/audiobook modes and request rules for individual users. See [Per-User Overrides](#per-user-overrides) below.
@@ -85,7 +87,7 @@ Each content type (ebook, audiobook) has a default mode that sets the baseline:
 |------|-----------|
 | **Download** | Users download directly, no approval needed |
 | **Request Release** | Users pick a specific release, then submit it for admin approval |
-| **Request Book** | Users request the book itself — an admin picks the release and fulfils it |
+| **Request Book** | Users request the book itself — an admin picks the release and fulfils it (or [automatic downloads](hardcover-sync.md#automatic-downloads) do, with **Also fulfil users' book requests** on) |
 | **Blocked** | No downloads or requests allowed |
 
 ### Settings
@@ -123,6 +125,10 @@ Admins can override the default ebook/audiobook modes and request rules for indi
 7. An admin can **reopen** a rejected request, from the Requests tab or from History. It goes back to pending with what the user originally asked for, and shows in the activity list again even if the user had dismissed it. A fulfilled request whose download failed or was cancelled can be reopened the same way: it goes back to pending without its release, and the next automatic search skips the release that failed (an admin can still pick it by hand).
 
 An admin sees who declined a request and when on its card, with the admin note if one was given.
+
+A fulfilled request downloads as the person who made it, not the admin who approved it, so `{User}` in a destination or naming template gives the requester's name.
+
+A search result that already has a pending request carries an amber **Requested** pill for each format it was requested in. The pill comes from the pending requests in the Activity sidebar and goes when the request is decided, so a fulfilled, rejected or cancelled request doesn't show one.
 
 ### Retrying a failed release
 
