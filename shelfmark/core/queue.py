@@ -39,6 +39,22 @@ def _coerce_status_timeout_seconds(value: object, *, default: int) -> int:
     return default
 
 
+class AttemptFlag(Event):
+    """The cancel flag of one attempt at a task, as handed out by ``BookQueue.get_next``.
+
+    When a newer attempt at the same task is queued, the queue sets the flag and ``replaced``.
+    The older attempt's worker may still be running, and the task belongs to the newer
+    attempt now.
+    """
+
+    replaced = False
+
+
+def is_replaced(attempt: Event | None) -> bool:
+    """Whether ``attempt`` is the flag of an attempt that a newer one has replaced."""
+    return isinstance(attempt, AttemptFlag) and attempt.replaced
+
+
 class BookQueue:
     """Thread-safe download queue manager with priority support and cancellation."""
 
@@ -51,6 +67,9 @@ class BookQueue:
         self._status_timestamps: dict[str, datetime] = {}  # Track when each status was last updated
         self._cancel_flags: dict[str, Event] = {}  # Cancellation flags for active downloads
         self._active_downloads: dict[str, bool] = {}  # Track currently downloading tasks
+        # The flag of the attempt each task was last handed out with. Unlike _cancel_flags it
+        # is kept after the task finishes, until a newer attempt replaces it.
+        self._attempt_flags: dict[str, AttemptFlag] = {}
         # A new number each time a task is queued, so work begun for one attempt can tell
         # that another has replaced it. Never reused.
         self._attempts: dict[str, int] = {}
@@ -135,6 +154,10 @@ class BookQueue:
                 task.added_time = time.time()
             task.finished_at = None
 
+            # A task cancelled while queued keeps its entry; without this it would be handed
+            # out twice.
+            self._remove_queue_entries_locked(task_id)
+            self._replace_attempt_locked(task_id)
             queue_item = QueueItem(task_id, task.priority, task.added_time)
             self._queue.put(queue_item)
             self._task_data[task_id] = task
@@ -188,7 +211,9 @@ class BookQueue:
                         continue
 
                     # Create cancellation flag for this download
-                    cancel_flag = Event()
+                    self._replace_attempt_locked(task_id)
+                    cancel_flag = AttemptFlag()
+                    self._attempt_flags[task_id] = cancel_flag
                     self._cancel_flags[task_id] = cancel_flag
                     self._active_downloads[task_id] = True
                 return task_id, cancel_flag
@@ -205,6 +230,27 @@ class BookQueue:
         """Get queue status for a task id."""
         with self._lock:
             return self._status.get(task_id)
+
+    def _replace_attempt_locked(self, task_id: str) -> None:
+        """Tell the worker of the task's last attempt, if any, that a newer attempt replaces it."""
+        attempt = self._attempt_flags.pop(task_id, None)
+        if attempt is not None:
+            attempt.replaced = True
+            attempt.set()
+
+    def _remove_queue_entries_locked(self, task_id: str) -> None:
+        kept: list[QueueItem] = []
+        while True:
+            try:
+                # get_next takes entries without holding _lock, so the queue can run out
+                # between an empty() check and the get.
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if item.book_id != task_id:
+                kept.append(item)
+        for item in kept:
+            self._queue.put(item)
 
     def _update_status(self, book_id: str, status: QueueStatus) -> None:
         """Update the status and timestamp for a task."""
@@ -284,26 +330,39 @@ class BookQueue:
                     elif task_id in self._completing:
                         self._pending_completion_hooks[task_id] = (status, hook, task)
 
-    def update_status(self, book_id: str, status: QueueStatus) -> None:
-        """Update status of a book in the queue."""
+    def update_status(
+        self, book_id: str, status: QueueStatus, *, attempt: Event | None = None
+    ) -> None:
+        """Update status of a book in the queue.
+
+        With ``attempt``, nothing changes once a newer attempt has replaced that one.
+        """
         with self._lock:
+            if is_replaced(attempt):
+                return
             hook, hook_task = self._apply_status_locked(book_id, status)
 
         self._run_terminal_hook(book_id, status, hook, hook_task)
 
     def update_download_path(
-        self, task_id: str, download_path: str, *, complete: bool = False
+        self,
+        task_id: str,
+        download_path: str,
+        *,
+        complete: bool = False,
+        attempt: Event | None = None,
     ) -> None:
         """Record where a finished download was delivered, and the identity of each file.
 
         ``complete`` also marks the task complete, in the same locked step, so an attempt
-        that was replaced while its files were being read gets neither.
+        that was replaced while its files were being read gets neither. So does one passed as
+        ``attempt`` once a newer attempt has replaced it.
         """
         with self._lock:
             task = self._task_data.get(task_id)
-            if task is None:
+            if task is None or is_replaced(attempt):
                 return
-            attempt = self._attempts.get(task_id)
+            number = self._attempts.get(task_id)
             delivered = list(dict.fromkeys([download_path, *task.download_paths]))
 
         # Outside the lock: a stat on a slow mount must not hold up every other download.
@@ -313,7 +372,7 @@ class BookQueue:
         hook_task: DownloadTask | None = None
         with self._lock:
             task = self._task_data.get(task_id)
-            if task is None or self._attempts.get(task_id) != attempt:
+            if task is None or self._attempts.get(task_id) != number or is_replaced(attempt):
                 # Cancelled and queued again meanwhile: this path is the old attempt's.
                 return
             task.download_path = download_path
@@ -333,10 +392,12 @@ class BookQueue:
             if task_id in self._task_data:
                 self._task_data[task_id].progress = progress
 
-    def update_status_message(self, task_id: str, message: str) -> None:
-        """Update detailed status message for a task."""
+    def update_status_message(
+        self, task_id: str, message: str, *, attempt: Event | None = None
+    ) -> None:
+        """Update detailed status message for a task, unless ``attempt`` has been replaced."""
         with self._lock:
-            if task_id in self._task_data:
+            if task_id in self._task_data and not is_replaced(attempt):
                 self._task_data[task_id].status_message = message
 
     def get_status(self, user_id: int | None = None) -> dict[QueueStatus, dict[str, DownloadTask]]:
@@ -390,22 +451,29 @@ class BookQueue:
 
             return sorted(queue_items, key=lambda x: (x["priority"], x["added_time"]))
 
-    def cancel_download(self, task_id: str) -> bool:
-        """Cancel an active or queued download."""
+    def cancel_download(self, task_id: str, *, attempt: Event | None = None) -> bool:
+        """Cancel an active or queued download.
+
+        With ``attempt``, a task that a newer attempt has taken over is left alone.
+        """
         with self._lock:
+            if is_replaced(attempt):
+                return False
             current_status = self._status.get(task_id)
 
-            if current_status in [
+            if current_status not in (
+                QueueStatus.QUEUED,
                 QueueStatus.RESOLVING,
                 QueueStatus.LOCATING,
                 QueueStatus.DOWNLOADING,
-            ]:
-                # Signal active download to stop
-                if task_id in self._cancel_flags:
-                    self._cancel_flags[task_id].set()
-            elif current_status != QueueStatus.QUEUED:
+            ):
                 # Not in a cancellable state
                 return False
+
+            # Signal a running download to stop. A task handed to a worker stays "queued"
+            # until the worker's first status update, so its flag is set too.
+            if task_id in self._cancel_flags:
+                self._cancel_flags[task_id].set()
 
             # Write under the same lock so a download that finishes first is not overwritten
             hook, hook_task = self._apply_status_locked(task_id, QueueStatus.CANCELLED)
@@ -462,16 +530,11 @@ class BookQueue:
             # Ensure task doesn't appear active while waiting for retry.
             self._active_downloads.pop(task_id, None)
             self._cancel_flags.pop(task_id, None)
+            # A worker still running the last attempt must stop and leave the task alone.
+            self._replace_attempt_locked(task_id)
 
             # De-duplicate queue entries for this task id.
-            temp_items: list[QueueItem] = []
-            while not self._queue.empty():
-                item = self._queue.get_nowait()
-                if item.book_id != task_id:
-                    temp_items.append(item)
-
-            for item in temp_items:
-                self._queue.put(item)
+            self._remove_queue_entries_locked(task_id)
 
             queue_item = QueueItem(task_id, task.priority, time.time())
             self._queue.put(queue_item)
@@ -554,6 +617,8 @@ class BookQueue:
                 self._status_timestamps.pop(task_id, None)
                 self._task_data.pop(task_id, None)
                 self._attempts.pop(task_id, None)
+                # A worker still blocked must not touch the task if the release is added again.
+                self._replace_attempt_locked(task_id)
 
 
 # Global instance of BookQueue

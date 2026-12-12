@@ -112,3 +112,23 @@ def test_cancel_before_start(tmp_path):
     assert result is None
     file_link.assert_not_called()
     status.assert_called_with("cancelled", "Cancelled")
+
+
+def test_a_replaced_attempt_leaves_the_file_at_the_shared_path(tmp_path):
+    from shelfmark.core.queue import AttemptFlag
+
+    cancel = AttemptFlag()
+    retry_file = tmp_path / "Krysar (CZ).epub"
+    retry_file.write_bytes(b"r" * 5000)
+
+    def file_link(_ident):
+        # Cancelled and queued again while the link was being resolved; the retry is already
+        # downloading to the same path.
+        cancel.replaced = True
+        cancel.set()
+        return "https://dl.webshare.cz/abc/Krysar%20%28CZ%29.epub"
+
+    result, _, _ = _run(tmp_path, file_link=file_link, cancel=cancel)
+
+    assert result is None
+    assert retry_file.read_bytes() == b"r" * 5000

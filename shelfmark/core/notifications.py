@@ -752,7 +752,7 @@ def notify_admin(event: NotificationEvent, context: NotificationContext) -> None
         if _USER_ROUTE_PLACEHOLDER_PATTERN.search(url):
             logger.warning(
                 "Skipping global admin notification route containing per-user placeholder(s) "
-                "({User}/{Email}); configure user route defaults for per-user templates"
+                "({User}/{Email}); use Default Routes for Users on the Notifications tab for per-user templates"
             )
             continue
         filtered_urls.append(url)

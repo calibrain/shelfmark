@@ -123,8 +123,10 @@ def test_finalize_download_failure_sets_terminal_error(monkeypatch):
 
     orchestrator._finalize_download_failure("task-3")
 
-    mock_queue.update_status_message.assert_called_once_with("task-3", "Download timed out")
-    mock_queue.update_status.assert_called_once_with("task-3", QueueStatus.ERROR)
+    mock_queue.update_status_message.assert_called_once_with(
+        "task-3", "Download timed out", attempt=None
+    )
+    mock_queue.update_status.assert_called_once_with("task-3", QueueStatus.ERROR, attempt=None)
 
 
 def test_finalize_download_failure_uses_fallback_message(monkeypatch):
@@ -144,9 +146,9 @@ def test_finalize_download_failure_uses_fallback_message(monkeypatch):
     orchestrator._finalize_download_failure("task-4")
 
     mock_queue.update_status_message.assert_called_once_with(
-        "task-4", "Download failed: TimeoutError"
+        "task-4", "Download failed: TimeoutError", attempt=None
     )
-    mock_queue.update_status.assert_called_once_with("task-4", QueueStatus.ERROR)
+    mock_queue.update_status.assert_called_once_with("task-4", QueueStatus.ERROR, attempt=None)
 
 
 def test_callback_error_results_in_terminal_error(monkeypatch):

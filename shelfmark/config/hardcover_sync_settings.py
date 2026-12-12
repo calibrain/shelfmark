@@ -178,7 +178,21 @@ def hardcover_sync_settings() -> list[SettingsField]:
             description=(
                 "Auto-approve and auto-download matching releases for Hardcover requests. "
                 "Another user's request is only approved this way where their request "
-                "policy already lets them download directly; the rest wait for an admin."
+                "policy already lets them download directly; the rest wait for an admin, "
+                "unless the book is already in a library you check, which closes them."
+            ),
+            default=False,
+        ),
+        CheckboxField(
+            key="AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS",
+            label="Also fulfil users' book requests",
+            description=(
+                "For users on Request Book, who leave the choice of release to an admin, "
+                "pick the release automatically as an admin would: the same strict match, "
+                "library check and retries as above, on every source not blocked for them. "
+                "A request nothing matches stays pending for an admin. Requests under "
+                "Request Release, and blocked ones, are not touched. Needs automatic "
+                "downloads to be on."
             ),
             default=False,
         ),

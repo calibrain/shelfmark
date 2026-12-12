@@ -2389,6 +2389,65 @@ class TestAuthorLookup:
 
         assert outcome.status == "no_match"
 
+    def test_an_expired_deadline_before_author_lookup_records_search_error(
+        self, user_db, monkeypatch
+    ):
+        release = self._authorless("The Mummy", "one")
+        asked = self._handler(monkeypatch, {release.download_url: ["Anne Rice"]})
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+        _stub_provider(monkeypatch, _book(title="The Mummy", authors=["Anne Rice"]))
+
+        def _search(*_args, **_kwargs):
+            search_deadline.current().event.set()
+            return None, [release], None
+
+        monkeypatch.setattr(auto_download, "search_source_releases", _search)
+
+        outcome = auto_download.auto_download_request(
+            user_db,
+            row,
+            sources=["audiobookbay"],
+            content_type="audiobook",
+            min_seeders=1,
+            queue_release=lambda *_args, **_kwargs: (True, None),
+            admin_user_id=admin["id"],
+        )
+
+        assert asked == []
+        assert outcome.status == "error"
+        assert "The release search ran out of time" in (outcome.detail or "")
+
+    def test_an_expired_deadline_without_lookup_candidate_keeps_no_match(
+        self, user_db, monkeypatch
+    ):
+        release = self._authorless("Interview with the Vampire", "other")
+        asked = self._handler(monkeypatch, {release.download_url: ["Anne Rice"]})
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+        _stub_provider(monkeypatch, _book(title="The Mummy", authors=["Anne Rice"]))
+
+        def _search(*_args, **_kwargs):
+            search_deadline.current().event.set()
+            return None, [release], None
+
+        monkeypatch.setattr(auto_download, "search_source_releases", _search)
+
+        outcome = auto_download.auto_download_request(
+            user_db,
+            row,
+            sources=["audiobookbay"],
+            content_type="audiobook",
+            min_seeders=1,
+            queue_release=lambda *_args, **_kwargs: (True, None),
+            admin_user_id=admin["id"],
+        )
+
+        assert asked == []
+        assert outcome.status == "no_match"
+
 
 class TestQueryVariants:
     """Simpler titles searched when the request's own title finds no strict match."""
@@ -3873,12 +3932,17 @@ class TestOwnerPolicyGate:
     """
 
     @staticmethod
-    def _setup(monkeypatch, *, policy, auth_mode="builtin", searched=None):
+    def _setup(monkeypatch, *, policy, auth_mode="builtin", searched=None, fulfil_books=False):
         """Turn auto-download on with two sources, the given policy and auth mode.
 
-        Every source has a match.
+        Every source has a match. ``fulfil_books`` is the setting that lets the pass act for
+        users who asked for the book.
         """
-        monkeypatch.setattr(auto_download, "app_config", _Config(AUTO_DOWNLOAD_ENABLED=True))
+        monkeypatch.setattr(
+            auto_download,
+            "app_config",
+            _Config(AUTO_DOWNLOAD_ENABLED=True, AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS=fulfil_books),
+        )
         monkeypatch.setattr(
             auto_download, "_configured_source_priority", lambda _ct: ["first", "second"]
         )
@@ -3908,7 +3972,10 @@ class TestOwnerPolicyGate:
             user_db, queue_release=self._queue, admin_user_id=admin["id"]
         )
 
-    APPROVAL = {"REQUESTS_ENABLED": True, "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "request_book"}
+    # A user who must pick a release, and have it approved, is not one the pass acts for.
+    APPROVAL = {"REQUESTS_ENABLED": True, "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "request_release"}
+    # A user who asks for the book and leaves the release to an admin.
+    BOOK = {"REQUESTS_ENABLED": True, "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "request_book"}
     DIRECT = {"REQUESTS_ENABLED": True, "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "download"}
 
     def test_a_request_awaiting_approval_is_left_exactly_as_it_was(self, user_db, monkeypatch):
@@ -3925,6 +3992,105 @@ class TestOwnerPolicyGate:
         assert searched == []
         # No backoff state, note or review: the same as a manual request awaiting review.
         assert user_db.get_request(row["id"]) == row
+
+    def test_a_book_request_is_fulfilled_on_every_source_not_blocked_for_the_user(
+        self, user_db, monkeypatch
+    ):
+        """Asking for the book leaves the release to an admin, and the pass stands in."""
+        searched: list[str] = []
+        self._setup(monkeypatch, policy=self.BOOK, searched=searched, fulfil_books=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["queued"] == 1
+        assert summary.get("awaiting_approval", 0) == 0
+        assert searched == ["first"]
+        assert user_db.get_request(row["id"])["status"] == "fulfilled"
+
+    def test_a_book_request_is_left_alone_while_the_setting_is_off(self, user_db, monkeypatch):
+        """Without the setting a Request Book user's request waits for an admin, as before."""
+        searched: list[str] = []
+        self._setup(monkeypatch, policy=self.BOOK, searched=searched)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["awaiting_approval"] == 1
+        assert searched == []
+        assert user_db.get_request(row["id"]) == row
+
+    def test_a_book_request_skips_a_source_blocked_for_the_user(self, user_db, monkeypatch):
+        """A rule that blocks a source keeps the pass off it, as it keeps the user off it."""
+        searched: list[str] = []
+        policy = {
+            **self.BOOK,
+            "REQUEST_POLICY_RULES": [
+                {"source": "first", "content_type": "audiobook", "mode": "blocked"}
+            ],
+        }
+        self._setup(monkeypatch, policy=policy, searched=searched, fulfil_books=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["queued"] == 1
+        assert searched == ["second"]
+        assert user_db.get_request(row["id"])["status"] == "fulfilled"
+
+    def test_a_book_request_whose_owner_is_now_blocked_is_left_alone(self, user_db, monkeypatch):
+        """The owner's policy as it is now decides, not the one the request was made under."""
+        policy = {"REQUESTS_ENABLED": True, "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "blocked"}
+        searched: list[str] = []
+        self._setup(monkeypatch, policy=policy, searched=searched, fulfil_books=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["awaiting_approval"] == 1
+        assert searched == []
+        assert user_db.get_request(row["id"]) == row
+
+    def test_a_book_request_whose_owner_must_now_pick_a_release_is_left_alone(
+        self, user_db, monkeypatch
+    ):
+        """A user moved to request-a-release is no longer asking an admin to choose."""
+        searched: list[str] = []
+        self._setup(monkeypatch, policy=self.APPROVAL, searched=searched, fulfil_books=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["awaiting_approval"] == 1
+        assert searched == []
+        assert user_db.get_request(row["id"]) == row
+
+    def test_a_release_level_request_is_not_taken_for_a_book_request(self, user_db, monkeypatch):
+        """Only a request for the book itself is left to the pass; a chosen release is not."""
+        searched: list[str] = []
+        self._setup(monkeypatch, policy=self.BOOK, searched=searched, fulfil_books=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+        monkeypatch.setitem(row, "request_level", "release")
+
+        sources = auto_download.OwnerPolicy(user_db).download_sources(
+            row, "audiobook", ["first", "second"]
+        )
+
+        assert sources == []
+        assert searched == []
+        assert admin["id"]
 
     def test_a_request_the_owner_could_download_directly_is_fulfilled(self, user_db, monkeypatch):
         self._setup(monkeypatch, policy=self.DIRECT)
@@ -3959,6 +4125,237 @@ class TestOwnerPolicyGate:
         summary = self._run(user_db, admin)
 
         assert summary["awaiting_approval"] == 1
+        assert user_db.get_request(row["id"]) == row
+
+    @staticmethod
+    def _shelf(monkeypatch, *, holds, content_types=("audiobook",)):
+        """Put the book on the shelf (or not) for the given library content types."""
+        monkeypatch.setattr(
+            "shelfmark.core.library_index.enabled_content_types", lambda: list(content_types)
+        )
+        monkeypatch.setattr(
+            "shelfmark.core.library_index.is_in_library", lambda *_args, **_kwargs: holds
+        )
+
+    def test_an_approval_request_for_a_book_in_the_library_is_closed(self, user_db, monkeypatch):
+        """Nothing is left to approve, so the request is closed without searching anything."""
+        searched: list[str] = []
+        self._setup(monkeypatch, policy=self.APPROVAL, searched=searched)
+        self._shelf(monkeypatch, holds=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        closed = user_db.get_request(row["id"])
+        assert summary["in_library"] == 1
+        assert summary.get("awaiting_approval", 0) == 0
+        assert searched == []
+        assert closed["status"] == "fulfilled"
+        assert closed["admin_note"] == auto_download.IN_LIBRARY_NOTE
+        assert closed["reviewed_by"] == admin["id"]
+
+    def test_a_request_release_policy_request_in_the_library_is_closed(self, user_db, monkeypatch):
+        """A policy that asks for a release is as much an approval policy as asking for a book."""
+        policy = {
+            "REQUESTS_ENABLED": True,
+            "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "request_release",
+        }
+        self._setup(monkeypatch, policy=policy)
+        self._shelf(monkeypatch, holds=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["in_library"] == 1
+        assert user_db.get_request(row["id"])["status"] == "fulfilled"
+
+    def test_a_blocked_request_in_the_library_is_left_alone(self, user_db, monkeypatch):
+        """A content type the owner may not request is not the pass's to close."""
+        policy = {"REQUESTS_ENABLED": True, "REQUEST_POLICY_DEFAULT_AUDIOBOOK": "blocked"}
+        self._setup(monkeypatch, policy=policy)
+        self._shelf(monkeypatch, holds=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["awaiting_approval"] == 1
+        assert summary["in_library"] == 0
+        assert user_db.get_request(row["id"]) == row
+
+    def test_an_approval_request_for_a_book_not_in_the_library_stays_pending(
+        self, user_db, monkeypatch
+    ):
+        """With the library checked and the book missing, the admin still has it to review."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        self._shelf(monkeypatch, holds=False)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        left = user_db.get_request(row["id"])
+        assert summary["awaiting_approval"] == 1
+        assert left["status"] == "pending"
+        assert left["admin_note"] == row["admin_note"]
+        assert auto_download.LIBRARY_CHECK_KEY in left["book_data"]
+
+    def _count_library_checks(self, monkeypatch, *, holds):
+        """Answer the library check as ``holds`` and return a list that records each call."""
+        calls: list[object] = []
+
+        def _is_in_library(book, *_args, **_kwargs):
+            calls.append(book)
+            return holds
+
+        monkeypatch.setattr(
+            "shelfmark.core.library_index.enabled_content_types", lambda: ["audiobook"]
+        )
+        monkeypatch.setattr("shelfmark.core.library_index.is_in_library", _is_in_library)
+        return calls
+
+    def test_a_request_checked_recently_is_not_looked_up_again(self, user_db, monkeypatch):
+        """A second pass leaves a request that was just checked alone, with no lookup."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        calls = self._count_library_checks(monkeypatch, holds=False)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        _pending_request(user_db, reader["id"])
+
+        self._run(user_db, admin)
+        summary = self._run(user_db, admin)
+
+        assert len(calls) == 1
+        assert summary["awaiting_approval"] == 1
+
+    def test_a_manual_sync_checks_the_library_again(self, user_db, monkeypatch):
+        """Sync now ignores the wait, as it does for the no-match backoff."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        calls = self._count_library_checks(monkeypatch, holds=False)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        _pending_request(user_db, reader["id"])
+
+        self._run(user_db, admin)
+        auto_download.auto_download_pending(
+            user_db, queue_release=self._queue, admin_user_id=admin["id"], ignore_backoff=True
+        )
+
+        assert len(calls) == 2
+
+    def test_a_request_is_checked_again_a_day_later_and_closed_once_the_book_arrives(
+        self, user_db, monkeypatch
+    ):
+        """A book added to the library closes its waiting request on the next day's check."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        stale = (datetime.now(UTC) - timedelta(days=1, minutes=5)).isoformat(timespec="seconds")
+        row = _pending_request(user_db, reader["id"], **{auto_download.LIBRARY_CHECK_KEY: stale})
+        self._shelf(monkeypatch, holds=True)
+
+        summary = self._run(user_db, admin)
+
+        assert summary["in_library"] == 1
+        assert user_db.get_request(row["id"])["status"] == "fulfilled"
+
+    def test_a_failure_closing_one_request_does_not_stop_the_pass(self, user_db, monkeypatch):
+        """A database error on one waiting request is counted and the next request is handled."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        self._shelf(monkeypatch, holds=True)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        first = _pending_request(user_db, reader["id"])
+        second = _pending_request(user_db, reader["id"])
+        real_update = user_db.update_request
+
+        def _update(request_id, **fields):
+            """Fail the first request's update the way a locked database would."""
+            if request_id == first["id"]:
+                raise sqlite3.OperationalError("database is locked")
+            return real_update(request_id, **fields)
+
+        monkeypatch.setattr(user_db, "update_request", _update)
+
+        summary = self._run(user_db, admin)
+
+        assert summary["error"] == 1
+        assert summary["in_library"] == 1
+        assert user_db.get_request(first["id"])["status"] == "pending"
+        assert user_db.get_request(second["id"])["status"] == "fulfilled"
+
+    def test_no_library_for_the_content_type_means_no_lookup(self, user_db, monkeypatch):
+        """Without a library to ask, the metadata provider is not called for the request."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        self._shelf(monkeypatch, holds=True, content_types=("ebook",))
+
+        asked: list[object] = []
+
+        def _record_lookup(*args, **_kwargs):
+            asked.append(args)
+
+        monkeypatch.setattr("shelfmark.metadata_providers.get_provider", _record_lookup)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert asked == []
+        assert summary["awaiting_approval"] == 1
+        assert user_db.get_request(row["id"]) == row
+
+    def test_an_unreadable_library_leaves_the_approval_request_pending(self, user_db, monkeypatch):
+        """The check fails closed: a library that cannot be read closes nothing."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        monkeypatch.setattr(
+            "shelfmark.core.library_index.enabled_content_types", lambda: ["audiobook"]
+        )
+
+        def _unreadable(*_args, **_kwargs):
+            raise library_index.LibraryUnavailableError("down")
+
+        monkeypatch.setattr("shelfmark.core.library_index.is_in_library", _unreadable)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["error"] == 1
+        assert summary["in_library"] == 0
+        assert summary.get("awaiting_approval", 0) == 0
+        assert user_db.get_request(row["id"]) == row
+
+    def test_a_failed_metadata_lookup_is_an_error_and_leaves_the_request_pending(
+        self, user_db, monkeypatch
+    ):
+        """A provider that cannot answer is counted, and the request is tried again next pass."""
+        self._setup(monkeypatch, policy=self.APPROVAL)
+        self._shelf(monkeypatch, holds=True)
+
+        class _Down:
+            def get_book(self, _book_id):
+                raise RuntimeError("provider down")
+
+        monkeypatch.setattr(
+            "shelfmark.metadata_providers.get_provider", lambda *_args, **_kwargs: _Down()
+        )
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+
+        summary = self._run(user_db, admin)
+
+        assert summary["error"] == 1
+        assert summary["in_library"] == 0
+        assert summary.get("awaiting_approval", 0) == 0
         assert user_db.get_request(row["id"]) == row
 
     def test_only_the_sources_the_owner_may_download_from_are_searched(self, user_db, monkeypatch):

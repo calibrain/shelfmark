@@ -26,6 +26,7 @@ from shelfmark.core.path_mappings import (
     parse_remote_path_mappings,
     remap_remote_to_local_with_match,
 )
+from shelfmark.core.queue import is_replaced
 from shelfmark.download.activity import release_activity_grace, request_activity_grace
 from shelfmark.download.clients.base_handler import (
     COMPLETED_PATH_MAX_ATTEMPTS as _DEFAULT_COMPLETED_PATH_MAX_ATTEMPTS,
@@ -600,8 +601,10 @@ class SlskdHandler(DownloadHandler):
             if local_paths is None:
                 if cancel_flag.is_set():
                     # The transfers finished, so nothing is left to stop, but their records
-                    # (and the transfer ids) would stay in slskd's list for good.
-                    self._cancel_transfers(client, spec, remove=True)
+                    # (and the transfer ids) would stay in slskd's list for good. A newer
+                    # attempt that joined them clears them itself.
+                    if not is_replaced(cancel_flag):
+                        self._cancel_transfers(client, spec, remove=True)
                     status_callback("cancelled", "Cancelled")
                 return None
 
@@ -611,7 +614,7 @@ class SlskdHandler(DownloadHandler):
             status_callback("error", str(e))
             return None
 
-        if result is not None:
+        if result is not None and not is_replaced(cancel_flag):
             self._cleanup_refs[task.task_id] = (client, spec.username, transfer_ids, local_paths)
         return result
 
@@ -647,6 +650,9 @@ class SlskdHandler(DownloadHandler):
                         break
                     continue
 
+                if is_replaced(cancel_flag):
+                    # Replaced while waiting for slskd. The transfers may be the retry's now.
+                    return None
                 snap = _snapshot(transfers, spec)
                 if snap.found < len(spec.files):
                     missing_polls += 1
@@ -710,7 +716,8 @@ class SlskdHandler(DownloadHandler):
                     break
 
             # Cancelled
-            self._cancel_transfers(client, spec, remove=True)
+            if not is_replaced(cancel_flag):
+                self._cancel_transfers(client, spec, remove=True)
             status_callback("cancelled", "Cancelled")
             return None
         finally:
@@ -864,7 +871,7 @@ class SlskdHandler(DownloadHandler):
         if _folder_complete(folder, expected):
             logger.info("slskd: %s already holds the files for %s", folder, task.task_id)
             progress_callback(100.0)
-            return self._finish_isolated(task, client, spec.username, [], folder)
+            return self._finish_isolated(task, client, spec.username, [], folder, cancel_flag)
         # An earlier attempt's files (a restart, or a cleanup that failed). They are finished,
         # since slskd moves a file in only once it is complete, so slskd will fetch them again
         # and rename the new copies; left here, the folder could never match.
@@ -913,8 +920,9 @@ class SlskdHandler(DownloadHandler):
             if unresolved:
                 first = unresolved[0].get("message") or "unknown reason"
                 status_callback("error", f"slskd refused {len(unresolved)} file(s): {first}")
-                self._cancel_ids(client, spec.username, list(ids.values()))
-                _discard_folder(folder)
+                if not is_replaced(cancel_flag):
+                    self._cancel_ids(client, spec.username, list(ids.values()))
+                    _discard_folder(folder)
                 return None
         if not ids:
             status_callback("error", "slskd did not queue any of the files")
@@ -931,9 +939,10 @@ class SlskdHandler(DownloadHandler):
             progress_callback,
             status_callback,
         )
-        if result is None:
+        if result is None and not is_replaced(cancel_flag):
             # Failed or cancelled, and the transfers are stopped. A retry reuses this folder,
-            # so the files that did arrive must not be left to break it.
+            # so the files that did arrive must not be left to break it. A retry already
+            # running is downloading into it.
             _discard_folder(folder)
         return result
 
@@ -1006,6 +1015,9 @@ class SlskdHandler(DownloadHandler):
                         break
                     continue
 
+                if is_replaced(cancel_flag):
+                    # Replaced while waiting for slskd. The transfers may be the retry's now.
+                    return None
                 present = {n: r for n, r in records.items() if r is not None}
                 gone = [n for n, r in records.items() if r is None]
                 failed = [
@@ -1049,7 +1061,7 @@ class SlskdHandler(DownloadHandler):
                     if _folder_complete(folder, expected):
                         progress_callback(100.0)
                         return self._finish_isolated(
-                            task, client, spec.username, transfer_ids, folder
+                            task, client, spec.username, transfer_ids, folder, cancel_flag
                         )
                     missing_polls += 1
                     if missing_polls >= MAX_MISSING_POLLS:
@@ -1081,7 +1093,8 @@ class SlskdHandler(DownloadHandler):
                 if cancel_flag.wait(timeout=poll_interval):
                     break
 
-            self._cancel_ids(client, spec.username, transfer_ids)
+            if not is_replaced(cancel_flag):
+                self._cancel_ids(client, spec.username, transfer_ids)
             status_callback("cancelled", "Cancelled")
             return None
         finally:
@@ -1144,7 +1157,9 @@ class SlskdHandler(DownloadHandler):
                     return None
                 if _folder_complete(folder, expected):
                     progress_callback(100.0)
-                    return self._finish_isolated(task, client, spec.username, transfer_ids, folder)
+                    return self._finish_isolated(
+                        task, client, spec.username, transfer_ids, folder, cancel_flag
+                    )
                 if attempt < attempts:
                     status_callback("locating", "Waiting for completed files...")
                     if cancel_flag.wait(timeout=retry_interval):
@@ -1167,9 +1182,11 @@ class SlskdHandler(DownloadHandler):
         username: str,
         transfer_ids: list[str],
         folder: Path,
+        cancel_flag: Event,
     ) -> str:
         task.original_download_path = str(folder)
-        self._isolated_refs[task.task_id] = (client, username, transfer_ids, folder)
+        if not is_replaced(cancel_flag):
+            self._isolated_refs[task.task_id] = (client, username, transfer_ids, folder)
         logger.debug("slskd download complete: %s", folder)
         return str(folder)
 

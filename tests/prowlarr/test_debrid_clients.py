@@ -6,10 +6,13 @@ magnet is what made Real-Debrid answer /torrents/addMagnet with a bare 404.
 """
 
 import hashlib
+import io
+import zipfile
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from shelfmark.core.models import DownloadTask
 from shelfmark.core.redaction import safe_url
 from shelfmark.download.clients import DownloadState
 from shelfmark.download.clients.alldebrid import AllDebridClient
@@ -21,6 +24,7 @@ from shelfmark.download.clients.torrent_utils import (
     resolve_debrid_upload,
 )
 from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.postprocess.transfer import process_directory
 
 _PROWLARR_PROXY_URL = "https://prowlarr.example/api/v1/indexer/1/download?apikey=k&link=abc"
 _MAGNET = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Dune"
@@ -241,6 +245,72 @@ class TestRealDebridStatus:
         assert status.state == DownloadState.ERROR
         assert state.phase == "error"
         assert state.error_message == "Real-Debrid status error: dead"
+
+    @staticmethod
+    def _mock_retrieval(monkeypatch, filename, data):
+        response = MagicMock()
+        response.json.return_value = {
+            "filename": filename,
+            "download": "https://cdn.example/download",
+        }
+        post = MagicMock(return_value=response)
+        monkeypatch.setattr("shelfmark.download.clients.realdebrid._session.post", post)
+        monkeypatch.setattr(
+            "shelfmark.download.clients.realdebrid.download_url",
+            lambda *_args, **_kwargs: io.BytesIO(data),
+        )
+        return post
+
+    def test_bundle_containing_book_after_metadata_imports(self, tmp_path, monkeypatch):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("release/metadata.xml", "<meta/>")
+            archive.writestr("release/book.epub", b"book payload")
+        self._mock_retrieval(monkeypatch, "release.zip", data.getvalue())
+        client = self._client()
+        client._api_key = "test-key"
+        state = self._state(tmp_path / "staged")
+        files = [
+            {"selected": 1, "path": "/metadata.sqlite"},
+            {"selected": 1, "path": "/metadata.xml"},
+            {"selected": 1, "path": "/book.epub"},
+        ]
+
+        client._process_and_download(state, ["https://real-debrid.example/bundle"], files)
+
+        assert state.phase == "complete"
+        assert state.progress == 100
+        assert (state.target_dir / "release.zip").is_file()
+        task = DownloadTask(
+            task_id="rd-bundle", source="prowlarr", title="Book", content_type="ebook"
+        )
+        destination = tmp_path / "library"
+        destination.mkdir()
+        imported, error = process_directory(state.target_dir, destination, task)
+        assert error is None
+        assert len(imported) == 1
+        assert imported[0].parent == destination
+        assert imported[0].suffix == ".epub"
+        assert imported[0].read_bytes() == b"book payload"
+
+    def test_individual_links_still_select_books_and_preserve_relative_paths(
+        self, tmp_path, monkeypatch
+    ):
+        post = self._mock_retrieval(monkeypatch, "cdn-name.pdf", b"book payload")
+        client = self._client()
+        client._api_key = "test-key"
+        state = self._state(tmp_path)
+        links = ["https://real-debrid.example/metadata", "https://real-debrid.example/book"]
+        files = [
+            {"selected": 1, "path": "/metadata.xml"},
+            {"selected": 1, "path": "/nested/book.pdf"},
+        ]
+
+        client._process_and_download(state, links, files)
+
+        post.assert_called_once()
+        assert post.call_args.kwargs["data"] == {"link": links[1]}
+        assert (tmp_path / "nested/book.pdf").read_bytes() == b"book payload"
 
 
 class TestAllDebridAdd:

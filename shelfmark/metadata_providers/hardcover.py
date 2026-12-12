@@ -5,6 +5,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,7 +30,7 @@ from shelfmark.core.settings_registry import (
     SettingsField,
     register_settings,
 )
-from shelfmark.core.text_match import strip_alternate_title
+from shelfmark.core.text_match import is_genre_descriptor, strip_alternate_title
 from shelfmark.download.network import NetworkSession
 from shelfmark.metadata_providers import (
     BookMetadata,
@@ -776,6 +777,12 @@ def _normalize_search_text(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
+def _fold_name(value: str) -> str:
+    """A name for comparing what someone typed with Hardcover's: case and accents dropped."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(char for char in decomposed if not unicodedata.combining(char)).casefold()
+
+
 def _unwrap_hit_document(hit: Any) -> dict[str, Any] | None:
     """Extract the document dict from a Typesense hit, or return None."""
     if not isinstance(hit, dict):
@@ -896,34 +903,6 @@ def _is_series_position(text: str) -> bool:
             text.strip().lower(),
         )
     )
-
-
-def _is_genre_descriptor(text: str) -> bool:
-    normalized = text.strip().lower()
-
-    # e.g. "A Novel", "An Epic Fantasy", etc. These add noise to indexer queries.
-    if normalized in {"a novel", "a novella", "a story", "a memoir"}:
-        return True
-
-    # Descriptive subtitles like "A [Name] Novel", "An [Name] Mystery", etc.
-    genre_words = (
-        "novel",
-        "novella",
-        "story",
-        "memoir",
-        "tale",
-        "thriller",
-        "mystery",
-        "romance",
-        "adventure",
-        "epic",
-        "saga",
-        "chronicle",
-        "fantasy",
-        "novel-in-stories",
-    )
-    genre_pattern = "|".join(re.escape(w) for w in genre_words)
-    return bool(re.match(rf"^an?\s+.+\s+({genre_pattern})$", normalized))
 
 
 def _strip_parenthetical_suffix(title: str) -> str:
@@ -1052,7 +1031,7 @@ def _compute_search_title(
                 return None
             if prefix_is_series:
                 # "Series: A Novel" names no book either.
-                return None if _is_genre_descriptor(suffix) else suffix
+                return None if is_genre_descriptor(suffix) else suffix
             # "Title: A Novel" only describes the book, so the prefix is the title.
             # Returning None here would search the full title, ": A Novel" and all.
             return prefix
@@ -1705,7 +1684,7 @@ class HardcoverProvider(MetadataProvider):
         if not hits:
             return None
 
-        normalized_lookup = normalized_value.lower()
+        normalized_lookup = _fold_name(normalized_value)
         candidates: list[dict[str, Any]] = []
         for hit in hits:
             item = _unwrap_hit_document(hit)
@@ -1717,20 +1696,32 @@ class HardcoverProvider(MetadataProvider):
             name = str(item.get("name") or "").strip()
             if not name:
                 continue
-            candidates.append({"id": series_id, "name": name})
+            candidates.append(
+                {
+                    "id": series_id,
+                    "name": name,
+                    "readers": coerce_int(item.get("readers_count"), 0),
+                    "books": coerce_int(item.get("books_count"), 0),
+                }
+            )
 
         if not candidates:
             return None
 
-        exact_match = next(
-            (
-                candidate
-                for candidate in candidates
-                if candidate["name"].lower() == normalized_lookup
-            ),
-            None,
+        # Hardcover often lists one series several times (accented and plain spellings, copies
+        # credited to another author), so the name alone does not name one series: of those
+        # that match, the most read wins, and Hardcover's own order breaks a tie.
+        exact_matches = [
+            candidate
+            for candidate in candidates
+            if _fold_name(candidate["name"]) == normalized_lookup
+        ]
+        chosen = (
+            max(exact_matches, key=lambda candidate: (candidate["readers"], candidate["books"]))
+            if exact_matches
+            else candidates[0]
         )
-        return exact_match or candidates[0]
+        return {"id": chosen["id"], "name": chosen["name"]}
 
     @cacheable(
         ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v4"

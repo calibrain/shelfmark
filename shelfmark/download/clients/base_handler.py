@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol, TypeGuard
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.queue import is_replaced
 from shelfmark.core.request_helpers import coerce_int, normalize_optional_text
 from shelfmark.core.utils import AUDIOBOOK_FORMATS, DEFAULT_EBOOK_FORMATS, is_audiobook
 from shelfmark.download import torrent_ledger
@@ -663,6 +664,32 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 e,
             )
 
+    def _end_cancelled_download(
+        self,
+        client: DownloadClient,
+        download_id: str,
+        protocol: str,
+        status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event,
+        *,
+        remove_if_unstarted: bool,
+    ) -> None:
+        if is_replaced(cancel_flag):
+            # A newer attempt at this task may have joined the same job, so it stays.
+            logger.info(
+                "Download cancelled; leaving %s in %s to the attempt that replaced it",
+                download_id,
+                client.name,
+            )
+            return
+        self._handle_cancelled_download(
+            client,
+            download_id,
+            protocol,
+            status_callback,
+            remove_if_unstarted=remove_if_unstarted,
+        )
+
     def _handle_cancelled_download(
         self,
         client: DownloadClient,
@@ -1187,7 +1214,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         status_callback=status_callback,
                     )
 
-                    if result:
+                    if result and not is_replaced(cancel_flag):
                         self._on_download_complete(task)
                         self._cleanup_refs[task.task_id] = (
                             client,
@@ -1203,6 +1230,10 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 logger.info("Existing download in progress, joining poll loop")
                 status_callback("downloading", "Resuming existing download")
             else:
+                if is_replaced(cancel_flag):
+                    # Replaced while looking: a job added now would be left to a retry that
+                    # has added its own.
+                    return None
                 # No existing download - add new
                 refresh_attempted = False
                 while True:
@@ -1332,6 +1363,10 @@ class ExternalClientHandler(DownloadHandler, ABC):
             logger.debug("Starting poll for %s (content_type=%s)", download_id, task.content_type)
             while not cancel_flag.is_set():
                 status = client.get_status(download_id)
+                if is_replaced(cancel_flag):
+                    # Replaced while waiting for the client. What this pass would do (give up
+                    # on a dead torrent, remove a failed job) is the newer attempt's call now.
+                    break
                 progress_callback(status.progress)
                 task.client_queued = status.state == DownloadState.QUEUED
 
@@ -1518,11 +1553,12 @@ class ExternalClientHandler(DownloadHandler, ABC):
 
             # Handle cancellation
             if cancel_flag.is_set():
-                self._handle_cancelled_download(
+                self._end_cancelled_download(
                     client,
                     download_id,
                     protocol,
                     status_callback,
+                    cancel_flag,
                     remove_if_unstarted=added_by_shelfmark,
                 )
                 return None
@@ -1537,11 +1573,12 @@ class ExternalClientHandler(DownloadHandler, ABC):
             )
             if not source_path_obj:
                 if cancel_flag.is_set():
-                    self._handle_cancelled_download(
+                    self._end_cancelled_download(
                         client,
                         download_id,
                         protocol,
                         status_callback,
+                        cancel_flag,
                         remove_if_unstarted=added_by_shelfmark,
                     )
                     return None
@@ -1562,11 +1599,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
         except Exception as e:
             logger.exception("Error during download polling")
             status_callback("error", str(e))
-            self._safe_remove_download(client, download_id, protocol, "polling exception")
+            if not is_replaced(cancel_flag):
+                self._safe_remove_download(client, download_id, protocol, "polling exception")
             return None
 
-        # Clean up on success
-        if result:
+        # Clean up on success. A replaced attempt leaves the job to the newer attempt, which
+        # may have joined it and keeps its own cleanup under the same task id.
+        if result and not is_replaced(cancel_flag):
             self._on_download_complete(task)
             self._cleanup_refs[task.task_id] = (client, download_id, protocol, added_by_shelfmark)
 

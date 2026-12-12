@@ -16,6 +16,7 @@ from shelfmark.config.env import TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import build_filename
+from shelfmark.core.queue import is_replaced
 from shelfmark.download import http as downloader
 from shelfmark.download import network
 from shelfmark.release_sources import DownloadHandler, register_handler
@@ -72,7 +73,9 @@ class WebshareHandler(DownloadHandler):
             status_callback("downloading", "")
             expected_size = downloader.parse_size_string(task.size or "") or 0
             if not self._stream(link, book_path, cancel_flag, progress_callback, expected_size):
-                book_path.unlink(missing_ok=True)
+                # A newer attempt at the same release downloads to the same path.
+                if not is_replaced(cancel_flag):
+                    book_path.unlink(missing_ok=True)
                 status_callback("cancelled", "Cancelled")
                 return None
 
@@ -82,7 +85,7 @@ class WebshareHandler(DownloadHandler):
                 return None
             return str(book_path)
         except (WebshareError, requests.exceptions.RequestException, OSError) as exc:
-            if book_path is not None:
+            if book_path is not None and not is_replaced(cancel_flag):
                 book_path.unlink(missing_ok=True)
             if cancel_flag.is_set():
                 status_callback("cancelled", "Cancelled")
@@ -113,6 +116,9 @@ class WebshareHandler(DownloadHandler):
             response.raise_for_status()
             total = int(response.headers.get("Content-Length") or 0) or expected_size
             written = 0
+            if cancel_flag.is_set():
+                # Before opening: a retry may already be writing to the same path.
+                return False
             with book_path.open("wb") as file:
                 for chunk in response.iter_content(chunk_size=_CHUNK_SIZE):
                     if cancel_flag.is_set():
