@@ -126,6 +126,8 @@ Admins can override the default ebook/audiobook modes and request rules for indi
 
 An admin sees who declined a request and when on its card, with the admin note if one was given.
 
+A fulfilled request downloads as the person who made it, not the admin who approved it, so `{User}` in a destination or naming template gives the requester's name.
+
 A search result that already has a pending request carries an amber **Requested** pill for each format it was requested in. The pill comes from the pending requests in the Activity sidebar and goes when the request is decided, so a fulfilled, rejected or cancelled request doesn't show one.
 
 ### Retrying a failed release
