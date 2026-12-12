@@ -163,6 +163,49 @@ class TestExtractUserInfo:
         assert info["email"] is None
         assert info["display_name"] is None
 
+    def test_extract_uses_custom_display_name_claim(self):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        id_token = {
+            "sub": "user-123",
+            "name": "Real Name",
+            "display_name": "Custom Nick",
+            "preferred_username": "john",
+        }
+        info = extract_user_info(id_token, display_name_claim="display_name")
+        assert info["display_name"] == "Custom Nick"
+
+    def test_extract_custom_display_name_claim_falls_back_to_name(self):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        id_token = {
+            "sub": "user-123",
+            "name": "Real Name",
+            "display_name": "   ",
+        }
+        info = extract_user_info(id_token, display_name_claim="display_name")
+        assert info["display_name"] == "Real Name"
+
+        info_missing = extract_user_info(
+            {"sub": "user-123", "name": "Real Name"}, display_name_claim="nickname"
+        )
+        assert info_missing["display_name"] == "Real Name"
+
+    def test_extract_blank_display_name_claim_uses_name(self):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        id_token = {"sub": "user-123", "name": "Real Name"}
+        info = extract_user_info(id_token, display_name_claim="   ")
+        assert info["display_name"] == "Real Name"
+
+    @pytest.mark.parametrize("value", [42, 3.5, True, ["Nick"], {"nick": "x"}, None])
+    def test_extract_non_string_display_name_claim_falls_back_to_name(self, value):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        id_token = {"sub": "user-123", "name": "Real Name", "display_name": value}
+        info = extract_user_info(id_token, display_name_claim="display_name")
+        assert info["display_name"] == "Real Name"
+
 
 class TestProvisionOIDCUser:
     """Tests for creating/updating users from OIDC claims."""

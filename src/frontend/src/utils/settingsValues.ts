@@ -205,3 +205,59 @@ export function mergeFetchedSettingsWithDirtyValues(
 
   return mergedValues;
 }
+
+function getStringValue(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function getStringArrayValue(value: unknown): string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string') ? value : [];
+}
+
+function getBooleanValue(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+export function getNextOidcScopes(
+  tabValues: Record<string, unknown>,
+  changedKey: string,
+  changedValue: unknown,
+): string[] | null {
+  const currentScopes = getStringArrayValue(tabValues['OIDC_SCOPES']);
+  const groupClaim = getStringValue(tabValues['OIDC_GROUP_CLAIM'], 'groups');
+  const nextUseAdmin =
+    changedKey === 'OIDC_USE_ADMIN_GROUP'
+      ? changedValue
+      : getBooleanValue(tabValues['OIDC_USE_ADMIN_GROUP']);
+  const nextRequestScope =
+    changedKey === 'OIDC_REQUEST_GROUP_SCOPE'
+      ? changedValue
+      : getBooleanValue(tabValues['OIDC_REQUEST_GROUP_SCOPE'], true);
+
+  if (
+    (changedKey === 'OIDC_USE_ADMIN_GROUP' || changedKey === 'OIDC_REQUEST_GROUP_SCOPE') &&
+    typeof changedValue === 'boolean'
+  ) {
+    if (nextUseAdmin === true && nextRequestScope === true) {
+      return groupClaim && !currentScopes.includes(groupClaim)
+        ? [...currentScopes, groupClaim]
+        : null;
+    }
+    return groupClaim && currentScopes.includes(groupClaim)
+      ? currentScopes.filter((s) => s !== groupClaim)
+      : null;
+  }
+
+  if (changedKey === 'OIDC_GROUP_CLAIM' && typeof changedValue === 'string') {
+    if (nextUseAdmin !== true || nextRequestScope !== true) {
+      return null;
+    }
+    const newScopes = currentScopes.filter((s) => s !== groupClaim);
+    if (changedValue && !newScopes.includes(changedValue)) {
+      newScopes.push(changedValue);
+    }
+    return newScopes;
+  }
+
+  return null;
+}
