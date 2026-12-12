@@ -2379,6 +2379,7 @@ How long to keep cached search results before they expire.
 | `NZBGET_PASSWORD` | NZBGet control password | string (secret) | _none_ |
 | `NZBGET_CATEGORY` | Category to assign to book downloads in NZBGet | string | `Books` |
 | `NZBGET_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. | string | _empty string_ |
+| `NZBGET_USER_AGENT` | Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default. | string | _empty string_ |
 | `SABNZBD_URL` | URL of your SABnzbd instance | string | _none_ |
 | `SABNZBD_API_KEY` | Found in SABnzbd: Config > General > API Key | string (secret) | _none_ |
 | `SABNZBD_CATEGORY` | Category to assign to book downloads in SABnzbd | string | `books` |
@@ -2895,6 +2896,15 @@ Category to assign to book downloads in NZBGet
 **Audiobook Category**
 
 Category for audiobook downloads. Leave empty to use the book category.
+
+- **Type:** string
+- **Default:** _empty string_
+
+#### `NZBGET_USER_AGENT`
+
+**Custom User-Agent**
+
+Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default.
 
 - **Type:** string
 - **Default:** _empty string_
