@@ -48,6 +48,7 @@ class NZBGetClient(DownloadClient):
         self.username = config_text(config.get("NZBGET_USERNAME", "nzbget"), "nzbget")
         self.password = config_text(config.get("NZBGET_PASSWORD", ""))
         self._category = config_text(config.get("NZBGET_CATEGORY", "Books"), "Books")
+        self.user_agent = config_text(config.get("NZBGET_USER_AGENT", "")).strip()
 
     @staticmethod
     def is_configured() -> bool:
@@ -96,10 +97,13 @@ class NZBGetClient(DownloadClient):
             separators=(",", ":"),
         )
 
+        headers = {"Content-Type": "application/json"}
+        if self.user_agent:
+            headers["User-Agent"] = self.user_agent
         response = get_session().post(
             rpc_url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             auth=(self.username, self.password),
             timeout=30,
         )
@@ -160,7 +164,8 @@ class NZBGetClient(DownloadClient):
         try:
             # Fetch NZB content from the URL (handles Prowlarr proxy redirects)
             logger.debug("Fetching NZB from: %s", url)
-            response = get_session().get(url, timeout=30)
+            headers = {"User-Agent": self.user_agent} if self.user_agent else None
+            response = get_session().get(url, headers=headers, timeout=30)
             response.raise_for_status()
             nzb_content = base64.b64encode(response.content).decode("ascii")
 
