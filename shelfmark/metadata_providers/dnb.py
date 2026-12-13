@@ -1041,7 +1041,10 @@ def dnb_settings() -> list[SettingsField]:
         CheckboxField(
             key="DNB_OPENLIBRARY_COVERS",
             label="Use Open Library covers",
-            description="Look up missing covers by ISBN in Open Library for DNB results.",
+            description=(
+                "Look up missing covers by ISBN in Open Library for DNB results "
+                "(Open Library covers API limit: 100 requests per 5 minutes per IP)."
+            ),
             default=False,
         ),
         CheckboxField(
