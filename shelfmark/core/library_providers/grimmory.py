@@ -50,7 +50,11 @@ def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str,
     url = normalize_http_url(str(app_config.get("BOOKLORE_HOST", "") or ""))
     username = str(app_config.get("BOOKLORE_USERNAME", "") or "").strip()
     password = str(app_config.get("BOOKLORE_PASSWORD", "") or "")
-    ids_raw = str(setting(app_config, "GRIMMORY_LIBRARY_IDS", "", overrides) or "")
+    # Unlike ``setting()``, a blank form value counts here: blank means every library.
+    if overrides is not None and "GRIMMORY_LIBRARY_IDS" in overrides:
+        ids_raw = str(overrides["GRIMMORY_LIBRARY_IDS"] or "")
+    else:
+        ids_raw = str(app_config.get("GRIMMORY_LIBRARY_IDS", "") or "")
     library_ids = {int(part) for part in ids_raw.split(",") if part.strip().isdigit()}
     return enabled, url, username, password, library_ids
 
@@ -175,8 +179,15 @@ class GrimmoryLibrary:
         _enabled, url, _username, _password, _library_ids = _config(self._overrides)
         return f"Grimmory at {url}" if url else "Grimmory"
 
-    def fingerprint(self) -> None:
-        return None
+    def fingerprint(self) -> tuple[str, str, tuple[int, ...]]:
+        """The server, user and libraries the index answers for.
+
+        Grimmory has no cheap change token, so this names the selection instead: an index
+        built from a test with unsaved library IDs differs from the saved one and is
+        refetched rather than reused.
+        """
+        _enabled, url, username, _password, library_ids = _config(self._overrides)
+        return url, username, tuple(sorted(library_ids))
 
     def fetch_entries(self) -> list[LibraryEntry]:
         _enabled, url, username, password, library_ids = _config(self._overrides)
