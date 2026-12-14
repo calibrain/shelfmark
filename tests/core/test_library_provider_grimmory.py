@@ -248,7 +248,6 @@ def test_provider_is_enabled_only_when_configured(
 
     assert provider.is_enabled() is enabled
     assert provider.describe() == "Grimmory at http://g"
-    assert provider.fingerprint() is None
 
 
 def test_unsaved_form_values_never_change_the_login(config: dict[str, Any]) -> None:
@@ -259,6 +258,45 @@ def test_unsaved_form_values_never_change_the_login(config: dict[str, Any]) -> N
 
     assert provider.describe() == "Grimmory at http://saved"
     assert provider.is_enabled() is False
+
+
+_SAVED_LOGIN = {
+    "LIBRARY_CHECK_GRIMMORY_ENABLED": True,
+    "BOOKLORE_HOST": "http://g",
+    "BOOKLORE_USERNAME": "u",
+    "BOOKLORE_PASSWORD": "p",
+}
+
+
+def test_a_blank_library_id_field_on_the_form_means_every_library(config: dict[str, Any]) -> None:
+    config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "1"})
+
+    assert grimmory._config({"GRIMMORY_LIBRARY_IDS": ""})[4] == set()
+    assert grimmory._config({"GRIMMORY_LIBRARY_IDS": "2, 3"})[4] == {2, 3}
+    assert grimmory._config({})[4] == {1}
+    assert grimmory._config(None)[4] == {1}
+
+
+def test_fingerprint_names_the_selection(config: dict[str, Any]) -> None:
+    config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "2,1"})
+
+    saved = grimmory.GrimmoryLibrary().fingerprint()
+
+    assert saved == ("http://g", "u", (1, 2))
+    assert grimmory.GrimmoryLibrary({"GRIMMORY_LIBRARY_IDS": "1"}).fingerprint() != saved
+
+
+def test_a_test_with_unsaved_library_ids_does_not_replace_the_saved_index(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "1"})
+    _install(monkeypatch, _Session([_book("One", ["A"]), _book("Two", ["B"], library_id=2)]))
+
+    result = library_index.test_connection("grimmory", {"GRIMMORY_LIBRARY_IDS": "2"})
+    entries = library_index.entries_for_provider(grimmory.GrimmoryLibrary(), strict=True)
+
+    assert result["success"] is True
+    assert [sorted(entry.title_tokens) for entry in entries] == [["one"]]
 
 
 def test_fetch_entries_requires_a_login() -> None:

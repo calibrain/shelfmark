@@ -47,8 +47,12 @@ Shelfmark signs in to Grimmory (formerly BookLore) over its REST API and reads t
 authors and ISBNs of every book. It uses the login you set for Grimmory uploads, so
 Grimmory does not need to be the download destination.
 
-1. In **Settings, Downloads, Grimmory**, set the **URL**, **Username** and **Password**
-   and save. The Grimmory user only needs to see the libraries to check.
+1. In **Settings, Downloads**, set the Grimmory **URL**, **Username** and **Password** and
+   save. The Grimmory user only needs to see the libraries to check. The three fields show
+   only while **Output Mode** is Grimmory: with folder or email output, select Grimmory,
+   enter them, select your output again and save. Hidden fields keep the values you
+   entered. With environment variables, set `BOOKLORE_HOST`, `BOOKLORE_USERNAME` and
+   `BOOKLORE_PASSWORD` instead.
 2. In **Settings, General**, turn on **Mark books already in your Grimmory library**.
 3. Leave **Grimmory Library IDs** blank to check every library, or list the IDs to check
    (comma separated).
