@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -31,22 +32,48 @@ def config(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return values
 
 
+class _Raw:
+    """The streamed body, handed out a chunk at a time as urllib3's ``read1`` does."""
+
+    def __init__(self, body: bytes, chunk: int | None = None) -> None:
+        self._body = body
+        self._chunk = chunk
+        self.reads = 0
+
+    def read1(self, amt: int = -1, decode_content: bool = True) -> bytes:
+        size = min(amt, self._chunk or amt)
+        data, self._body = self._body[:size], self._body[size:]
+        self.reads += 1
+        return data
+
+
 class _Response:
     def __init__(
         self,
-        body: str = "",
+        body: str | bytes = "",
         content_type: str = "application/atom+xml",
         status: int = 200,
+        headers: dict[str, str] | None = None,
+        chunk: int | None = None,
     ) -> None:
-        self.content = body.encode()
-        self.text = body
-        self.headers = {"Content-Type": content_type}
+        self.content = body.encode() if isinstance(body, str) else body
+        self.headers = {"Content-Type": content_type, **(headers or {})}
         self.status_code = status
         self.url = ""
+        self.chunk = chunk
+        self.raw = _Raw(self.content, chunk)
+        self.closed = False
+
+    @property
+    def is_redirect(self) -> bool:
+        return self.status_code in (301, 302, 303, 307, 308) and "Location" in self.headers
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
             raise RuntimeError(f"HTTP {self.status_code}")
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class _Session:
@@ -58,13 +85,16 @@ class _Session:
             for url, body in feeds.items()
         }
         self.calls: list[str] = []
+        self.requests: list[dict[str, Any]] = []
 
-    def get(self, url: str, timeout: int = 0) -> _Response:
+    def get(self, url: str, **kwargs: Any) -> _Response:
         self.calls.append(url)
+        self.requests.append(kwargs)
         response = self.feeds.get(url) or _Response(
             "<html><body>gone</body></html>", "text/html", 404
         )
         response.url = url
+        response.raw = _Raw(response.content, response.chunk)  # each request reads it afresh
         return response
 
 
@@ -260,87 +290,85 @@ def test_an_entry_with_no_title_and_no_identifier_is_not_a_book() -> None:
 # --- which entries count as an owned ebook ---------------------------------------------------
 
 
-def test_an_audio_only_entry_does_not_answer_an_ebook_lookup() -> None:
-    element = _entry_xml(
-        _book(
-            "Kiss the Girls",
-            "James Patterson",
-            acquisitions=_acquisition(type_="audio/mpeg", href="/download/1.mp3"),
-        )
-    )
-
-    assert opds._index_entry(element, True) == ("audio", None)
+_ZIP = {"type_": "application/zip", "href": "/download/1.zip"}
 
 
-def test_an_audio_type_outside_the_known_list_is_still_audio() -> None:
-    entry = _entry_xml(
-        _book(
-            "Kiss the Girls",
-            "James Patterson",
-            acquisitions=_acquisition(type_="audio/x-ms-wma", href="/download/1"),
-        )
-    )
-
-    assert opds._index_entry(entry, True) == ("audio", None)
-
-
-def test_a_read_along_epub_with_the_narration_attached_is_an_ebook() -> None:
-    element = _entry_xml(
-        _book(
-            "Kiss the Girls",
-            "James Patterson",
-            acquisitions=(
-                _acquisition(type_="audio/mpeg", href="/download/1.mp3")
-                + _acquisition(type_="application/epub+zip", href="/download/1.epub")
+@pytest.mark.parametrize(
+    ("acquisitions", "kind"),
+    [
+        pytest.param(
+            _acquisition(type_="audio/mpeg", href="/download/1.mp3"), "audio", id="audio only"
+        ),
+        pytest.param(
+            _acquisition(type_="audio/x-ms-wma", href="/download/1"),
+            "audio",
+            id="any audio type is audio",
+        ),
+        pytest.param(
+            _acquisition(type_="audio/mpeg", href="/download/1.mp3")
+            + _acquisition(type_="application/epub+zip", href="/download/1.epub"),
+            "ebook",
+            id="read-along epub with its narration",
+        ),
+        pytest.param(
+            _acquisition(type_="application/octet-stream", href="/f/978/kiss.epub"),
+            "ebook",
+            id="named only by its href suffix",
+        ),
+        pytest.param(
+            _acquisition(**_ZIP, indirect=_indirect("application/epub+zip")),
+            "ebook",
+            id="container counts by what is inside it",
+        ),
+        pytest.param(
+            _acquisition(**_ZIP, indirect=_indirect("audio/mpeg")),
+            "audio",
+            id="container of audio files is an audiobook",
+        ),
+        pytest.param(
+            _acquisition(**_ZIP, indirect=_indirect("audio/mpeg", "application/epub+zip")),
+            "ebook",
+            id="container of an ebook and its narration",
+        ),
+        pytest.param(
+            _acquisition(
+                rel="http://opds-spec.org/acquisition/buy",
+                type_="text/html",
+                href="/shop/1",
+                indirect=(
+                    '<opds:indirectAcquisition type="application/zip">'
+                    '<opds:indirectAcquisition type="audio/mpeg"/>'
+                    "</opds:indirectAcquisition>"
+                ),
             ),
-        )
-    )
-
-    assert opds._index_entry(element, True)[0] == "ebook"
-
-
-def test_a_file_named_only_by_its_href_suffix_still_counts() -> None:
-    element = _entry_xml(
-        _book(
-            "Kiss the Girls",
-            "James Patterson",
-            acquisitions=_acquisition(type_="application/octet-stream", href="/f/978/kiss.epub"),
-        )
-    )
-
-    assert opds._index_entry(element, True)[0] == "ebook"
-
-
-def test_a_book_handed_over_by_a_container_counts_by_what_is_inside_it() -> None:
-    element = _entry_xml(
-        _book(
-            "Kiss the Girls",
-            "James Patterson",
-            acquisitions=_acquisition(
-                type_="application/zip",
-                href="/download/1.zip",
-                indirect=_indirect("application/epub+zip"),
-            ),
-        )
-    )
-
-    assert opds._index_entry(element, True)[0] == "ebook"
-
-
-def test_a_sample_of_a_book_is_not_owning_it() -> None:
-    element = _entry_xml(
-        _book(
-            "Kiss the Girls",
-            "James Patterson",
-            acquisitions=_acquisition(
+            "audio",
+            id="nested containers count by the innermost type",
+        ),
+        pytest.param(
+            _acquisition(type_="application/zip", href="/download/1"),
+            "unknown",
+            id="format shelfmark does not know",
+        ),
+        pytest.param(
+            _acquisition(
                 rel="http://opds-spec.org/acquisition/sample",
                 type_="application/epub+zip",
                 href="/sample.epub",
             ),
-        )
-    )
+            "sample",
+            id="a sample is not owning the book",
+        ),
+    ],
+)
+def test_what_an_entry_hands_over_decides_whether_it_is_an_owned_ebook(
+    acquisitions: str, kind: str
+) -> None:
+    element = _entry_xml(_book("Kiss the Girls", "James Patterson", acquisitions=acquisitions))
 
-    assert opds._index_entry(element, True) == ("sample", None)
+    found, entry = opds._index_entry(element, True)
+
+    assert found == kind
+    assert (entry is None) == (kind in {"audio", "sample"})
 
 
 def test_a_feed_that_lists_books_makes_an_untyped_entry_count() -> None:
@@ -445,7 +473,7 @@ def test_a_page_chain_that_lists_its_reported_count_is_walked(
 def test_a_count_that_drops_during_a_page_chain_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A shrinking count means the pages no longer describe one list (a book stepped over)."""
+    """A shrinking total means the pages no longer describe one list."""
     _install(
         monkeypatch,
         {
@@ -462,6 +490,123 @@ def test_a_count_that_drops_during_a_page_chain_fails(
 
     with pytest.raises(ValueError, match="earlier page reported 4"):
         opds._crawl(opds._config())
+
+
+def test_a_page_chain_that_stops_short_of_its_reported_count_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Half a paged feed is a partial shelf, so the read fails."""
+    _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
+                links='<link rel="next" href="/api/v1/opds?page=2"/>',
+                total=5,
+            ),
+            f"{BASE}?page=2": _feed(
+                entries=_book("Cross", "James Patterson", acquisitions=_acquisition()), total=5
+            ),
+        },
+    )
+
+    with pytest.raises(ValueError, match="list 2 different books of the 5"):
+        opds._crawl(opds._config())
+
+
+def test_a_single_page_short_of_its_reported_count_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
+                total=2,
+            )
+        },
+    )
+
+    with pytest.raises(ValueError, match="list 1 different books of the 2"):
+        opds._crawl(opds._config())
+
+
+def test_overlapping_pages_that_add_up_to_the_reported_count_still_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Grimmory before v3.6.0: pages overlap, so four entries hold only three books."""
+
+    def page(*numbers: int, total: int = 4) -> str:
+        return "".join(
+            _book(
+                f"Book {number}",
+                "James Patterson",
+                entry_id=f"urn:booklore:book:{number}",
+                acquisitions=_acquisition(href=f"/download/{number}.epub"),
+            )
+            for number in numbers
+        )
+
+    _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=page(1, 2),
+                links='<link rel="next" type="application/atom+xml" href="/api/v1/opds?page=2"/>',
+                total=4,
+            ),
+            f"{BASE}?page=2": _feed(entries=page(2, 3), total=4),
+        },
+    )
+
+    with pytest.raises(ValueError, match="list 3 different books of the 4"):
+        opds._crawl(opds._config())
+
+
+def test_a_server_ignoring_its_page_parameter_short_of_its_count_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dropping the repeated page is only safe when the feed had no more books to report."""
+    page = _feed(
+        entries=(
+            _book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+            + _book("Cross", "James Patterson", acquisitions=_acquisition(href="/download/2.epub"))
+        ),
+        links='<link rel="next" href="/api/v1/opds?page=2"/>',
+        total=4,
+    )
+    _install(monkeypatch, {BASE: page, f"{BASE}?page=2": page})
+
+    with pytest.raises(ValueError, match="list 2 different books of the 4"):
+        opds._crawl(opds._config())
+
+
+def test_entry_ids_differing_only_in_case_are_two_books(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Atom compares ids character by character."""
+    _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=(
+                    _book(
+                        "Kiss the Girls",
+                        "James Patterson",
+                        entry_id="urn:book:A",
+                        acquisitions=_acquisition(),
+                    )
+                    + _book(
+                        "Cross",
+                        "James Patterson",
+                        entry_id="urn:book:a",
+                        acquisitions=_acquisition(href="/download/2.epub"),
+                    )
+                ),
+                total=2,
+            )
+        },
+    )
+
+    assert len(opds._crawl(opds._config()).entries) == 2
 
 
 def test_a_later_page_of_a_navigation_feed_is_still_walked(
@@ -592,6 +737,172 @@ def test_a_feed_on_another_address_fails_rather_than_receiving_the_credentials(
     assert all(call.startswith("http://grimmory-server:6060/") for call in session.calls)
 
 
+@pytest.mark.parametrize("rel", ["download", "buy", "borrow", "subscribe", "acquisition"])
+def test_an_acquisition_link_typed_as_a_feed_is_never_followed(
+    monkeypatch: pytest.MonkeyPatch, rel: str
+) -> None:
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book(
+                    "Kiss the Girls",
+                    "James Patterson",
+                    acquisitions=(
+                        _acquisition()
+                        + f'<link rel="{rel}" type="application/atom+xml" href="/shop/1"/>'
+                    ),
+                )
+            )
+        },
+    )
+
+    opds._crawl(opds._config())
+
+    assert session.calls == [BASE]
+
+
+def test_a_related_feed_is_walked_and_is_not_a_book_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rel="related" feed is another catalog page (COPS links a book's author feed so)."""
+    related = '<link rel="related" type="application/atom+xml;profile=opds-catalog" href="/a/1"/>'
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(entries=f"<entry><title>James Patterson</title>{related}</entry>"),
+            "http://grimmory-server:6060/a/1": _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+            ),
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert session.calls == [BASE, "http://grimmory-server:6060/a/1"]
+    assert len(crawl.entries) == 1
+    assert crawl.not_books == 1
+
+
+def test_a_redirect_on_the_catalog_address_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
+    moved = f"{BASE}/"
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _Response("", "text/html", 301, headers={"Location": "/api/v1/opds/"}),
+            moved: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
+                links='<link rel="subsection" type="application/atom+xml" href="sub"/>',
+            ),
+            f"{BASE}/sub": _feed(),
+        },
+    )
+
+    opds._crawl(opds._config())
+
+    # The relative href resolves against where the feed was served from after the redirect.
+    assert session.calls == [BASE, moved, f"{BASE}/sub"]
+    assert all(r["allow_redirects"] is False and r["stream"] is True for r in session.requests)
+
+
+def test_a_redirect_to_another_address_fails_before_it_is_requested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _Response(
+                "", "text/html", 302, headers={"Location": "http://169.254.169.254/latest"}
+            ),
+        },
+    )
+
+    with pytest.raises(ValueError, match="redirects to http://169.254.169.254/latest"):
+        opds._crawl(opds._config())
+    assert session.calls == [BASE]
+
+
+def test_a_redirect_loop_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _install(
+        monkeypatch,
+        {BASE: _Response("", "text/html", 302, headers={"Location": "/api/v1/opds"})},
+    )
+
+    with pytest.raises(ValueError, match="redirects more than"):
+        opds._crawl(opds._config())
+    assert len(session.calls) == opds._MAX_REDIRECTS + 1
+
+
+def test_a_feed_streaming_past_the_size_limit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server that sends no length, or a wrong one, is stopped by what arrives."""
+    monkeypatch.setattr(opds, "_MAX_FEED_BYTES", 1000)
+    body = _feed(entries=_book("x" * 2000, "James Patterson", acquisitions=_acquisition()))
+    session = _install(monkeypatch, {BASE: _Response(body, chunk=100)})
+
+    with pytest.raises(ValueError, match="is larger than"):
+        opds._crawl(opds._config())
+    assert session.feeds[BASE].raw.reads <= 11
+    assert session.feeds[BASE].closed
+
+
+def test_a_server_that_keeps_sending_past_the_time_budget_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The request timeout only bounds a silent socket; a trickling answer is timed as a whole."""
+    clock = [0.0]
+    monkeypatch.setattr(opds, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    body = _feed(entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()))
+    response = _Response(body, chunk=10)
+    session = _install(monkeypatch, {BASE: response})
+    real_get = session.get
+
+    def slow_get(url: str, **kwargs: Any) -> _Response:
+        answer = real_get(url, **kwargs)
+        read1 = answer.raw.read1
+
+        def trickle(amt: int = -1, decode_content: bool = True) -> bytes:
+            clock[0] += 10  # ten seconds a chunk, well inside the socket timeout
+            return read1(amt, decode_content)
+
+        answer.raw.read1 = trickle  # type: ignore[method-assign]
+        return answer
+
+    session.get = slow_get  # type: ignore[method-assign]
+
+    with pytest.raises(ValueError, match=f"took more than {opds._MAX_CRAWL_SECONDS}s"):
+        opds._crawl(opds._config())
+    assert session.feeds[BASE].closed
+
+
+def test_a_request_never_waits_longer_than_the_budget_has_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(opds, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
+                links='<link rel="subsection" type="application/atom+xml" href="/more"/>',
+            ),
+            "http://grimmory-server:6060/more": _feed(),
+        },
+    )
+    real_get = session.get
+
+    def get(url: str, **kwargs: Any) -> _Response:
+        answer = real_get(url, **kwargs)
+        clock[0] += opds._MAX_CRAWL_SECONDS - 5  # the first feed eats all but five seconds
+        return answer
+
+    session.get = get  # type: ignore[method-assign]
+
+    with pytest.raises(ValueError, match="took more than"):
+        opds._crawl(opds._config())
+    assert session.requests[0]["timeout"] == opds._REQUEST_TIMEOUT
+
+
 def test_an_image_facet_or_book_file_is_never_requested(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only feeds are fetched: this check reads the catalog and never downloads a book."""
     session = _install(
@@ -651,7 +962,7 @@ def test_a_web_page_is_followed_to_the_feeds_it_advertises(monkeypatch: pytest.M
     page = (
         "<html><head>"
         '<link rel="alternate" type="application/atom+xml;profile=opds-catalog;kind=acquisition"'
-        ' href="/opds/all"/>'
+        ' href="/opds/new"/>'
         '<link rel="alternate" type="application/atom+xml;profile=opds-catalog;kind=navigation"'
         ' href="/opds/series"/>'
         "</head><body>My books</body></html>"
@@ -660,7 +971,7 @@ def test_a_web_page_is_followed_to_the_feeds_it_advertises(monkeypatch: pytest.M
         monkeypatch,
         {
             BASE: _Response(page, "text/html"),
-            "http://grimmory-server:6060/opds/all": _feed(
+            "http://grimmory-server:6060/opds/new": _feed(
                 entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
             ),
             "http://grimmory-server:6060/opds/series": _feed(
@@ -675,7 +986,7 @@ def test_a_web_page_is_followed_to_the_feeds_it_advertises(monkeypatch: pytest.M
     assert len(opds._crawl(opds._config()).entries) == 2
     assert session.calls == [
         BASE,
-        "http://grimmory-server:6060/opds/all",
+        "http://grimmory-server:6060/opds/new",
         "http://grimmory-server:6060/opds/series",
         "http://grimmory-server:6060/opds/series/1",
     ]
@@ -762,23 +1073,6 @@ def test_a_catalog_bigger_than_the_entry_budget_fails(monkeypatch: pytest.Monkey
         opds._crawl(opds._config())
 
 
-def test_a_walk_nesting_too_deep_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(opds, "_MAX_DEPTH", 1)
-    feeds = {
-        BASE: _feed(links='<link rel="subsection" type="application/atom+xml" href="/a"/>'),
-        "http://grimmory-server:6060/a": _feed(
-            links='<link rel="subsection" type="application/atom+xml" href="/b"/>'
-        ),
-        "http://grimmory-server:6060/b": _feed(
-            entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-        ),
-    }
-    _install(monkeypatch, feeds)
-
-    with pytest.raises(ValueError, match="levels below"):
-        opds._crawl(opds._config())
-
-
 # --- how it is configured --------------------------------------------------------------------
 
 
@@ -809,6 +1103,51 @@ def test_the_fingerprint_follows_the_server_and_the_credentials() -> None:
     assert base == opds.OpdsLibrary().fingerprint()
     assert base != opds.OpdsLibrary({"OPDS_TOKEN": "a-token"}).fingerprint()
     assert base != opds.OpdsLibrary({"OPDS_URL": "http://other:8083/opds"}).fingerprint()
+
+
+def test_a_password_is_kept_as_typed_and_a_blank_one_keeps_the_saved_one(
+    config: dict[str, Any],
+) -> None:
+    config["OPDS_USERNAME"] = "reader"
+    config["OPDS_PASSWORD"] = " pass phrase "
+
+    assert opds._config().password == " pass phrase "
+    assert opds._config({"OPDS_PASSWORD": ""}).password == " pass phrase "
+    assert opds._config({"OPDS_PASSWORD": " new "}).password == " new "
+
+
+def test_a_cleared_text_field_on_the_form_wins_over_the_saved_value(
+    config: dict[str, Any],
+) -> None:
+    config["OPDS_FEED_PATHS"] = "/old"
+    config["OPDS_USERNAME"] = "reader"
+
+    assert opds._config().feed_paths == ("/old",)
+    assert opds._config({}).feed_paths == ("/old",)  # left off the form: the saved value
+    cleared = opds._config({"OPDS_FEED_PATHS": "", "OPDS_USERNAME": "", "OPDS_URL": ""})
+    assert cleared.feed_paths == ()
+    assert cleared.username == ""
+    assert cleared.url == ""
+
+
+def test_the_test_button_walks_the_whole_catalog_once_feed_paths_is_cleared(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+) -> None:
+    """Saving the cleared field walks the whole catalog, so the test must check that too."""
+    config["OPDS_FEED_PATHS"] = "/old"
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+            )
+        },
+    )
+
+    result = opds.check_connection({"OPDS_FEED_PATHS": ""})
+
+    assert result["success"] is True, result["message"]
+    assert session.calls == [BASE]
 
 
 def test_sign_in_is_a_bearer_token_when_one_is_set_and_basic_otherwise() -> None:
@@ -979,19 +1318,21 @@ def test_an_unreachable_catalog_holds_the_sync_and_fails_open_for_badges(
 
 
 # --- a Grimmory catalog (the reference server) -----------------------------------------------
-# Shapes taken from Grimmory's own feed builder (booklore-app/booklore, OpdsFeedService): a
+# Shapes taken from Grimmory's own feed builder (grimmory-tools/grimmory, OpdsFeedService): a
 # navigation root whose sub-catalogs are entries carrying a subsection link, an acquisition
 # feed with opensearch counters and a rel="next", and entries whose series is written as
 # <meta property="belongs-to-collection"> and whose file is handed over by a download URL
 # with no suffix to read.
 
 
-def _grimmory_root(subfeeds: list[tuple[str, str]]) -> str:
+def _grimmory_root(subfeeds: list[tuple[str, str]], navigation: tuple[str, ...] = ()) -> str:
+    """Grimmory's root: one entry per sub-catalog; those named in ``navigation`` list feeds."""
     return _feed(
         entries="".join(
             f"<entry><title>{name}</title><id>urn:booklore:navigation:{name}</id>"
             f'<link rel="subsection" href="{href.replace("&", "&amp;")}" '
-            'type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>'
+            'type="application/atom+xml;profile=opds-catalog;'
+            f'kind={"navigation" if name in navigation else "acquisition"}"/>'
             f'<content type="text">{name}</content></entry>'
             for name, href in subfeeds
         )
@@ -1146,3 +1487,276 @@ def test_a_feed_relisting_books_another_feed_indexed_is_not_a_failure(
     )
 
     assert len(opds._crawl(opds._config()).entries) == 1
+
+
+# --- the full-catalog feed, read alone ------------------------------------------------------
+
+GRIMMORY = "http://grimmory-server:6060/api/v1/opds"
+ALL_BOOKS = f"{GRIMMORY}/catalog?page=1&size=50"
+ALL_BOOKS_2 = f"{GRIMMORY}/catalog?page=2&size=50"
+SERIES = f"{GRIMMORY}/series"
+_NEXT_PAGE = (
+    '<link rel="next" type="application/atom+xml" href="/api/v1/opds/catalog?page=2&amp;size=50"/>'
+)
+
+
+def _grimmory_catalog(**extra: _Response | str) -> dict[str, _Response | str]:
+    """A Grimmory root with All Books, Authors and Series, and the series feed behind it."""
+    return {
+        BASE: _grimmory_root(
+            [
+                ("All Books", "/api/v1/opds/catalog?page=1&size=50"),
+                ("Authors", "/api/v1/opds/authors"),
+                ("Series", "/api/v1/opds/series"),
+            ],
+            navigation=("Authors", "Series"),
+        ),
+        SERIES: _feed(entries=_grimmory_entry(9, "Not Asked For", "Nobody")),
+        **extra,
+    }
+
+
+def _short_all_books() -> dict[str, str]:
+    """Grimmory before v3.6.0: two pages of one book each, the same book twice, of three."""
+    return {
+        ALL_BOOKS: _feed(
+            entries=_grimmory_entry(1, "Kiss the Girls", "James Patterson"),
+            links=_NEXT_PAGE,
+            total=3,
+        ),
+        ALL_BOOKS_2: _feed(
+            entries=_grimmory_entry(1, "Kiss the Girls", "James Patterson"), total=3
+        ),
+    }
+
+
+def test_a_named_full_catalog_feed_is_read_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """All Books lists every book, so Authors, Series and the rest cost no request."""
+    session = _install(
+        monkeypatch,
+        _grimmory_catalog(
+            **{
+                ALL_BOOKS: _feed(
+                    entries=_grimmory_entry(1, "Kiss the Girls", "James Patterson"),
+                    links=_NEXT_PAGE,
+                    total=2,
+                ),
+                ALL_BOOKS_2: _feed(
+                    entries=_grimmory_entry(2, "The Pelican Brief", "John Grisham"), total=2
+                ),
+            }
+        ),
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert len(crawl.entries) == 2
+    assert crawl.source == "All Books"
+    assert session.calls == [BASE, ALL_BOOKS, ALL_BOOKS_2]
+
+
+def test_the_crawlable_relation_names_the_full_feed_before_any_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                links=(
+                    '<link rel="subsection" type="application/atom+xml" title="All Books" '
+                    'href="/api/v1/opds/catalog"/>'
+                    '<link rel="http://opds-spec.org/crawlable" type="application/atom+xml" '
+                    'href="/api/v1/opds/crawl"/>'
+                )
+            ),
+            f"{GRIMMORY}/crawl": _feed(entries=_grimmory_entry(1, "Cross", "James Patterson")),
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert session.calls == [BASE, f"{GRIMMORY}/crawl"]
+    assert len(crawl.entries) == 1
+
+
+@pytest.mark.parametrize("title", ["All books", "ALL TITLES", "all-books"])
+def test_the_full_feed_is_found_by_any_of_its_usual_names(
+    monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _grimmory_root(
+                [("Series", "/api/v1/opds/series"), (title, "/api/v1/opds/x")],
+                navigation=("Series",),
+            ),
+            f"{GRIMMORY}/x": _feed(entries=_grimmory_entry(1, "Cross", "James Patterson")),
+        },
+    )
+
+    opds._crawl(opds._config())
+
+    assert session.calls == [BASE, f"{GRIMMORY}/x"]
+
+
+@pytest.mark.parametrize("title", ["All", "Everything", "Complete", "Catalog"])
+def test_a_loosely_named_feed_is_not_taken_for_the_whole_catalog(
+    monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    """A shelf or filter a user named "Complete" lists part of the catalog; walk everything."""
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _grimmory_root(
+                [(title, "/api/v1/opds/x"), ("Series", "/api/v1/opds/series")],
+                navigation=("Series",),
+            ),
+            f"{GRIMMORY}/x": _feed(entries=_grimmory_entry(1, "Cross", "James Patterson")),
+            SERIES: _feed(entries=_grimmory_entry(2, "Kiss the Girls", "James Patterson")),
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert len(crawl.entries) == 2
+    assert crawl.source == ""
+    assert session.calls == [BASE, f"{GRIMMORY}/x", SERIES]
+
+
+def test_a_crawlable_link_to_the_json_dialect_does_not_name_the_full_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                links=(
+                    '<link rel="http://opds-spec.org/crawlable" type="application/opds+json" '
+                    'href="/api/v2/opds/all"/>'
+                    '<link rel="subsection" type="application/atom+xml" '
+                    'href="/api/v1/opds/series"/>'
+                )
+            ),
+            SERIES: _feed(entries=_grimmory_entry(1, "Cross", "James Patterson")),
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert len(crawl.entries) == 1
+    assert session.calls == [BASE, SERIES]
+
+
+def test_a_next_link_back_to_a_page_already_read_ends_the_chain_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The last page's "next" loops to the first: the chain is over, and short of its count."""
+    back = '<link rel="next" type="application/atom+xml" href="/api/v1/opds/catalog?page=1&amp;size=50"/>'
+    session = _install(
+        monkeypatch,
+        _grimmory_catalog(
+            **{
+                ALL_BOOKS: _feed(
+                    entries=_grimmory_entry(1, "Kiss the Girls", "James Patterson"),
+                    links=_NEXT_PAGE,
+                    total=5,
+                ),
+                ALL_BOOKS_2: _feed(
+                    entries=_grimmory_entry(2, "The Pelican Brief", "John Grisham"),
+                    links=back,
+                    total=5,
+                ),
+            }
+        ),
+    )
+
+    with pytest.raises(ValueError, match="list 2 different books of the 5"):
+        opds._crawl(opds._config())
+    assert session.calls == [BASE, ALL_BOOKS, ALL_BOOKS_2]
+
+
+def test_a_link_to_an_entry_document_is_not_followed_as_a_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alternate = (
+        '<link rel="alternate" type="application/atom+xml;type=entry;profile=opds-catalog" '
+        'href="/api/v1/opds/book/1"/>'
+    )
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Cross", "James Patterson", acquisitions=_acquisition() + alternate)
+            )
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert len(crawl.entries) == 1
+    assert session.calls == [BASE]
+
+
+def test_a_related_web_page_does_not_make_a_navigation_entry_a_book(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    section = (
+        "<entry><title>Series</title>"
+        '<link rel="subsection" type="application/atom+xml" href="/api/v1/opds/series"/>'
+        '<link rel="related" type="text/html" href="/web/series"/></entry>'
+    )
+    _install(
+        monkeypatch,
+        {
+            BASE: _feed(entries=section),
+            SERIES: _feed(entries=_grimmory_entry(1, "Cross", "James Patterson")),
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert len(crawl.entries) == 1
+    assert crawl.unclassified == 0
+
+
+def test_a_full_feed_name_on_a_navigation_feed_falls_back_to_the_whole_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An "All Books" that only lists more feeds is not the flat list; walk everything."""
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _grimmory_root([("All Books", "/api/v1/opds/nav")], navigation=("All Books",)),
+            f"{GRIMMORY}/nav": _feed(
+                links='<link rel="subsection" type="application/atom+xml" href="/api/v1/opds/b"/>'
+            ),
+            f"{GRIMMORY}/b": _feed(entries=_grimmory_entry(1, "Cross", "James Patterson")),
+        },
+    )
+
+    crawl = opds._crawl(opds._config())
+
+    assert len(crawl.entries) == 1
+    assert crawl.source == ""
+    assert session.calls == [BASE, f"{GRIMMORY}/nav", f"{GRIMMORY}/b"]
+
+
+def test_a_short_full_feed_fails_without_reading_any_other_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All Books never serves books 2 and 3 and no other feed is tried, so the read fails."""
+    session = _install(
+        monkeypatch,
+        _grimmory_catalog(
+            **_short_all_books(),
+            **{
+                f"{GRIMMORY}/authors": _feed(entries=_grimmory_entry(2, "Cross", "James Patterson"))
+            },
+        ),
+    )
+
+    with pytest.raises(
+        ValueError, match=r"list 1 different books of the 3.*Grimmory before v3\.6\.0"
+    ):
+        opds._crawl(opds._config())
+    assert session.calls == [BASE, ALL_BOOKS, ALL_BOOKS_2]

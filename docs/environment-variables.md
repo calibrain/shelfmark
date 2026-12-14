@@ -319,8 +319,8 @@ Consecutive failed Tor watchdog probes before the container is reset. 2 tolerate
 | `OPDS_URL` | OPDS feed URL reachable from the Shelfmark container (not the public URL). For Grimmory, e.g. http://grimmory-server:6060/api/v1/opds. | string | _none_ |
 | `OPDS_USERNAME` | Username of an OPDS account (in Grimmory, an OPDS user). Leave blank for an open catalog. | string | _none_ |
 | `OPDS_PASSWORD` | Password of the OPDS username above. | string (secret) | _none_ |
-| `OPDS_TOKEN` | API token from your catalog server's settings, for one that signs in with a token. Leave blank to use the username and password above. | string (secret) | _none_ |
-| `OPDS_FEED_PATHS` | Comma-separated feed URLs or paths to check. Leave blank for every feed under the OPDS URL. | string | _none_ |
+| `OPDS_TOKEN` | For a server that signs in with an API token. Leave blank to use the username and password. | string (secret) | _none_ |
+| `OPDS_FEED_PATHS` | Comma-separated feed URLs to read. Leave blank for the whole catalog. | string | _none_ |
 | `CROSS_FORMAT_ABS_TAGGING_ENABLED` | Write the tag to Audiobookshelf on every sync cycle. The API token's user needs the 'Can update' permission. Off, the preview button still works. | boolean | `false` |
 | `CROSS_FORMAT_ABS_TAG` | The tag to put on audiobooks whose ebook is in Calibre. | string | `ebook-in-library` |
 | `SUPPORTED_FORMATS` | Book formats to include in search results. ZIP/RAR archives are extracted automatically and book files are used if found. | string (comma-separated) | `epub,mobi,azw3,fb2,djvu,cbz,cbr` |
@@ -450,7 +450,7 @@ Password of the OPDS username above.
 
 **OPDS API Token (optional)**
 
-API token from your catalog server's settings, for one that signs in with a token. Leave blank to use the username and password above.
+For a server that signs in with an API token. Leave blank to use the username and password.
 
 - **Type:** string (secret)
 - **Default:** _none_
@@ -459,7 +459,7 @@ API token from your catalog server's settings, for one that signs in with a toke
 
 **OPDS Feed Paths (optional)**
 
-Comma-separated feed URLs or paths to check. Leave blank for every feed under the OPDS URL.
+Comma-separated feed URLs to read. Leave blank for the whole catalog.
 
 - **Type:** string
 - **Default:** _none_

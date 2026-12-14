@@ -43,52 +43,56 @@ series, not as a different book, so a search for `Kiss the Girls` still matches.
 
 ## OPDS catalog
 
-Shelfmark reads the OPDS catalog of your library software (Grimmory, Calibre, Kavita, etc.) and marks the ebooks it lists. OPDS is a feed
-format rather than one product's API, which is why one setting covers all of them. Only the
-catalog feeds are read: no book file is ever downloaded and nothing is written back.
+Shelfmark reads the OPDS catalog of your library software (Grimmory, Calibre, Kavita and
+others) and marks the ebooks it lists. Only catalog feeds are read: no book file is
+downloaded and nothing is written back.
 
 1. In **Settings, General**, turn on **Mark ebooks already in your OPDS catalog**.
-2. Set **OPDS URL** to the address the Shelfmark container can reach, for example
-   `http://grimmory-server:6060/api/v1/opds`. Pasting the catalog's web page works too: that
-   page is read only for the feed links it advertises.
-3. Sign in only if the catalog asks for it. For Grimmory, create an **OPDS user** in
-   Grimmory's own settings and put it in **OPDS Username** and **OPDS Password**. The API key
-   Grimmory uses for uploads is not the OPDS credential.
-4. For a catalog that accepts a bearer token, paste it as **OPDS API Token**; it is sent as
-   an `Authorization: Bearer` header. A server that wants a username and password takes
-   them in the two fields above instead. Read access is enough, and the credentials travel
-   in request headers only, never in the URL.
-5. Leave **OPDS Feed Paths** blank to walk the whole catalog, or list the feeds to read
-   (comma separated) to narrow a very large library or reach a feed whose URL needs a query
-   string.
-6. Press **Test OPDS catalog**. It reports how many ebooks it indexed, from how many feeds,
-   and what it skipped, using the values on the form, so it works before you save.
+2. Set **OPDS URL** to an address the Shelfmark container can reach, for example
+   `http://grimmory-server:6060/api/v1/opds`. The catalog's web page works too.
+3. If the catalog needs a sign-in, fill in **OPDS Username** and **OPDS Password**, or
+   **OPDS API Token** (sent as a bearer token). For Grimmory, create an **OPDS user** in its
+   settings; its upload API key is not the OPDS credential.
+4. Leave **OPDS Feed Paths** blank to read the whole catalog, or list the feeds to read
+   (comma separated).
+5. Press **Test OPDS catalog**. It reports how many ebooks it indexed and what it skipped,
+   using the values on the form, so it works before you save.
 
-The walk follows the catalog's navigation feeds and every page of every feed, within a budget
-of 500 requests, 10 nesting levels, 90 seconds and 20 000 books, and each request times out
-after 15 seconds. A walk that hits a budget fails the read rather than returning what it
-reached, because half a library would look like an empty shelf (see Behaviour worth knowing).
-A page of a feed that stops before the number of books its pages reported, or a report whose
-count shrinks between two pages, fails the read for the same reason. A server with broken
-paging fails there rather than half-indexing the library: Grimmory v3.5.1 orders a catalog
-page by when the book was added and does not break ties, so below its own page size of 50 the
-pages of a bulk import can overlap and leave some books unserved. A feed path that asks for
-the whole catalog as one page (`catalog?size=5000`) skips the page chain.
+When the catalog's start page links a list of every book (an OPDS `crawlable` link, or a
+feed titled "All Books" or "All Titles", as in Grimmory), only that list is read. Otherwise
+Shelfmark walks every feed, which on a large library can run out of the budget of 1000
+requests, 90 seconds and 20 000 books. Then pin the server's list of every book in
+**OPDS Feed Paths**:
 
-- **Same server only.** The walk fetches only feeds on the scheme, host and port of the
-  **OPDS URL**, and only links typed as Atom feeds are followed. A feed path or a catalog
-  link to another address fails the read with a message, so the credentials are never sent
-  elsewhere.
-- **Ebooks only.** An entry counts as owned when one of its files is an ebook, for example
-  EPUB, KEPUB, PDF, MOBI/AZW, FB2, DjVu or CBZ/CBR, or the same inside a container. An entry
-  whose file type Shelfmark does not recognise counts as owned too, and the Test button
-  reports how many there were. An entry whose files are all audio is skipped, and so is one
-  that only offers a sample or a preview.
-- **A series is a series.** Grimmory writes it as `belongs-to-collection` and Calibre as
-  `calibre:series`; either way the shelf's "Alex Cross 02: Kiss the Girls" still answers a
-  search for `Kiss the Girls`.
-- **OPDS 1.x only.** A catalog serving the OPDS 2.0 JSON dialect (`application/opds+json`)
-  is reported as unsupported rather than guessed at.
+| Server | Feed path |
+|---|---|
+| calibre content server | `navcatalog/4f7469746c65` (By Title) |
+| Calibre-Web | `new` (Recently added Books) |
+| Komga | `books/latest` (Latest books) |
+
+These come from each server's source code and documentation; only Grimmory has been tested
+against a live instance. None of these servers reports a book count, so compare the count
+the Test button reports with the library's own.
+
+A read that hits a budget fails rather than returning part of the library (see Behaviour
+worth knowing). So does a feed whose pages list fewer different books than their
+`opensearch:totalResults`:
+
+- **Grimmory before v3.6.0**: pages overlap and some books are never served. Upgrade; a
+  larger page size does not help.
+- **Grimmory**: books hidden by an OPDS user's content restrictions are still counted. Use
+  a user without restrictions.
+- **Kavita**: Recently Updated always reports 30. Pin `libraries` in **OPDS Feed Paths**.
+- **COPS**: books with no file in a format it serves are still counted.
+
+Also worth knowing:
+
+- **Same server only.** Only feeds on the OPDS URL's scheme, host and port are fetched; a
+  link or redirect elsewhere fails the read, so the credentials never leave the catalog.
+- **Ebooks only.** An entry with an ebook file (EPUB, PDF, MOBI/AZW, FB2, DjVu, CBZ/CBR,
+  also inside a container) counts as owned, and so does one in a format Shelfmark does not
+  recognise. Audio-only entries and samples are skipped.
+- **OPDS 1.x only.** An OPDS 2.0 (JSON) catalog is reported as unsupported.
 
 ## How a match is decided
 
@@ -116,9 +120,10 @@ Sequels and other near-miss titles fail the title rule; the same title by a diff
   re-read when the cache expires, or at once when its settings change.
 - **Each library answers for its own format.** Calibre and an OPDS catalog hold ebooks and
   Audiobookshelf holds audiobooks, so an ebook result is only checked against those two and
-  an audiobook against Audiobookshelf. The provider interface in `shelfmark/core/library_providers/` takes more libraries: add a
-  module with the `LibraryProvider` shape and list it in `all_providers()`. Nothing above
-  that function knows which libraries exist.
+  an audiobook against Audiobookshelf. The provider interface in
+  `shelfmark/core/library_providers/` takes more libraries: add a module with the
+  `LibraryProvider` shape and list it in `all_providers()`. Nothing above that function
+  knows which libraries exist.
 - **Badges show the format.** Search results (card, list and compact views) and the details
   dialog show an **Ebook** or **Audiobook** badge on a book the check finds in the matching
   library. Only formats with an enabled library are reported, and the badges read the same

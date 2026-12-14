@@ -34,8 +34,8 @@ ACTION_SECRET_DESTINATIONS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[s
     ),
     ("general", "test_opds_library"): (
         ("OPDS_PASSWORD", "OPDS_TOKEN"),
-        # Feed Paths decides where the walk starts too: _join turns an absolute or
-        # "//host" path into a request to another address, like the URL does.
+        # Feed Paths can name another host (an absolute or //host path), so it is a
+        # destination like the URL.
         ("OPDS_URL", "OPDS_FEED_PATHS"),
     ),
     ("general", "preview_cross_format_tags"): (

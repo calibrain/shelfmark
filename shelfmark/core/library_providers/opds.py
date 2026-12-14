@@ -1,15 +1,10 @@
 """OPDS library provider.
 
-Indexes the books an OPDS catalog lists, so an "In library" badge and the sync checks work
-against whatever software serves the library: Grimmory, Calibre, Kavita and the rest.
+Indexes the ebooks an OPDS catalog lists (Grimmory, Calibre, Kavita and others) for the
+"In library" badge and the sync checks. Read only: it fetches catalog feeds and nothing else.
 
-Read only. Only catalog feeds are fetched for their metadata and nothing is written back.
-
-The catalog is walked from the configured URL -- navigation feeds, their subsections and
-every page of every feed -- within the budgets below
-
-Only the Atom dialect (OPDS 0.9 to 1.2) is read. An ``application/opds+json`` answer is the
-2.0 dialect and is refused.
+Reads the catalog's All Books feed when the root names one, otherwise every feed under the
+configured URL. Only OPDS 1.x (Atom) is read; OPDS 2.0 (JSON) is refused.
 """
 
 from __future__ import annotations
@@ -19,7 +14,7 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -40,13 +35,16 @@ if TYPE_CHECKING:
 
 _REQUEST_TIMEOUT = 15
 _MAX_ENTRIES = 20_000  # Past this a feed walk is the wrong tool; a vendor API would fit.
-_MAX_REQUESTS = 500
-_MAX_DEPTH = 10
-_MAX_CRAWL_SECONDS = 90  # A walk this long is hung or looping, whichever it is.
+# Enough for the entry budget on one feed at 20 books a page, the smallest a server serves.
+_MAX_REQUESTS = 1000
+_MAX_CRAWL_SECONDS = 90  # A walk this long is hung or looping.
+# One feed holding the whole entry budget on a single page still fits: a few KB an entry.
+_MAX_FEED_BYTES = 64 * 1024 * 1024
+_MAX_REDIRECTS = 10
+_READ_CHUNK = 64 * 1024
 
 _USER_AGENT = "Shelfmark (library check; OPDS)"
-# A server that answers HTML is not broken, it just did not recognize the client: the feed
-# is advertised in the page, which is why text/html is offered and then read for its links.
+# text/html is accepted because a catalog's web page names its feeds in its head.
 _ACCEPT = ", ".join(
     (
         "application/atom+xml;profile=opds-catalog;kind=acquisition",
@@ -60,7 +58,9 @@ _OPDS = "http://opds-spec.org/"
 # OPDS 1.x spells the acquisition relations as URLs under opds-spec.org; 2.0 shortened them
 # to plain words. A sample or preview hands over part of the book, which is not ownership.
 _ACQUISITION_PREFIX = f"{_OPDS}acquisition"
-_ACQUISITION_RELS = frozenset({"acquisition", "download", "buy", "borrow", "subscribe", "related"})
+# "related" is not one: it links another page about the book (COPS: author and series
+# feeds), followed when typed as a feed.
+_ACQUISITION_RELS = frozenset({"acquisition", "download", "buy", "borrow", "subscribe"})
 _NOT_OWNERSHIP_RELS = frozenset({"sample", "preview"})
 # rel values that are worth no request: the same page by another name, a facet (the same
 # books in another order), an image, a login document, or the user's own shelf.
@@ -75,6 +75,7 @@ _NEVER_FOLLOW_RELS = frozenset(
         "license",
         "describedby",
         *_PAGINATION_BACK_RELS,
+        *_ACQUISITION_RELS,
     }
 )
 _NEVER_FOLLOW_PREFIXES = (
@@ -118,25 +119,9 @@ _EBOOK_TYPES = frozenset(
         "application/x-microsoft-reader",
     }
 )
+# Every audio/* type is audio too (``_format_of``); these are the audiobooks outside it.
 _AUDIO_TYPES = frozenset(
-    {
-        "audio/mpeg",
-        "audio/mp3",
-        "audio/mp4",
-        "audio/m4b",
-        "audio/x-m4a",
-        "audio/x-m4b",
-        "audio/aac",
-        "audio/ogg",
-        "audio/opus",
-        "audio/flac",
-        "audio/x-flac",
-        "audio/wav",
-        "audio/x-audiobook",
-        "application/audiobook",
-        "application/audiobook+json",
-        "application/audiobook+zip",
-    }
+    {"application/audiobook", "application/audiobook+json", "application/audiobook+zip"}
 )
 _EBOOK_SUFFIXES = (
     ".epub",
@@ -180,6 +165,17 @@ _BARE_ISBN = re.compile(
     r"^(?:isbn[- ]?(?:10|13)?:?\s*)?(97[89][\d-]{10,14}|[\d-]{9}[\dxX])$", re.IGNORECASE
 )
 
+# Some catalogs link one feed that lists every book, with the OPDS "crawlable" rel or a
+# title such as "All Books" (Grimmory, Stump). When the root has one, only it is read.
+# Broader titles such as "All" are left out because they could match a user's shelf.
+_CRAWLABLE_REL = f"{_OPDS}crawlable"
+_FULL_CATALOG_NAMES = ("all books", "all titles")
+_PAGING_ADVICE = (
+    "either its paging skips books (Grimmory before v3.6.0: upgrade it) or it counts books "
+    "it does not list for this account; point OPDS Feed Paths at a feed that lists the "
+    "whole catalog"
+)
+
 
 @dataclass(frozen=True)
 class _Config:
@@ -193,12 +189,21 @@ class _Config:
     feed_paths: tuple[str, ...]
 
 
+class _Link(NamedTuple):
+    """A link of a feed or of one of its entries, as the walk reads it."""
+
+    rel: str
+    media_type: str
+    href: str  # absolute
+    title: str  # the link's own title, or the title of the entry that carries it
+
+
 @dataclass
 class _Feed:
     """One catalog feed, split into what the walk needs."""
 
     entries: list[Element]
-    links: list[tuple[str, str, str]]  # (rel, type, absolute href)
+    links: list[_Link]
     next_url: str = ""
     total_results: int = 0
     has_acquisition: bool = False
@@ -214,9 +219,10 @@ class _Crawl:
     unclassified: int = 0
     samples: int = 0
     not_books: int = 0
+    source: str = ""  # the full-catalog feed read alone, when the catalog names one
 
 
-_PageKeys = frozenset[tuple[str, str]]  # what _entry_key answers; a page's or a chain's
+_PageKeys = frozenset[tuple[str, str]]  # entry keys of one page or of a whole chain
 
 
 def _config(overrides: Mapping[str, Any] | None = None) -> _Config:
@@ -225,15 +231,28 @@ def _config(overrides: Mapping[str, Any] | None = None) -> _Config:
     The URL goes through ``normalize_http_url``, which drops a query string, so a feed that
     needs one belongs in ``OPDS_FEED_PATHS`` rather than in the base URL.
     """
-    raw_paths = str(setting(app_config, "OPDS_FEED_PATHS", "", overrides) or "")
+    raw_paths = _text_setting("OPDS_FEED_PATHS", overrides)
     return _Config(
         enabled=bool(setting(app_config, "LIBRARY_CHECK_OPDS_ENABLED", False, overrides)),
-        url=normalize_http_url(str(setting(app_config, "OPDS_URL", "", overrides) or "")),
-        username=str(setting(app_config, "OPDS_USERNAME", "", overrides) or "").strip(),
-        password=str(setting(app_config, "OPDS_PASSWORD", "", overrides) or "").strip(),
+        url=normalize_http_url(_text_setting("OPDS_URL", overrides)),
+        username=_text_setting("OPDS_USERNAME", overrides).strip(),
+        # A password is kept as typed: a space can be part of it. A blank one on the form
+        # means "keep the saved secret", which ``setting`` does and the action route relies on.
+        password=str(setting(app_config, "OPDS_PASSWORD", "", overrides) or ""),
         token=str(setting(app_config, "OPDS_TOKEN", "", overrides) or "").strip(),
         feed_paths=tuple(path.strip() for path in raw_paths.split(",") if path.strip()),
     )
+
+
+def _text_setting(key: str, overrides: Mapping[str, Any] | None) -> str:
+    """Read a text setting, preferring the form's value even when it is blank.
+
+    ``setting`` ignores a blank form value, which is right for secrets. Here a cleared Feed
+    Paths field means "read the whole catalog", so it must win over the saved value.
+    """
+    if overrides is not None and overrides.get(key) is not None:
+        return str(overrides[key])
+    return str(app_config.get(key, "") or "")
 
 
 def _describe(config: _Config) -> str:
@@ -246,20 +265,17 @@ def _describe(config: _Config) -> str:
 
 
 def _session(config: _Config) -> requests.Session:
-    """A session for one catalog, signed in however its server wants.
+    """A session for one catalog.
 
-    The proxy and certificate rules come from ``NetworkSession`` per request, so a LAN
-    server goes direct and ``CERTIFICATE_VALIDATION=disabled_local`` covers it. Credentials
-    travel in headers only: a token in a URL would outlive the request in a log or a redirect.
-    They are set on the whole session, which is why the walk never leaves the catalog's address
-    (``_check_origin``).
+    ``NetworkSession`` applies the proxy and certificate rules. The credentials are sent as
+    headers on every request, never in the URL, so the walk must stay on the catalog's
+    address (see ``_check_origin``).
     """
     from shelfmark.download.network import NetworkSession
 
     session = NetworkSession()
     session.headers.update({"User-Agent": _USER_AGENT, "Accept": _ACCEPT})
     if config.token:
-        # requests drops Authorization itself when a redirect leaves the host.
         session.headers["Authorization"] = f"Bearer {config.token}"
     elif config.username:
         session.auth = (config.username, config.password)
@@ -282,11 +298,23 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     )
 
 
+def _check_deadline(config: _Config, deadline: float) -> float:
+    """The seconds left of the walk's budget; raises once it is spent."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        msg = (
+            f"reading {config.url} took more than {_MAX_CRAWL_SECONDS}s; narrow it with OPDS "
+            "Feed Paths (a feed that lists every book)"
+        )
+        raise ValueError(msg)
+    return remaining
+
+
 def _check_origin(config: _Config, url: str) -> None:
     """Refuse a feed on another address: the session would hand it the catalog's credentials."""
     if _origin(url) != _origin(config.url):
-        # Both addresses spelled out: a catalog reached over http whose feeds link https
-        # (or another port) otherwise reads as its own host refusing itself.
+        # Show both full URLs: when the catalog is reached over http and its feeds link to
+        # https (or another port), the host names alone would look the same.
         msg = (
             f"a feed at {url} is not on the OPDS URL's address ({config.url}), and the walk "
             "does not leave it; set the OPDS URL to the address the catalog links to"
@@ -344,11 +372,10 @@ def _authors(element: Element) -> list[str]:
 
 
 def _series(element: Element) -> list[str]:
-    """The series this entry belongs to, in whichever syntax the server chose.
+    """The series this entry belongs to.
 
-    Calibre writes ``<calibre:series>``; Grimmory and the Readium model write
-    ``<meta property="belongs-to-collection">``, whose position is a second ``meta`` refined
-    with ``group-position`` -- a number, not a name, so it is not read here.
+    Calibre writes ``<calibre:series>``, and Grimmory writes
+    ``<meta property="belongs-to-collection">``. The book's number in the series is not read.
     """
     names = _descendant_texts(element, _SERIES_TAGS)
     names += [
@@ -383,11 +410,11 @@ def _is_acquisition_rel(rel: str) -> bool:
 
 
 def _acquisition_links(element: Element) -> list[tuple[str, str]]:
-    """The ``(type, href)`` of the links that hand over the book, indirect ones included.
+    """The ``(type, href)`` of each link that hands over the book.
 
-    A server that only offers the file through an intermediate resource says so with a
-    nested ``<opds:indirectAcquisition type>``, sometimes several deep (a zip of an EPUB and
-    a PDF), and each of those types is as real as the outer one.
+    A nested ``<opds:indirectAcquisition>`` names what a container holds, possibly several
+    levels deep; the innermost types count, so a zip of MP3s is audio. Atom-typed links are
+    catalog pages, not the book.
     """
     found: list[tuple[str, str]] = []
     for link in _children(element, "link"):
@@ -396,21 +423,24 @@ def _acquisition_links(element: Element) -> list[tuple[str, str]]:
             continue
         type_ = (link.get("type") or "").strip().lower()
         href = (link.get("href") or "").strip()
-        if type_ or href:
-            found.append((type_, href))
-        found.extend(
-            ((node.get("type") or "").strip().lower(), "")
+        if "atom+xml" in type_:
+            continue
+        contents = [
+            content
             for node in link.iter()
             if _local(node.tag) == "indirectacquisition"
-        )
+            and not any(_local(child.tag) == "indirectacquisition" for child in node)
+            and (content := (node.get("type") or "").strip().lower())
+        ]
+        if contents:
+            found.extend((content, "") for content in contents)
+        elif type_ or href:
+            found.append((type_, href))
     return found
 
 
 def _has_preview_link(element: Element) -> bool:
-    """Does this entry hand over only part of the book (a sample or a preview)?
-
-    A free sample is not ownership, so such an entry is never read as a book the shelf holds.
-    """
+    """Does this entry offer only a sample or a preview? A sample is not ownership."""
     return any(
         (rel := (link.get("rel") or "").strip().lower()) in _NOT_OWNERSHIP_RELS
         or rel.endswith(("/sample", "/preview"))
@@ -435,23 +465,19 @@ def _format_of(type_: str, href: str) -> str:
 
 
 def _is_feed_link(rel: str, type_: str) -> bool:
-    """Is this link another page or feed worth a request?
+    """Should the walk fetch this link as another feed?
 
-    Only links typed as Atom feeds are followed: an untyped link may be the book file itself
-    (``rel="download"``) or a web page, and a link to the 2.0 JSON dialect is skipped rather
-    than fetched, so one 2.0 sub-feed cannot fail a walk that is otherwise reading Atom.
+    Only links typed as Atom feeds are fetched. An untyped link may be the book itself or a
+    web page, and an OPDS 2.0 (JSON) feed is skipped so it cannot fail the walk. Acquisition
+    links and links to a single entry (``type=entry``) are never fetched.
     """
     if rel in _NEVER_FOLLOW_RELS or rel.startswith(_NEVER_FOLLOW_PREFIXES):
         return False
-    return "atom+xml" in type_
+    return "atom+xml" in type_ and "type=entry" not in type_
 
 
-def _html_feed_links(html: str) -> list[str]:
-    """The feeds a web page advertises as ``<link rel="alternate">``.
-
-    The URL a user pastes is often the catalog's web page rather than its feed, and only
-    the page's head names the feed.
-    """
+def _html_feed_links(html: str | bytes) -> list[str]:
+    """The feeds a web page advertises as ``<link rel="alternate">``."""
     hrefs: list[str] = []
     for tag in BeautifulSoup(html, "html.parser").find_all("link", href=True):
         rels = {str(rel).lower() for rel in tag.get_attribute_list("rel") if rel}
@@ -463,19 +489,17 @@ def _html_feed_links(html: str) -> list[str]:
 
 
 def _parse_feed(root: Element, base: str) -> _Feed:
-    """Split an Atom catalog feed into its entries and the links the walk follows.
+    """Split an Atom feed into entries and the links to follow.
 
-    ``base`` is the URL the feed was served from, which a relative href is resolved against.
-
-    Links are read from the feed and from its entries: a navigation feed such as Grimmory's
-    root lists its sub-catalogs as entries each carrying a ``rel="subsection"`` link, so
-    feed-level links alone would find nothing to walk on.
+    Relative hrefs resolve against ``base``. Entry links count too: Grimmory's root lists
+    its sub-catalogs as entries.
     """
     entries = _children(root, "entry")
-    links: list[tuple[str, str, str]] = []
+    links: list[_Link] = []
     next_url = ""
     elements = [root, *entries]
     for element in elements:
+        element_title = _child_text(element, "title") if element is not root else ""
         for link in _children(element, "link"):
             rel = (link.get("rel") or "").strip().lower()
             type_ = (link.get("type") or "").strip().lower()
@@ -485,7 +509,8 @@ def _parse_feed(root: Element, base: str) -> _Feed:
             absolute = urljoin(base, href)
             if rel == "next" and not next_url:
                 next_url = absolute
-            links.append((rel, type_, absolute))
+            title = (link.get("title") or "").strip() or element_title
+            links.append(_Link(rel, type_, absolute, title))
 
     totals = _descendant_texts(root, _TOTAL_TAGS)
     return _Feed(
@@ -497,44 +522,91 @@ def _parse_feed(root: Element, base: str) -> _Feed:
     )
 
 
-def _fetch_feed(session: requests.Session, url: str) -> _Feed:
-    """One feed as Atom; an HTML page reads as the set of feeds it advertises.
+def _open(
+    session: requests.Session, config: _Config, url: str, deadline: float
+) -> requests.Response:
+    """GET ``url``, following redirects only on the catalog's address.
 
-    Anything the walk cannot read raises here rather than reading as an empty shelf, which
-    is the difference between a missing badge and the sync fetching a book again.
+    requests would send the next request before we could check where it goes.
     """
-    response = session.get(url, timeout=_REQUEST_TIMEOUT)
-    if response.status_code in (401, 403):
-        msg = f"{url} answered {response.status_code}: check the OPDS username and API token"
-        raise ValueError(msg)
-    response.raise_for_status()
-    if "opds+json" in response.headers.get("Content-Type", "").lower():
-        msg = f"{url} serves OPDS 2.0 (JSON), which the library check does not read yet"
-        raise ValueError(msg)
+    for _ in range(_MAX_REDIRECTS + 1):
+        response = session.get(
+            url,
+            timeout=min(_REQUEST_TIMEOUT, _check_deadline(config, deadline)),
+            stream=True,
+            allow_redirects=False,
+        )
+        if not response.is_redirect:
+            return response
+        target = urljoin(response.url or url, response.headers.get("Location", ""))
+        response.close()
+        if _origin(target) != _origin(config.url):
+            msg = (
+                f"{url} redirects to {target}, which is not on the OPDS URL's address "
+                f"({config.url}), and the walk does not leave it"
+            )
+            raise ValueError(msg)
+        url = target
+    msg = f"{url} redirects more than {_MAX_REDIRECTS} times"
+    raise ValueError(msg)
+
+
+def _read_body(response: requests.Response, config: _Config, url: str, deadline: float) -> bytes:
+    """Read the decoded body, stopping at the size cap or when the time budget runs out.
+
+    The request timeout covers a server that goes silent, not one that keeps sending
+    slowly. So the budget is checked after every chunk, and ``read1`` returns whatever has
+    arrived instead of waiting for a full chunk.
+    """
+    body = bytearray()
+    while chunk := response.raw.read1(_READ_CHUNK, decode_content=True):
+        body += chunk
+        if len(body) > _MAX_FEED_BYTES:
+            msg = f"{url} is larger than {_MAX_FEED_BYTES // (1024 * 1024)} MB"
+            raise ValueError(msg)
+        _check_deadline(config, deadline)
+    return bytes(body)
+
+
+def _fetch_feed(session: requests.Session, config: _Config, url: str, deadline: float) -> _Feed:
+    """One feed as Atom, or an HTML page as the feeds it advertises.
+
+    Anything unreadable raises: an empty result would let the sync download a book again.
+    """
+    response = _open(session, config, url, deadline)
+    try:
+        if response.status_code in (401, 403):
+            msg = f"{url} answered {response.status_code}: check the OPDS username and API token"
+            raise ValueError(msg)
+        response.raise_for_status()
+        if "opds+json" in response.headers.get("Content-Type", "").lower():
+            msg = f"{url} serves OPDS 2.0 (JSON), which the library check does not read yet"
+            raise ValueError(msg)
+        body = _read_body(response, config, url, deadline)
+    finally:
+        response.close()
     # Relative hrefs are relative to where the feed was finally served from, after redirects.
     base = response.url or url
     try:
-        root = DefusedElementTree.fromstring(response.content)
+        root = DefusedElementTree.fromstring(body)
     except (DefusedElementTree.ParseError, DefusedXmlException, ValueError) as exc:
-        return _html_page_feed(response.text, base, url, reason=str(exc))
+        return _html_page_feed(body, base, url, reason=str(exc))
     if _local(root.tag) == "html":
         # XHTML is well-formed XML, so it parses and still is not a catalog.
-        return _html_page_feed(response.text, base, url, reason="it is a web page")
+        return _html_page_feed(body, base, url, reason="it is a web page")
     if _local(root.tag) != "feed":
         msg = f"{url} answered a <{_local(root.tag)}> document, not an OPDS Atom feed"
         raise ValueError(msg)
     return _parse_feed(root, base)
 
 
-def _html_page_feed(body: str, base: str, url: str, reason: str) -> _Feed:
-    """A catalog's web page as a feed with no books in it, only the feeds it advertises.
+def _html_page_feed(body: bytes, base: str, url: str, reason: str) -> _Feed:
+    """A web page as a feed with no books, linking every feed it advertises.
 
-    The URL a user pastes is often the library's page rather than a feed, and that page names
-    every feed in its head -- the acquisition feed and the navigation feed alike -- so the walk
-    is handed all of them rather than the first.
+    Users often paste the catalog's page rather than its feed.
     """
     links = [
-        ("subsection", "application/atom+xml", urljoin(base, href))
+        _Link("subsection", "application/atom+xml", urljoin(base, href), "")
         for href in _html_feed_links(body)
     ]
     if not links:
@@ -549,7 +621,7 @@ def _html_page_feed(body: str, base: str, url: str, reason: str) -> _Feed:
 def _entry_key(element: Element) -> tuple[str, str]:
     """What makes two entries the same book, so a title listed in several feeds indexes once."""
     if entry_id := _child_text(element, "id"):
-        return ("id", fold(entry_id))
+        return ("id", entry_id)  # Atom compares ids character by character, case included
     return (
         "title-author",
         f"{fold(_child_text(element, 'title'))}|{fold(' '.join(_authors(element)))}",
@@ -557,11 +629,10 @@ def _entry_key(element: Element) -> tuple[str, str]:
 
 
 def _index_entry(element: Element, feed_has_acquisition: bool) -> tuple[str, LibraryEntry | None]:
-    """One entry as ``(kind, entry)``; ``(kind, None)`` when it is not an owned ebook.
+    """One entry as ``(kind, entry)``; ``entry`` is set only for an owned ebook.
 
-    An entry whose files are all audio is not an owned ebook, and an entry with no file to
-    judge by is trusted only when its feed does list book files: a navigation feed's
-    pseudo-entry would otherwise read as a book with no author.
+    An entry with no download link is a book only when its feed has download links for other
+    entries. Otherwise it is a link to a section, such as an author or a series.
     """
     kinds = {_format_of(type_, href) for type_, href in _acquisition_links(element)}
     if "ebook" in kinds:
@@ -583,8 +654,8 @@ def _index_entry(element: Element, feed_has_acquisition: bool) -> tuple[str, Lib
 
     title_tokens = set(tokens(_NUMBERED_PARENTHETICAL.sub(" ", title)))
     context: set[str] = set()
-    # Author and series words are context, not title: the shelf spells them into the title
-    # far more often than the book is really named for them.
+    # Author and series words are context: shelves add them to titles far more often
+    # than books are named after them.
     for text in [*_authors(element), *series]:
         context |= set(tokens(text))
     if series and (label := _SERIES_LABEL.match(title)):
@@ -607,53 +678,52 @@ def _index_entry(element: Element, feed_has_acquisition: bool) -> tuple[str, Lib
     )
 
 
-def _crawl(config: _Config) -> _Crawl:
-    """Walk the catalog and index every book that holds an ebook.
+def _name(text: str) -> str:
+    """Plain lowercase words, so "All Books", "all-books" and "ALL_BOOKS" name one feed."""
+    return " ".join(re.findall(r"[a-z0-9]+", fold(text)))
 
-    Breadth-first from the configured feeds: each feed's own ``next`` page goes first, so a
-    paginated collection is finished before the walk wanders into its neighbour. Every budget
-    raises rather than returning what was gathered, because the caller cannot tell a partial
-    index from an empty shelf. A page chain that stops short of the ``opensearch:TotalResults``
-    its own pages reported is such a partial index, and fails the read too.
-    """
-    starts = _start_urls(config)
-    session = _session(config)
-    started = time.monotonic()
-    crawl = _Crawl()
-    seen_urls: set[str] = set()
-    seen_books: set[tuple[tuple[str, str], str]] = set()
-    # (url, depth, the entry keys of the page whose "next" led here; None for a feed's first
-    # page, the entry keys listed so far in this page chain, and the count its pages reported)
-    queue: deque[tuple[str, int, _PageKeys | None, _PageKeys, int]] = deque(
-        (url, 0, None, frozenset(), 0) for url in starts
-    )
 
-    while queue:
-        url, depth, previous_page, chain_keys, chain_total = queue.popleft()
-        if url in seen_urls:
-            continue
-        seen_urls.add(url)
-        if crawl.feeds >= _MAX_REQUESTS:
+def _full_catalog_link(feed: _Feed) -> _Link | None:
+    """The feed this catalog offers as its flat list of every book, if it names one."""
+    links = [link for link in feed.links if _is_feed_link(link.rel, link.media_type)]
+    crawlable = [link for link in links if link.rel == _CRAWLABLE_REL]
+    named = [link for link in links if _name(link.title) in _FULL_CATALOG_NAMES]
+    return next(iter(crawlable + named), None)
+
+
+class _Walk:
+    """One read of a catalog: the session, the budgets, and what has been found so far."""
+
+    def __init__(self, config: _Config) -> None:
+        self.config = config
+        self.session = _session(config)
+        self.deadline = time.monotonic() + _MAX_CRAWL_SECONDS
+        self.crawl = _Crawl()
+        self.seen_urls: set[str] = set()
+        self.seen_books: set[tuple[tuple[str, str], str]] = set()
+
+    def fetch(self, url: str) -> _Feed:
+        """One feed, within the request and time budgets."""
+        if self.crawl.feeds >= _MAX_REQUESTS:
             msg = (
                 f"the catalog needs more than {_MAX_REQUESTS} feeds; narrow it with OPDS Feed Paths"
             )
             raise ValueError(msg)
-        if depth > _MAX_DEPTH:
-            msg = f"the catalog nests its feeds more than {_MAX_DEPTH} levels below {config.url}"
-            raise ValueError(msg)
-        if time.monotonic() - started > _MAX_CRAWL_SECONDS:
-            msg = f"reading {config.url} took more than {_MAX_CRAWL_SECONDS}s (a slow or looping server)"
-            raise ValueError(msg)
+        _check_deadline(self.config, self.deadline)
+        _check_origin(self.config, url)
+        feed = _fetch_feed(self.session, self.config, url, self.deadline)
+        self.crawl.feeds += 1
+        return feed
 
-        feed = _fetch_feed(session, url)
-        crawl.feeds += 1
-        page_keys = frozenset(_entry_key(element) for element in feed.entries)
+    def index(self, url: str, feed: _Feed) -> None:
+        """Add a feed's books to the crawl, each book once however many feeds list it."""
+        crawl = self.crawl
         for element in feed.entries:
             key = _entry_key(element)
             kind, entry = _index_entry(element, feed.has_acquisition)
-            if (key, kind) in seen_books:
+            if (key, kind) in self.seen_books:
                 continue  # the same book again, from a feed that re-lists it
-            seen_books.add((key, kind))
+            self.seen_books.add((key, kind))
             if entry is None:
                 if kind == "audio":
                     crawl.audio_only += 1
@@ -666,9 +736,8 @@ def _crawl(config: _Config) -> _Crawl:
                 crawl.unclassified += 1
             crawl.entries.append(entry)
 
-        # A feed that lists no entry at all while reporting items is a broken answer. A feed
-        # whose books another feed already indexed is not: catalogs re-list the same books
-        # through their author, series and shelf views all the time.
+        # A feed listing no entries while reporting some is broken. Re-listing books already
+        # indexed is normal: catalogs list them again by author, series and shelf.
         if not feed.entries and feed.total_results:
             msg = f"{url} reports {feed.total_results} books and listed none"
             raise ValueError(msg)
@@ -677,32 +746,103 @@ def _crawl(config: _Config) -> _Crawl:
                 f"the catalog lists more than {_MAX_ENTRIES} books; narrow it with OPDS Feed Paths"
             )
             raise ValueError(msg)
-        # A page that lists exactly what the page before it listed means the server ignores
-        # its page parameter, so its "next" leads nowhere. A page that only adds nothing new is
-        # not that: a later page of the same feed, or the sub-feeds it links, may still.
-        listed = chain_keys | page_keys
-        reported = chain_total
-        if feed.total_results:
-            if chain_total and feed.total_results < chain_total:
-                msg = f"{url} reports {feed.total_results} books where an earlier page reported {chain_total}"
-                raise ValueError(msg)
-            reported = max(chain_total, feed.total_results)
-        next_url = feed.next_url if page_keys != previous_page else ""
-        if next_url:
-            _check_origin(config, next_url)
-            queue.appendleft((next_url, depth, page_keys, listed, reported))
-        for rel, type_, href in feed.links:
-            if _is_feed_link(rel, type_):
-                _check_origin(config, href)
-                queue.append((href, depth + 1, None, frozenset(), 0))
 
-    if not crawl.entries:
-        msg = (
-            f"{config.url} listed no book the library check could use "
-            f"({crawl.feeds} feed(s), {crawl.not_books} non-book item(s))"
+    def walk(
+        self,
+        starts: list[str],
+        *,
+        follow_links: bool = True,
+        fetched: Mapping[str, _Feed] | None = None,
+    ) -> None:
+        """Breadth-first from ``starts``; each feed's own ``next`` page goes first.
+
+        ``follow_links`` off reads ``starts`` and their next pages only, not the feeds they
+        link. ``fetched`` holds feeds already read, so they are not requested twice. A page
+        chain that stops short of the count its pages reported fails the read.
+        """
+        prefetched = dict(fetched or {})
+        # (url, the entry keys of the page whose "next" led here; None for a feed's first
+        # page, the entry keys listed so far in this chain, and the count it reported)
+        queue: deque[tuple[str, _PageKeys | None, _PageKeys, int]] = deque(
+            (url, None, frozenset(), 0) for url in starts
         )
-        raise ValueError(msg)
-    return crawl
+        while queue:
+            url, previous_page, chain_keys, chain_total = queue.popleft()
+            if url in self.seen_urls:
+                continue
+            self.seen_urls.add(url)
+            feed = prefetched.pop(url, None) or self.fetch(url)
+            self.index(url, feed)
+
+            # A page identical to the last means the server ignores its page parameter, and
+            # a "next" back to a page already read is a loop: either way the chain ends. A
+            # page with nothing new is different: later pages may still add books.
+            page_keys = frozenset(_entry_key(element) for element in feed.entries)
+            listed = chain_keys | page_keys
+            reported = chain_total
+            if feed.total_results:
+                if chain_total and feed.total_results < chain_total:
+                    msg = f"{url} reports {feed.total_results} books where an earlier page reported {chain_total}"
+                    raise ValueError(msg)
+                reported = feed.total_results
+            next_url = feed.next_url
+            if page_keys == previous_page or next_url in self.seen_urls:
+                next_url = ""
+            if next_url:
+                queue.appendleft((next_url, page_keys, listed, reported))
+            elif reported and len(listed) < reported:
+                # The chain ended short of its total. Distinct books are counted because
+                # overlapping pages repeat some books, drop others and still add up
+                # (Grimmory before v3.6.0).
+                msg = (
+                    f"the pages of {url} list {len(listed)} different books of the {reported} "
+                    f"they report: {_PAGING_ADVICE}"
+                )
+                raise ValueError(msg)
+            if not follow_links:
+                continue
+            for link in feed.links:
+                if _is_feed_link(link.rel, link.media_type):
+                    queue.append((link.href, None, frozenset(), 0))
+
+    def finish(self) -> _Crawl:
+        if not self.crawl.entries:
+            msg = (
+                f"{self.config.url} listed no book the library check could use "
+                f"({self.crawl.feeds} feed(s), {self.crawl.not_books} non-book item(s))"
+            )
+            raise ValueError(msg)
+        return self.crawl
+
+
+def _crawl(config: _Config) -> _Crawl:
+    """Index every ebook in the catalog.
+
+    Reads its All Books feed alone when the root names one, otherwise every feed (always,
+    for pinned Feed Paths). A spent budget or a chain short of its total raises, because a
+    partial index would read as an empty shelf.
+    """
+    starts = _start_urls(config)
+    walk = _Walk(config)
+    if config.feed_paths:
+        walk.walk(starts)
+        return walk.finish()
+
+    root_url = starts[0]
+    root = walk.fetch(root_url)
+    full = None if root.has_acquisition else _full_catalog_link(root)
+    if full is None:
+        walk.walk([root_url], fetched={root_url: root})
+        return walk.finish()
+    first = walk.fetch(full.href)
+    if not first.has_acquisition:
+        # Named like the full list, but a navigation feed: read the catalog the general way.
+        walk.walk([root_url], fetched={root_url: root, full.href: first})
+        return walk.finish()
+
+    walk.crawl.source = full.title or full.href
+    walk.walk([full.href], follow_links=False, fetched={full.href: first})
+    return walk.finish()
 
 
 class OpdsLibrary:
@@ -725,8 +865,8 @@ class OpdsLibrary:
     def fingerprint(self) -> str:
         """A token naming the catalog and how it is signed in.
 
-        A catalog offers no cheap change token for its content, so a saved change of URL,
-        credentials or feed list re-indexes at the next lookup instead of at the cache expiry.
+        It changes with the URL, credentials or feed paths, so saving new settings
+        re-indexes at once. OPDS has no cheap token for content changes.
         """
         config = _config(self._overrides)
         joined = "\n".join(
@@ -745,12 +885,11 @@ class OpdsLibrary:
 
 
 def check_connection(overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The Test button: walk the catalog with the form's values and report the numbers.
+    """The Test button: read the catalog with the form's values and report counts.
 
-    Unlike the other libraries' buttons, which go through ``library_index.test_connection``,
-    nothing read here is kept. The index is shared with the saved settings and
-    ``library_index`` falls back to a provider's earlier entries whatever their fingerprint,
-    so a catalog tested but never saved could answer for the saved one.
+    Unlike the other libraries' Test buttons, it does not store what it reads in the shared
+    index. Otherwise a catalog that was tested but never saved could answer lookups meant
+    for the saved one.
     """
     config = _config(overrides)
     if not config.url:
@@ -760,6 +899,8 @@ def check_connection(overrides: Mapping[str, Any] | None = None) -> dict[str, An
     except Exception as exc:  # noqa: BLE001 - surface any error to the user
         return {"success": False, "message": f"{_describe(config)}: {exc}"}
     parts = [f"indexed {len(crawl.entries)} book(s) from {crawl.feeds} feed(s)"]
+    if crawl.source:
+        parts[0] += f" through its {crawl.source} feed"
     if crawl.audio_only:
         parts.append(f"{crawl.audio_only} audio-only item(s) skipped")
     if crawl.samples:
