@@ -408,6 +408,13 @@ def _test_audiobookshelf_library(current_values: dict[str, Any] | None = None) -
     return library_index.test_connection("audiobookshelf", current_values)
 
 
+def _test_grimmory_library(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Action-button callback: sign in to Grimmory and count the books."""
+    from shelfmark.core import library_index
+
+    return library_index.test_connection("grimmory", current_values)
+
+
 def _preview_cross_format_tags(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Action-button callback: dry-run the Audiobookshelf tag sync with the form's values."""
     from shelfmark.core import cross_format
@@ -512,6 +519,28 @@ def general_settings() -> list[SettingsField]:
             label="Test Audiobookshelf library",
             description="Check that Shelfmark can reach Audiobookshelf and count the items.",
             callback=_test_audiobookshelf_library,
+        ),
+        CheckboxField(
+            key="LIBRARY_CHECK_GRIMMORY_ENABLED",
+            label="Mark books already in your Grimmory library",
+            description=(
+                "Ask your Grimmory server which ebooks you already own, so synced and "
+                "automatic downloads skip them. Uses the Grimmory URL, username and password "
+                "from Downloads > Grimmory. Read only, nothing is written to Grimmory."
+            ),
+            default=False,
+        ),
+        TextField(
+            key="GRIMMORY_LIBRARY_IDS",
+            label="Grimmory Library IDs (optional)",
+            description="Comma-separated library IDs to check. Leave blank for all libraries.",
+            placeholder="Blank = all libraries",
+        ),
+        ActionButton(
+            key="test_grimmory_library",
+            label="Test Grimmory library",
+            description="Check that Shelfmark can sign in to Grimmory and count the books.",
+            callback=_test_grimmory_library,
         ),
         HeadingField(
             key="cross_format_heading",

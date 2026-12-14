@@ -39,3 +39,11 @@ def test_the_audiobookshelf_test_button_checks_the_unsaved_form_values(monkeypat
 
     assert result["success"] is True
     assert seen["call"] == ("audiobookshelf", form)
+
+
+def test_the_grimmory_library_check_is_off_by_default():
+    fields = _fields()
+
+    assert fields["LIBRARY_CHECK_GRIMMORY_ENABLED"].default is False
+    assert fields["GRIMMORY_LIBRARY_IDS"].placeholder
+    assert fields["test_grimmory_library"].callback is not None

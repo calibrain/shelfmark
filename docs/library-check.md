@@ -41,6 +41,25 @@ Audiobookshelf titles are often raw folder names such as `Alex Cross 02: Kiss th
 When the server reports a series for the item, the leading label and number are read as the
 series, not as a different book, so a search for `Kiss the Girls` still matches.
 
+## Grimmory
+
+Shelfmark signs in to Grimmory (formerly BookLore) over its REST API and reads the title,
+authors and ISBNs of every book. It uses the login you set for Grimmory uploads, so
+Grimmory does not need to be the download destination.
+
+1. In **Settings, Downloads, Grimmory**, set the **URL**, **Username** and **Password**
+   and save. The Grimmory user only needs to see the libraries to check.
+2. In **Settings, General**, turn on **Mark books already in your Grimmory library**.
+3. Leave **Grimmory Library IDs** blank to check every library, or list the IDs to check
+   (comma separated).
+4. Press **Test Grimmory library**. It reports how many books it indexed. The login always
+   comes from the saved Downloads settings.
+
+Grimmory titles often come from file names. Words after `--` (`The Lost Metal--A Mistborn
+Novel`), a leading series label (`Old Kingdom 01 - Sabriel`), a numbered parenthetical
+(`(The Elder Empire: Shadow Book 1)`) and a trailing edition (`, Second Edition`) are read as
+subtitle, series or edition, not as a different book.
+
 ## How a match is decided
 
 In order of confidence:
@@ -64,9 +83,9 @@ Sequels and other near-miss titles fail the title rule; the same title by a diff
   now lists none is treated as unreadable too, not as an emptied shelf.
 - **Results are cached** for ten minutes, and refreshed early when the database file
   changes, so a large library costs one read rather than one per search.
-- **Each library answers for its own format.** Calibre holds ebooks and Audiobookshelf holds
-  audiobooks, so an ebook result is only checked against Calibre and an audiobook against
-  Audiobookshelf. The provider interface in `shelfmark/core/library_providers/` takes more libraries: add a
+- **Each library answers for its own format.** Calibre and Grimmory hold ebooks and
+  Audiobookshelf holds audiobooks, so an ebook result is only checked against Calibre and
+  Grimmory and an audiobook against Audiobookshelf. The provider interface in `shelfmark/core/library_providers/` takes more libraries: add a
   module with the `LibraryProvider` shape and list it in `all_providers()`. Nothing above
   that function knows which libraries exist.
 - **Badges show the format.** Search results (card, list and compact views) and the details
