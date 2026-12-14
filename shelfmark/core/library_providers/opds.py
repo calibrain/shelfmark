@@ -327,6 +327,10 @@ def _start_urls(config: _Config) -> list[str]:
     if not config.url:
         msg = "Set the OPDS catalog URL first."
         raise ValueError(msg)
+    if "@" in urlparse(config.url).netloc:
+        # The error messages show the URL, so it must not carry a password.
+        msg = "Put the username and password in their own fields, not in the OPDS URL."
+        raise ValueError(msg)
     urls = [_join(config.url, path) for path in (config.feed_paths or (config.url,))]
     for url in urls:
         _check_origin(config, url)
@@ -507,7 +511,8 @@ def _parse_feed(root: Element, base: str) -> _Feed:
             if not href:
                 continue
             absolute = urljoin(base, href)
-            if rel == "next" and not next_url:
+            # An untyped next link is still the next page; a typed one must be a feed.
+            if rel == "next" and not next_url and (not type_ or _is_feed_link(rel, type_)):
                 next_url = absolute
             title = (link.get("title") or "").strip() or element_title
             links.append(_Link(rel, type_, absolute, title))
@@ -520,6 +525,16 @@ def _parse_feed(root: Element, base: str) -> _Feed:
         total_results=int(totals[0]) if totals and totals[0].isdigit() else 0,
         has_acquisition=any(_acquisition_links(entry) for entry in entries),
     )
+
+
+def _close_redirect(response: requests.Response, **_kwargs: Any) -> None:
+    """Close a redirect before requests reads its body.
+
+    Even with ``allow_redirects=False`` requests reads the whole body of a redirect, past the
+    size cap. A closed response has no body left to read.
+    """
+    if response.is_redirect:
+        response.close()
 
 
 def _open(
@@ -535,6 +550,7 @@ def _open(
             timeout=min(_REQUEST_TIMEOUT, _check_deadline(config, deadline)),
             stream=True,
             allow_redirects=False,
+            hooks={"response": _close_redirect},
         )
         if not response.is_redirect:
             return response
@@ -802,7 +818,8 @@ class _Walk:
             if not follow_links:
                 continue
             for link in feed.links:
-                if _is_feed_link(link.rel, link.media_type):
+                # The next page belongs to this chain, handled above.
+                if link.rel != "next" and _is_feed_link(link.rel, link.media_type):
                     queue.append((link.href, None, frozenset(), 0))
 
     def finish(self) -> _Crawl:

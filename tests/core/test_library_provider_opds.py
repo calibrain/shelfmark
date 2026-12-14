@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
@@ -581,6 +583,44 @@ def test_a_server_ignoring_its_page_parameter_short_of_its_count_fails(
         opds._crawl(opds._config())
 
 
+def test_a_server_ignoring_its_page_parameter_is_read_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typed next link is the page chain's, not another feed to start a chain from."""
+    book = _book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+    pages = {
+        (f"{BASE}?page={number}" if number > 1 else BASE): _feed(
+            entries=book,
+            links=f'<link rel="next" type="application/atom+xml" href="/api/v1/opds?page={number + 1}"/>',
+        )
+        for number in range(1, 10)
+    }
+    session = _install(monkeypatch, pages)
+
+    assert len(opds._crawl(opds._config()).entries) == 1
+    assert session.calls == [BASE, f"{BASE}?page=2"]
+
+
+def test_a_next_link_to_a_single_entry_is_not_requested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
+                links=(
+                    '<link rel="next" type="application/atom+xml;type=entry;profile=opds-catalog"'
+                    ' href="/api/v1/opds/book/1"/>'
+                ),
+            ),
+        },
+    )
+
+    assert len(opds._crawl(opds._config()).entries) == 1
+    assert session.calls == [BASE]
+
+
 def test_entry_ids_differing_only_in_case_are_two_books(monkeypatch: pytest.MonkeyPatch) -> None:
     """Atom compares ids character by character."""
     _install(
@@ -784,6 +824,20 @@ def test_a_related_feed_is_walked_and_is_not_a_book_itself(
     assert crawl.not_books == 1
 
 
+def test_credentials_in_the_url_are_refused_without_echoing_them(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+) -> None:
+    session = _install(monkeypatch, {})
+    config["OPDS_URL"] = "http://reader:s3cret@grimmory-server:6060/api/v1/opds"
+
+    result = opds.check_connection()
+
+    assert result["success"] is False
+    assert "own fields" in result["message"]
+    assert "s3cret" not in result["message"]
+    assert session.calls == []
+
+
 def test_a_redirect_on_the_catalog_address_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
     moved = f"{BASE}/"
     session = _install(
@@ -803,6 +857,61 @@ def test_a_redirect_on_the_catalog_address_is_followed(monkeypatch: pytest.Monke
     # The relative href resolves against where the feed was served from after the redirect.
     assert session.calls == [BASE, moved, f"{BASE}/sub"]
     assert all(r["allow_redirects"] is False and r["stream"] is True for r in session.requests)
+
+
+def test_a_redirect_body_is_not_read(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+) -> None:
+    """requests reads a redirect's body even with allow_redirects off; the size cap must hold."""
+    redirect_body = 64 * 1024 * 1024
+    sent = [0]
+    done = threading.Event()
+    feed = _feed(entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()))
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.path == "/feed":
+                body = feed.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/atom+xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(302)
+            self.send_header("Location", "/feed")
+            self.send_header("Content-Length", str(redirect_body))
+            self.end_headers()
+            chunk = b"x" * 65536
+            try:
+                while sent[0] < redirect_body:
+                    self.wfile.write(chunk)
+                    sent[0] += len(chunk)
+            except OSError:
+                pass
+            finally:
+                done.set()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(opds, "_MAX_FEED_BYTES", 1024 * 1024)
+    config["OPDS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/"
+    try:
+        crawl = opds._crawl(opds._config())
+        done.wait(timeout=5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert len(crawl.entries) == 1
+    assert sent[0] < redirect_body
 
 
 def test_a_redirect_to_another_address_fails_before_it_is_requested(
@@ -900,7 +1009,7 @@ def test_a_request_never_waits_longer_than_the_budget_has_left(
 
     with pytest.raises(ValueError, match="took more than"):
         opds._crawl(opds._config())
-    assert session.requests[0]["timeout"] == opds._REQUEST_TIMEOUT
+    assert [r["timeout"] for r in session.requests] == [opds._REQUEST_TIMEOUT, 5]
 
 
 def test_an_image_facet_or_book_file_is_never_requested(monkeypatch: pytest.MonkeyPatch) -> None:

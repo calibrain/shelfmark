@@ -54,7 +54,8 @@ downloaded and nothing is written back.
    **OPDS API Token** (sent as a bearer token). For Grimmory, create an **OPDS user** in its
    settings; its upload API key is not the OPDS credential.
 4. Leave **OPDS Feed Paths** blank to read the whole catalog, or list the feeds to read
-   (comma separated).
+   (comma separated). A feed whose URL has a query string goes here: **OPDS URL** drops the
+   query.
 5. Press **Test OPDS catalog**. It reports how many ebooks it indexed and what it skipped,
    using the values on the form, so it works before you save.
 
@@ -117,7 +118,8 @@ Sequels and other near-miss titles fail the title rule; the same title by a diff
   now lists none is treated as unreadable too, not as an emptied shelf.
 - **Results are cached** for ten minutes, and refreshed early when the database file
   changes, so a large library costs one read rather than one per search. An OPDS catalog is
-  re-read when the cache expires, or at once when its settings change.
+  re-read when the cache expires, or at once when its settings change. After a failed read,
+  the next attempt waits a minute, even when the settings change.
 - **Each library answers for its own format.** Calibre and an OPDS catalog hold ebooks and
   Audiobookshelf holds audiobooks, so an ebook result is only checked against those two and
   an audiobook against Audiobookshelf. The provider interface in
