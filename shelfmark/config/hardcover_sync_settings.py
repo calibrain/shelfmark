@@ -8,6 +8,7 @@ from shelfmark.core.settings_registry import (
     ActionButton,
     CheckboxField,
     HeadingField,
+    MultiSelectField,
     NumberField,
     OrderableListField,
     PasswordField,
@@ -123,12 +124,15 @@ def hardcover_sync_settings() -> list[SettingsField]:
             placeholder="Reuses metadata provider token if blank",
             user_overridable=True,
         ),
-        SelectField(
+        MultiSelectField(
             key="HARDCOVER_SYNC_STATUSES",
             label="Shelves to sync",
-            description="Which Hardcover reading shelf to pull from.",
+            description=(
+                "Which Hardcover reading shelves to pull from. A book on several of them is "
+                "requested once. As an environment variable, a comma-separated list of ids: 1,2,3."
+            ),
             options=_status_options,
-            default="1",
+            default=["1"],
         ),
         SelectField(
             key="HARDCOVER_SYNC_CONTENT_TYPE",
