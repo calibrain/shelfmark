@@ -40,7 +40,7 @@ dependencies = [
 browser = [
     "pyvirtualdisplay",
     "pyautogui",
-    "seleniumbase==4.60.1",
+    "seleniumbase==4.60.2",
     "python-xlib",
 ]
 
@@ -51,7 +51,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-xdist>=3.8.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "vulture>=2.14",
 ]
 
