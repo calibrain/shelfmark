@@ -483,25 +483,30 @@ def test_a_page_chain_that_lists_its_reported_count_is_walked(
     assert len(opds._crawl(opds._config()).entries) == 2
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "second_books"),
+    [(4, 2, _book("Cross", "James Patterson", acquisitions=_acquisition())), (1, 0, "")],
+    ids=["smaller", "zero"],
+)
 def test_a_count_that_drops_during_a_page_chain_fails(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, first: int, second: int, second_books: str
 ) -> None:
-    """A shrinking total means the pages no longer describe one list."""
+    """A shrinking total means the pages no longer describe one list; zero is a total too."""
     _install(
         monkeypatch,
         {
             BASE: _feed(
                 entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
                 links='<link rel="next" href="/api/v1/opds?page=2"/>',
-                total=4,
+                total=first,
             ),
-            f"{BASE}?page=2": _feed(
-                entries=_book("Cross", "James Patterson", acquisitions=_acquisition()), total=2
-            ),
+            f"{BASE}?page=2": _feed(entries=second_books, total=second),
         },
     )
 
-    with pytest.raises(ValueError, match="earlier page reported 4"):
+    with pytest.raises(
+        ValueError, match=f"reports {second} books where an earlier page reported {first}"
+    ):
         opds._crawl(opds._config())
 
 
@@ -1301,7 +1306,7 @@ def test_a_total_that_is_not_a_plain_number_is_no_total() -> None:
         "<os:totalResults>²</os:totalResults></feed>"
     )
 
-    assert opds._parse_feed(root, BASE).total_results == 0
+    assert opds._parse_feed(root, BASE).total_results is None
 
 
 def test_the_parse_and_the_index_run_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1460,21 +1465,66 @@ def test_an_answer_that_is_not_a_catalog_fails(
         opds._crawl(opds._config())
 
 
+@pytest.mark.parametrize("content_type", ["application/atom+xml", "text/html"])
 def test_a_broken_feed_fails_rather_than_being_read_as_a_web_page(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, content_type: str
 ) -> None:
-    """A web page's feed links would stand in for the feed's own books."""
+    """A web page's feed links would stand in for the feed's own books, whatever its type says."""
     broken = _feed(
         entries=_book("Pride & Prejudice", "Jane Austen", acquisitions=_acquisition()),
         links='<link rel="alternate" type="application/atom+xml" href="/other"/>',
     )
     _install(
         monkeypatch,
-        {BASE: broken, "http://grimmory-server:6060/other": _feed(entries=_BOOK)},
+        {
+            BASE: _Response(broken, content_type),
+            "http://grimmory-server:6060/other": _feed(entries=_BOOK),
+        },
     )
 
     with pytest.raises(ValueError, match="does not parse as XML"):
         opds._crawl(opds._config())
+
+
+def test_an_xhtml_title_is_read_as_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = (
+        '<entry><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">Dune</div></title>'
+        f"<author><name>Frank Herbert</name></author>{_acquisition()}</entry>"
+    )
+    _install(monkeypatch, {BASE: _feed(entries=entry)})
+
+    assert [entry.title for entry in opds._crawl(opds._config()).entries] == ["Dune"]
+
+
+def test_a_second_copy_of_an_entry_adds_its_isbns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ISBN match comes first, so an ISBN only the later copy shows must not be lost."""
+
+    def copy(identifier: str = "") -> str:
+        book = _book(
+            "Dune",
+            "Frank Herbert",
+            entry_id="urn:uuid:dune",
+            identifier=identifier,
+            acquisitions=_acquisition(),
+        )
+        return _feed(entries=book)
+
+    _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                links=(
+                    '<link rel="subsection" type="application/atom+xml" href="/a"/>'
+                    '<link rel="subsection" type="application/atom+xml" href="/b"/>'
+                )
+            ),
+            "http://grimmory-server:6060/a": copy(),
+            "http://grimmory-server:6060/b": copy("urn:isbn:9780441013593"),
+        },
+    )
+
+    [entry] = opds._crawl(opds._config()).entries
+    assert "9780441013593" in entry.isbns
 
 
 def test_white_space_before_the_xml_declaration_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1511,7 +1561,7 @@ def test_a_feed_that_lists_none_of_what_it_reports_fails(monkeypatch: pytest.Mon
 def test_a_walk_over_its_feed_budget_fails_rather_than_guessing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(opds, "_MAX_REQUESTS", 1)
+    monkeypatch.setattr(opds, "_MAX_FEEDS", 1)
     _install(
         monkeypatch,
         {
@@ -1523,7 +1573,7 @@ def test_a_walk_over_its_feed_budget_fails_rather_than_guessing(
         },
     )
 
-    with pytest.raises(ValueError, match="more than 1 requests"):
+    with pytest.raises(ValueError, match="more than 1 feeds"):
         opds._crawl(opds._config())
 
 

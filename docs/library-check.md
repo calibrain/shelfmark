@@ -64,14 +64,14 @@ downloaded and nothing is written back.
 When the catalog's start page links a list of every book (an OPDS `crawlable` link, or a
 feed titled "All Books" or "All Titles", as in Grimmory), only that list is read. Otherwise
 Shelfmark reads every feed, which on a large library can run out of the budget of 1000
-requests, 90 seconds and 20 000 books. Then put the server's list of every book in
+feeds, 90 seconds and 20 000 books. Then put the server's list of every book in
 **OPDS Feed Paths**:
 
 | Server | Feed path |
 |---|---|
 | calibre content server | `navcatalog/4f7469746c65` (By Title) |
 | Calibre-Web | `new` (Recently added Books) |
-| Komga | `books/latest` (Latest books) |
+| Komga | `../books/latest` (Latest books; Komga's OPDS URL ends in `/catalog`) |
 
 These paths come from each server's source code and documentation; only Grimmory has been tested
 against a live instance. None of these servers reports a book count, so compare the count

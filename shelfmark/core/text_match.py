@@ -224,15 +224,6 @@ def strip_alternate_title(title: str) -> str:
     return match.group("main")
 
 
-# "(Alex Cross Series #11)", "(Book 2)": a bracketed segment with a number in it. A library
-# title carries it as series or volume metadata, not as part of the work's name.
-NUMBERED_PARENTHETICAL = re.compile(r"[(\[][^)\]]*\d[^)\]]*[)\]]")
-# "Label NN: Title", a series label and number in front of the work's own title. The
-# label often abbreviates the series ("HHG 5: Mostly Harmless" for The Hitchhiker's
-# Guide to the Galaxy), so its words are in neither the series nor the author name.
-SERIES_LABEL = re.compile(r"^\s*(?P<label>[^:]{1,40}?)\s+\d+(?:\.\d+)?\s*:\s+\S")
-
-
 def is_genre_descriptor(text: str) -> bool:
     """Whether a subtitle only names the kind of book: "A Novel", "An Epic Fantasy"."""
     normalized = text.strip().lower()

@@ -15,7 +15,7 @@ import hashlib
 import re
 import threading
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
@@ -27,13 +27,7 @@ from requests.auth import HTTPBasicAuth
 
 from shelfmark.core.config import config as app_config
 from shelfmark.core.library_providers import LibraryEntry, setting
-from shelfmark.core.text_match import (
-    NUMBERED_PARENTHETICAL,
-    SERIES_LABEL,
-    fold,
-    isbn_variants,
-    tokens,
-)
+from shelfmark.core.text_match import fold, isbn_variants, tokens
 from shelfmark.core.utils import normalize_http_url
 from shelfmark.download.fs import run_blocking_io
 
@@ -46,7 +40,8 @@ if TYPE_CHECKING:
 _REQUEST_TIMEOUT = 15
 _MAX_ENTRIES = 20_000  # Past this a feed walk is the wrong tool; a vendor API would fit.
 # Enough for the entry budget on one feed at 20 books a page, the smallest a server serves.
-_MAX_REQUESTS = 1000
+# It counts feeds read; redirects have their own limit, and the time budget covers both.
+_MAX_FEEDS = 1000
 _MAX_CRAWL_SECONDS = 90  # A walk this long is hung or looping.
 # One feed holding the whole entry budget on a single page still fits: a few KB an entry.
 _MAX_FEED_BYTES = 64 * 1024 * 1024
@@ -172,11 +167,22 @@ _ISBN_URN = re.compile(r"urn:isbn:([\dxX-]{10,17})", re.IGNORECASE)
 _BARE_ISBN = re.compile(
     r"^(?:isbn[- ]?(?:10|13)?:?\s*)?(97[89][\d-]{10,14}|[\d-]{9}[\dxX])$", re.IGNORECASE
 )
+# "(Alex Cross Series #11)", "(Book 2)": a bracketed segment with a number in it.
+_NUMBERED_PARENTHETICAL = re.compile(r"[(\[][^)\]]*\d[^)\]]*[)\]]")
+# "Label NN: Title", a series label and number in front of the work's own title. The
+# label often abbreviates the series ("HHG 5: Mostly Harmless" for The Hitchhiker's
+# Guide to the Galaxy), so its words are in neither the series nor the author name.
+_SERIES_LABEL = re.compile(r"^\s*(?P<label>[^:]{1,40}?)\s+\d+(?:\.\d+)?\s*:\s+\S")
 
 # Some catalogs link one feed that lists every book, with the OPDS "crawlable" rel or a
 # title such as "All Books" (Grimmory, Stump). When the root has one, only it is read.
 # Broader titles such as "All" are left out because they could match a user's shelf.
 _CRAWLABLE_REL = f"{_OPDS}crawlable"
+# The start of an HTML document: a byte order mark, blank space and comments may come first.
+_HTML_START = re.compile(
+    rb"(?:\xef\xbb\xbf)?\s*(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html)[\s>]",
+    re.IGNORECASE | re.DOTALL,
+)
 _FULL_CATALOG_NAMES = ("all books", "all titles")
 _PAGING_ADVICE = (
     "the server's paging skips books (Grimmory before v3.6.0: upgrade it), or it counts books "
@@ -212,7 +218,7 @@ class _Feed:
     entries: list[Element]
     links: list[_Link]
     next_url: str = ""
-    total_results: int = 0
+    total_results: int | None = None  # opensearch:totalResults, when the feed reports one
     has_acquisition: bool = False
 
 
@@ -238,7 +244,7 @@ class _Queued(NamedTuple):
     url: str
     previous_page: _PageKeys | None = None  # keys of the page whose "next" led here
     chain_keys: _PageKeys = frozenset()  # keys listed so far in this chain
-    chain_total: int = 0  # the count the chain's pages reported
+    chain_total: int | None = None  # the count the chain's pages reported
     after_repeat: bool = False  # the page that led here repeated the one before it
 
 
@@ -338,8 +344,9 @@ def _children(element: Element, name: str) -> list[Element]:
 
 
 def _child_text(element: Element, name: str) -> str:
+    """The first non-blank text of a child, read through any markup (an XHTML title)."""
     for child in _children(element, name):
-        if text := (child.text or "").strip():
+        if text := "".join(child.itertext()).strip():
             return text
     return ""
 
@@ -543,7 +550,7 @@ def _parse_feed(root: Element, base: str) -> _Feed:
         entries=entries,
         links=links,
         next_url=next_url,
-        total_results=int(totals[0]) if totals and totals[0].isdecimal() else 0,
+        total_results=int(totals[0]) if totals and totals[0].isdecimal() else None,
         has_acquisition=any(_acquisition_links(entry) for entry in entries),
     )
 
@@ -579,15 +586,15 @@ def _html_page_feed(body: bytes, base: str, url: str, reason: str) -> _Feed:
 def _read_document(body: bytes, base: str, url: str, content_type: str) -> _Feed:
     """A feed's body as Atom, or a web page's as the feeds it advertises.
 
-    Only an answer typed as HTML is read as a web page: a feed that does not parse fails,
-    because its page's links would stand in for its books. The walk runs this through
-    ``run_blocking_io``: a 64 MB parse must not stall the server.
+    Only an answer typed as HTML that starts as an HTML document is read as a web page: a
+    feed that does not parse fails, because its page's links would stand in for its books.
+    The walk runs this through ``run_blocking_io``: a 64 MB parse must not stall the server.
     """
     try:
         # A PHP server often sends a line break before the XML declaration.
         root = DefusedElementTree.fromstring(body.lstrip())
     except (DefusedElementTree.ParseError, DefusedXmlException, ValueError) as exc:
-        if "html" in content_type.lower():
+        if "html" in content_type.lower() and _HTML_START.match(body):
             return _html_page_feed(body, base, url, reason="it is a web page")
         msg = f"{url} does not parse as XML ({exc})"
         raise ValueError(msg) from None
@@ -638,13 +645,13 @@ def _index_entry(element: Element, feed_has_acquisition: bool) -> tuple[str, Lib
     if not title and not identifiers:
         return "empty", None
 
-    title_tokens = set(tokens(NUMBERED_PARENTHETICAL.sub(" ", title)))
+    title_tokens = set(tokens(_NUMBERED_PARENTHETICAL.sub(" ", title)))
     context: set[str] = set()
     # Author and series words are context: shelves add them to titles far more often
     # than books are named after them.
     for text in [*authors, *series]:
         context |= set(tokens(text))
-    if series and (label := SERIES_LABEL.match(title)):
+    if series and (label := _SERIES_LABEL.match(title)):
         context |= set(tokens(label.group("label")))
 
     isbns: set[str] = set()
@@ -693,7 +700,9 @@ class _Walk:
         self.abandoned = threading.Event()
         self.greenlet: gevent.Greenlet | None = None
         self.seen_urls: set[str] = set()
-        self.seen_books: set[tuple[tuple[str, str], str]] = set()
+        # Each book indexed, by entry key and kind, with its place in ``crawl.entries``
+        # (None when the kind indexes nothing).
+        self.seen_books: dict[tuple[tuple[str, str], str], int | None] = {}
 
     def run(self) -> None:
         """Read the catalog in the worker thread of ``_crawl``, keeping any error for it."""
@@ -790,9 +799,9 @@ class _Walk:
 
     def fetch(self, url: str) -> _Feed:
         """One feed, within the request budget."""
-        if self.crawl.feeds >= _MAX_REQUESTS:
+        if self.crawl.feeds >= _MAX_FEEDS:
             msg = (
-                f"the catalog needs more than {_MAX_REQUESTS} requests; set OPDS Feed Paths to a "
+                f"the catalog needs more than {_MAX_FEEDS} feeds; set OPDS Feed Paths to a "
                 "feed that lists every book"
             )
             raise ValueError(msg)
@@ -883,8 +892,15 @@ class _Walk:
             keys.add(key)
             kind, entry = _index_entry(element, feed.has_acquisition)
             if (key, kind) in self.seen_books:
-                continue  # the same book again, from a feed that re-lists it
-            self.seen_books.add((key, kind))
+                # The same book again, from a feed that re-lists it. It may show an ISBN the
+                # first copy did not, and the ISBN match comes before the title match.
+                place = self.seen_books[key, kind]
+                if entry is not None and place is not None:
+                    indexed = crawl.entries[place]
+                    if not entry.isbns <= indexed.isbns:
+                        crawl.entries[place] = replace(indexed, isbns=indexed.isbns | entry.isbns)
+                continue
+            self.seen_books[key, kind] = len(crawl.entries) if entry is not None else None
             if entry is None:
                 if kind == "audio":
                     crawl.audio_only += 1
@@ -934,8 +950,8 @@ class _Walk:
             # and series.
             listed = chain_keys | page_keys
             reported = chain_total
-            if feed.total_results:
-                if chain_total and feed.total_results < chain_total:
+            if feed.total_results is not None:
+                if chain_total is not None and feed.total_results < chain_total:
                     msg = f"{url} reports {feed.total_results} books where an earlier page reported {chain_total}"
                     raise ValueError(msg)
                 reported = feed.total_results
