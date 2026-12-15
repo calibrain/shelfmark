@@ -37,6 +37,8 @@ def config(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 class _Raw:
     """The streamed body, handed out a chunk at a time as urllib3's ``read1`` does."""
 
+    connection = None  # no socket to set a timeout on
+
     def __init__(self, body: bytes, chunk: int | None = None) -> None:
         self._body = body
         self._chunk = chunk
@@ -824,11 +826,19 @@ def test_a_related_feed_is_walked_and_is_not_a_book_itself(
     assert crawl.not_books == 1
 
 
-def test_credentials_in_the_url_are_refused_without_echoing_them(
-    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("OPDS_URL", "http://reader:s3cret@grimmory-server:6060/api/v1/opds"),
+        ("OPDS_FEED_PATHS", "http://reader:s3cret@grimmory-server:6060/api/v1/opds/all"),
+        ("OPDS_FEED_PATHS", "//reader:s3cret@evil.example/f"),
+    ],
+)
+def test_credentials_in_the_settings_are_refused_without_echoing_them(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], key: str, value: str
 ) -> None:
     session = _install(monkeypatch, {})
-    config["OPDS_URL"] = "http://reader:s3cret@grimmory-server:6060/api/v1/opds"
+    config[key] = value
 
     result = opds.check_connection()
 
@@ -836,6 +846,61 @@ def test_credentials_in_the_url_are_refused_without_echoing_them(
     assert "own fields" in result["message"]
     assert "s3cret" not in result["message"]
     assert session.calls == []
+
+
+_BOOK = _book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+
+
+def _linking(rel: str, href: str) -> str:
+    return _feed(
+        entries=_BOOK, links=f'<link rel="{rel}" type="application/atom+xml" href="{href}"/>'
+    )
+
+
+@pytest.mark.parametrize(
+    ("feeds", "shown"),
+    [
+        ({BASE: _linking("subsection", "http://u:s3cret@evil.example/f")}, "http://evil.example/f"),
+        ({BASE: _linking("next", "http://u:s3cret@evil.example/f")}, "http://evil.example/f"),
+        (
+            {
+                BASE: _Response(
+                    "", "text/html", 302, headers={"Location": "//u:s3cret@evil.example/f"}
+                )
+            },
+            "http://evil.example/f",
+        ),
+        (
+            {
+                BASE: _Response(
+                    '<html><head><link rel="alternate" type="application/atom+xml"'
+                    ' href="http://u:s3cret@evil.example/f"/></head></html>',
+                    "text/html",
+                )
+            },
+            "http://evil.example/f",
+        ),
+        (
+            {
+                BASE: _linking("subsection", "http://u:s3cret@grimmory-server:6060/more"),
+                "http://grimmory-server:6060/more": _feed(),
+            },
+            "from 2 feed(s)",
+        ),
+    ],
+    ids=["feed link", "next page", "redirect", "web page", "same address"],
+)
+def test_a_password_in_a_url_from_the_server_is_neither_shown_nor_sent(
+    monkeypatch: pytest.MonkeyPatch, feeds: dict[str, _Response | str], shown: str
+) -> None:
+    """A password in a server's URL is never shown or sent; the configured one is sent."""
+    session = _install(monkeypatch, feeds)
+
+    result = opds.check_connection()
+
+    assert shown in result["message"]
+    assert "s3cret" not in result["message"]
+    assert not any("s3cret" in call for call in session.calls)
 
 
 def test_a_redirect_on_the_catalog_address_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1010,6 +1075,83 @@ def test_a_request_never_waits_longer_than_the_budget_has_left(
     with pytest.raises(ValueError, match="took more than"):
         opds._crawl(opds._config())
     assert [r["timeout"] for r in session.requests] == [opds._REQUEST_TIMEOUT, 5]
+
+
+def test_a_read_stalled_near_the_deadline_stops_at_it(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+) -> None:
+    """requests fixes the socket timeout at send time; a later read must stop at the deadline."""
+    release = threading.Event()
+    body = _feed(
+        entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+    ).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/atom+xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            release.wait(1)  # the first bytes arrive halfway through the budget
+            self.wfile.write(body[:100])
+            release.wait(10)  # then the server stalls past the deadline
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 2)
+    config["OPDS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/"
+    try:
+        started = opds.time.monotonic()
+        result = opds.check_connection()
+        elapsed = opds.time.monotonic() - started
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert result["success"] is False
+    # The request got two seconds; the stall began a second later, with one second left.
+    assert elapsed < 2.5
+
+
+def test_a_walk_that_ends_past_the_time_budget_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The last body can end past the deadline although every read began before it."""
+    clock = [0.0]
+    monkeypatch.setattr(opds, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    session = _install(
+        monkeypatch,
+        {
+            BASE: _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+            )
+        },
+    )
+    real_get = session.get
+
+    def get(url: str, **kwargs: Any) -> _Response:
+        answer = real_get(url, **kwargs)
+        read1 = answer.raw.read1
+
+        def late_end(amt: int = -1, decode_content: bool = True) -> bytes:
+            data = read1(amt, decode_content)
+            if not data:
+                clock[0] += opds._MAX_CRAWL_SECONDS  # the end of the body arrives late
+            return data
+
+        answer.raw.read1 = late_end  # type: ignore[method-assign]
+        return answer
+
+    session.get = get  # type: ignore[method-assign]
+
+    with pytest.raises(ValueError, match="took more than"):
+        opds._crawl(opds._config())
 
 
 def test_an_image_facet_or_book_file_is_never_requested(monkeypatch: pytest.MonkeyPatch) -> None:

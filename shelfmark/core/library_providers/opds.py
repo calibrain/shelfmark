@@ -15,7 +15,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as DefusedElementTree
@@ -257,7 +257,7 @@ def _text_setting(key: str, overrides: Mapping[str, Any] | None) -> str:
 
 def _describe(config: _Config) -> str:
     """How to name the catalog to a user: the host, never the credentials."""
-    parsed = urlparse(config.url)
+    parsed = urlsplit(config.url)
     host = parsed.hostname or ""
     if host and parsed.port:
         host = f"{host}:{parsed.port}"
@@ -282,14 +282,25 @@ def _session(config: _Config) -> requests.Session:
     return session
 
 
+def _absolute(base: str, href: str) -> str:
+    """``href`` resolved against ``base``, minus any ``user:pass@``.
+
+    The walk builds every URL it requests or reports here. ``_start_urls`` refuses settings
+    that carry a password, and this drops the one in a server's URL, so no message shows a
+    password and the session sends only the configured credentials.
+    """
+    url = urlsplit(urljoin(base, href))
+    return url._replace(netloc=url.netloc.rpartition("@")[2]).geturl()
+
+
 def _join(base: str, href: str) -> str:
-    """An absolute URL for a feed's href, which may be a path or a full URL."""
-    return urljoin(f"{base.rstrip('/')}/", href)
+    """The absolute URL of a configured feed path, relative or full."""
+    return _absolute(f"{base.rstrip('/')}/", href)
 
 
 def _origin(url: str) -> tuple[str, str, int | None]:
     """Scheme, host and port, the default port spelled out so ``:80`` matches no port."""
-    parsed = urlparse(url)
+    parsed = urlsplit(url)
     scheme = parsed.scheme.lower()
     return (
         scheme,
@@ -310,6 +321,11 @@ def _check_deadline(config: _Config, deadline: float) -> float:
     return remaining
 
 
+def _timeout(config: _Config, deadline: float) -> float:
+    """The request timeout, or the time left in the budget if that is shorter."""
+    return min(_REQUEST_TIMEOUT, _check_deadline(config, deadline))
+
+
 def _check_origin(config: _Config, url: str) -> None:
     """Refuse a feed on another address: the session would hand it the catalog's credentials."""
     if _origin(url) != _origin(config.url):
@@ -327,9 +343,9 @@ def _start_urls(config: _Config) -> list[str]:
     if not config.url:
         msg = "Set the OPDS catalog URL first."
         raise ValueError(msg)
-    if "@" in urlparse(config.url).netloc:
-        # The error messages show the URL, so it must not carry a password.
-        msg = "Put the username and password in their own fields, not in the OPDS URL."
+    if any("@" in urlsplit(url).netloc for url in (config.url, *config.feed_paths)):
+        # Error messages quote these URLs, so they must hold no password.
+        msg = "Put the username and password in their own fields, not in a URL."
         raise ValueError(msg)
     urls = [_join(config.url, path) for path in (config.feed_paths or (config.url,))]
     for url in urls:
@@ -510,7 +526,7 @@ def _parse_feed(root: Element, base: str) -> _Feed:
             href = (link.get("href") or "").strip()
             if not href:
                 continue
-            absolute = urljoin(base, href)
+            absolute = _absolute(base, href)
             # An untyped next link is still the next page; a typed one must be a feed.
             if rel == "next" and not next_url and (not type_ or _is_feed_link(rel, type_)):
                 next_url = absolute
@@ -547,14 +563,14 @@ def _open(
     for _ in range(_MAX_REDIRECTS + 1):
         response = session.get(
             url,
-            timeout=min(_REQUEST_TIMEOUT, _check_deadline(config, deadline)),
+            timeout=_timeout(config, deadline),
             stream=True,
             allow_redirects=False,
             hooks={"response": _close_redirect},
         )
         if not response.is_redirect:
             return response
-        target = urljoin(response.url or url, response.headers.get("Location", ""))
+        target = _absolute(response.url or url, response.headers.get("Location", ""))
         response.close()
         if _origin(target) != _origin(config.url):
             msg = (
@@ -568,20 +584,23 @@ def _open(
 
 
 def _read_body(response: requests.Response, config: _Config, url: str, deadline: float) -> bytes:
-    """Read the decoded body, stopping at the size cap or when the time budget runs out.
+    """Read the decoded body, up to the size cap and within the time budget.
 
-    The request timeout covers a server that goes silent, not one that keeps sending
-    slowly. So the budget is checked after every chunk, and ``read1`` returns whatever has
-    arrived instead of waiting for a full chunk.
+    requests sets the socket timeout once, when it sends the request, so each read sets its
+    own, ending at the deadline. ``read1`` returns what has arrived without waiting for a
+    full chunk, so a server that trickles its answer is stopped too.
     """
     body = bytearray()
-    while chunk := response.raw.read1(_READ_CHUNK, decode_content=True):
+    while True:
+        timeout = _timeout(config, deadline)
+        if sock := getattr(response.raw.connection, "sock", None):
+            sock.settimeout(timeout)
+        if not (chunk := response.raw.read1(_READ_CHUNK, decode_content=True)):
+            return bytes(body)
         body += chunk
         if len(body) > _MAX_FEED_BYTES:
             msg = f"{url} is larger than {_MAX_FEED_BYTES // (1024 * 1024)} MB"
             raise ValueError(msg)
-        _check_deadline(config, deadline)
-    return bytes(body)
 
 
 def _fetch_feed(session: requests.Session, config: _Config, url: str, deadline: float) -> _Feed:
@@ -622,7 +641,7 @@ def _html_page_feed(body: bytes, base: str, url: str, reason: str) -> _Feed:
     Users often paste the catalog's page rather than its feed.
     """
     links = [
-        _Link("subsection", "application/atom+xml", urljoin(base, href), "")
+        _Link("subsection", "application/atom+xml", _absolute(base, href), "")
         for href in _html_feed_links(body)
     ]
     if not links:
@@ -823,6 +842,8 @@ class _Walk:
                     queue.append((link.href, None, frozenset(), 0))
 
     def finish(self) -> _Crawl:
+        # Reading the last body to its end and parsing it can pass the deadline.
+        _check_deadline(self.config, self.deadline)
         if not self.crawl.entries:
             msg = (
                 f"{self.config.url} listed no book the library check could use "
