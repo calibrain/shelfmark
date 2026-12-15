@@ -318,9 +318,8 @@ Consecutive failed Tor watchdog probes before the container is reset. 2 tolerate
 | `LIBRARY_CHECK_OPDS_ENABLED` | Ask your OPDS catalog (Grimmory, Calibre, Kavita, etc.) which ebooks you already own, so synced and automatic downloads skip them. Read only, nothing is written to the catalog. | boolean | `false` |
 | `OPDS_URL` | OPDS feed URL reachable from the Shelfmark container (not the public URL). For Grimmory, e.g. http://grimmory-server:6060/api/v1/opds. | string | _none_ |
 | `OPDS_USERNAME` | Username of an OPDS account (in Grimmory, an OPDS user). Leave blank for an open catalog. | string | _none_ |
-| `OPDS_PASSWORD` | Password of the OPDS username above. | string (secret) | _none_ |
-| `OPDS_TOKEN` | For a server that signs in with an API token. Leave blank to use the username and password. | string (secret) | _none_ |
-| `OPDS_FEED_PATHS` | Comma-separated feed URLs to read. Leave blank for the whole catalog. | string | _none_ |
+| `OPDS_PASSWORD` | Password for the OPDS username above. | string (secret) | _none_ |
+| `OPDS_FEED_PATHS` | Comma-separated feed paths or URLs to read, on the OPDS URL's server. Leave blank for the whole catalog. | string | _none_ |
 | `CROSS_FORMAT_ABS_TAGGING_ENABLED` | Write the tag to Audiobookshelf on every sync cycle. The API token's user needs the 'Can update' permission. Off, the preview button still works. | boolean | `false` |
 | `CROSS_FORMAT_ABS_TAG` | The tag to put on audiobooks whose ebook is in Calibre. | string | `ebook-in-library` |
 | `SUPPORTED_FORMATS` | Book formats to include in search results. ZIP/RAR archives are extracted automatically and book files are used if found. | string (comma-separated) | `epub,mobi,azw3,fb2,djvu,cbz,cbr` |
@@ -441,16 +440,7 @@ Username of an OPDS account (in Grimmory, an OPDS user). Leave blank for an open
 
 **OPDS Password (optional)**
 
-Password of the OPDS username above.
-
-- **Type:** string (secret)
-- **Default:** _none_
-
-#### `OPDS_TOKEN`
-
-**OPDS API Token (optional)**
-
-For a server that signs in with an API token. Leave blank to use the username and password.
+Password for the OPDS username above.
 
 - **Type:** string (secret)
 - **Default:** _none_
@@ -459,7 +449,7 @@ For a server that signs in with an API token. Leave blank to use the username an
 
 **OPDS Feed Paths (optional)**
 
-Comma-separated feed URLs to read. Leave blank for the whole catalog.
+Comma-separated feed paths or URLs to read, on the OPDS URL's server. Leave blank for the whole catalog.
 
 - **Type:** string
 - **Default:** _none_

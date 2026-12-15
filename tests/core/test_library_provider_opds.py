@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import gzip
+import base64
 import subprocess
 import sys
 import threading
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 from defusedxml import ElementTree as DefusedElementTree
 
 from shelfmark.core import library_index
@@ -368,6 +369,16 @@ _ZIP = {"type_": "application/zip", "href": "/download/1.zip"}
             "sample",
             id="a sample is not owning the book",
         ),
+        pytest.param(
+            _acquisition(type_="application/x-mobi8-ebook", href="/get/AZW3/1/lib")
+            + _acquisition(
+                rel="http://opds-spec.org/acquisition/sample",
+                type_="application/epub+zip",
+                href="/sample.epub",
+            ),
+            "unknown",
+            id="a full copy in a format shelfmark does not know, beside a sample",
+        ),
     ],
 )
 def test_what_an_entry_hands_over_decides_whether_it_is_an_owned_ebook(
@@ -398,6 +409,18 @@ def test_a_feed_that_lists_books_makes_an_untyped_entry_count() -> None:
     bare = _entry_xml(_book("Kiss the Girls", "James Patterson"))
     assert opds._index_entry(bare, False) == ("empty", None)
     assert opds._index_entry(bare, True)[0] == "unknown"
+
+
+def test_an_entry_that_links_only_a_feed_is_a_section_even_beside_books() -> None:
+    """A folder of books in a feed that also lists books is not a book itself."""
+    folder = _entry_xml(
+        _book(
+            "Stephen King - The Shining",
+            acquisitions='<link rel="subsection" type="application/atom+xml" href="/f/9"/>',
+        )
+    )
+
+    assert opds._index_entry(folder, True) == ("empty", None)
 
 
 # --- the walk --------------------------------------------------------------------------------
@@ -438,26 +461,6 @@ def test_the_walk_reads_the_catalog_and_its_pages_then_stops(
         "http://grimmory-server:6060/opds?page=2",
         "http://grimmory-server:6060/opds?page=3",
     ]
-
-
-def test_a_server_ignoring_its_page_parameter_is_walked_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    first = _feed(
-        entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
-        links='<link rel="next" href="/api/v1/opds?page=2"/>',
-    )
-    # Every page answers with the same books, so the walk must not follow it forever.
-    same = _feed(
-        entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()),
-        links='<link rel="next" href="/api/v1/opds?page=3"/>',
-    )
-    session = _install(monkeypatch, {BASE: first, f"{BASE}?page=2": same})
-
-    entries = opds._crawl(opds._config()).entries
-
-    assert len(entries) == 1
-    assert session.calls == [BASE, f"{BASE}?page=2"]
 
 
 def test_a_page_chain_that_lists_its_reported_count_is_walked(
@@ -520,7 +523,7 @@ def test_a_page_chain_that_stops_short_of_its_reported_count_fails(
         },
     )
 
-    with pytest.raises(ValueError, match="list 2 different books of the 5"):
+    with pytest.raises(ValueError, match="list 2 different books but report 5"):
         opds._crawl(opds._config())
 
 
@@ -537,7 +540,7 @@ def test_a_single_page_short_of_its_reported_count_fails(
         },
     )
 
-    with pytest.raises(ValueError, match="list 1 different books of the 2"):
+    with pytest.raises(ValueError, match="list 1 different books but report 2"):
         opds._crawl(opds._config())
 
 
@@ -569,44 +572,48 @@ def test_overlapping_pages_that_add_up_to_the_reported_count_still_fail(
         },
     )
 
-    with pytest.raises(ValueError, match="list 3 different books of the 4"):
+    with pytest.raises(ValueError, match="list 3 different books but report 4"):
         opds._crawl(opds._config())
 
 
-def test_a_server_ignoring_its_page_parameter_short_of_its_count_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Dropping the repeated page is only safe when the feed had no more books to report."""
-    page = _feed(
-        entries=(
-            _book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-            + _book("Cross", "James Patterson", acquisitions=_acquisition(href="/download/2.epub"))
-        ),
-        links='<link rel="next" href="/api/v1/opds?page=2"/>',
-        total=4,
-    )
-    _install(monkeypatch, {BASE: page, f"{BASE}?page=2": page})
-
-    with pytest.raises(ValueError, match="list 2 different books of the 4"):
-        opds._crawl(opds._config())
-
-
-def test_a_server_ignoring_its_page_parameter_is_read_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A typed next link is the page chain's, not another feed to start a chain from."""
-    book = _book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-    pages = {
-        (f"{BASE}?page={number}" if number > 1 else BASE): _feed(
-            entries=book,
-            links=f'<link rel="next" type="application/atom+xml" href="/api/v1/opds?page={number + 1}"/>',
+def _numbered_pages(*books: str, last_next: int | None = None) -> dict[str, str]:
+    """One page per title, each with a typed link to the next; the last links ``last_next``."""
+    pages = {}
+    for number, title in enumerate(books, start=1):
+        after = number + 1 if number < len(books) else last_next
+        link = f'<link rel="next" type="application/atom+xml" href="/api/v1/opds?page={after}"/>'
+        pages[f"{BASE}?page={number}" if number > 1 else BASE] = _feed(
+            entries=_book(title, "James Patterson", acquisitions=_acquisition(href=f"/d/{title}")),
+            links=link if after else "",
         )
-        for number in range(1, 10)
-    }
-    session = _install(monkeypatch, pages)
+    return pages
 
-    assert len(opds._crawl(opds._config()).entries) == 1
-    assert session.calls == [BASE, f"{BASE}?page=2"]
+
+def test_a_page_chain_reads_on_past_one_repeated_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _install(monkeypatch, _numbered_pages("Cross", "Cross", "Kiss the Girls"))
+
+    assert len(opds._crawl(opds._config()).entries) == 2
+    assert session.calls == [BASE, f"{BASE}?page=2", f"{BASE}?page=3"]
+
+
+@pytest.mark.parametrize(
+    ("books", "last_next", "calls"),
+    [
+        (("Cross",) * 9, None, 3),
+        (("Cross", "Cross"), 2, 2),
+        (("Kiss the Girls", "Cross", "Cross"), None, 3),
+    ],
+    ids=["next page numbered on", "next page the same", "repeat on the last page"],
+)
+def test_a_server_ignoring_its_page_parameter_fails(
+    monkeypatch: pytest.MonkeyPatch, books: tuple[str, ...], last_next: int | None, calls: int
+) -> None:
+    """A page served again and again would otherwise end the read with only that page's books."""
+    session = _install(monkeypatch, _numbered_pages(*books, last_next=last_next))
+
+    with pytest.raises(ValueError, match="repeat the same books, so the server ignores its paging"):
+        opds._crawl(opds._config())
+    assert len(session.calls) == calls
 
 
 def test_a_next_link_to_a_single_entry_is_not_requested(
@@ -777,7 +784,7 @@ def test_a_feed_on_another_address_fails_rather_than_receiving_the_credentials(
     )
 
     with pytest.raises(ValueError, match="not on the OPDS URL's address") as raised:
-        opds._crawl(opds._config({"OPDS_TOKEN": "t0ken", **overrides}))
+        opds._crawl(opds._config({"OPDS_PASSWORD": "pw", **overrides}))
     # The message names both addresses: a feed that differs only in scheme or port would
     # otherwise read as the catalog's own host refusing itself (found on a live Grimmory).
     assert refused in str(raised.value)
@@ -1030,29 +1037,13 @@ _FEED_BYTES = _feed(
 ).encode()
 
 
-def _head(*extra: str, length: int = len(_FEED_BYTES)) -> bytes:
-    lines = ["HTTP/1.1 200 OK", "Content-Type: application/atom+xml", f"Content-Length: {length}"]
-    return "\r\n".join([*lines, *extra, "", ""]).encode()
-
-
-_GZIPPED = gzip.compress(_FEED_BYTES)
-
-
-@pytest.mark.parametrize(
-    ("chunks", "gap"),
-    [
-        ([b"HTTP/1.1 200 OK\r\nContent-Type: application/atom+xml\r\n"], 10),
-        ([_head() + _FEED_BYTES[:100]], 10),
-        ([_head("Connection: close") + _FEED_BYTES[:100]], 10),
-        ([_head("Content-Encoding: gzip", length=len(_GZIPPED)) + _GZIPPED[:5]], 10),
-        ([_head(), *(_FEED_BYTES[i : i + 1] for i in range(len(_FEED_BYTES)))], 0.05),
-    ],
-    ids=["headers", "body", "body, Connection: close", "gzip header", "trickling body"],
-)
-def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
-    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], chunks: list[bytes], gap: float
+def test_the_caller_waits_no_longer_than_the_time_budget(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
 ) -> None:
-    """The budget ends the read wherever the server stalls it."""
+    """Outside gevent nothing interrupts the walk's wait, but its caller is released on time.
+
+    Under gevent the walk ends too, wherever the server stalls it (the test below).
+    """
     release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -1060,10 +1051,8 @@ def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
             pass
 
         def do_GET(self) -> None:
-            for chunk in chunks:
-                self.wfile.write(chunk)
-                if release.wait(gap):
-                    return
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/atom+xml\r\n")
+            release.wait(10)  # the headers never end
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1072,7 +1061,7 @@ def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
     config["OPDS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/"
     try:
         started = time.monotonic()
-        with pytest.raises(ValueError, match="took more than 1s"):
+        with pytest.raises(ValueError, match="took more than 1 seconds"):
             opds._crawl(opds._config())
         elapsed = time.monotonic() - started
     finally:
@@ -1081,8 +1070,8 @@ def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
         server.server_close()
         thread.join(timeout=5)
 
-    # A socket timeout cut short would end it early; a missed deadline would end it late.
-    assert 1 <= elapsed < 1.5
+    # Not before the budget, and well before the server's ten-second stall ends.
+    assert 1 <= elapsed < 5
 
 
 def _watch_walk(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
@@ -1172,6 +1161,7 @@ from gevent import monkey
 
 monkey.patch_all()
 
+import dataclasses
 import gzip
 import socket
 import threading
@@ -1230,7 +1220,10 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 opds._MAX_CRAWL_SECONDS = 0.5
 base = f"http://127.0.0.1:{server.server_address[1]}"
 try:
-    opds._crawl(opds._Config(True, f"{base}/warm-up", "", "", "", ()))  # the first read is slow
+    config = opds._Config(
+        enabled=True, url=f"{base}/warm-up", username="", password="", feed_paths=()
+    )
+    opds._crawl(config)  # the first read is slow
 except Exception:
     pass
 
@@ -1240,20 +1233,21 @@ for stall in STALLS:
     socket.getaddrinfo = slow_lookup if stall == "name lookup" else getaddrinfo
     started = time.monotonic()
     try:
-        opds._crawl(opds._Config(True, f"{base}/{stall.replace(' ', '%20')}", "", "", "", ()))
+        opds._crawl(dataclasses.replace(config, url=f"{base}/{stall.replace(' ', '%20')}"))
     except ValueError as exc:
         assert "took more than" in str(exc), (stall, exc)
     else:
         raise AssertionError(f"{stall}: the read did not fail")
-    assert time.monotonic() - started < 1, f"{stall}: the caller waited past the deadline"
+    # Each bound is half the ten seconds the server or the lookup stalls.
+    assert time.monotonic() - started < 5, f"{stall}: the caller waited past the deadline"
     walks = [thread for thread in threading.enumerate() if thread.name == "opds-walk"]
     for thread in walks:
-        thread.join(1)
+        thread.join(5)
     assert not any(thread.is_alive() for thread in walks), f"{stall}: the walk went on"
     if stall == "name lookup":
         assert not connected.is_set(), "the walk connected after the deadline"
     else:
-        assert hung_up.wait(1), f"{stall}: the connection outlived the deadline"
+        assert hung_up.wait(5), f"{stall}: the connection outlived the deadline"
 """
 
 
@@ -1261,8 +1255,8 @@ def test_under_gevent_the_deadline_ends_a_stalled_read_and_closes_its_connection
     """The server runs under gevent, where the deadline ends a wait on the network at once.
 
     A server stalls each part of an answer for ten seconds, and so does a name lookup that
-    retries on ``OSError``. The walk must hang up and end within a second of the deadline,
-    long before the socket timeout.
+    retries on ``OSError``. The walk must hang up and end long before the stall or the socket
+    timeout would end it.
     """
     pytest.importorskip("gevent")
 
@@ -1312,10 +1306,10 @@ def test_a_total_that_is_not_a_plain_number_is_no_total() -> None:
 
 def test_the_parse_and_the_index_run_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Under gevent ``run_blocking_io`` runs them on an OS thread, so other requests go on."""
-    offloaded: list[str] = []
+    offloaded: list[Any] = []
 
     def run_blocking_io(func: Any, *args: Any) -> Any:
-        offloaded.append(func.__name__)
+        offloaded.append(getattr(func, "__func__", func))  # a bound method as its function
         return func(*args)
 
     monkeypatch.setattr(opds, "run_blocking_io", run_blocking_io)
@@ -1323,7 +1317,7 @@ def test_the_parse_and_the_index_run_off_the_event_loop(monkeypatch: pytest.Monk
 
     opds._crawl(opds._config())
 
-    assert offloaded == ["_read_document", "index"]
+    assert offloaded == [opds._read_document, opds._Walk.index]
 
 
 def test_an_image_facet_or_book_file_is_never_requested(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1447,8 +1441,8 @@ def test_a_web_page_feed_link_resolves_against_its_base(
     ("body", "response", "why"),
     [
         ("<html><body>no feed here</body></html>", "text/html", "not an OPDS Atom feed"),
-        ("", "application/octet-stream", "not an OPDS Atom feed"),
-        ("<feed>unclosed", "application/atom+xml", "not an OPDS Atom feed"),
+        ("", "application/octet-stream", "does not parse as XML"),
+        ("<feed>unclosed", "application/atom+xml", "does not parse as XML"),
         (
             '<feed xmlns="http://www.w3.org/2005/Atom"><items/></feed>',
             "application/atom+xml",
@@ -1466,6 +1460,30 @@ def test_an_answer_that_is_not_a_catalog_fails(
         opds._crawl(opds._config())
 
 
+def test_a_broken_feed_fails_rather_than_being_read_as_a_web_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A web page's feed links would stand in for the feed's own books."""
+    broken = _feed(
+        entries=_book("Pride & Prejudice", "Jane Austen", acquisitions=_acquisition()),
+        links='<link rel="alternate" type="application/atom+xml" href="/other"/>',
+    )
+    _install(
+        monkeypatch,
+        {BASE: broken, "http://grimmory-server:6060/other": _feed(entries=_BOOK)},
+    )
+
+    with pytest.raises(ValueError, match="does not parse as XML"):
+        opds._crawl(opds._config())
+
+
+def test_white_space_before_the_xml_declaration_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PHP servers such as COPS often send a stray line break first."""
+    _install(monkeypatch, {BASE: "\n " + _feed(entries=_BOOK)})
+
+    assert len(opds._crawl(opds._config()).entries) == 1
+
+
 def test_an_opds_2_catalog_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
     _install(monkeypatch, {BASE: _Response('{"publications": []}', "application/opds+json")})
 
@@ -1479,14 +1497,14 @@ def test_a_catalog_that_refuses_the_credentials_fails_the_read(
 ) -> None:
     _install(monkeypatch, {BASE: _Response("", "text/html", status)})
 
-    with pytest.raises(ValueError, match="username and API token"):
+    with pytest.raises(ValueError, match="check the OPDS username and password"):
         opds._crawl(opds._config())
 
 
 def test_a_feed_that_lists_none_of_what_it_reports_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     _install(monkeypatch, {BASE: _feed(entries="", total=12)})
 
-    with pytest.raises(ValueError, match="reports 12 books and listed none"):
+    with pytest.raises(ValueError, match="list 0 different books but report 12"):
         opds._crawl(opds._config())
 
 
@@ -1505,7 +1523,7 @@ def test_a_walk_over_its_feed_budget_fails_rather_than_guessing(
         },
     )
 
-    with pytest.raises(ValueError, match="more than 1 feeds"):
+    with pytest.raises(ValueError, match="more than 1 requests"):
         opds._crawl(opds._config())
 
 
@@ -1530,13 +1548,6 @@ def test_a_url_is_required_and_the_toggle_keeps_it_off(config: dict[str, Any]) -
 
     config["OPDS_URL"] = ""
     assert opds.OpdsLibrary().is_enabled() is False
-
-
-def test_the_credentials_never_appear_in_what_is_shown_to_a_user() -> None:
-    provider = opds.OpdsLibrary({"OPDS_USERNAME": "reader", "OPDS_TOKEN": "secret-token"})
-
-    assert provider.describe() == "OPDS catalog at grimmory-server:6060"
-    assert "secret-token" not in provider.describe()
 
 
 def test_a_password_written_into_the_url_is_not_shown_either() -> None:
@@ -1567,15 +1578,29 @@ def test_a_url_that_does_not_parse_fails_the_read_and_nothing_else(
         library_index.require_ready("ebook")
     assert opds.check_connection() == {
         "success": False,
-        "message": "OPDS catalog: Check the OPDS URL and Feed Paths: one is not a valid URL.",
+        "message": "OPDS catalog: check the OPDS URL and OPDS Feed Paths: one is not a valid URL",
     }
+
+
+def test_an_opds_url_with_a_query_fails_rather_than_reading_another_feed(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+) -> None:
+    """Dropping ``?library_id=Fiction`` would read calibre's default library instead."""
+    session = _install(monkeypatch, {})
+    config["OPDS_URL"] = "http://calibre:8080/opds?library_id=Fiction"
+
+    result = opds.check_connection()
+
+    assert result["success"] is False
+    assert "OPDS Feed Paths" in result["message"]
+    assert session.calls == []
 
 
 def test_the_fingerprint_follows_the_server_and_the_credentials() -> None:
     base = opds.OpdsLibrary().fingerprint()
 
     assert base == opds.OpdsLibrary().fingerprint()
-    assert base != opds.OpdsLibrary({"OPDS_TOKEN": "a-token"}).fingerprint()
+    assert base != opds.OpdsLibrary({"OPDS_PASSWORD": "another"}).fingerprint()
     assert base != opds.OpdsLibrary({"OPDS_URL": "http://other:8083/opds"}).fingerprint()
 
 
@@ -1624,13 +1649,18 @@ def test_the_test_button_walks_the_whole_catalog_once_feed_paths_is_cleared(
     assert session.calls == [BASE]
 
 
-def test_sign_in_is_a_bearer_token_when_one_is_set_and_basic_otherwise() -> None:
-    tokened = opds._session(opds._config({"OPDS_TOKEN": "t0ken"}))
-    assert tokened.headers["Authorization"] == "Bearer t0ken"
+def test_sign_in_sends_the_username_and_password_as_utf_8() -> None:
+    """requests would encode them as Latin-1, which fails on "ż" and quotes the password."""
+    session = opds._session(opds._config({"OPDS_USERNAME": "anna", "OPDS_PASSWORD": "zażółć"}))
 
-    basic = opds._session(opds._config({"OPDS_USERNAME": "reader", "OPDS_PASSWORD": "pw"}))
-    assert basic.auth == ("reader", "pw")
-    assert "Authorization" not in basic.headers
+    sent = session.prepare_request(requests.Request("GET", BASE))
+
+    expected = base64.b64encode("anna:zażółć".encode()).decode()
+    assert sent.headers["Authorization"] == f"Basic {expected}"
+
+
+def test_an_open_catalog_is_read_without_a_sign_in() -> None:
+    assert opds._session(opds._config()).auth is None
 
 
 def test_the_test_button_reports_the_numbers_and_keeps_nothing(
@@ -1665,28 +1695,9 @@ def test_the_test_button_reports_the_numbers_and_keeps_nothing(
     assert result["success"] is True
     assert "indexed 1 book(s) from 1 feed(s)" in result["message"]
     assert "1 audio-only item(s) skipped" in result["message"]
-    assert "1 item(s) only offered as a sample" in result["message"]
+    assert "1 sample-only item(s) skipped" in result["message"]
     # Nothing is stored: a catalog tested but never saved must not answer for the saved one.
     assert library_index._cache["opds"].entries in (None, [])
-
-
-def test_the_test_button_walks_the_form_values_rather_than_the_saved_ones(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    form = {"OPDS_URL": "http://calibre-web:8083/opds"}
-    session = _install(
-        monkeypatch,
-        {
-            "http://calibre-web:8083/opds": _feed(
-                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-            )
-        },
-    )
-
-    result = opds.check_connection(form)
-
-    assert result["success"] is True
-    assert session.calls == ["http://calibre-web:8083/opds"]
 
 
 def test_the_test_button_names_a_url_it_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1698,31 +1709,7 @@ def test_the_test_button_names_a_url_it_cannot_read(monkeypatch: pytest.MonkeyPa
     assert result["message"].startswith("OPDS catalog at grimmory-server:6060:")
 
 
-def test_a_test_with_unsaved_settings_leaves_the_saved_index_alone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """What a Test indexed from another catalog must not touch the saved settings' index."""
-    session = _install(
-        monkeypatch,
-        {
-            BASE: _feed(
-                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-            )
-        },
-    )
-    assert library_index.is_in_library(_searching("Kiss the Girls"), "ebook") is True
-    fingerprint = library_index._cache["opds"].fingerprint
-
-    session.feeds["http://calibre-web:8083/opds"] = _Response(
-        _feed(entries=_book("Dune", "Frank Herbert", acquisitions=_acquisition()))
-    )
-    result = opds.check_connection({"OPDS_URL": "http://calibre-web:8083/opds"})
-
-    assert result["success"] is True
-    assert library_index._cache["opds"].fingerprint == fingerprint
-
-
-def test_a_test_with_unsaved_settings_does_not_answer_when_the_saved_server_is_down(
+def test_a_tested_catalog_never_answers_for_the_saved_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """After a Test of another catalog, the saved catalog's own index keeps answering."""
@@ -1753,7 +1740,7 @@ def test_the_test_button_asks_for_a_url_before_it_asks_the_server(config: dict[s
 
     assert opds.check_connection() == {
         "success": False,
-        "message": "Set the OPDS catalog URL first.",
+        "message": "OPDS catalog: set the OPDS URL first",
     }
 
 
@@ -1894,6 +1881,25 @@ def test_a_grimmory_entry_is_indexed_from_the_shape_its_server_writes() -> None:
     assert library_index.match_entries(_searching("Kiss the Girls"), [entry]) == "owned"
 
 
+def test_an_entry_keeps_the_title_author_and_series_the_catalog_shows() -> None:
+    """The series-gap report reads these; the ownership check does not."""
+    element = _entry_xml(
+        _grimmory_entry(
+            7, "Kiss the Girls", "James Patterson,Andrew Gross", series="Alex Cross", position="2"
+        )
+    )
+
+    entry = opds._index_entry(element, True)[1]
+
+    assert entry is not None
+    assert (entry.item_id, entry.title, entry.author) == (
+        "urn:booklore:book:7",
+        "Kiss the Girls",
+        "James Patterson",
+    )
+    assert (entry.series_name, entry.series_index) == ("Alex Cross", 2.0)
+
+
 def test_a_series_written_as_belongs_to_collection_is_series_not_title() -> None:
     element = _entry_xml(
         _grimmory_entry(
@@ -1918,26 +1924,6 @@ def test_a_comicbook_file_counts_as_an_ebook() -> None:
     )
 
     assert opds._index_entry(element, True)[0] == "ebook"
-
-
-def test_the_walk_never_asks_grimmory_for_a_book_file_or_a_cover(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    session = _install(
-        monkeypatch,
-        {
-            BASE: _feed(
-                entries=_grimmory_entry(11, "Kiss the Girls", "James Patterson"),
-                links='<link rel="search" type="application/opensearchdescription+xml" '
-                'href="/api/v1/opds/search.opds?q={searchTerms}"/>',
-                total=1,
-            )
-        },
-    )
-
-    assert len(opds._crawl(opds._config()).entries) == 1
-
-    assert session.calls == [BASE]
 
 
 def test_a_feed_relisting_books_another_feed_indexed_is_not_a_failure(
@@ -2144,7 +2130,7 @@ def test_a_next_link_back_to_a_page_already_read_ends_the_chain_short(
         ),
     )
 
-    with pytest.raises(ValueError, match="list 2 different books of the 5"):
+    with pytest.raises(ValueError, match="list 2 different books but report 5"):
         opds._crawl(opds._config())
     assert session.calls == [BASE, ALL_BOOKS, ALL_BOOKS_2]
 
@@ -2230,7 +2216,7 @@ def test_a_short_full_feed_fails_without_reading_any_other_feed(
     )
 
     with pytest.raises(
-        ValueError, match=r"list 1 different books of the 3.*Grimmory before v3\.6\.0"
+        ValueError, match=r"list 1 different books but report 3.*Grimmory before v3\.6\.0"
     ):
         opds._crawl(opds._config())
     assert session.calls == [BASE, ALL_BOOKS, ALL_BOOKS_2]

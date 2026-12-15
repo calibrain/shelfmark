@@ -569,14 +569,14 @@ OPDS_STORED = {
 
 
 def test_changed_opds_url_without_credentials_is_blocked(monkeypatch):
-    """An OPDS URL change cannot borrow the stored password or token."""
+    """An OPDS URL change cannot borrow the stored password."""
     _stored_config(monkeypatch, OPDS_STORED)
     calls = _opds_recorder(monkeypatch)
 
     result = execute_action(
         "general",
         "test_opds_library",
-        {"OPDS_URL": NEW_URL, "OPDS_PASSWORD": "", "OPDS_TOKEN": ""},
+        {"OPDS_URL": NEW_URL, "OPDS_PASSWORD": ""},
     )
 
     assert result["success"] is False
@@ -585,7 +585,7 @@ def test_changed_opds_url_without_credentials_is_blocked(monkeypatch):
 
 
 def test_changed_opds_feed_paths_without_credentials_is_blocked(monkeypatch):
-    """Feed Paths decide where the walk starts too: an absolute path is a new address."""
+    """Feed Paths decide where the walk starts too: a full URL can name another host."""
     _stored_config(monkeypatch, OPDS_STORED)
     calls = _opds_recorder(monkeypatch)
 
@@ -596,7 +596,6 @@ def test_changed_opds_feed_paths_without_credentials_is_blocked(monkeypatch):
             "OPDS_URL": OPDS_STORED["OPDS_URL"],
             "OPDS_FEED_PATHS": "http://other-host.example/feed",
             "OPDS_PASSWORD": "",
-            "OPDS_TOKEN": "",
         },
     )
 
@@ -612,7 +611,6 @@ def test_changed_opds_feed_paths_with_the_password_retyped_is_not_blocked(monkey
         "OPDS_URL": OPDS_STORED["OPDS_URL"],
         "OPDS_FEED_PATHS": "http://other-host.example/feed",
         "OPDS_PASSWORD": "new-password",
-        "OPDS_TOKEN": "",
     }
 
     result = execute_action("general", "test_opds_library", form)
@@ -636,7 +634,6 @@ def test_saved_opds_address_and_paths_with_blank_secrets_still_tests_the_saved_s
             "OPDS_URL": OPDS_STORED["OPDS_URL"],
             "OPDS_FEED_PATHS": OPDS_STORED["OPDS_FEED_PATHS"],
             "OPDS_PASSWORD": "",
-            "OPDS_TOKEN": "",
         },
     )
 

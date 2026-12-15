@@ -551,20 +551,15 @@ def general_settings() -> list[SettingsField]:
         PasswordField(
             key="OPDS_PASSWORD",
             label="OPDS Password (optional)",
-            description="Password of the OPDS username above.",
-        ),
-        PasswordField(
-            key="OPDS_TOKEN",
-            label="OPDS API Token (optional)",
-            description=(
-                "For a server that signs in with an API token. Leave blank to use the username and "
-                "password."
-            ),
+            description="Password for the OPDS username above.",
         ),
         TextField(
             key="OPDS_FEED_PATHS",
             label="OPDS Feed Paths (optional)",
-            description="Comma-separated feed URLs to read. Leave blank for the whole catalog.",
+            description=(
+                "Comma-separated feed paths or URLs to read, on the OPDS URL's server. Leave blank "
+                "for the whole catalog."
+            ),
             placeholder="Blank = the whole catalog",
         ),
         ActionButton(

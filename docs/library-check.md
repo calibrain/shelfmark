@@ -50,19 +50,21 @@ downloaded and nothing is written back.
 1. In **Settings, General**, turn on **Mark ebooks already in your OPDS catalog**.
 2. Set **OPDS URL** to an address the Shelfmark container can reach, for example
    `http://grimmory-server:6060/api/v1/opds`. The catalog's web page works too.
-3. If the catalog needs a sign-in, fill in **OPDS Username** and **OPDS Password**, or
-   **OPDS API Token** (sent as a bearer token). For Grimmory, create an **OPDS user** in its
-   settings; its upload API key is not the OPDS credential.
+3. If the catalog needs a sign-in, fill in **OPDS Username** and **OPDS Password**. For
+   Grimmory, create an **OPDS user** in its settings; its upload API key is not the OPDS
+   credential. A calibre content server asks for a Digest sign-in unless it is served over
+   HTTPS, and Shelfmark signs in with Basic: start calibre with `--auth-mode basic`, or serve
+   it over HTTPS.
 4. Leave **OPDS Feed Paths** blank to read the whole catalog, or list the feeds to read
-   (comma separated). A feed whose URL has a query string goes here: **OPDS URL** drops the
-   query.
+   (comma separated). A feed whose URL has a query string goes here: **OPDS URL** refuses
+   one.
 5. Press **Test OPDS catalog**. It reports how many ebooks it indexed and what it skipped,
    using the values on the form, so it works before you save.
 
 When the catalog's start page links a list of every book (an OPDS `crawlable` link, or a
 feed titled "All Books" or "All Titles", as in Grimmory), only that list is read. Otherwise
-Shelfmark walks every feed, which on a large library can run out of the budget of 1000
-requests, 90 seconds and 20 000 books. Then pin the server's list of every book in
+Shelfmark reads every feed, which on a large library can run out of the budget of 1000
+requests, 90 seconds and 20 000 books. Then put the server's list of every book in
 **OPDS Feed Paths**:
 
 | Server | Feed path |
@@ -71,20 +73,24 @@ requests, 90 seconds and 20 000 books. Then pin the server's list of every book 
 | Calibre-Web | `new` (Recently added Books) |
 | Komga | `books/latest` (Latest books) |
 
-These come from each server's source code and documentation; only Grimmory has been tested
+These paths come from each server's source code and documentation; only Grimmory has been tested
 against a live instance. None of these servers reports a book count, so compare the count
 the Test button reports with the library's own.
 
 A read that hits a budget fails rather than returning part of the library (see Behaviour
 worth knowing). So does a feed whose pages list fewer different books than their
-`opensearch:totalResults`:
+`opensearch:totalResults` reports. Known causes:
 
 - **Grimmory before v3.6.0**: pages overlap and some books are never served. Upgrade; a
   larger page size does not help.
 - **Grimmory**: books hidden by an OPDS user's content restrictions are still counted. Use
   a user without restrictions.
-- **Kavita**: Recently Updated always reports 30. Pin `libraries` in **OPDS Feed Paths**.
+- **Kavita**: the Recently Updated feed always reports a total of 30. Set **OPDS Feed
+  Paths** to `libraries`.
 - **COPS**: books with no file in a format it serves are still counted.
+
+A feed that reports no total fails too when its pages keep repeating the same books, as a
+server that ignores its page parameter serves them. One repeated page is read past.
 
 Also worth knowing:
 
@@ -106,7 +112,7 @@ In order of confidence:
 
 ## Behaviour worth knowing
 
-Sequels and other near-miss titles fail the title rule; the same title by a different author fails the surname rule. A series label in front of a library title ("Alex Cross 02: Kiss the Girls", "HHG 5: Mostly Harmless") is read as the series, not as part of the title, when the entry is in a series, so renaming a shelf to show reading order doesn't make its books look unowned. A shelf title whose bracketed words name another edition ("Full Cast Edition", "Dramatized Adaptation") is not the book either: owning the adaptation is not owning the recording asked for. Printing words ("Illustrated Edition", "Unabridged") change nothing, and in a Calibre title a numbered parenthetical ("(Alex Cross Series #11)") is read as the series, not as an edition.
+Sequels and other near-miss titles fail the title rule; the same title by a different author fails the surname rule. A series label in front of a library title ("Alex Cross 02: Kiss the Girls", "HHG 5: Mostly Harmless") is read as the series, not as part of the title, when the entry is in a series, so renaming a shelf to show reading order doesn't make its books look unowned. A shelf title whose bracketed words name another edition ("Full Cast Edition", "Dramatized Adaptation") is not the book either: owning the adaptation is not owning the recording asked for. Printing words ("Illustrated Edition", "Unabridged") change nothing, and in a Calibre or OPDS title a numbered parenthetical ("(Alex Cross Series #11)") is read as the series, not as an edition.
 
 - **It fails open for badges.** If a library cannot be read, Shelfmark logs a warning, reuses
   the last successful read if it has one, and otherwise treats the book as not owned. A

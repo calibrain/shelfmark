@@ -13,7 +13,6 @@ write or checkpoint refreshes the index ahead of the cache TTL.
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -22,19 +21,12 @@ from typing import TYPE_CHECKING, Any
 from shelfmark.core.config import config as app_config
 from shelfmark.core.library_providers import LibraryEntry, setting
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.text_match import isbn_variants, tokens
+from shelfmark.core.text_match import NUMBERED_PARENTHETICAL, SERIES_LABEL, isbn_variants, tokens
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 logger = setup_logger(__name__)
-
-# "(Alex Cross Series #11)", "(Book 2)": a bracketed segment with a number in it.
-_NUMBERED_PARENTHETICAL = re.compile(r"[(\[][^)\]]*\d[^)\]]*[)\]]")
-# "Label NN: Title", a series label and number in front of the work's own title. The
-# label often abbreviates the series ("HHG 5: Mostly Harmless" for The Hitchhiker's
-# Guide to the Galaxy), so its words are in neither the series nor the author name.
-_SERIES_LABEL = re.compile(r"^\s*(?P<label>[^:]{1,40}?)\s+\d+(?:\.\d+)?\s*:\s+\S")
 
 _DEFAULT_DB_PATH = "/calibre-library/metadata.db"
 _BUSY_TIMEOUT_SECONDS = 5
@@ -136,11 +128,11 @@ def _read_entries(conn: sqlite3.Connection) -> list[LibraryEntry]:
         # the matcher ignores printing words there ("Illustrated Edition", "Unabridged")
         # but reads anything else ("Full Cast Edition", "Dramatized Adaptation") as a
         # different recording of the work, which is not the one being asked for.
-        title_tok = set(tokens(_NUMBERED_PARENTHETICAL.sub(" ", title)))
+        title_tok = set(tokens(NUMBERED_PARENTHETICAL.sub(" ", title)))
         context_tok = set(tokens(series.get(book_id)))
         # Only for a book with a series: there a leading "Label NN:" is the series
         # label, not words naming another work. Without one it is left to the matcher.
-        if book_id in series and (label := _SERIES_LABEL.match(title)):
+        if book_id in series and (label := SERIES_LABEL.match(title)):
             context_tok |= set(tokens(label.group("label")))
         book_authors = authors.get(book_id, [])
         for name in book_authors:

@@ -48,7 +48,6 @@ def test_the_opds_library_check_is_off_by_default():
     assert fields["OPDS_URL"].placeholder
     assert fields["OPDS_FEED_PATHS"].placeholder
     assert isinstance(fields["OPDS_PASSWORD"], settings_registry.PasswordField)
-    assert isinstance(fields["OPDS_TOKEN"], settings_registry.PasswordField)
     assert fields["test_opds_library"].callback is not None
 
 
@@ -62,7 +61,7 @@ def test_the_opds_test_button_checks_the_unsaved_form_values(monkeypatch):
     monkeypatch.setattr(
         "shelfmark.core.library_providers.opds.check_connection", _fake_check_connection
     )
-    form = {"OPDS_URL": "http://calibre-web:8083/opds", "OPDS_TOKEN": "t"}
+    form = {"OPDS_URL": "http://calibre-web:8083/opds", "OPDS_USERNAME": "reader"}
 
     result = settings_registry.execute_action("general", "test_opds_library", form)
 
