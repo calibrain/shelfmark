@@ -43,7 +43,7 @@ _EDITION_SUFFIX = re.compile(
 _SERIES_PREFIX = re.compile(r"^(?P<label>[^\d:]{1,40}?)\s+(?P<number>\d+(?:\.\d+)?)\s+-\s+(?=\S)")
 
 
-def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str, str, set[int]]:
+def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str, str, str]:
     enabled = bool(setting(app_config, "LIBRARY_CHECK_GRIMMORY_ENABLED", False, overrides))
     # The login lives on the Downloads tab, so it is always the saved one: unsaved form
     # values never redirect the saved password to another address.
@@ -55,8 +55,21 @@ def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str,
         ids_raw = str(overrides["GRIMMORY_LIBRARY_IDS"] or "")
     else:
         ids_raw = str(app_config.get("GRIMMORY_LIBRARY_IDS", "") or "")
-    library_ids = {int(part) for part in ids_raw.split(",") if part.strip().isdigit()}
-    return enabled, url, username, password, library_ids
+    return enabled, url, username, password, ids_raw
+
+
+def _library_ids(ids_raw: str) -> set[int]:
+    """The library IDs in a comma-separated setting; an empty set means every library.
+
+    A part that is not a number is an error rather than skipped: dropping it could leave
+    no IDs at all, which would quietly widen a restriction to every library.
+    """
+    parts = [part.strip() for part in ids_raw.split(",") if part.strip()]
+    invalid = [part for part in parts if not part.isdigit()]
+    if invalid:
+        msg = f"Grimmory library IDs must be numbers; not {', '.join(invalid)}"
+        raise ValueError(msg)
+    return {int(part) for part in parts}
 
 
 def _session(url: str) -> requests.Session:
@@ -172,26 +185,26 @@ class GrimmoryLibrary:
         self._overrides = overrides
 
     def is_enabled(self) -> bool:
-        enabled, url, username, password, _library_ids = _config(self._overrides)
+        enabled, url, username, password, _ids_raw = _config(self._overrides)
         return enabled and bool(url) and bool(username) and bool(password)
 
     def describe(self) -> str:
-        _enabled, url, _username, _password, _library_ids = _config(self._overrides)
+        _enabled, url, _username, _password, _ids_raw = _config(self._overrides)
         return f"Grimmory at {url}" if url else "Grimmory"
 
     def fingerprint(self) -> tuple[str, str, tuple[int, ...]]:
         """The server, user and libraries the index answers for.
 
-        Grimmory has no cheap change token, so this names the selection instead: an index
-        built from a test with unsaved library IDs differs from the saved one and is
-        refetched rather than reused.
+        Grimmory has no cheap change token, so this names the selection instead: saving
+        another server, user or set of libraries re-indexes at once rather than after the
+        cache expires.
         """
-        _enabled, url, username, _password, library_ids = _config(self._overrides)
-        return url, username, tuple(sorted(library_ids))
+        _enabled, url, username, _password, ids_raw = _config(self._overrides)
+        return url, username, tuple(sorted(_library_ids(ids_raw)))
 
     def fetch_entries(self) -> list[LibraryEntry]:
-        _enabled, url, username, password, library_ids = _config(self._overrides)
+        _enabled, url, username, password, ids_raw = _config(self._overrides)
         if not url or not username or not password:
             msg = "Set the Grimmory URL, username and password first (Downloads > Grimmory)."
             raise ValueError(msg)
-        return _fetch_entries(url, username, password, library_ids)
+        return _fetch_entries(url, username, password, _library_ids(ids_raw))

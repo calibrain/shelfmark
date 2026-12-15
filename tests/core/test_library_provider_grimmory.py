@@ -271,10 +271,29 @@ _SAVED_LOGIN = {
 def test_a_blank_library_id_field_on_the_form_means_every_library(config: dict[str, Any]) -> None:
     config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "1"})
 
-    assert grimmory._config({"GRIMMORY_LIBRARY_IDS": ""})[4] == set()
-    assert grimmory._config({"GRIMMORY_LIBRARY_IDS": "2, 3"})[4] == {2, 3}
-    assert grimmory._config({})[4] == {1}
-    assert grimmory._config(None)[4] == {1}
+    def ids(overrides: dict[str, Any] | None) -> set[int]:
+        return grimmory._library_ids(grimmory._config(overrides)[4])
+
+    assert ids({"GRIMMORY_LIBRARY_IDS": ""}) == set()
+    assert ids({"GRIMMORY_LIBRARY_IDS": "2, 3"}) == {2, 3}
+    assert ids({}) == {1}
+    assert ids(None) == {1}
+
+
+@pytest.mark.parametrize("ids_raw", ["abc", "1, abc", "1;2", "-1"])
+def test_library_ids_that_are_not_numbers_are_an_error(ids_raw: str) -> None:
+    with pytest.raises(ValueError, match="must be numbers"):
+        grimmory._library_ids(ids_raw)
+
+
+def test_an_invalid_saved_library_id_does_not_widen_the_check_to_every_library(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "abc"})
+    _install(monkeypatch, _Session([_book("One", ["A"])]))
+
+    with pytest.raises(library_index.LibraryUnavailableError, match="must be numbers"):
+        library_index.entries_for_provider(grimmory.GrimmoryLibrary(), strict=True)
 
 
 def test_fingerprint_names_the_selection(config: dict[str, Any]) -> None:
@@ -297,6 +316,32 @@ def test_a_test_with_unsaved_library_ids_does_not_replace_the_saved_index(
 
     assert result["success"] is True
     assert [sorted(entry.title_tokens) for entry in entries] == [["one"]]
+
+
+def test_a_saved_library_that_cannot_be_read_never_answers_with_a_test_result(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "1"})
+    _install(monkeypatch, _Session([_book("One", ["A"]), _book("Two", ["B"], library_id=2)]))
+    library_index.test_connection("grimmory", {"GRIMMORY_LIBRARY_IDS": ""})
+
+    def unreachable(url: str) -> _Session:
+        raise ConnectionError("Grimmory is down")
+
+    monkeypatch.setattr(grimmory, "_session", unreachable)
+
+    with pytest.raises(library_index.LibraryUnavailableError, match="down"):
+        library_index.entries_for_provider(grimmory.GrimmoryLibrary(), strict=True)
+
+
+def test_an_empty_saved_library_never_answers_with_a_test_result(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update({**_SAVED_LOGIN, "GRIMMORY_LIBRARY_IDS": "3"})
+    _install(monkeypatch, _Session([_book("Two", ["B"], library_id=2)]))
+    library_index.test_connection("grimmory", {"GRIMMORY_LIBRARY_IDS": "2"})
+
+    assert library_index.entries_for_provider(grimmory.GrimmoryLibrary(), strict=True) == []
 
 
 def test_fetch_entries_requires_a_login() -> None:
