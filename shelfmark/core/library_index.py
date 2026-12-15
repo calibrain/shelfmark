@@ -367,15 +367,15 @@ def ownership(book: BookMetadata) -> dict[str, str | None] | None:
 def test_connection(provider_name: str, current_values: Mapping[str, Any] | None) -> dict[str, Any]:
     """Settings action: index one library now and report the item count.
 
-    ``current_values`` are the unsaved form values, so the button works before Save.
+    ``current_values`` are the unsaved form values, so the button works before Save. The
+    result is not cached: an index built from unsaved values must never answer for the
+    saved settings, not even as the stale fallback when the library is unavailable.
     """
     provider = next((p for p in all_providers(current_values) if p.name == provider_name), None)
     if provider is None:
         return {"success": False, "message": f"Unknown library provider: {provider_name}"}
     try:
-        fingerprint = provider.fingerprint()
         entries = provider.fetch_entries()
     except Exception as exc:  # noqa: BLE001 - surface any error to the user
         return {"success": False, "message": f"{provider.describe()}: {exc}"}
-    _store(provider.name, entries, fingerprint)
     return {"success": True, "message": f"{provider.describe()}: indexed {len(entries)} item(s)."}
