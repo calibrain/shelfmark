@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import gzip
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -89,6 +92,7 @@ class _Session:
         }
         self.calls: list[str] = []
         self.requests: list[dict[str, Any]] = []
+        self.closed = False
 
     def get(self, url: str, **kwargs: Any) -> _Response:
         self.calls.append(url)
@@ -99,6 +103,9 @@ class _Session:
         response.url = url
         response.raw = _Raw(response.content, response.chunk)  # each request reads it afresh
         return response
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, feeds: dict[str, _Response | str]) -> _Session:
@@ -1081,15 +1088,15 @@ def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
 def _watch_walk(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
     """Cut the time budget to 0.2 s; the event is set when the walk thread ends."""
     finished = threading.Event()
-    real_walk = opds._walk_catalog
+    real_run = opds._Walk.run
 
-    def walk(*args: Any) -> opds._Crawl:
+    def run(walk: opds._Walk) -> None:
         try:
-            return real_walk(*args)
+            real_run(walk)
         finally:
             finished.set()
 
-    monkeypatch.setattr(opds, "_walk_catalog", walk)
+    monkeypatch.setattr(opds._Walk, "run", run)
     monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 0.2)
     return finished
 
@@ -1144,6 +1151,9 @@ def test_an_abandoned_walk_closes_the_answer_unread(
             response.url = url
             return response
 
+        def close(self) -> None:
+            pass
+
     response.raw = StalledRaw(response.content, chunk=16)
     monkeypatch.setattr(opds, "_session", lambda _config: StalledSession())
     finished = _watch_walk(monkeypatch)
@@ -1157,16 +1167,147 @@ def test_an_abandoned_walk_closes_the_answer_unread(
     assert response.closed
 
 
+_STALLED_SERVER_UNDER_GEVENT = """
+from gevent import monkey
+
+monkey.patch_all()
+
+import gzip
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from shelfmark.core.library_providers import opds
+
+FEED = b"<feed xmlns='http://www.w3.org/2005/Atom'>" + b" " * 4096 + b"</feed>"
+GZIPPED = gzip.compress(FEED)
+OK = b"HTTP/1.1 200 OK\\r\\nContent-Type: application/atom+xml\\r\\n"
+STALLS = {
+    "headers": OK,
+    "body": OK + b"Content-Length: %d\\r\\n\\r\\n" % len(FEED) + FEED[:100],
+    "body, Connection: close": OK + b"Connection: close\\r\\n\\r\\n" + FEED[:100],
+    "gzip header": OK
+    + b"Content-Encoding: gzip\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(GZIPPED)
+    + GZIPPED[:5],
+    "name lookup": OK,
+}
+connected = threading.Event()
+hung_up = threading.Event()
+getaddrinfo = socket.getaddrinfo
+
+
+def slow_lookup(*args, **kwargs):
+    try:
+        time.sleep(10)
+    except OSError:  # as the DNS failover does, before it tries another resolver
+        pass
+    return getaddrinfo(*args, **kwargs)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/warm-up":
+            self.send_error(404)
+            return
+        connected.set()
+        self.wfile.write(STALLS[self.path.lstrip("/").replace("%20", " ")])
+        self.connection.settimeout(10)
+        try:
+            self.connection.recv(1)  # returns once the client closes its end
+        except TimeoutError:
+            return
+        except ConnectionError:
+            pass
+        hung_up.set()
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+opds._MAX_CRAWL_SECONDS = 0.5
+base = f"http://127.0.0.1:{server.server_address[1]}"
+try:
+    opds._crawl(opds._Config(True, f"{base}/warm-up", "", "", "", ()))  # the first read is slow
+except Exception:
+    pass
+
+for stall in STALLS:
+    connected.clear()
+    hung_up.clear()
+    socket.getaddrinfo = slow_lookup if stall == "name lookup" else getaddrinfo
+    started = time.monotonic()
+    try:
+        opds._crawl(opds._Config(True, f"{base}/{stall.replace(' ', '%20')}", "", "", "", ()))
+    except ValueError as exc:
+        assert "took more than" in str(exc), (stall, exc)
+    else:
+        raise AssertionError(f"{stall}: the read did not fail")
+    assert time.monotonic() - started < 1, f"{stall}: the caller waited past the deadline"
+    walks = [thread for thread in threading.enumerate() if thread.name == "opds-walk"]
+    for thread in walks:
+        thread.join(1)
+    assert not any(thread.is_alive() for thread in walks), f"{stall}: the walk went on"
+    if stall == "name lookup":
+        assert not connected.is_set(), "the walk connected after the deadline"
+    else:
+        assert hung_up.wait(1), f"{stall}: the connection outlived the deadline"
+"""
+
+
+def test_under_gevent_the_deadline_ends_a_stalled_read_and_closes_its_connection() -> None:
+    """The server runs under gevent, where the deadline ends a wait on the network at once.
+
+    A server stalls each part of an answer for ten seconds, and so does a name lookup that
+    retries on ``OSError``. The walk must hang up and end within a second of the deadline,
+    long before the socket timeout.
+    """
+    pytest.importorskip("gevent")
+
+    completed = subprocess.run(
+        [sys.executable, "-c", _STALLED_SERVER_UNDER_GEVENT],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_an_error_inside_the_walk_is_reported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     """A timeout inside the walk is reported as itself, not as the budget running out."""
 
-    def walk(*_args: Any) -> opds._Crawl:
+    def read_catalog(_walk: opds._Walk) -> None:
         raise TimeoutError("socket timed out")
 
-    monkeypatch.setattr(opds, "_walk_catalog", walk)
+    monkeypatch.setattr(opds._Walk, "read_catalog", read_catalog)
 
     with pytest.raises(TimeoutError, match="socket timed out"):
         opds._crawl(opds._config())
+
+
+def test_the_walk_closes_its_session_however_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _install(monkeypatch, {BASE: _feed(entries=_BOOK)})
+    opds._crawl(opds._config())
+    assert session.closed
+
+    session = _install(monkeypatch, {})
+    with pytest.raises(RuntimeError, match="HTTP 404"):
+        opds._crawl(opds._config())
+    assert session.closed
+
+
+def test_a_total_that_is_not_a_plain_number_is_no_total() -> None:
+    """``"²".isdigit()`` is true, yet ``int`` refuses it."""
+    root = DefusedElementTree.fromstring(
+        "<feed xmlns:os='http://a9.com/-/spec/opensearch/1.1/'>"
+        "<os:totalResults>²</os:totalResults></feed>"
+    )
+
+    assert opds._parse_feed(root, BASE).total_results == 0
 
 
 def test_the_parse_and_the_index_run_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:

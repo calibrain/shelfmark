@@ -14,11 +14,11 @@ import hashlib
 import re
 import threading
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
+import gevent
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
@@ -512,7 +512,7 @@ def _parse_feed(root: Element, base: str) -> _Feed:
         entries=entries,
         links=links,
         next_url=next_url,
-        total_results=int(totals[0]) if totals and totals[0].isdigit() else 0,
+        total_results=int(totals[0]) if totals and totals[0].isdecimal() else 0,
         has_acquisition=any(_acquisition_links(entry) for entry in entries),
     )
 
@@ -639,13 +639,69 @@ def _full_catalog_link(feed: _Feed) -> _Link | None:
 class _Walk:
     """One read of a catalog: its requests, its budgets, and its results so far."""
 
-    def __init__(self, config: _Config, stop: threading.Event) -> None:
+    def __init__(self, config: _Config) -> None:
         self.config = config
         self.session = _session(config)
-        self.stop = stop
         self.crawl = _Crawl()
+        self.error: BaseException | None = None
+        self.abandoned = threading.Event()
+        self.greenlet: gevent.Greenlet | None = None
         self.seen_urls: set[str] = set()
         self.seen_books: set[tuple[tuple[str, str], str]] = set()
+
+    def run(self) -> None:
+        """Read the catalog in the worker thread of ``_crawl``, keeping any error for it."""
+        current = gevent.getcurrent()
+        if isinstance(current, gevent.Greenlet):  # what a thread is once gevent patches threading
+            self.greenlet = current
+        try:
+            self.read_catalog()
+        except BaseException as exc:  # noqa: BLE001 - ``_crawl`` raises it in the caller
+            self.error = exc
+        finally:
+            self.greenlet = None  # nothing is left to interrupt
+            self.session.close()
+
+    def abandon(self) -> None:
+        """End the walk: its caller has stopped waiting for it.
+
+        The server runs under gevent, where the walk's thread is a greenlet. Killing it ends
+        whatever wait it is in (a name lookup, a connect, the headers, the body), and requests
+        then closes the connection. ``GreenletExit`` is not an ``Exception``, so no handler on
+        the way, such as a resolver that retries on ``OSError``, takes it for a failure of its
+        own. A plain thread cannot be interrupted, so there the walk ends where it next checks
+        the flag: before a request or a chunk.
+        """
+        self.abandoned.set()
+        if self.greenlet is not None:
+            self.greenlet.kill(block=False)  # does nothing to a walk that has ended
+
+    def read_catalog(self) -> None:
+        """Read the catalog's All Books feed alone when the root names one, otherwise every feed.
+
+        It always walks pinned Feed Paths whole. It raises on a spent request or book budget,
+        or on a page chain short of its reported total, because a partial index would read as
+        an empty shelf.
+        """
+        starts = self.start_urls()
+        if self.config.feed_paths:
+            self.walk(starts)
+            return
+
+        root_url = starts[0]
+        root = self.fetch(root_url)
+        full = None if root.has_acquisition else _full_catalog_link(root)
+        if full is None:
+            self.walk([root_url], fetched={root_url: root})
+            return
+        first = self.fetch(full.href)
+        if not first.has_acquisition:
+            # Named like the full list, but a navigation feed: read the catalog the general way.
+            self.walk([root_url], fetched={root_url: root, full.href: first})
+            return
+
+        self.crawl.source = full.title or full.href
+        self.walk([full.href], follow_links=False, fetched={full.href: first})
 
     def start_urls(self) -> list[str]:
         """Where the walk begins: the configured feeds, or the catalog URL itself."""
@@ -680,8 +736,8 @@ class _Walk:
             raise ValueError(msg)
 
     def stop_if_abandoned(self) -> None:
-        """End a walk whose caller has stopped waiting for it (``_crawl``)."""
-        if self.stop.is_set():
+        """End a walk whose caller has stopped waiting for it (``abandon``)."""
+        if self.abandoned.is_set():
             raise TimeoutError  # nobody reads it: the caller has already failed the read
 
     def fetch(self, url: str) -> _Feed:
@@ -860,7 +916,10 @@ class _Walk:
                 if link.rel != "next" and _is_feed_link(link.rel, link.media_type):
                     queue.append((link.href, None, frozenset(), 0))
 
-    def finish(self) -> _Crawl:
+    def result(self) -> _Crawl:
+        """What the finished walk found; raises the walk's error, or when it found no book."""
+        if self.error is not None:
+            raise self.error
         if not self.crawl.entries:
             msg = (
                 f"{self.config.url} listed no book the library check could use "
@@ -873,56 +932,24 @@ class _Walk:
 def _crawl(config: _Config) -> _Crawl:
     """Index every ebook in the catalog, or raise when the walk outlasts its time budget.
 
-    The walk runs in a worker thread, so the budget bounds every wait inside requests: name
-    lookup, connect, headers, and body. At the deadline this tells the walk to stop and drops
-    its result; the walk ends at its next request or chunk.
+    The walk runs in a worker thread, so the caller waits no longer than the budget, whatever
+    the walk is waiting for. At the deadline this fails the read and abandons the walk
+    (``_Walk.abandon``).
     """
-    stop = threading.Event()
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="opds-walk")
-    future = pool.submit(_walk_catalog, config, stop)
+    walk = _Walk(config)
+    worker = threading.Thread(target=walk.run, name="opds-walk", daemon=True)
+    worker.start()
     try:
-        return future.result(timeout=_MAX_CRAWL_SECONDS)
-    except TimeoutError:
-        if future.done():
-            raise  # the walk's own error
-        stop.set()
-        msg = (
-            f"reading {config.url} took more than {_MAX_CRAWL_SECONDS}s; narrow it with OPDS "
-            "Feed Paths (a feed that lists every book)"
-        )
-        raise ValueError(msg) from None
+        worker.join(_MAX_CRAWL_SECONDS)
+        if worker.is_alive():
+            msg = (
+                f"reading {config.url} took more than {_MAX_CRAWL_SECONDS}s; narrow it with OPDS "
+                "Feed Paths (a feed that lists every book)"
+            )
+            raise ValueError(msg)
     finally:
-        pool.shutdown(wait=False)
-
-
-def _walk_catalog(config: _Config, stop: threading.Event) -> _Crawl:
-    """Read the catalog's All Books feed alone when the root names one, otherwise every feed.
-
-    It always walks pinned Feed Paths whole. It raises on a spent request or book budget, or
-    on a page chain short of its reported total, because a partial index would read as an
-    empty shelf.
-    """
-    walk = _Walk(config, stop)
-    starts = walk.start_urls()
-    if config.feed_paths:
-        walk.walk(starts)
-        return walk.finish()
-
-    root_url = starts[0]
-    root = walk.fetch(root_url)
-    full = None if root.has_acquisition else _full_catalog_link(root)
-    if full is None:
-        walk.walk([root_url], fetched={root_url: root})
-        return walk.finish()
-    first = walk.fetch(full.href)
-    if not first.has_acquisition:
-        # Named like the full list, but a navigation feed: read the catalog the general way.
-        walk.walk([root_url], fetched={root_url: root, full.href: first})
-        return walk.finish()
-
-    walk.crawl.source = full.title or full.href
-    walk.walk([full.href], follow_links=False, fetched={full.href: first})
-    return walk.finish()
+        walk.abandon()  # also when the caller itself is interrupted while it waits
+    return walk.result()
 
 
 class OpdsLibrary:
