@@ -9,6 +9,7 @@ configured URL. Only OPDS 1.x (Atom) is read; OPDS 2.0 (JSON) is refused.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 import threading
@@ -27,6 +28,7 @@ from shelfmark.core.library_providers import LibraryEntry, setting
 from shelfmark.core.library_providers.calibre import _NUMBERED_PARENTHETICAL, _SERIES_LABEL
 from shelfmark.core.text_match import fold, isbn_variants, tokens
 from shelfmark.core.utils import normalize_http_url
+from shelfmark.download.fs import run_blocking_io
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -233,9 +235,13 @@ def _config(overrides: Mapping[str, Any] | None = None) -> _Config:
     needs one belongs in ``OPDS_FEED_PATHS`` rather than in the base URL.
     """
     raw_paths = _text_setting("OPDS_FEED_PATHS", overrides)
+    url = _text_setting("OPDS_URL", overrides).strip()
+    # A URL that does not parse fails the walk (``start_urls``), never the listing of libraries.
+    with contextlib.suppress(ValueError):
+        url = normalize_http_url(url)
     return _Config(
         enabled=bool(setting(app_config, "LIBRARY_CHECK_OPDS_ENABLED", False, overrides)),
-        url=normalize_http_url(_text_setting("OPDS_URL", overrides)),
+        url=url,
         username=_text_setting("OPDS_USERNAME", overrides).strip(),
         # A password is kept as typed: a space can be part of it. A blank one on the form
         # means "keep the saved secret", which ``setting`` does and the action route relies on.
@@ -259,10 +265,12 @@ def _text_setting(key: str, overrides: Mapping[str, Any] | None) -> str:
 def _describe(config: _Config) -> str:
     """How to name the catalog to a user: the host, never the credentials.
 
-    It copies the host and port as written instead of parsing the port: the error handlers
-    call it, so it must work even with a port that is not a number.
+    The error handlers call it, so it must work on any URL: it copies the host and port as
+    written instead of parsing the port, and names no host when the URL does not parse.
     """
-    host = urlsplit(config.url).netloc.rpartition("@")[2]
+    host = ""
+    with contextlib.suppress(ValueError):
+        host = urlsplit(config.url).netloc.rpartition("@")[2]
     return f"OPDS catalog at {host}" if host else "OPDS catalog"
 
 
@@ -457,11 +465,13 @@ def _is_feed_link(rel: str, type_: str) -> bool:
 def _html_feed_links(html: str | bytes, base: str) -> list[str]:
     """The absolute URLs of the feeds a web page advertises as ``<link rel="alternate">``.
 
-    Relative ones resolve against the page's ``<base href>`` when it has one.
+    Relative ones resolve against the page's ``<base href>`` when it has one. Like a browser, it
+    ignores a base that does not parse.
     """
     soup = BeautifulSoup(html, "html.parser")
     if base_tag := soup.find("base", href=True):
-        base = _absolute(base, str(base_tag.get("href") or ""))
+        with contextlib.suppress(ValueError):
+            base = _absolute(base, str(base_tag.get("href") or ""))
     hrefs: list[str] = []
     for tag in soup.find_all("link", href=True):
         rels = {str(rel).lower() for rel in tag.get_attribute_list("rel") if rel}
@@ -533,6 +543,24 @@ def _html_page_feed(body: bytes, base: str, url: str, reason: str) -> _Feed:
         )
         raise ValueError(msg)
     return _Feed(entries=[], links=links)
+
+
+def _read_document(body: bytes, base: str, url: str) -> _Feed:
+    """A feed's body as Atom, or a web page's as the feeds it advertises.
+
+    The walk runs it through ``run_blocking_io``: a 64 MB parse must not stall the server.
+    """
+    try:
+        root = DefusedElementTree.fromstring(body)
+    except (DefusedElementTree.ParseError, DefusedXmlException, ValueError) as exc:
+        return _html_page_feed(body, base, url, reason=str(exc))
+    if _local(root.tag) == "html":
+        # XHTML is well-formed XML, so it parses and still is not a catalog.
+        return _html_page_feed(body, base, url, reason="it is a web page")
+    if _local(root.tag) != "feed":
+        msg = f"{url} answered a <{_local(root.tag)}> document, not an OPDS Atom feed"
+        raise ValueError(msg)
+    return _parse_feed(root, base)
 
 
 def _entry_key(element: Element) -> tuple[str, str]:
@@ -625,7 +653,13 @@ class _Walk:
         if not config.url:
             msg = "Set the OPDS catalog URL first."
             raise ValueError(msg)
-        if any("@" in urlsplit(url).netloc for url in (config.url, *config.feed_paths)):
+        try:
+            hosts = [urlsplit(url).netloc for url in (config.url, *config.feed_paths)]
+        except ValueError:
+            # Not the parser's message: it can quote the host, password and all.
+            msg = "Check the OPDS URL and Feed Paths: one is not a valid URL."
+            raise ValueError(msg) from None
+        if any("@" in host for host in hosts):
             # Error messages quote these URLs, so they must hold no password.
             msg = "Put the username and password in their own fields, not in a URL."
             raise ValueError(msg)
@@ -682,18 +716,7 @@ class _Walk:
         finally:
             response.close()
         # Relative hrefs are relative to where the feed was finally served from, after redirects.
-        base = response.url or url
-        try:
-            root = DefusedElementTree.fromstring(body)
-        except (DefusedElementTree.ParseError, DefusedXmlException, ValueError) as exc:
-            return _html_page_feed(body, base, url, reason=str(exc))
-        if _local(root.tag) == "html":
-            # XHTML is well-formed XML, so it parses and still is not a catalog.
-            return _html_page_feed(body, base, url, reason="it is a web page")
-        if _local(root.tag) != "feed":
-            msg = f"{url} answered a <{_local(root.tag)}> document, not an OPDS Atom feed"
-            raise ValueError(msg)
-        return _parse_feed(root, base)
+        return run_blocking_io(_read_document, body, response.url or url, url)
 
     def get(self, url: str) -> requests.Response:
         """GET ``url``, following redirects only on the catalog's address.
@@ -730,19 +753,26 @@ class _Walk:
         walk stops after its next chunk, even when the server trickles its answer.
         """
         body = bytearray()
-        while chunk := response.raw.read1(_READ_CHUNK, decode_content=True):
+        while True:
+            self.stop_if_abandoned()
+            chunk = response.raw.read1(_READ_CHUNK, decode_content=True)
+            if not chunk:
+                return bytes(body)
             body += chunk
             if len(body) > _MAX_FEED_BYTES:
                 msg = f"{url} is larger than {_MAX_FEED_BYTES // (1024 * 1024)} MB"
                 raise ValueError(msg)
-            self.stop_if_abandoned()
-        return bytes(body)
 
-    def index(self, url: str, feed: _Feed) -> None:
-        """Add a feed's books to the crawl, each book once however many feeds list it."""
+    def index(self, url: str, feed: _Feed) -> _PageKeys:
+        """Add a feed's books to the crawl, each book once however many feeds list it.
+
+        Returns the feed's entry keys, for the page-chain checks in ``walk``.
+        """
         crawl = self.crawl
+        keys: set[tuple[str, str]] = set()
         for element in feed.entries:
             key = _entry_key(element)
+            keys.add(key)
             kind, entry = _index_entry(element, feed.has_acquisition)
             if (key, kind) in self.seen_books:
                 continue  # the same book again, from a feed that re-lists it
@@ -769,6 +799,7 @@ class _Walk:
                 f"the catalog lists more than {_MAX_ENTRIES} books; narrow it with OPDS Feed Paths"
             )
             raise ValueError(msg)
+        return frozenset(keys)
 
     def walk(
         self,
@@ -795,12 +826,12 @@ class _Walk:
                 continue
             self.seen_urls.add(url)
             feed = prefetched.pop(url, None) or self.fetch(url)
-            self.index(url, feed)
+            # Off the event loop, like the parse: 20,000 books must not stall the server.
+            page_keys = run_blocking_io(self.index, url, feed)
 
             # A page identical to the last means the server ignores its page parameter, and
             # a "next" back to a page already read is a loop: either way the chain ends. A
             # page with nothing new is different: later pages may still add books.
-            page_keys = frozenset(_entry_key(element) for element in feed.entries)
             listed = chain_keys | page_keys
             reported = chain_total
             if feed.total_results:

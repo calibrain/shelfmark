@@ -1078,9 +1078,24 @@ def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
     assert 1 <= elapsed < 1.5
 
 
+def _watch_walk(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Cut the time budget to 0.2 s; the event is set when the walk thread ends."""
+    finished = threading.Event()
+    real_walk = opds._walk_catalog
+
+    def walk(*args: Any) -> opds._Crawl:
+        try:
+            return real_walk(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(opds, "_walk_catalog", walk)
+    monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 0.2)
+    return finished
+
+
 def test_an_abandoned_walk_requests_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()
-    finished = threading.Event()
     session = _install(
         monkeypatch,
         {
@@ -1098,16 +1113,7 @@ def test_an_abandoned_walk_requests_nothing_more(monkeypatch: pytest.MonkeyPatch
         return real_get(url, **kwargs)
 
     session.get = slow_get  # type: ignore[method-assign]
-    real_walk = opds._walk_catalog
-
-    def walk(*args: Any) -> opds._Crawl:
-        try:
-            return real_walk(*args)
-        finally:
-            finished.set()
-
-    monkeypatch.setattr(opds, "_walk_catalog", walk)
-    monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 0.2)
+    finished = _watch_walk(monkeypatch)
 
     with pytest.raises(ValueError, match="took more than"):
         opds._crawl(opds._config())
@@ -1115,6 +1121,40 @@ def test_an_abandoned_walk_requests_nothing_more(monkeypatch: pytest.MonkeyPatch
 
     assert finished.wait(5)
     assert session.calls == [BASE]
+
+
+@pytest.mark.parametrize(("stall", "reads"), [("headers", 0), ("body", 1)])
+def test_an_abandoned_walk_closes_the_answer_unread(
+    monkeypatch: pytest.MonkeyPatch, stall: str, reads: int
+) -> None:
+    """The walk closes an answer that arrives after the deadline and reads no more of it."""
+    release = threading.Event()
+    response = _Response(_FEED_BYTES)
+
+    class StalledRaw(_Raw):
+        def read1(self, amt: int = -1, decode_content: bool = True) -> bytes:
+            if stall == "body" and not self.reads:
+                release.wait(5)
+            return super().read1(amt, decode_content)
+
+    class StalledSession:
+        def get(self, url: str, **_kwargs: Any) -> _Response:
+            if stall == "headers":
+                release.wait(5)
+            response.url = url
+            return response
+
+    response.raw = StalledRaw(response.content, chunk=16)
+    monkeypatch.setattr(opds, "_session", lambda _config: StalledSession())
+    finished = _watch_walk(monkeypatch)
+
+    with pytest.raises(ValueError, match="took more than"):
+        opds._crawl(opds._config())
+    release.set()
+
+    assert finished.wait(5)
+    assert response.raw.reads == reads
+    assert response.closed
 
 
 def test_an_error_inside_the_walk_is_reported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1127,6 +1167,22 @@ def test_an_error_inside_the_walk_is_reported_as_itself(monkeypatch: pytest.Monk
 
     with pytest.raises(TimeoutError, match="socket timed out"):
         opds._crawl(opds._config())
+
+
+def test_the_parse_and_the_index_run_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under gevent ``run_blocking_io`` runs them on an OS thread, so other requests go on."""
+    offloaded: list[str] = []
+
+    def run_blocking_io(func: Any, *args: Any) -> Any:
+        offloaded.append(func.__name__)
+        return func(*args)
+
+    monkeypatch.setattr(opds, "run_blocking_io", run_blocking_io)
+    _install(monkeypatch, {BASE: _feed(entries=_BOOK)})
+
+    opds._crawl(opds._config())
+
+    assert offloaded == ["_read_document", "index"]
 
 
 def test_an_image_facet_or_book_file_is_never_requested(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1218,23 +1274,29 @@ def test_a_web_page_is_followed_to_the_feeds_it_advertises(monkeypatch: pytest.M
     ]
 
 
-def test_a_web_page_feed_link_resolves_against_its_base(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("base", "feed"),
+    [("/library/", "http://grimmory-server:6060/library/opds"), ("http://[bad/", f"{BASE}/opds")],
+    ids=["base", "base that does not parse"],
+)
+def test_a_web_page_feed_link_resolves_against_its_base(
+    monkeypatch: pytest.MonkeyPatch, base: str, feed: str
+) -> None:
+    """As in a browser, a base that does not parse leaves the page's own URL as the base."""
     page = (
-        '<html><head><base href="/library/">'
+        f'<html><head><base href="{base}">'
         '<link rel="alternate" type="application/atom+xml" href="opds"/></head></html>'
     )
     session = _install(
         monkeypatch,
         {
             f"{BASE}/ui": _Response(page, "text/html"),
-            "http://grimmory-server:6060/library/opds": _feed(
-                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-            ),
+            feed: _feed(entries=_BOOK),
         },
     )
 
     assert len(opds._crawl(opds._config({"OPDS_URL": f"{BASE}/ui"})).entries) == 1
-    assert session.calls[-1] == "http://grimmory-server:6060/library/opds"
+    assert session.calls[-1] == feed
 
 
 # --- a read that cannot be trusted fails, rather than reading as an empty shelf --------------
@@ -1350,6 +1412,22 @@ def test_a_port_that_is_not_a_number_still_names_the_catalog(config: dict[str, A
     result = opds.check_connection()
     assert result["success"] is False
     assert result["message"].startswith("OPDS catalog at grimmory-server:abc: ")
+
+
+def test_a_url_that_does_not_parse_fails_the_read_and_nothing_else(
+    config: dict[str, Any],
+) -> None:
+    """Listing the libraries goes on; reading this one reports it unavailable."""
+    config["OPDS_URL"] = "http://[bad/opds"
+
+    assert opds.OpdsLibrary({"LIBRARY_CHECK_OPDS_ENABLED": False}).is_enabled() is False
+    assert library_index.any_provider_enabled() is True
+    with pytest.raises(library_index.LibraryUnavailableError, match="not a valid URL"):
+        library_index.require_ready("ebook")
+    assert opds.check_connection() == {
+        "success": False,
+        "message": "OPDS catalog: Check the OPDS URL and Feed Paths: one is not a valid URL.",
+    }
 
 
 def test_the_fingerprint_follows_the_server_and_the_credentials() -> None:
