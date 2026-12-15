@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-import time
+import threading
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
@@ -256,11 +257,12 @@ def _text_setting(key: str, overrides: Mapping[str, Any] | None) -> str:
 
 
 def _describe(config: _Config) -> str:
-    """How to name the catalog to a user: the host, never the credentials."""
-    parsed = urlsplit(config.url)
-    host = parsed.hostname or ""
-    if host and parsed.port:
-        host = f"{host}:{parsed.port}"
+    """How to name the catalog to a user: the host, never the credentials.
+
+    It copies the host and port as written instead of parsing the port: the error handlers
+    call it, so it must work even with a port that is not a number.
+    """
+    host = urlsplit(config.url).netloc.rpartition("@")[2]
     return f"OPDS catalog at {host}" if host else "OPDS catalog"
 
 
@@ -309,21 +311,10 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     )
 
 
-def _check_deadline(config: _Config, deadline: float) -> float:
-    """The seconds left of the walk's budget; raises once it is spent."""
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        msg = (
-            f"reading {config.url} took more than {_MAX_CRAWL_SECONDS}s; narrow it with OPDS "
-            "Feed Paths (a feed that lists every book)"
-        )
-        raise ValueError(msg)
-    return remaining
-
-
-def _timeout(config: _Config, deadline: float) -> float:
-    """The request timeout, or the time left in the budget if that is shorter."""
-    return min(_REQUEST_TIMEOUT, _check_deadline(config, deadline))
+def _stop_if_abandoned(stop: threading.Event) -> None:
+    """End a walk whose caller has stopped waiting for it (``_crawl``)."""
+    if stop.is_set():
+        raise TimeoutError  # nobody reads it: the caller has already failed the read
 
 
 def _check_origin(config: _Config, url: str) -> None:
@@ -496,15 +487,21 @@ def _is_feed_link(rel: str, type_: str) -> bool:
     return "atom+xml" in type_ and "type=entry" not in type_
 
 
-def _html_feed_links(html: str | bytes) -> list[str]:
-    """The feeds a web page advertises as ``<link rel="alternate">``."""
+def _html_feed_links(html: str | bytes, base: str) -> list[str]:
+    """The absolute URLs of the feeds a web page advertises as ``<link rel="alternate">``.
+
+    Relative ones resolve against the page's ``<base href>`` when it has one.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    if base_tag := soup.find("base", href=True):
+        base = _absolute(base, str(base_tag.get("href") or ""))
     hrefs: list[str] = []
-    for tag in BeautifulSoup(html, "html.parser").find_all("link", href=True):
+    for tag in soup.find_all("link", href=True):
         rels = {str(rel).lower() for rel in tag.get_attribute_list("rel") if rel}
         type_ = str(tag.get("type") or "").lower()
         href = str(tag.get("href") or "").strip()
         if href and "alternate" in rels and ("opds-catalog" in type_ or "atom+xml" in type_):
-            hrefs.append(href)
+            hrefs.append(_absolute(base, href))
     return hrefs
 
 
@@ -554,16 +551,17 @@ def _close_redirect(response: requests.Response, **_kwargs: Any) -> None:
 
 
 def _open(
-    session: requests.Session, config: _Config, url: str, deadline: float
+    session: requests.Session, config: _Config, url: str, stop: threading.Event
 ) -> requests.Response:
     """GET ``url``, following redirects only on the catalog's address.
 
     requests would send the next request before we could check where it goes.
     """
     for _ in range(_MAX_REDIRECTS + 1):
+        _stop_if_abandoned(stop)
         response = session.get(
             url,
-            timeout=_timeout(config, deadline),
+            timeout=_REQUEST_TIMEOUT,
             stream=True,
             allow_redirects=False,
             hooks={"response": _close_redirect},
@@ -583,32 +581,30 @@ def _open(
     raise ValueError(msg)
 
 
-def _read_body(response: requests.Response, config: _Config, url: str, deadline: float) -> bytes:
-    """Read the decoded body, up to the size cap and within the time budget.
+def _read_body(response: requests.Response, url: str, stop: threading.Event) -> bytes:
+    """Read the decoded body up to the size cap.
 
-    requests sets the socket timeout once, when it sends the request, so each read sets its
-    own, ending at the deadline. ``read1`` returns what has arrived without waiting for a
-    full chunk, so a server that trickles its answer is stopped too.
+    ``read1`` returns what has arrived without waiting for a full chunk, so an abandoned
+    walk stops after its next chunk, even when the server trickles its answer.
     """
     body = bytearray()
-    while True:
-        timeout = _timeout(config, deadline)
-        if sock := getattr(response.raw.connection, "sock", None):
-            sock.settimeout(timeout)
-        if not (chunk := response.raw.read1(_READ_CHUNK, decode_content=True)):
-            return bytes(body)
+    while chunk := response.raw.read1(_READ_CHUNK, decode_content=True):
         body += chunk
         if len(body) > _MAX_FEED_BYTES:
             msg = f"{url} is larger than {_MAX_FEED_BYTES // (1024 * 1024)} MB"
             raise ValueError(msg)
+        _stop_if_abandoned(stop)
+    return bytes(body)
 
 
-def _fetch_feed(session: requests.Session, config: _Config, url: str, deadline: float) -> _Feed:
+def _fetch_feed(
+    session: requests.Session, config: _Config, url: str, stop: threading.Event
+) -> _Feed:
     """One feed as Atom, or an HTML page as the feeds it advertises.
 
     Anything unreadable raises: an empty result would let the sync download a book again.
     """
-    response = _open(session, config, url, deadline)
+    response = _open(session, config, url, stop)
     try:
         if response.status_code in (401, 403):
             msg = f"{url} answered {response.status_code}: check the OPDS username and API token"
@@ -617,7 +613,7 @@ def _fetch_feed(session: requests.Session, config: _Config, url: str, deadline: 
         if "opds+json" in response.headers.get("Content-Type", "").lower():
             msg = f"{url} serves OPDS 2.0 (JSON), which the library check does not read yet"
             raise ValueError(msg)
-        body = _read_body(response, config, url, deadline)
+        body = _read_body(response, url, stop)
     finally:
         response.close()
     # Relative hrefs are relative to where the feed was finally served from, after redirects.
@@ -641,8 +637,8 @@ def _html_page_feed(body: bytes, base: str, url: str, reason: str) -> _Feed:
     Users often paste the catalog's page rather than its feed.
     """
     links = [
-        _Link("subsection", "application/atom+xml", _absolute(base, href), "")
-        for href in _html_feed_links(body)
+        _Link("subsection", "application/atom+xml", href, "")
+        for href in _html_feed_links(body, base)
     ]
     if not links:
         msg = (
@@ -729,24 +725,23 @@ def _full_catalog_link(feed: _Feed) -> _Link | None:
 class _Walk:
     """One read of a catalog: the session, the budgets, and what has been found so far."""
 
-    def __init__(self, config: _Config) -> None:
+    def __init__(self, config: _Config, stop: threading.Event) -> None:
         self.config = config
         self.session = _session(config)
-        self.deadline = time.monotonic() + _MAX_CRAWL_SECONDS
+        self.stop = stop
         self.crawl = _Crawl()
         self.seen_urls: set[str] = set()
         self.seen_books: set[tuple[tuple[str, str], str]] = set()
 
     def fetch(self, url: str) -> _Feed:
-        """One feed, within the request and time budgets."""
+        """One feed, within the request budget."""
         if self.crawl.feeds >= _MAX_REQUESTS:
             msg = (
                 f"the catalog needs more than {_MAX_REQUESTS} feeds; narrow it with OPDS Feed Paths"
             )
             raise ValueError(msg)
-        _check_deadline(self.config, self.deadline)
         _check_origin(self.config, url)
-        feed = _fetch_feed(self.session, self.config, url, self.deadline)
+        feed = _fetch_feed(self.session, self.config, url, self.stop)
         self.crawl.feeds += 1
         return feed
 
@@ -842,8 +837,6 @@ class _Walk:
                     queue.append((link.href, None, frozenset(), 0))
 
     def finish(self) -> _Crawl:
-        # Reading the last body to its end and parsing it can pass the deadline.
-        _check_deadline(self.config, self.deadline)
         if not self.crawl.entries:
             msg = (
                 f"{self.config.url} listed no book the library check could use "
@@ -854,14 +847,39 @@ class _Walk:
 
 
 def _crawl(config: _Config) -> _Crawl:
-    """Index every ebook in the catalog.
+    """Index every ebook in the catalog, or raise when the walk outlasts its time budget.
 
-    Reads its All Books feed alone when the root names one, otherwise every feed (always,
-    for pinned Feed Paths). A spent budget or a chain short of its total raises, because a
-    partial index would read as an empty shelf.
+    The walk runs in a worker thread, so the budget bounds every wait inside requests: name
+    lookup, connect, headers, and body. At the deadline this tells the walk to stop and drops
+    its result; the walk ends at its next request or chunk.
+    """
+    stop = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="opds-walk")
+    future = pool.submit(_walk_catalog, config, stop)
+    try:
+        return future.result(timeout=_MAX_CRAWL_SECONDS)
+    except TimeoutError:
+        if future.done():
+            raise  # the walk's own error
+        stop.set()
+        msg = (
+            f"reading {config.url} took more than {_MAX_CRAWL_SECONDS}s; narrow it with OPDS "
+            "Feed Paths (a feed that lists every book)"
+        )
+        raise ValueError(msg) from None
+    finally:
+        pool.shutdown(wait=False)
+
+
+def _walk_catalog(config: _Config, stop: threading.Event) -> _Crawl:
+    """Read the catalog's All Books feed alone when the root names one, otherwise every feed.
+
+    It always walks pinned Feed Paths whole. It raises on a spent request or book budget, or
+    on a page chain short of its reported total, because a partial index would read as an
+    empty shelf.
     """
     starts = _start_urls(config)
-    walk = _Walk(config)
+    walk = _Walk(config, stop)
     if config.feed_paths:
         walk.walk(starts)
         return walk.finish()

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -36,8 +37,6 @@ def config(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 class _Raw:
     """The streamed body, handed out a chunk at a time as urllib3's ``read1`` does."""
-
-    connection = None  # no socket to set a timeout on
 
     def __init__(self, body: bytes, chunk: int | None = None) -> None:
         self._body = body
@@ -1019,40 +1018,69 @@ def test_a_feed_streaming_past_the_size_limit_fails(monkeypatch: pytest.MonkeyPa
     assert session.feeds[BASE].closed
 
 
-def test_a_server_that_keeps_sending_past_the_time_budget_fails(
-    monkeypatch: pytest.MonkeyPatch,
+_FEED_BYTES = _feed(
+    entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+).encode()
+
+
+def _head(*extra: str, length: int = len(_FEED_BYTES)) -> bytes:
+    lines = ["HTTP/1.1 200 OK", "Content-Type: application/atom+xml", f"Content-Length: {length}"]
+    return "\r\n".join([*lines, *extra, "", ""]).encode()
+
+
+_GZIPPED = gzip.compress(_FEED_BYTES)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "gap"),
+    [
+        ([b"HTTP/1.1 200 OK\r\nContent-Type: application/atom+xml\r\n"], 10),
+        ([_head() + _FEED_BYTES[:100]], 10),
+        ([_head("Connection: close") + _FEED_BYTES[:100]], 10),
+        ([_head("Content-Encoding: gzip", length=len(_GZIPPED)) + _GZIPPED[:5]], 10),
+        ([_head(), *(_FEED_BYTES[i : i + 1] for i in range(len(_FEED_BYTES)))], 0.05),
+    ],
+    ids=["headers", "body", "body, Connection: close", "gzip header", "trickling body"],
+)
+def test_a_read_ends_at_the_time_budget_wherever_the_server_stalls(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], chunks: list[bytes], gap: float
 ) -> None:
-    """The request timeout only bounds a silent socket; a trickling answer is timed as a whole."""
-    clock = [0.0]
-    monkeypatch.setattr(opds, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    body = _feed(entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition()))
-    response = _Response(body, chunk=10)
-    session = _install(monkeypatch, {BASE: response})
-    real_get = session.get
+    """The budget ends the read wherever the server stalls it."""
+    release = threading.Event()
 
-    def slow_get(url: str, **kwargs: Any) -> _Response:
-        answer = real_get(url, **kwargs)
-        read1 = answer.raw.read1
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args: object) -> None:
+            pass
 
-        def trickle(amt: int = -1, decode_content: bool = True) -> bytes:
-            clock[0] += 10  # ten seconds a chunk, well inside the socket timeout
-            return read1(amt, decode_content)
+        def do_GET(self) -> None:
+            for chunk in chunks:
+                self.wfile.write(chunk)
+                if release.wait(gap):
+                    return
 
-        answer.raw.read1 = trickle  # type: ignore[method-assign]
-        return answer
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 1)
+    config["OPDS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/"
+    try:
+        started = time.monotonic()
+        with pytest.raises(ValueError, match="took more than 1s"):
+            opds._crawl(opds._config())
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
-    session.get = slow_get  # type: ignore[method-assign]
-
-    with pytest.raises(ValueError, match=f"took more than {opds._MAX_CRAWL_SECONDS}s"):
-        opds._crawl(opds._config())
-    assert session.feeds[BASE].closed
+    # A socket timeout cut short would end it early; a missed deadline would end it late.
+    assert 1 <= elapsed < 1.5
 
 
-def test_a_request_never_waits_longer_than_the_budget_has_left(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clock = [0.0]
-    monkeypatch.setattr(opds, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+def test_an_abandoned_walk_requests_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    finished = threading.Event()
     session = _install(
         monkeypatch,
         {
@@ -1065,92 +1093,39 @@ def test_a_request_never_waits_longer_than_the_budget_has_left(
     )
     real_get = session.get
 
-    def get(url: str, **kwargs: Any) -> _Response:
-        answer = real_get(url, **kwargs)
-        clock[0] += opds._MAX_CRAWL_SECONDS - 5  # the first feed eats all but five seconds
-        return answer
+    def slow_get(url: str, **kwargs: Any) -> _Response:
+        release.wait(5)  # the first answer comes after the deadline
+        return real_get(url, **kwargs)
 
-    session.get = get  # type: ignore[method-assign]
+    session.get = slow_get  # type: ignore[method-assign]
+    real_walk = opds._walk_catalog
+
+    def walk(*args: Any) -> opds._Crawl:
+        try:
+            return real_walk(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(opds, "_walk_catalog", walk)
+    monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 0.2)
 
     with pytest.raises(ValueError, match="took more than"):
         opds._crawl(opds._config())
-    assert [r["timeout"] for r in session.requests] == [opds._REQUEST_TIMEOUT, 5]
+    release.set()
+
+    assert finished.wait(5)
+    assert session.calls == [BASE]
 
 
-def test_a_read_stalled_near_the_deadline_stops_at_it(
-    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
-) -> None:
-    """requests fixes the socket timeout at send time; a later read must stop at the deadline."""
-    release = threading.Event()
-    body = _feed(
-        entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-    ).encode()
+def test_an_error_inside_the_walk_is_reported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A timeout inside the walk is reported as itself, not as the budget running out."""
 
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
+    def walk(*_args: Any) -> opds._Crawl:
+        raise TimeoutError("socket timed out")
 
-        def log_message(self, *_args: object) -> None:
-            pass
+    monkeypatch.setattr(opds, "_walk_catalog", walk)
 
-        def do_GET(self) -> None:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/atom+xml")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            release.wait(1)  # the first bytes arrive halfway through the budget
-            self.wfile.write(body[:100])
-            release.wait(10)  # then the server stalls past the deadline
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.setattr(opds, "_MAX_CRAWL_SECONDS", 2)
-    config["OPDS_URL"] = f"http://127.0.0.1:{server.server_address[1]}/"
-    try:
-        started = opds.time.monotonic()
-        result = opds.check_connection()
-        elapsed = opds.time.monotonic() - started
-    finally:
-        release.set()
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-
-    assert result["success"] is False
-    # The request got two seconds; the stall began a second later, with one second left.
-    assert elapsed < 2.5
-
-
-def test_a_walk_that_ends_past_the_time_budget_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The last body can end past the deadline although every read began before it."""
-    clock = [0.0]
-    monkeypatch.setattr(opds, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    session = _install(
-        monkeypatch,
-        {
-            BASE: _feed(
-                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
-            )
-        },
-    )
-    real_get = session.get
-
-    def get(url: str, **kwargs: Any) -> _Response:
-        answer = real_get(url, **kwargs)
-        read1 = answer.raw.read1
-
-        def late_end(amt: int = -1, decode_content: bool = True) -> bytes:
-            data = read1(amt, decode_content)
-            if not data:
-                clock[0] += opds._MAX_CRAWL_SECONDS  # the end of the body arrives late
-            return data
-
-        answer.raw.read1 = late_end  # type: ignore[method-assign]
-        return answer
-
-    session.get = get  # type: ignore[method-assign]
-
-    with pytest.raises(ValueError, match="took more than"):
+    with pytest.raises(TimeoutError, match="socket timed out"):
         opds._crawl(opds._config())
 
 
@@ -1241,6 +1216,25 @@ def test_a_web_page_is_followed_to_the_feeds_it_advertises(monkeypatch: pytest.M
         "http://grimmory-server:6060/opds/series",
         "http://grimmory-server:6060/opds/series/1",
     ]
+
+
+def test_a_web_page_feed_link_resolves_against_its_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = (
+        '<html><head><base href="/library/">'
+        '<link rel="alternate" type="application/atom+xml" href="opds"/></head></html>'
+    )
+    session = _install(
+        monkeypatch,
+        {
+            f"{BASE}/ui": _Response(page, "text/html"),
+            "http://grimmory-server:6060/library/opds": _feed(
+                entries=_book("Kiss the Girls", "James Patterson", acquisitions=_acquisition())
+            ),
+        },
+    )
+
+    assert len(opds._crawl(opds._config({"OPDS_URL": f"{BASE}/ui"})).entries) == 1
+    assert session.calls[-1] == "http://grimmory-server:6060/library/opds"
 
 
 # --- a read that cannot be trusted fails, rather than reading as an empty shelf --------------
@@ -1346,6 +1340,16 @@ def test_a_password_written_into_the_url_is_not_shown_either() -> None:
     provider = opds.OpdsLibrary({"OPDS_URL": "http://reader:s3cret@grimmory-server:6060/opds"})
 
     assert provider.describe() == "OPDS catalog at grimmory-server:6060"
+
+
+def test_a_port_that_is_not_a_number_still_names_the_catalog(config: dict[str, Any]) -> None:
+    """The error handlers name the catalog, so naming it must not raise on a bad port."""
+    config["OPDS_URL"] = "http://grimmory-server:abc/opds"
+
+    assert opds.OpdsLibrary().describe() == "OPDS catalog at grimmory-server:abc"
+    result = opds.check_connection()
+    assert result["success"] is False
+    assert result["message"].startswith("OPDS catalog at grimmory-server:abc: ")
 
 
 def test_the_fingerprint_follows_the_server_and_the_credentials() -> None:
