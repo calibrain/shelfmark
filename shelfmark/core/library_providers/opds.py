@@ -271,7 +271,7 @@ def _session(config: _Config) -> requests.Session:
 
     ``NetworkSession`` applies the proxy and certificate rules. The credentials are sent as
     headers on every request, never in the URL, so the walk must stay on the catalog's
-    address (see ``_check_origin``).
+    address (see ``_Walk.check_origin``).
     """
     from shelfmark.download.network import NetworkSession
 
@@ -287,9 +287,9 @@ def _session(config: _Config) -> requests.Session:
 def _absolute(base: str, href: str) -> str:
     """``href`` resolved against ``base``, minus any ``user:pass@``.
 
-    The walk builds every URL it requests or reports here. ``_start_urls`` refuses settings
-    that carry a password, and this drops the one in a server's URL, so no message shows a
-    password and the session sends only the configured credentials.
+    The walk builds every URL it requests or reports here. ``_Walk.start_urls`` refuses
+    settings that carry a password, and this drops the one in a server's URL, so no message
+    shows a password and the session sends only the configured credentials.
     """
     url = urlsplit(urljoin(base, href))
     return url._replace(netloc=url.netloc.rpartition("@")[2]).geturl()
@@ -309,39 +309,6 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         (parsed.hostname or "").lower(),
         parsed.port or {"http": 80, "https": 443}.get(scheme),
     )
-
-
-def _stop_if_abandoned(stop: threading.Event) -> None:
-    """End a walk whose caller has stopped waiting for it (``_crawl``)."""
-    if stop.is_set():
-        raise TimeoutError  # nobody reads it: the caller has already failed the read
-
-
-def _check_origin(config: _Config, url: str) -> None:
-    """Refuse a feed on another address: the session would hand it the catalog's credentials."""
-    if _origin(url) != _origin(config.url):
-        # Show both full URLs: when the catalog is reached over http and its feeds link to
-        # https (or another port), the host names alone would look the same.
-        msg = (
-            f"a feed at {url} is not on the OPDS URL's address ({config.url}), and the walk "
-            "does not leave it; set the OPDS URL to the address the catalog links to"
-        )
-        raise ValueError(msg)
-
-
-def _start_urls(config: _Config) -> list[str]:
-    """Where the walk begins: the configured feeds, or the catalog URL itself."""
-    if not config.url:
-        msg = "Set the OPDS catalog URL first."
-        raise ValueError(msg)
-    if any("@" in urlsplit(url).netloc for url in (config.url, *config.feed_paths)):
-        # Error messages quote these URLs, so they must hold no password.
-        msg = "Put the username and password in their own fields, not in a URL."
-        raise ValueError(msg)
-    urls = [_join(config.url, path) for path in (config.feed_paths or (config.url,))]
-    for url in urls:
-        _check_origin(config, url)
-    return urls
 
 
 def _local(tag: object) -> str:
@@ -550,87 +517,6 @@ def _close_redirect(response: requests.Response, **_kwargs: Any) -> None:
         response.close()
 
 
-def _open(
-    session: requests.Session, config: _Config, url: str, stop: threading.Event
-) -> requests.Response:
-    """GET ``url``, following redirects only on the catalog's address.
-
-    requests would send the next request before we could check where it goes.
-    """
-    for _ in range(_MAX_REDIRECTS + 1):
-        _stop_if_abandoned(stop)
-        response = session.get(
-            url,
-            timeout=_REQUEST_TIMEOUT,
-            stream=True,
-            allow_redirects=False,
-            hooks={"response": _close_redirect},
-        )
-        if not response.is_redirect:
-            return response
-        target = _absolute(response.url or url, response.headers.get("Location", ""))
-        response.close()
-        if _origin(target) != _origin(config.url):
-            msg = (
-                f"{url} redirects to {target}, which is not on the OPDS URL's address "
-                f"({config.url}), and the walk does not leave it"
-            )
-            raise ValueError(msg)
-        url = target
-    msg = f"{url} redirects more than {_MAX_REDIRECTS} times"
-    raise ValueError(msg)
-
-
-def _read_body(response: requests.Response, url: str, stop: threading.Event) -> bytes:
-    """Read the decoded body up to the size cap.
-
-    ``read1`` returns what has arrived without waiting for a full chunk, so an abandoned
-    walk stops after its next chunk, even when the server trickles its answer.
-    """
-    body = bytearray()
-    while chunk := response.raw.read1(_READ_CHUNK, decode_content=True):
-        body += chunk
-        if len(body) > _MAX_FEED_BYTES:
-            msg = f"{url} is larger than {_MAX_FEED_BYTES // (1024 * 1024)} MB"
-            raise ValueError(msg)
-        _stop_if_abandoned(stop)
-    return bytes(body)
-
-
-def _fetch_feed(
-    session: requests.Session, config: _Config, url: str, stop: threading.Event
-) -> _Feed:
-    """One feed as Atom, or an HTML page as the feeds it advertises.
-
-    Anything unreadable raises: an empty result would let the sync download a book again.
-    """
-    response = _open(session, config, url, stop)
-    try:
-        if response.status_code in (401, 403):
-            msg = f"{url} answered {response.status_code}: check the OPDS username and API token"
-            raise ValueError(msg)
-        response.raise_for_status()
-        if "opds+json" in response.headers.get("Content-Type", "").lower():
-            msg = f"{url} serves OPDS 2.0 (JSON), which the library check does not read yet"
-            raise ValueError(msg)
-        body = _read_body(response, url, stop)
-    finally:
-        response.close()
-    # Relative hrefs are relative to where the feed was finally served from, after redirects.
-    base = response.url or url
-    try:
-        root = DefusedElementTree.fromstring(body)
-    except (DefusedElementTree.ParseError, DefusedXmlException, ValueError) as exc:
-        return _html_page_feed(body, base, url, reason=str(exc))
-    if _local(root.tag) == "html":
-        # XHTML is well-formed XML, so it parses and still is not a catalog.
-        return _html_page_feed(body, base, url, reason="it is a web page")
-    if _local(root.tag) != "feed":
-        msg = f"{url} answered a <{_local(root.tag)}> document, not an OPDS Atom feed"
-        raise ValueError(msg)
-    return _parse_feed(root, base)
-
-
 def _html_page_feed(body: bytes, base: str, url: str, reason: str) -> _Feed:
     """A web page as a feed with no books, linking every feed it advertises.
 
@@ -723,7 +609,7 @@ def _full_catalog_link(feed: _Feed) -> _Link | None:
 
 
 class _Walk:
-    """One read of a catalog: the session, the budgets, and what has been found so far."""
+    """One read of a catalog: its requests, its budgets, and its results so far."""
 
     def __init__(self, config: _Config, stop: threading.Event) -> None:
         self.config = config
@@ -733,6 +619,37 @@ class _Walk:
         self.seen_urls: set[str] = set()
         self.seen_books: set[tuple[tuple[str, str], str]] = set()
 
+    def start_urls(self) -> list[str]:
+        """Where the walk begins: the configured feeds, or the catalog URL itself."""
+        config = self.config
+        if not config.url:
+            msg = "Set the OPDS catalog URL first."
+            raise ValueError(msg)
+        if any("@" in urlsplit(url).netloc for url in (config.url, *config.feed_paths)):
+            # Error messages quote these URLs, so they must hold no password.
+            msg = "Put the username and password in their own fields, not in a URL."
+            raise ValueError(msg)
+        urls = [_join(config.url, path) for path in (config.feed_paths or (config.url,))]
+        for url in urls:
+            self.check_origin(url)
+        return urls
+
+    def check_origin(self, url: str) -> None:
+        """Refuse a feed on another address: the session would hand it the catalog's credentials."""
+        if _origin(url) != _origin(self.config.url):
+            # Show both full URLs: when the catalog is reached over http and its feeds link to
+            # https (or another port), the host names alone would look the same.
+            msg = (
+                f"a feed at {url} is not on the OPDS URL's address ({self.config.url}), and the "
+                "walk does not leave it; set the OPDS URL to the address the catalog links to"
+            )
+            raise ValueError(msg)
+
+    def stop_if_abandoned(self) -> None:
+        """End a walk whose caller has stopped waiting for it (``_crawl``)."""
+        if self.stop.is_set():
+            raise TimeoutError  # nobody reads it: the caller has already failed the read
+
     def fetch(self, url: str) -> _Feed:
         """One feed, within the request budget."""
         if self.crawl.feeds >= _MAX_REQUESTS:
@@ -740,10 +657,86 @@ class _Walk:
                 f"the catalog needs more than {_MAX_REQUESTS} feeds; narrow it with OPDS Feed Paths"
             )
             raise ValueError(msg)
-        _check_origin(self.config, url)
-        feed = _fetch_feed(self.session, self.config, url, self.stop)
+        self.check_origin(url)
+        feed = self.read_feed(url)
         self.crawl.feeds += 1
         return feed
+
+    def read_feed(self, url: str) -> _Feed:
+        """One feed as Atom, or an HTML page as the feeds it advertises.
+
+        Anything unreadable raises: an empty result would let the sync download a book again.
+        """
+        response = self.get(url)
+        try:
+            if response.status_code in (401, 403):
+                msg = (
+                    f"{url} answered {response.status_code}: check the OPDS username and API token"
+                )
+                raise ValueError(msg)
+            response.raise_for_status()
+            if "opds+json" in response.headers.get("Content-Type", "").lower():
+                msg = f"{url} serves OPDS 2.0 (JSON), which the library check does not read yet"
+                raise ValueError(msg)
+            body = self.read_body(response, url)
+        finally:
+            response.close()
+        # Relative hrefs are relative to where the feed was finally served from, after redirects.
+        base = response.url or url
+        try:
+            root = DefusedElementTree.fromstring(body)
+        except (DefusedElementTree.ParseError, DefusedXmlException, ValueError) as exc:
+            return _html_page_feed(body, base, url, reason=str(exc))
+        if _local(root.tag) == "html":
+            # XHTML is well-formed XML, so it parses and still is not a catalog.
+            return _html_page_feed(body, base, url, reason="it is a web page")
+        if _local(root.tag) != "feed":
+            msg = f"{url} answered a <{_local(root.tag)}> document, not an OPDS Atom feed"
+            raise ValueError(msg)
+        return _parse_feed(root, base)
+
+    def get(self, url: str) -> requests.Response:
+        """GET ``url``, following redirects only on the catalog's address.
+
+        requests would send the next request before we could check where it goes.
+        """
+        for _ in range(_MAX_REDIRECTS + 1):
+            self.stop_if_abandoned()
+            response = self.session.get(
+                url,
+                timeout=_REQUEST_TIMEOUT,
+                stream=True,
+                allow_redirects=False,
+                hooks={"response": _close_redirect},
+            )
+            if not response.is_redirect:
+                return response
+            target = _absolute(response.url or url, response.headers.get("Location", ""))
+            response.close()
+            if _origin(target) != _origin(self.config.url):
+                msg = (
+                    f"{url} redirects to {target}, which is not on the OPDS URL's address "
+                    f"({self.config.url}), and the walk does not leave it"
+                )
+                raise ValueError(msg)
+            url = target
+        msg = f"{url} redirects more than {_MAX_REDIRECTS} times"
+        raise ValueError(msg)
+
+    def read_body(self, response: requests.Response, url: str) -> bytes:
+        """Read the decoded body up to the size cap.
+
+        ``read1`` returns what has arrived without waiting for a full chunk, so an abandoned
+        walk stops after its next chunk, even when the server trickles its answer.
+        """
+        body = bytearray()
+        while chunk := response.raw.read1(_READ_CHUNK, decode_content=True):
+            body += chunk
+            if len(body) > _MAX_FEED_BYTES:
+                msg = f"{url} is larger than {_MAX_FEED_BYTES // (1024 * 1024)} MB"
+                raise ValueError(msg)
+            self.stop_if_abandoned()
+        return bytes(body)
 
     def index(self, url: str, feed: _Feed) -> None:
         """Add a feed's books to the crawl, each book once however many feeds list it."""
@@ -878,8 +871,8 @@ def _walk_catalog(config: _Config, stop: threading.Event) -> _Crawl:
     on a page chain short of its reported total, because a partial index would read as an
     empty shelf.
     """
-    starts = _start_urls(config)
     walk = _Walk(config, stop)
+    starts = walk.start_urls()
     if config.feed_paths:
         walk.walk(starts)
         return walk.finish()
