@@ -125,6 +125,108 @@ function removeStopWords(text: string): string {
     .join(' ');
 }
 
+// Same share of title words that auto-download's strict match requires.
+const TITLE_MATCH_THRESHOLD = 0.85;
+
+const GENERATIONAL_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
+
+// Letters NFKD leaves whole, folded as the backend's text_match does ("Nesbø" is "nesbo").
+const LETTER_FOLDS: Record<string, string> = {
+  ß: 'ss',
+  æ: 'ae',
+  œ: 'oe',
+  ø: 'o',
+  ł: 'l',
+  đ: 'd',
+  ð: 'd',
+  þ: 'th',
+  ı: 'i',
+};
+
+export type ReleaseMatchGrade = 'match' | 'close' | 'other';
+
+const GRADE_RANK: Record<ReleaseMatchGrade, number> = { match: 0, close: 1, other: 2 };
+
+/**
+ * Words of already-normalized text, compared without diacritics, and with a possessive
+ * "s" kept on its word: "Ender's Game" and "Enders Game" both give "enders game".
+ */
+function foldedTokens(normalizedText: string): string[] {
+  const folded = normalizedText
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[ßæœøłđðþı]/g, (letter) => LETTER_FOLDS[letter] ?? letter);
+  const tokens: string[] = [];
+  for (const token of folded.split(' ')) {
+    if (token === 's' && tokens.length > 0) {
+      tokens[tokens.length - 1] += 's';
+    } else {
+      tokens.push(token);
+    }
+  }
+  return tokens;
+}
+
+function significantTokens(normalizedText: string): string[] {
+  return foldedTokens(normalizedText).filter(
+    (token) => !STOP_WORDS.has(token) && token.length >= 2,
+  );
+}
+
+function getSurname(authorCandidate: string): string | null {
+  const tokens = significantTokens(authorCandidate).filter(
+    (token) => !GENERATIONAL_SUFFIXES.has(token) && !/^\d+$/.test(token),
+  );
+  return tokens.at(-1) ?? null;
+}
+
+/**
+ * Grade each release by whether it agrees with the book on title and author surname:
+ * both is "match", one is "close", neither is "other". The surname is also looked for
+ * in the release title, since many indexers send no author field, and any of the
+ * book's authors counts (auto-download checks only the first).
+ *
+ * Returns null when the book's title has no words to grade on (no title, or one like
+ * "V."), so callers can leave the list ungraded rather than grade everything down.
+ */
+export function gradeReleasesByBookMatch(
+  releases: Release[],
+  titleCandidates: string[],
+  authorCandidates: string[],
+): Map<Release, ReleaseMatchGrade> | null {
+  const wantedTitles = titleCandidates.map(significantTokens).filter((tokens) => tokens.length > 0);
+  if (wantedTitles.length === 0) {
+    return null;
+  }
+  const surnames = authorCandidates.map(getSurname).filter((name) => name !== null);
+
+  const grades = new Map<Release, ReleaseMatchGrade>();
+  for (const release of releases) {
+    const titleTokens = new Set(foldedTokens(normalizeMatchText(release.title)));
+    const titleOk = wantedTitles.some(
+      (wanted) =>
+        wanted.filter((token) => titleTokens.has(token)).length / wanted.length >=
+        TITLE_MATCH_THRESHOLD,
+    );
+
+    // With no author to check, the title decides on its own, as in auto-download.
+    let authorOk = titleOk;
+    if (surnames.length > 0) {
+      const authorTokens = new Set([
+        ...titleTokens,
+        ...foldedTokens(getReleaseAuthorForMatch(release) ?? ''),
+      ]);
+      authorOk = surnames.some((surname) => authorTokens.has(surname));
+    }
+
+    let grade: ReleaseMatchGrade = 'other';
+    if (titleOk && authorOk) grade = 'match';
+    else if (titleOk || authorOk) grade = 'close';
+    grades.set(release, grade);
+  }
+  return grades;
+}
+
 function getTitleMatchScore(title: string, titleCandidate: string): number {
   const normalizedTitle = normalizeMatchText(title);
   if (!normalizedTitle || !titleCandidate) {
@@ -174,17 +276,28 @@ export function sortReleasesByBookMatch(
     return releases;
   }
 
+  const grades = gradeReleasesByBookMatch(releases, titleCandidates, authorCandidates);
   return releases
-    .map((release, index) => ({
-      release,
-      index,
-      score:
-        titleCandidates.reduce(
-          (best, candidate) => Math.max(best, getTitleMatchScore(release.title, candidate)),
-          0,
-        ) + (hasAuthorMatch(release, authorCandidates) ? 1500 : 0),
-    }))
+    .map((release, index) => {
+      const grade = grades?.get(release);
+      return {
+        release,
+        index,
+        rank: grade ? GRADE_RANK[grade] : 0,
+        // Within a grade, the title score decides, and a full author name in the
+        // release's author field still breaks ties ahead of a surname found in the title.
+        score:
+          titleCandidates.reduce(
+            (best, candidate) => Math.max(best, getTitleMatchScore(release.title, candidate)),
+            0,
+          ) + (hasAuthorMatch(release, authorCandidates) ? 1500 : 0),
+      };
+    })
     .toSorted((a, b) => {
+      const rankDiff = a.rank - b.rank;
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
       const scoreDiff = b.score - a.score;
       if (scoreDiff !== 0) {
         return scoreDiff;
