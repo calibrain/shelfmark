@@ -208,7 +208,7 @@ def build_notification_test_result(
                     "message": f"Personal notification route refused: {problem}.",
                 }
 
-    return send_test_notification(urls)
+    return send_test_notification(urls, personal=user_scope)
 
 
 def normalize_notification_routes(value: Any) -> list[dict[str, Any]]:

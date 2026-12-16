@@ -4,7 +4,7 @@ import pytest
 import requests
 
 from shelfmark.core.image_cache import ImageCacheService
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 
 
 def test_fetch_and_cache_rejects_backslash_authority_bypass_before_request(

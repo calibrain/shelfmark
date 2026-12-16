@@ -72,7 +72,7 @@ class TestNotificationsSettingsApi:
 
         captured: dict[str, object] = {}
 
-        def _fake_send_test_notification(urls):
+        def _fake_send_test_notification(urls, *, personal):
             captured["urls"] = urls
             return {"success": True, "message": "test sent"}
 
