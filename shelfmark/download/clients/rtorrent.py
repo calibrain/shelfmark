@@ -3,11 +3,12 @@
 Uses xmlrpc to communicate with rTorrent's RPC interface.
 """
 
+import base64
 import ssl
 import time
 import xmlrpc.client as stdlib_xmlrpc_client
 from typing import Any, NoReturn, Protocol, cast
-from urllib.parse import quote, urlparse
+from urllib.parse import unquote_to_bytes, urlparse, urlunparse
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
@@ -81,7 +82,32 @@ class _RTorrentRpcProtocol(Protocol):
     directory: _RTorrentDirectoryProtocol
 
 
-def _create_rtorrent_server_proxy(url: str) -> _RTorrentRpcProtocol:
+def split_rtorrent_login(
+    url: str, username: str, password: str
+) -> tuple[str, list[tuple[str, str]]]:
+    """Return the XML-RPC URL without a login, and the login as request headers.
+
+    ``xmlrpc.client`` quotes the URL in the error it raises for any HTTP status but 200, so a
+    login left in the URL reaches the log, download statuses and Test messages. The configured
+    username and password take the place of a login typed into the URL.
+    """
+    parsed = urlparse(url)
+    userinfo, at_sign, host = parsed.netloc.rpartition("@")
+    if username and password:
+        login = f"{username}:{password}".encode()
+    else:
+        login = unquote_to_bytes(userinfo)
+
+    if at_sign:
+        url = urlunparse(parsed._replace(netloc=host))
+    if not login:
+        return url, []
+
+    token = base64.b64encode(login).decode("ascii")
+    return url, [("Authorization", f"Basic {token}")]
+
+
+def _create_rtorrent_server_proxy(url: str, headers: list[tuple[str, str]]) -> _RTorrentRpcProtocol:
     """Create an XML-RPC ServerProxy honoring certificate validation mode."""
     xmlrpc_client = get_hardened_xmlrpc_client()
 
@@ -90,10 +116,11 @@ def _create_rtorrent_server_proxy(url: str) -> _RTorrentRpcProtocol:
         ssl_context = ssl.create_default_context()
         ssl_context.check_hostname = False
         ssl_context.verify_mode = ssl.CERT_NONE
-        transport = xmlrpc_client.SafeTransport(context=ssl_context)
+        # ServerProxy ignores its own headers argument when it is given a transport.
+        transport = xmlrpc_client.SafeTransport(context=ssl_context, headers=headers)
         return cast(_RTorrentRpcProtocol, xmlrpc_client.ServerProxy(url, transport=transport))
 
-    return cast(_RTorrentRpcProtocol, xmlrpc_client.ServerProxy(url))
+    return cast(_RTorrentRpcProtocol, xmlrpc_client.ServerProxy(url, headers=headers))
 
 
 def _raise_runtime_error(message: str) -> NoReturn:
@@ -123,15 +150,8 @@ class RTorrentClient(DownloadClient):
         username = config_text(config.get("RTORRENT_USERNAME", ""))
         password = config_text(config.get("RTORRENT_PASSWORD", ""))
 
-        if username and password:
-            # Percent-encode the userinfo: a raw "/" or "#" in a value would
-            # change the host or cut the URL short, and the XML-RPC transport
-            # decodes it again before building the Authorization header.
-            parsed = urlparse(self._base_url)
-            userinfo = f"{quote(username, safe='')}:{quote(password, safe='')}"
-            self._base_url = f"{parsed.scheme}://{userinfo}@{parsed.netloc}{parsed.path}"
-
-        self._rpc = _create_rtorrent_server_proxy(self._base_url)
+        self._base_url, headers = split_rtorrent_login(self._base_url, username, password)
+        self._rpc = _create_rtorrent_server_proxy(self._base_url, headers)
         self._download_dir = config_text(config.get("RTORRENT_DOWNLOAD_DIR", ""))
         self._label = config_text(config.get("RTORRENT_LABEL", ""))
         self._audiobook_label = config_text(config.get("RTORRENT_AUDIOBOOK_LABEL", ""))
