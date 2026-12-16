@@ -18,6 +18,7 @@ implementation stay modular.
 from __future__ import annotations
 
 from .custom_script import (
+    PRE_TRANSFER_PHASE,
     CustomScriptContext,
     CustomScriptExecution,
     CustomScriptTransferSummary,
@@ -56,6 +57,7 @@ from .workspace import (
 )
 
 __all__ = [
+    "PRE_TRANSFER_PHASE",
     "CustomScriptContext",
     "CustomScriptExecution",
     "CustomScriptTransferSummary",

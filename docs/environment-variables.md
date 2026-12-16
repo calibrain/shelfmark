@@ -1459,6 +1459,7 @@ Local and private addresses (LAN IPs, Docker service names, .local/.lan hosts) a
 | `MAIN_LOOP_SLEEP_TIME` | How often the download queue is checked for new items. | number | `5` |
 | `DOWNLOAD_PROGRESS_UPDATE_INTERVAL` | How often download progress is broadcast to the UI. | number | `1` |
 | `CUSTOM_SCRIPT` | Path to a script to run after each successful download. Must be executable. | string | _none_ |
+| `CUSTOM_SCRIPT_PRE_DELIVERY` | Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives. | boolean | `false` |
 | `CUSTOM_SCRIPT_PATH_MODE` | Pass the path to the custom script as an absolute path or relative to the destination folder. | string (choice) | `absolute` |
 | `CUSTOM_SCRIPT_JSON_PAYLOAD` | Send a JSON payload to the script via stdin. Useful for multi-file imports (audiobooks) or richer metadata without relying on path parsing. | boolean | `false` |
 | `DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT` | How long to wait after a torrent or usenet client reports completion for the completed file path to become visible to Shelfmark. Increase this for seedbox or remote-sync workflows. | number | `60` |
@@ -1533,6 +1534,15 @@ Path to a script to run after each successful download. Must be executable.
 
 - **Type:** string
 - **Default:** _none_
+
+#### `CUSTOM_SCRIPT_PRE_DELIVERY`
+
+**Also Run Before Folder Delivery**
+
+Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `CUSTOM_SCRIPT_PATH_MODE`
 
