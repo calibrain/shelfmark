@@ -1833,6 +1833,32 @@ def download_source_settings() -> list[SettingsField]:
             max_value=1800,
         ),
         HeadingField(
+            key="public_domain_heading",
+            title="Public Domain Sources",
+            description=(
+                "Search and download public-domain books directly, with no mirror or bypass "
+                "needed. Only works whose copyright has expired are available, mostly classics. "
+                "Both serve EPUB only."
+            ),
+        ),
+        CheckboxField(
+            key="GUTENBERG_ENABLED",
+            label="Project Gutenberg",
+            description=(
+                "Search gutenberg.org in your book languages and download its EPUB editions."
+            ),
+            default=False,
+        ),
+        CheckboxField(
+            key="WIKISOURCE_ENABLED",
+            label="Wikisource",
+            description=(
+                "Search the Wikisource wiki of each of your book languages (up to three) and "
+                "download EPUBs built by WS Export. Large works can take a minute to export."
+            ),
+            default=False,
+        ),
+        HeadingField(
             key="content_type_routing_heading",
             title="Content-Type Routing",
             description="Route downloads to different folders based on content type. Only applies to Direct download source.",
