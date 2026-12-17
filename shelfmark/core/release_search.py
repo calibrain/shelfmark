@@ -48,12 +48,20 @@ def search_source_releases(
     message, for callers that hand it to a non-admin. It is still logged in full. The message
     of a ``SourceUnavailableError`` is written for the user and is always kept.
     """
+    from shelfmark.providers import is_provider_source
     from shelfmark.release_sources import SourceUnavailableError, get_source
 
     try:
         source = get_source(source_name)
     except ValueError:
         return None, [], f"Unknown source: {source_name}"
+
+    # A provider is not reviewed code, so any error it raises is a failed search, not a 500.
+    caught: type[Exception] | tuple[type[Exception], ...] = (
+        Exception
+        if is_provider_source(source_name)
+        else (SourceUnavailableError, *_OPERATIONAL_ERRORS)
+    )
 
     try:
         plan = build_release_search_plan(
@@ -92,7 +100,7 @@ def search_source_releases(
         releases = source.search(
             search_book, plan, expand_search=expand_search, content_type=content_type
         )
-    except (SourceUnavailableError, *_OPERATIONAL_ERRORS) as exc:
+    except caught as exc:
         logger.warning("Release search failed for source %s: %s", source_name, exc)
         if include_error_detail or isinstance(exc, SourceUnavailableError):
             return None, [], redact_secrets(f"{source_name}: {exc!s}")

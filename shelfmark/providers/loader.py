@@ -1,0 +1,226 @@
+"""Find provider folders, validate them and import the ones that are turned on.
+
+A provider is code that runs in Shelfmark's process with its permissions. The loader cannot make
+that safe. Its job is limited to keeping a broken or careless provider from taking the app with it:
+
+- a provider that is off is not imported, so nothing it would register exists;
+- an import that raises is logged and skipped, and what it had registered is rolled back;
+- a provider may not replace anything already registered, built-in or from another provider.
+"""
+
+import sys
+import types
+from dataclasses import dataclass, field
+from enum import StrEnum
+from importlib import util
+from typing import TYPE_CHECKING
+
+from shelfmark import metadata_providers, release_sources
+from shelfmark.core import settings_registry
+from shelfmark.core.logger import setup_logger
+from shelfmark.providers.manifest import MANIFEST_FILE, ManifestError, read_manifest
+from shelfmark.providers.state import read_enabled
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from shelfmark.providers.manifest import ProviderManifest
+
+logger = setup_logger(__name__)
+
+NAMESPACE = "shelfmark_providers"
+
+
+class ProviderState(StrEnum):
+    """What became of one provider folder at startup."""
+
+    DISABLED = "disabled"  # valid, but not turned on; its code was not imported
+    LOADED = "loaded"
+    FAILED = "failed"  # import raised, or it tried to replace something; rolled back
+    INVALID = "invalid"  # bad manifest; its code was not imported
+
+
+@dataclass
+class ProviderStatus:
+    """One provider folder and what the loader did with it."""
+
+    id: str
+    path: str
+    state: ProviderState
+    manifest: ProviderManifest | None = None
+    error: str | None = None
+    release_sources: list[str] = field(default_factory=list)
+    metadata_providers: list[str] = field(default_factory=list)
+    settings_tabs: list[str] = field(default_factory=list)
+
+
+_statuses: list[ProviderStatus] = []
+_provider_source_names: set[str] = set()
+
+
+def get_statuses() -> list[ProviderStatus]:
+    """Every provider folder found at startup, whatever became of it."""
+    return list(_statuses)
+
+
+def is_provider_source(name: str) -> bool:
+    """Whether a registered release source came from a provider folder."""
+    return name in _provider_source_names
+
+
+def _registries() -> list[dict]:
+    """Every registry a provider adds to, so a failed or overreaching load can be undone."""
+    return [
+        release_sources._SOURCES,
+        release_sources._HANDLERS,
+        metadata_providers._PROVIDERS,
+        metadata_providers._PROVIDER_KWARGS_FACTORIES,
+        settings_registry._SETTINGS_REGISTRY,
+        settings_registry._GROUPS_REGISTRY,
+        settings_registry._ON_SAVE_HANDLERS,
+    ]
+
+
+def _import(folder: Path, module_name: str) -> None:
+    spec = util.spec_from_file_location(
+        module_name,
+        folder / "__init__.py",
+        submodule_search_locations=[str(folder)],
+    )
+    if spec is None or spec.loader is None:
+        msg = "__init__.py is not importable"
+        raise ImportError(msg)
+    module = util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+
+
+def _new_keys(registry: dict, snapshot: dict) -> list[str]:
+    return sorted(set(registry) - set(snapshot))
+
+
+def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
+    status = ProviderStatus(
+        id=manifest.id, path=str(folder), state=ProviderState.FAILED, manifest=manifest
+    )
+    module_name = f"{NAMESPACE}.{manifest.id}"
+    registries = _registries()
+    before = [dict(registry) for registry in registries]
+
+    def roll_back() -> None:
+        for registry, snapshot in zip(registries, before, strict=True):
+            registry.clear()
+            registry.update(snapshot)
+        for name in [n for n in sys.modules if n == module_name or n.startswith(module_name + ".")]:
+            del sys.modules[name]
+
+    try:
+        _import(folder, module_name)
+        replaced = sorted(
+            str(key)
+            for registry, snapshot in zip(registries, before, strict=True)
+            for key, value in snapshot.items()
+            if registry.get(key) is not value
+        )
+        if replaced:
+            msg = f"tried to replace already registered {', '.join(replaced)}"
+            raise RuntimeError(msg)  # noqa: TRY301
+    except Exception as exc:
+        roll_back()
+        status.error = f"{type(exc).__name__}: {exc}"
+        logger.exception("Provider %s failed to load and was skipped", manifest.id)
+        return status
+
+    status.state = ProviderState.LOADED
+    status.release_sources = _new_keys(release_sources._SOURCES, before[0])
+    status.metadata_providers = _new_keys(metadata_providers._PROVIDERS, before[2])
+    status.settings_tabs = _new_keys(settings_registry._SETTINGS_REGISTRY, before[4])
+    _provider_source_names.update(status.release_sources)
+
+    handlers = set(release_sources._HANDLERS) - set(before[1])
+    for name in status.release_sources:
+        if name not in handlers:
+            logger.warning("Provider %s registers source %r but no handler", manifest.id, name)
+    if not status.release_sources and not status.metadata_providers:
+        logger.warning(
+            "Provider %s loaded but registered no source or metadata provider", manifest.id
+        )
+    logger.info(
+        "Loaded provider %s %s (sources: %s; metadata: %s)",
+        manifest.id,
+        manifest.version,
+        ", ".join(status.release_sources) or "-",
+        ", ".join(status.metadata_providers) or "-",
+    )
+    return status
+
+
+def _candidates(directory: Path) -> list[Path]:
+    """Folders directly inside ``directory`` that could be a provider, in a stable order."""
+    found = []
+    for entry in sorted(directory.iterdir()):
+        if entry.name.startswith(("_", ".")) or not entry.is_dir():
+            continue
+        if not (entry / MANIFEST_FILE).is_file():
+            logger.warning("Ignoring %s: it has no %s", entry, MANIFEST_FILE)
+            continue
+        found.append(entry)
+    return found
+
+
+def load_providers(directory: Path) -> None:
+    """Scan ``directory`` and import every provider that is turned on."""
+    _statuses.clear()
+    _provider_source_names.clear()
+    try:
+        is_dir = directory.is_dir()
+    except OSError:
+        is_dir = False
+    if not is_dir:
+        return
+
+    try:
+        folders = _candidates(directory)
+    except OSError:
+        logger.exception("Cannot read the providers folder %s", directory)
+        return
+    if not folders:
+        return
+
+    enabled = read_enabled(directory)
+    sys.modules.setdefault(NAMESPACE, types.ModuleType(NAMESPACE))
+    sys.modules[NAMESPACE].__path__ = []
+    warned = False
+
+    for folder in folders:
+        try:
+            manifest = read_manifest(folder)
+        except ManifestError as exc:
+            logger.warning("Provider %s is invalid: %s", folder.name, exc)
+            _statuses.append(
+                ProviderStatus(
+                    id=folder.name, path=str(folder), state=ProviderState.INVALID, error=str(exc)
+                )
+            )
+            continue
+
+        if manifest.id not in enabled:
+            logger.info("Provider %s %s is off", manifest.id, manifest.version)
+            _statuses.append(
+                ProviderStatus(
+                    id=manifest.id,
+                    path=str(folder),
+                    state=ProviderState.DISABLED,
+                    manifest=manifest,
+                )
+            )
+            continue
+
+        if not warned:
+            logger.warning(
+                "Loading providers from %s. They are not reviewed and run with Shelfmark's "
+                "permissions.",
+                directory,
+            )
+            warned = True
+        _statuses.append(_load_one(folder, manifest))

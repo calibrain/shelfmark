@@ -170,6 +170,9 @@ LOG_DIR = LOG_ROOT / "shelfmark"
 LOG_FILE = LOG_DIR / "shelfmark.log"
 TMP_DIR = Path(os.getenv("TMP_DIR", (Path(tempfile.gettempdir()) / "shelfmark").as_posix()))
 INGEST_DIR = Path(os.getenv("INGEST_DIR", "/books"))
+# Third-party providers (release sources, metadata providers), one subfolder each. Not under
+# CONFIG_DIR/plugins, which holds the settings files.
+PROVIDERS_DIR = CONFIG_DIR / "providers"
 
 
 # =============================================================================
