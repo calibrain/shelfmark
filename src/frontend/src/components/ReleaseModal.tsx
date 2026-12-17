@@ -44,6 +44,7 @@ import { buildReleaseDownloadPayload, type ReleaseDownloadOptions } from '../uti
 import {
   getBookTitleCandidates,
   getBookAuthorCandidates,
+  getBookAuthorSurnames,
   gradeReleasesByBookMatch,
   sortReleasesByBookMatch,
   type ReleaseMatchGrade,
@@ -1160,7 +1161,9 @@ const ReleaseModalSession = ({
         filtered,
         titleCandidates,
         authorCandidates,
-        !isTypedQuery(releasesBySource[activeTab], activeTab),
+        isTypedQuery(releasesBySource[activeTab], activeTab)
+          ? undefined
+          : getBookAuthorSurnames(book, responseBook),
       );
     }
 
@@ -1190,7 +1193,7 @@ const ReleaseModalSession = ({
     const grades = gradeReleasesByBookMatch(
       filteredReleases,
       getBookTitleCandidates(book, result?.book),
-      getBookAuthorCandidates(book, result?.book),
+      getBookAuthorSurnames(book, result?.book),
     );
     if (!grades) return null;
     const counts: Record<ReleaseMatchGrade, number> = { match: 0, close: 0, other: 0 };

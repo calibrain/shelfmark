@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Book, Release, ReleasesResponse } from '../types';
 import {
   getBookAuthorCandidates,
+  getBookAuthorSurnames,
   getBookTitleCandidates,
   gradeReleasesByBookMatch,
   sortReleasesByBookMatch,
@@ -67,7 +68,7 @@ function grade(target: ReleasesResponse['book'], item: Release) {
   return gradeReleasesByBookMatch(
     [item],
     getBookTitleCandidates(null, target),
-    getBookAuthorCandidates(null, target),
+    getBookAuthorSurnames(null, target),
   )?.get(item);
 }
 
@@ -144,6 +145,19 @@ describe('gradeReleasesByBookMatch', () => {
     expect(grade(an, release('r', 'John - Example Book'))).toBe('close');
   });
 
+  it('reads "Surname, Given" as one author', () => {
+    const pride = book('Pride and Prejudice', 'Austen, Jane');
+    expect(grade(pride, release('r', 'Jane Smith - Pride and Prejudice'))).toBe('close');
+    expect(grade(pride, release('r', 'Austen - Pride and Prejudice'))).toBe('match');
+  });
+
+  it('splits the display author string only when there is no authors list', () => {
+    const omens: Book = { id: 'b', title: 'Good Omens', author: 'Terry Pratchett, Neil Gaiman' };
+    const wulf: Book = { ...omens, author: 'Wulf, Andrea', authors: ['Wulf, Andrea'] };
+    expect(getBookAuthorSurnames(omens, undefined)).toEqual(['pratchett', 'gaiman']);
+    expect(getBookAuthorSurnames(wulf, undefined)).toEqual(['wulf']);
+  });
+
   it('treats an "Unknown" author as no author', () => {
     const unknown: Book = { id: 'b', title: 'The Traveler', author: 'Unknown' };
     const item = release('r', 'The Traveler');
@@ -151,7 +165,7 @@ describe('gradeReleasesByBookMatch', () => {
       gradeReleasesByBookMatch(
         [item],
         getBookTitleCandidates(unknown, undefined),
-        getBookAuthorCandidates(unknown, undefined),
+        getBookAuthorSurnames(unknown, undefined),
       )?.get(item),
     ).toBe('match');
   });
@@ -163,7 +177,7 @@ describe('gradeReleasesByBookMatch', () => {
       gradeReleasesByBookMatch(
         [item],
         getBookTitleCandidates(null, pynchon),
-        getBookAuthorCandidates(null, pynchon),
+        getBookAuthorSurnames(null, pynchon),
       ),
     ).toBeNull();
   });
@@ -187,12 +201,13 @@ describe('sortReleasesByBookMatch by grade', () => {
       [exactOther, prefixOther, theBook],
       getBookTitleCandidates(null, target),
       getBookAuthorCandidates(null, target),
+      getBookAuthorSurnames(null, target),
     );
 
     expect(sorted).toEqual([theBook, exactOther, prefixOther]);
   });
 
-  it('keeps the score-only order when grading is off', () => {
+  it('keeps the score-only order without surnames', () => {
     const target = book('The Traveler', 'Andrea Wulf');
     const exactOther = release('exact', 'The Traveler');
     const theBook = release('book', 'Wulf, Andrea - The Traveler');
@@ -201,7 +216,6 @@ describe('sortReleasesByBookMatch by grade', () => {
       [theBook, exactOther],
       getBookTitleCandidates(null, target),
       getBookAuthorCandidates(null, target),
-      false,
     );
 
     expect(sorted).toEqual([exactOther, theBook]);

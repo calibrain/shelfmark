@@ -176,19 +176,47 @@ function significantTokens(normalizedText: string): string[] {
   );
 }
 
-// Title stop words stay: "An" and "To" are surnames.
-function getSurname(authorCandidate: string): string | null {
-  const tokens = foldedTokens(authorCandidate).filter(
+// Title stop words stay: "An" and "To" are surnames. In "Austen, Jane" the surname
+// comes before the comma.
+function getSurname(author: string): string | null {
+  const name = normalizeMatchText(author.split(',')[0]);
+  const tokens = foldedTokens(name).filter(
     (token) => token.length >= 2 && !GENERATIONAL_SUFFIXES.has(token) && !/^\d+$/.test(token),
   );
   return tokens.at(-1) ?? null;
 }
 
 /**
+ * One surname per author of the book. Each entry of an authors list is one name, so a
+ * comma in it marks "Surname, Given". The display string joins several authors with
+ * commas, so it is split into names only when there is no authors list.
+ */
+export function getBookAuthorSurnames(
+  uiBook: Book | null,
+  responseBook: ReleasesResponse['book'] | undefined,
+): string[] {
+  const names = [
+    responseBook?.search_author,
+    ...(responseBook?.authors ?? []),
+    uiBook?.search_author,
+    ...(uiBook?.authors ?? []),
+  ].filter((name): name is string => Boolean(name?.trim()));
+  if (names.length === 0 && uiBook?.author) {
+    names.push(...splitAuthorString(uiBook.author));
+  }
+  const surnames = names
+    .filter((name) => !AUTHOR_PLACEHOLDERS.has(normalizeMatchText(name)))
+    .map(getSurname)
+    .filter((surname) => surname !== null);
+  return [...new Set(surnames)];
+}
+
+/**
  * Grade each release by whether it agrees with the book on title and author surname:
  * both is "match", one is "close", neither is "other". The surname is also looked for
  * in the release title, since many indexers send no author field, and any of the
- * book's authors counts (auto-download checks only the first).
+ * book's authors counts (auto-download checks only the first). Surnames come from
+ * getBookAuthorSurnames; with none, the title decides on its own.
  *
  * Returns null when the book's title has no words to grade on (no title, or one like
  * "V."), so callers can leave the list ungraded rather than grade everything down.
@@ -196,14 +224,12 @@ function getSurname(authorCandidate: string): string | null {
 export function gradeReleasesByBookMatch(
   releases: Release[],
   titleCandidates: string[],
-  authorCandidates: string[],
+  surnames: string[],
 ): Map<Release, ReleaseMatchGrade> | null {
   const wantedTitles = titleCandidates.map(significantTokens).filter((tokens) => tokens.length > 0);
   if (wantedTitles.length === 0) {
     return null;
   }
-  const surnames = authorCandidates.map(getSurname).filter((name) => name !== null);
-
   const grades = new Map<Release, ReleaseMatchGrade>();
   for (const release of releases) {
     const titleTokens = new Set(foldedTokens(normalizeMatchText(release.title)));
@@ -275,15 +301,14 @@ export function sortReleasesByBookMatch(
   releases: Release[],
   titleCandidates: string[],
   authorCandidates: string[],
-  byGrade = true,
+  // Grade first when given (see gradeReleasesByBookMatch); omit for the score alone.
+  surnames?: string[],
 ): Release[] {
   if (titleCandidates.length === 0) {
     return releases;
   }
 
-  const grades = byGrade
-    ? gradeReleasesByBookMatch(releases, titleCandidates, authorCandidates)
-    : null;
+  const grades = surnames ? gradeReleasesByBookMatch(releases, titleCandidates, surnames) : null;
   return releases
     .map((release, index) => {
       const grade = grades?.get(release);
