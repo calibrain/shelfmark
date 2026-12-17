@@ -179,8 +179,6 @@ try:
 except ImportError as e:
     logger.warning("Failed to import plugin modules: %s", e)
 
-# Third-party providers go after the built-ins, so they cannot replace one, and before the
-# download coordinator starts for the same reason as above.
 load_providers(PROVIDERS_DIR)
 
 # Migrate legacy security settings if needed

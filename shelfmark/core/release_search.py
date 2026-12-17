@@ -56,7 +56,6 @@ def search_source_releases(
     except ValueError:
         return None, [], f"Unknown source: {source_name}"
 
-    # A provider is not reviewed code, so any error it raises is a failed search, not a 500.
     caught: type[Exception] | tuple[type[Exception], ...] = (
         Exception
         if is_provider_source(source_name)

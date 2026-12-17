@@ -604,8 +604,6 @@ def list_available_sources() -> list[dict]:
                 }
             )
         except Exception:
-            # This list feeds every release search and the settings pages, so a source that
-            # raises here (a provider, most likely) must not take them down with it.
             logger.exception("Release source %s failed to report its status; hiding it", name)
     return result
 
