@@ -8,6 +8,7 @@ import time
 from contextlib import suppress
 from typing import Self
 
+from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 
 from .client import IRCClient, IRCError
@@ -16,7 +17,33 @@ logger = setup_logger(__name__)
 
 # How long to keep an idle connection before closing it
 IDLE_TIMEOUT = 300.0  # 5 minutes
+# Search bots ignore requests from a nick that joined the channel moments ago: on irchighway's
+# #ebooks nothing sent within ~3s of the join is answered, while 5s is (#1883). So nothing is
+# posted until the join is this old. A reused connection joined long ago and never waits.
+DEFAULT_JOIN_DELAY = 8.0
+MAX_JOIN_DELAY = 60.0
 _IRC_CONNECTION_ERRORS = (IRCError, OSError, RuntimeError)
+
+
+def join_delay_seconds() -> float:
+    """Seconds to wait after joining a channel before posting to it (IRC_JOIN_DELAY)."""
+    value = config.get("IRC_JOIN_DELAY", DEFAULT_JOIN_DELAY)
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return DEFAULT_JOIN_DELAY
+    try:
+        seconds = float(value)
+    except ValueError:
+        return DEFAULT_JOIN_DELAY
+    if seconds != seconds:  # NaN
+        return DEFAULT_JOIN_DELAY
+    return min(max(seconds, 0.0), MAX_JOIN_DELAY)
+
+
+def _wait_after_join(channel: str) -> None:
+    delay = join_delay_seconds()
+    if delay > 0:
+        logger.info("Waiting %.0fs after joining #%s before posting to it", delay, channel)
+        time.sleep(delay)
 
 
 class IRCConnectionManager:
@@ -119,12 +146,15 @@ class IRCConnectionManager:
             channel: Channel to join (without # prefix)
 
         Returns:
-            Connected IRCClient instance that has joined the channel
+            Connected IRCClient instance that has joined the channel. After a join this
+            waits ``IRC_JOIN_DELAY`` seconds first, since search bots ignore a nick that
+            has only just joined.
 
         """
         key = self._connection_key(server, port, nick)
         need_new_connection = False
         dead_client = None
+        rejoined_client = None
 
         with self._conn_lock:
             # Check for existing connection
@@ -136,15 +166,15 @@ class IRCConnectionManager:
 
                 # Check if we need to join a different channel
                 current_channel = self._channels.get(key)
-                if current_channel != channel:
-                    logger.debug("Joining channel #%s", channel)
-                    existing.join_channel(channel)
-                    self._channels[key] = channel
+                if current_channel == channel:
+                    return existing
+                logger.debug("Joining channel #%s", channel)
+                existing.join_channel(channel)
+                self._channels[key] = channel
+                rejoined_client = existing
 
-                return existing
-
-            # Check if another thread is already connecting
-            if self._connecting.get(key):
+            elif self._connecting.get(key):
+                # Another thread is already connecting
                 logger.debug("Another thread is connecting to %s, waiting...", key)
                 # Release lock and wait, then retry
                 # Fall through to retry logic below
@@ -160,6 +190,11 @@ class IRCConnectionManager:
                 # Mark that we're connecting (prevents duplicate attempts)
                 self._connecting[key] = True
                 need_new_connection = True
+
+        if rejoined_client is not None:
+            # Outside the lock: the wait must not hold up other connections.
+            _wait_after_join(channel)
+            return rejoined_client
 
         # Clean up dead client outside lock
         if dead_client:
@@ -196,8 +231,8 @@ class IRCConnectionManager:
                 self._connecting.pop(key, None)
             raise
 
-        else:
-            return client
+        _wait_after_join(channel)
+        return client
 
     def release_connection(self, client: IRCClient) -> None:
         """Mark a connection as available for reuse.

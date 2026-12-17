@@ -110,6 +110,12 @@ def _reported_author(release: Release) -> str:
 MIN_SEARCH_INTERVAL = 15.0
 _last_search_time: float = 0
 
+# How long a search the bot never answered is cached. It is still cached, as "no results",
+# so the same query is not posted again on every page load or auto-download pass, and the
+# auto-download backoff still counts it. But silence is not an answer, so it expires long
+# before a real one (IRC_CACHE_TTL). Refresh bypasses it as usual.
+UNANSWERED_CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours, the default auto-download interval
+
 # Anti-spam budget: the exact same message may only be posted to the channel a limited
 # number of times within a rolling window. This stops a retry/refresh loop from flooding
 # the channel with the same line over and over, while still allowing a few genuine retries
@@ -426,13 +432,24 @@ class IRCReleaseSource(ReleaseSource):
                 _raise_out_of_time()
 
             if not offer:
-                logger.info("No search results received")
-                _emit_status("No results found", phase="complete")
                 # Release connection for reuse (don't close it)
                 connection_manager.release_connection(client)
                 # Cache the (empty) answer under the query identity so an identical query
                 # is served from cache instead of re-posting.
-                cache_results(query_key, query, [], online_servers=online_servers)
+                if client.last_wait_timed_out:
+                    logger.info("The search bot did not answer")
+                    _emit_status("The search bot did not answer", phase="complete")
+                    cache_results(
+                        query_key,
+                        query,
+                        [],
+                        online_servers=online_servers,
+                        ttl_seconds=UNANSWERED_CACHE_TTL_SECONDS,
+                    )
+                else:
+                    logger.info("No search results received")
+                    _emit_status("No results found", phase="complete")
+                    cache_results(query_key, query, [], online_servers=online_servers)
                 return []
 
             # Download results file
