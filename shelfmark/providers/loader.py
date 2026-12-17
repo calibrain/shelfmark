@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 NAMESPACE = "shelfmark_providers"
+METADATA_GROUP = "metadata_providers"
+FIRST_PROVIDER_TAB_ORDER = 60
 
 
 class ProviderState(StrEnum):
@@ -57,6 +59,7 @@ class ProviderStatus:
 
 _statuses: list[ProviderStatus] = []
 _provider_source_names: set[str] = set()
+_placed_tabs: list[str] = []
 
 
 def get_statuses() -> list[ProviderStatus]:
@@ -80,6 +83,18 @@ def _registries() -> list[dict]:
         settings_registry._GROUPS_REGISTRY,
         settings_registry._ON_SAVE_HANDLERS,
     ]
+
+
+def _place_settings_tabs(manifest: ProviderManifest, tab_names: list[str]) -> None:
+    """Put a provider's settings tabs after the built-in ones, in the section it belongs to."""
+    metadata_only = manifest.provides == ("metadata_provider",)
+    can_group = METADATA_GROUP in settings_registry._GROUPS_REGISTRY
+    for name in tab_names:
+        tab = settings_registry._SETTINGS_REGISTRY[name]
+        if tab.group is None and metadata_only and can_group:
+            tab.group = METADATA_GROUP
+        tab.order = FIRST_PROVIDER_TAB_ORDER + len(_placed_tabs)
+        _placed_tabs.append(name)
 
 
 def _import(folder: Path, module_name: str) -> None:
@@ -142,6 +157,7 @@ def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
     status.release_sources = _new_keys(release_sources._SOURCES, before[0])
     status.metadata_providers = _new_keys(metadata_providers._PROVIDERS, before[2])
     status.settings_tabs = _new_keys(settings_registry._SETTINGS_REGISTRY, before[4])
+    _place_settings_tabs(manifest, status.settings_tabs)
     _provider_source_names.update(status.release_sources)
     for provider_name in status.metadata_providers:
         guard_metadata_provider(provider_name, metadata_providers._PROVIDERS[provider_name])
@@ -182,6 +198,7 @@ def load_providers(directory: Path) -> None:
     """Scan ``directory`` and import every provider that is turned on."""
     _statuses.clear()
     _provider_source_names.clear()
+    _placed_tabs.clear()
     try:
         is_dir = directory.is_dir()
     except OSError:

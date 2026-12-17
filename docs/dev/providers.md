@@ -87,9 +87,12 @@ source, handler and settings tab.
 - **Metadata provider**: `@register_provider(name)` on a `MetadataProvider`, and
   `@register_provider_kwargs(name)` for its constructor arguments. Shelfmark treats it as enabled
   when `config.get("<NAME>_ENABLED")` is true, so its settings tab needs that checkbox.
-- **Settings**: `register_settings(name, display_name, order=..., group=...)`. The tab name must be
-  unique, so prefix it with the provider id. An `order` from 41 to 50 places a source's tab under
-  "Release Sources". Values are saved in `/config/plugins/<name>.json` like any other tab.
+- **Settings**: `register_settings(name, display_name, ...)`. The tab name must be unique, so
+  prefix it with the provider id. Values are saved in `/config/plugins/<name>.json` like any other
+  tab. Shelfmark places a provider's tabs itself, so `order` is ignored: they come after the
+  built-in ones, in the order of the provider ids. A tab of a provider that provides only a
+  metadata provider goes in the Metadata Providers group; other tabs stay among the release
+  sources. A `group` you name yourself is kept.
 - **Secrets**: do not give a Test button the form's `current_values` if the tab holds a password.
   The core only protects the built-in tabs from sending a stored secret to an address the user
   just edited.

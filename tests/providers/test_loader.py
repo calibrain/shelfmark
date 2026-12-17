@@ -10,6 +10,7 @@ from shelfmark.providers import (
     is_provider_source,
     load_providers,
 )
+from shelfmark.providers.loader import FIRST_PROVIDER_TAB_ORDER
 from shelfmark.providers.state import read_enabled
 from tests.providers.conftest import source_code, write_provider
 
@@ -344,3 +345,122 @@ def test_reload_replaces_previous_status(providers_dir):
     load_providers(providers_dir / "gone")
 
     assert get_statuses() == []
+
+
+TAB_CODE = """
+from shelfmark.plugin_api import TextField, register_settings
+
+@register_settings("{tab}", "{tab}", order={order}{group})
+def _fields():
+    return [TextField(key="{tab}_X", label="x", default="")]
+"""
+
+
+def _tab_provider(providers_dir, provider_id, tab, *, provides, order=47, group=None):
+    write_provider(
+        providers_dir,
+        provider_id,
+        TAB_CODE.format(tab=tab, order=order, group=f', group="{group}"' if group else ""),
+        manifest={"id": provider_id, "name": provider_id, "version": "1", "provides": provides},
+    )
+
+
+@pytest.fixture
+def metadata_group():
+    settings_registry.register_group("metadata_providers", "Metadata Providers", order=12)
+
+
+def test_a_metadata_providers_tab_goes_in_the_metadata_group(providers_dir, metadata_group):
+    _tab_provider(providers_dir, "meta", "meta_config", provides=["metadata_provider"])
+
+    load_providers(providers_dir)
+
+    tab = settings_registry.get_settings_tab("meta_config")
+    assert tab is not None
+    assert tab.group == "metadata_providers"
+
+
+def test_a_sources_tab_stays_among_the_release_sources(providers_dir, metadata_group):
+    _tab_provider(providers_dir, "src", "src_config", provides=["release_source"])
+
+    load_providers(providers_dir)
+
+    tab = settings_registry.get_settings_tab("src_config")
+    assert tab is not None
+    assert tab.group is None
+
+
+def test_a_provider_with_both_kinds_is_left_among_the_release_sources(
+    providers_dir, metadata_group
+):
+    _tab_provider(
+        providers_dir, "both", "both_config", provides=["release_source", "metadata_provider"]
+    )
+
+    load_providers(providers_dir)
+
+    tab = settings_registry.get_settings_tab("both_config")
+    assert tab is not None
+    assert tab.group is None
+
+
+def test_a_group_the_provider_chose_is_kept(providers_dir, metadata_group):
+    settings_registry.register_group("mine", "Mine")
+    _tab_provider(
+        providers_dir, "pick", "pick_config", provides=["metadata_provider"], group="mine"
+    )
+
+    load_providers(providers_dir)
+
+    tab = settings_registry.get_settings_tab("pick_config")
+    assert tab is not None
+    assert tab.group == "mine"
+
+
+def test_the_metadata_group_is_not_used_when_it_does_not_exist(providers_dir):
+    _tab_provider(providers_dir, "meta", "meta_config", provides=["metadata_provider"])
+
+    load_providers(providers_dir)
+
+    tab = settings_registry.get_settings_tab("meta_config")
+    assert tab is not None
+    assert tab.group is None
+
+
+def test_provider_tabs_come_after_the_built_in_ones_in_provider_order(
+    providers_dir, metadata_group
+):
+    _tab_provider(providers_dir, "b_src", "b_config", provides=["release_source"], order=1)
+    _tab_provider(providers_dir, "a_meta", "a_config", provides=["metadata_provider"], order=2)
+    _tab_provider(providers_dir, "c_src", "c_config", provides=["release_source"], order=500)
+
+    load_providers(providers_dir)
+
+    orders = {
+        name: settings_registry.get_settings_tab(name).order
+        for name in ("a_config", "b_config", "c_config")
+    }
+    assert orders == {"a_config": 60, "b_config": 61, "c_config": 62}
+
+
+def test_every_built_in_source_and_metadata_tab_sorts_before_a_provider_tab():
+    built_in = {
+        "audiobookbay_config",
+        "libgen_config",
+        "webshare_config",
+        "slskd_config",
+        "irc_config",
+        "prowlarr_config",
+        "jackett_config",
+        "newznab_config",
+        "hardcover",
+        "openlibrary",
+        "googlebooks",
+        "moly",
+        "dnb",
+        "databazeknih",
+    }
+    present = [t for t in settings_registry.get_all_settings_tabs() if t.name in built_in]
+
+    assert present
+    assert max(t.order for t in present) < FIRST_PROVIDER_TAB_ORDER

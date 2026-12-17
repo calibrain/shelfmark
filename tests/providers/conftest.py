@@ -26,6 +26,7 @@ def _isolated_registries():
         del sys.modules[name]
     loader._statuses.clear()
     loader._provider_source_names.clear()
+    loader._placed_tabs.clear()
 
 
 @pytest.fixture
