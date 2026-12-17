@@ -102,6 +102,7 @@ def test_search_no_dcc_offer_releases_connection_and_caches_empty_result(monkeyp
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers = {"AudioBot"}
 
         def send_message(self, channel: str, message: str) -> None:
@@ -189,6 +190,7 @@ def test_audiobook_search_routes_to_configured_audiobook_channel_and_bot(monkeyp
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, channel: str, message: str) -> None:
@@ -269,6 +271,7 @@ def test_audiobook_search_reuses_main_bot_when_only_channel_configured(monkeypat
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, channel: str, message: str) -> None:
@@ -449,6 +452,7 @@ def _search_once(monkeypatch, settings: dict[str, str], content_type: str = "ebo
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, channel: str, message: str) -> None:
@@ -568,6 +572,7 @@ def test_search_waits_for_a_results_file_named_for_its_own_query(monkeypatch):
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers = {"AudioBot"}
 
         def send_message(self, channel: str, message: str) -> None:
@@ -638,6 +643,7 @@ def test_identical_searches_queued_on_the_lock_post_the_query_only_once(monkeypa
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers = {"AudioBot"}
 
         def send_message(self, channel: str, message: str) -> None:
@@ -707,6 +713,7 @@ def test_search_rechecks_the_cache_once_it_has_the_lock(monkeypatch):
 
     class FakeClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, _channel: str, message: str) -> None:
@@ -733,6 +740,7 @@ def test_a_connection_failure_is_unavailable_not_no_results(monkeypatch):
 
     class BrokenClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, _channel: str, _message: str) -> None:
@@ -762,6 +770,7 @@ def test_a_denied_search_is_unavailable_not_no_results(monkeypatch):
 
     class DeniedClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, _channel: str, _message: str) -> None:
@@ -801,6 +810,7 @@ def test_a_failed_results_transfer_is_unavailable_and_keeps_the_connection(monke
 
     class OfferingClient:
         is_connected = True
+        last_wait_timed_out = False
         online_servers: set[str] = set()
 
         def send_message(self, _channel: str, _message: str) -> None:
@@ -906,3 +916,57 @@ def test_a_no_results_reply_just_before_the_deadline_is_cached(monkeypatch):
 
     assert error is None
     assert len(cache_calls) == 1
+
+
+def _search_recording_cache_kwargs(monkeypatch, client):
+    """Run one search against `client`; return each cache_results call's keyword arguments."""
+    calls: list[dict[str, object]] = []
+    _configured_search(monkeypatch, client)
+    monkeypatch.setattr(
+        "shelfmark.release_sources.irc.cache.cache_results",
+        lambda *_args, **kwargs: calls.append(kwargs),
+    )
+    source = IRCReleaseSource()
+    monkeypatch.setattr(source, "is_available", lambda: True)
+    assert (
+        source.search(BookMetadata(provider="hardcover", provider_id="a", title="T"), _plan("T"))
+        == []
+    )
+    return calls
+
+
+class _SilentClient:
+    """The bot never answers: the full wait runs out (without actually waiting)."""
+
+    is_connected = True
+    online_servers: set[str] = set()
+
+    def __init__(self, *, timed_out: bool) -> None:
+        self.timed_out = timed_out
+        self.last_wait_timed_out = False
+
+    def send_message(self, _channel: str, _message: str) -> None:
+        pass
+
+    def wait_for_dcc(self, **_kwargs: object) -> None:
+        self.last_wait_timed_out = self.timed_out
+
+
+def test_an_unanswered_search_is_cached_only_briefly(monkeypatch):
+    """Silence is not "no results": it must not stand in for an answer for 30 days (#1883).
+
+    It is still cached, so the same query is not re-posted on every page load or pass.
+    """
+    import shelfmark.release_sources.irc.source as irc_source
+
+    calls = _search_recording_cache_kwargs(monkeypatch, _SilentClient(timed_out=True))
+
+    assert len(calls) == 1
+    assert calls[0]["ttl_seconds"] == irc_source.UNANSWERED_CACHE_TTL_SECONDS
+
+
+def test_a_no_results_answer_is_cached_for_the_configured_duration(monkeypatch):
+    calls = _search_recording_cache_kwargs(monkeypatch, _SilentClient(timed_out=False))
+
+    assert len(calls) == 1
+    assert "ttl_seconds" not in calls[0]
