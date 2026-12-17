@@ -76,8 +76,8 @@ this is planned.)
 Import from `shelfmark.plugin_api` and nothing else. It re-exports the classes and registration
 decorators a provider needs, and the few helpers (`setup_logger`, `get_supported_formats_for`,
 `TMP_DIR`, `config`) it cannot do without. Anything not exported there is internal and may
-disappear. [`examples/providers/demo_source/`](../../examples/providers/demo_source/) is a
-complete provider.
+disappear. A provider's `__init__.py` imports its modules, and importing them registers the
+source, handler and settings tab.
 
 - **Release source**: `@register_source(name)` on a `ReleaseSource` and `@register_handler(name)`
   on a `DownloadHandler`. `Release.source` must equal the registered name. `is_available()` runs
