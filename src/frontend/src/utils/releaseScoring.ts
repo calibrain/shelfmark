@@ -59,6 +59,9 @@ export function getBookTitleCandidates(
   ]);
 }
 
+// Display fallbacks for a book with no author (utils/bookTransformers.ts), not names.
+const AUTHOR_PLACEHOLDERS = new Set(['unknown', 'unknown author']);
+
 export function getBookAuthorCandidates(
   uiBook: Book | null,
   responseBook: ReleasesResponse['book'] | undefined,
@@ -72,7 +75,7 @@ export function getBookAuthorCandidates(
     uiBook?.search_author,
     ...uiAuthors,
     ...uiAuthorParts,
-  ]);
+  ]).filter((candidate) => !AUTHOR_PLACEHOLDERS.has(candidate));
 }
 
 function getReleaseAuthorForMatch(release: Release): string | null {
@@ -173,9 +176,10 @@ function significantTokens(normalizedText: string): string[] {
   );
 }
 
+// Title stop words stay: "An" and "To" are surnames.
 function getSurname(authorCandidate: string): string | null {
-  const tokens = significantTokens(authorCandidate).filter(
-    (token) => !GENERATIONAL_SUFFIXES.has(token) && !/^\d+$/.test(token),
+  const tokens = foldedTokens(authorCandidate).filter(
+    (token) => token.length >= 2 && !GENERATIONAL_SUFFIXES.has(token) && !/^\d+$/.test(token),
   );
   return tokens.at(-1) ?? null;
 }
@@ -271,12 +275,15 @@ export function sortReleasesByBookMatch(
   releases: Release[],
   titleCandidates: string[],
   authorCandidates: string[],
+  byGrade = true,
 ): Release[] {
   if (titleCandidates.length === 0) {
     return releases;
   }
 
-  const grades = gradeReleasesByBookMatch(releases, titleCandidates, authorCandidates);
+  const grades = byGrade
+    ? gradeReleasesByBookMatch(releases, titleCandidates, authorCandidates)
+    : null;
   return releases
     .map((release, index) => {
       const grade = grades?.get(release);

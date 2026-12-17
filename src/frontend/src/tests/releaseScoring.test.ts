@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Release, ReleasesResponse } from '../types';
+import type { Book, Release, ReleasesResponse } from '../types';
 import {
   getBookAuthorCandidates,
   getBookTitleCandidates,
@@ -138,6 +138,24 @@ describe('gradeReleasesByBookMatch', () => {
     expect(grade(gates, release('r', 'Gates - Colored People'))).toBe('match');
   });
 
+  it('keeps a surname that is also a title stop word', () => {
+    const an = book('Example Book', 'John An');
+    expect(grade(an, release('r', 'An - Example Book'))).toBe('match');
+    expect(grade(an, release('r', 'John - Example Book'))).toBe('close');
+  });
+
+  it('treats an "Unknown" author as no author', () => {
+    const unknown: Book = { id: 'b', title: 'The Traveler', author: 'Unknown' };
+    const item = release('r', 'The Traveler');
+    expect(
+      gradeReleasesByBookMatch(
+        [item],
+        getBookTitleCandidates(unknown, undefined),
+        getBookAuthorCandidates(unknown, undefined),
+      )?.get(item),
+    ).toBe('match');
+  });
+
   it('leaves the list ungraded when the title has no words to grade on', () => {
     const pynchon = book('V.', 'Thomas Pynchon');
     const item = release('r', 'Pynchon - V.');
@@ -172,5 +190,20 @@ describe('sortReleasesByBookMatch by grade', () => {
     );
 
     expect(sorted).toEqual([theBook, exactOther, prefixOther]);
+  });
+
+  it('keeps the score-only order when grading is off', () => {
+    const target = book('The Traveler', 'Andrea Wulf');
+    const exactOther = release('exact', 'The Traveler');
+    const theBook = release('book', 'Wulf, Andrea - The Traveler');
+
+    const sorted = sortReleasesByBookMatch(
+      [theBook, exactOther],
+      getBookTitleCandidates(null, target),
+      getBookAuthorCandidates(null, target),
+      false,
+    );
+
+    expect(sorted).toEqual([exactOther, theBook]);
   });
 });

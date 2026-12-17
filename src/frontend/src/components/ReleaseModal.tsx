@@ -12,6 +12,7 @@ import { inspectRelease } from '../services/api';
 import type {
   Book,
   Release,
+  ReleasesResponse,
   Language,
   StatusData,
   ButtonStateInfo,
@@ -412,6 +413,12 @@ const MATCH_GRADE_HEADINGS: Record<ReleaseMatchGrade, { label: string; tone: str
   close: { label: 'Close', tone: 'bg-amber-500/20 text-amber-700 dark:text-amber-300' },
   other: { label: 'Other', tone: 'bg-rose-500/20 text-rose-700 dark:text-rose-300' },
 };
+
+// A query the user typed searches for something other than the book, so grading against
+// the book would only push the results they asked for down.
+function isTypedQuery(result: ReleasesResponse | null | undefined, source: string): boolean {
+  return result?.search_info?.[source]?.search_type?.startsWith('manual') ?? false;
+}
 
 // Release row component with dynamic columns
 const ReleaseRow = ({
@@ -1149,7 +1156,12 @@ const ReleaseModalSession = ({
       const responseBook = releasesBySource[activeTab]?.book;
       const titleCandidates = getBookTitleCandidates(book, responseBook);
       const authorCandidates = getBookAuthorCandidates(book, responseBook);
-      filtered = sortReleasesByBookMatch(filtered, titleCandidates, authorCandidates);
+      filtered = sortReleasesByBookMatch(
+        filtered,
+        titleCandidates,
+        authorCandidates,
+        !isTypedQuery(releasesBySource[activeTab], activeTab),
+      );
     }
 
     return filtered;
@@ -1170,11 +1182,11 @@ const ReleaseModalSession = ({
 
   // Section headings for the visible list. Shown only when the list is grouped by grade,
   // which the default best-match sort does and a column or format sort does not, so a
-  // heading never contradicts the order on screen. Not for a typed query: the book's own
-  // title would grade every result of a different search as Other.
+  // heading never contradicts the order on screen. Not for a typed query, which isn't
+  // sorted by grade either.
   const matchSections = useMemo(() => {
     const result = releasesBySource[activeTab];
-    if (result?.search_info?.[activeTab]?.search_type?.startsWith('manual')) return null;
+    if (isTypedQuery(result, activeTab)) return null;
     const grades = gradeReleasesByBookMatch(
       filteredReleases,
       getBookTitleCandidates(book, result?.book),
