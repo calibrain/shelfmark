@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from shelfmark import metadata_providers, release_sources
 from shelfmark.core import settings_registry
 from shelfmark.core.logger import setup_logger
+from shelfmark.providers.guard import guard_kwargs_factory, guard_metadata_provider
 from shelfmark.providers.manifest import MANIFEST_FILE, ManifestError, read_manifest
 from shelfmark.providers.state import read_enabled
 
@@ -136,6 +137,13 @@ def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
     status.metadata_providers = _new_keys(metadata_providers._PROVIDERS, before[2])
     status.settings_tabs = _new_keys(settings_registry._SETTINGS_REGISTRY, before[4])
     _provider_source_names.update(status.release_sources)
+    for provider_name in status.metadata_providers:
+        guard_metadata_provider(provider_name, metadata_providers._PROVIDERS[provider_name])
+        factory = metadata_providers._PROVIDER_KWARGS_FACTORIES.get(provider_name)
+        if factory is not None:
+            metadata_providers._PROVIDER_KWARGS_FACTORIES[provider_name] = guard_kwargs_factory(
+                provider_name, factory
+            )
 
     handlers = set(release_sources._HANDLERS) - set(before[1])
     for name in status.release_sources:
