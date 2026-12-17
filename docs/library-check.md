@@ -63,9 +63,8 @@ downloaded and nothing is written back.
 
 When the catalog's start page links a list of every book (an OPDS `crawlable` link, or a
 feed titled "All Books" or "All Titles", as in Grimmory), only that list is read. Otherwise
-Shelfmark reads every feed, which on a large library can run out of the budget of 1000
-feeds, 90 seconds and 20 000 books. Then put the server's list of every book in
-**OPDS Feed Paths**:
+Shelfmark reads every feed, which on a large library can run out of its budget of 1000
+feeds or 90 seconds. Then put the server's list of every book in **OPDS Feed Paths**:
 
 | Server | Feed path |
 |---|---|
@@ -76,6 +75,9 @@ feeds, 90 seconds and 20 000 books. Then put the server's list of every book in
 These paths come from each server's source code and documentation; only Grimmory has been tested
 against a live instance. None of these servers reports a book count, so compare the count
 the Test button reports with the library's own.
+
+The limit of 20 000 books holds however the catalog is read. For a larger catalog, list
+only some of its feeds in **OPDS Feed Paths**, such as one library or shelf.
 
 A read that hits a budget fails rather than returning part of the library (see Behaviour
 worth knowing). So does a feed whose pages list fewer different books than their
@@ -90,7 +92,8 @@ worth knowing). So does a feed whose pages list fewer different books than their
 - **COPS**: books with no file in a format it serves are still counted.
 
 A feed that reports no total fails too when its pages keep repeating the same books, as a
-server that ignores its page parameter serves them. One repeated page is read past.
+server that ignores its page parameter serves them, or when its last page links back to an
+earlier one. One repeated page is read past.
 
 Also worth knowing:
 

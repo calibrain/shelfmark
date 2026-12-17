@@ -246,6 +246,7 @@ class _Queued(NamedTuple):
     chain_keys: _PageKeys = frozenset()  # keys listed so far in this chain
     chain_total: int | None = None  # the count the chain's pages reported
     after_repeat: bool = False  # the page that led here repeated the one before it
+    chain_urls: frozenset[str] = frozenset()  # pages read so far in this chain
 
 
 def _config(overrides: Mapping[str, Any] | None = None) -> _Config:
@@ -937,7 +938,7 @@ class _Walk:
         prefetched = dict(fetched or {})
         queue = deque(_Queued(url) for url in starts)
         while queue:
-            url, previous_page, chain_keys, chain_total, after_repeat = queue.popleft()
+            url, previous_page, chain_keys, chain_total, after_repeat, chain_urls = queue.popleft()
             if url in self.seen_urls:
                 continue
             self.seen_urls.add(url)
@@ -956,12 +957,14 @@ class _Walk:
                     raise ValueError(msg)
                 reported = feed.total_results
             next_url = "" if feed.next_url in self.seen_urls else feed.next_url
-            # A "next" back to a page already read is a loop, which ends the chain. A server
-            # that ignores its page parameter serves one page again and again: the chain reads
-            # on past one repeat and ends at a second.
+            # A "next" back to a page already read ends the chain; back to one of this chain's
+            # own pages, it is a loop. A server that ignores its page parameter serves one page
+            # again and again: the chain reads on past one repeat and ends at a second.
+            chain_urls |= {url}
+            loop = feed.next_url in chain_urls
             repeat = bool(page_keys) and page_keys == previous_page
             if next_url and not (repeat and after_repeat):
-                queue.appendleft(_Queued(next_url, page_keys, listed, reported, repeat))
+                queue.appendleft(_Queued(next_url, page_keys, listed, reported, repeat, chain_urls))
             elif reported and len(listed) < reported:
                 # The chain ended short of its total. Distinct books are counted because
                 # overlapping pages repeat some books, drop others and still add up
@@ -971,10 +974,10 @@ class _Walk:
                     f"{reported}: {_PAGING_ADVICE}"
                 )
                 raise ValueError(msg)
-            elif repeat and not reported:
-                # With no total to check, the repeated page may be all the chain ever served.
+            elif (repeat or loop) and not reported:
+                # With no total to check, the repeated pages may be all the chain ever served.
                 msg = (
-                    f"the pages of {url} repeat the same books, so the server ignores its "
+                    f"the pages of {url} repeat earlier pages, so the server ignores its "
                     "paging; set OPDS Feed Paths to a feed that lists every book"
                 )
                 raise ValueError(msg)

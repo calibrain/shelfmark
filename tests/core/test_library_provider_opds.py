@@ -607,8 +607,14 @@ def test_a_page_chain_reads_on_past_one_repeated_page(monkeypatch: pytest.Monkey
         (("Cross",) * 9, None, 3),
         (("Cross", "Cross"), 2, 2),
         (("Kiss the Girls", "Cross", "Cross"), None, 3),
+        (("Cross", "Kiss the Girls", "Cross"), 2, 3),
     ],
-    ids=["next page numbered on", "next page the same", "repeat on the last page"],
+    ids=[
+        "next page numbered on",
+        "next page the same",
+        "repeat on the last page",
+        "last page links back into the chain",
+    ],
 )
 def test_a_server_ignoring_its_page_parameter_fails(
     monkeypatch: pytest.MonkeyPatch, books: tuple[str, ...], last_next: int | None, calls: int
@@ -616,7 +622,7 @@ def test_a_server_ignoring_its_page_parameter_fails(
     """A page served again and again would otherwise end the read with only that page's books."""
     session = _install(monkeypatch, _numbered_pages(*books, last_next=last_next))
 
-    with pytest.raises(ValueError, match="repeat the same books, so the server ignores its paging"):
+    with pytest.raises(ValueError, match="repeat earlier pages, so the server ignores its paging"):
         opds._crawl(opds._config())
     assert len(session.calls) == calls
 
@@ -1271,6 +1277,8 @@ def test_under_gevent_the_deadline_ends_a_stalled_read_and_closes_its_connection
         capture_output=True,
         text=True,
         check=False,
+        # Five stalls of at most 15 seconds each; a blocked event loop fails here instead.
+        timeout=120,
     )
 
     assert completed.returncode == 0, completed.stderr
