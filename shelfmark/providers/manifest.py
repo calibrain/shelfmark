@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 MANIFEST_FILE = "provider.json"
 MANIFEST_VERSION = 1
 
-# What a provider can add. Only used to label and filter it; the registries decide what is real.
 PROVIDES = ("release_source", "metadata_provider")
 
 _ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,40}$")

@@ -159,7 +159,6 @@ def test_import_error_is_skipped_rolled_back_and_others_still_load(providers_dir
 @pytest.mark.parametrize(
     "code",
     [
-        # a built-in source
         """
         from shelfmark.plugin_api import ReleaseSource, register_source
 
@@ -170,7 +169,6 @@ def test_import_error_is_skipped_rolled_back_and_others_still_load(providers_dir
             def search(self, *a, **k): return []
             def is_available(self): return True
         """,
-        # a built-in metadata provider
         """
         from shelfmark.plugin_api import register_provider
 

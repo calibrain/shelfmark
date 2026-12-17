@@ -34,10 +34,10 @@ NAMESPACE = "shelfmark_providers"
 class ProviderState(StrEnum):
     """What became of one provider folder at startup."""
 
-    DISABLED = "disabled"  # valid, but not turned on; its code was not imported
+    DISABLED = "disabled"
     LOADED = "loaded"
-    FAILED = "failed"  # import raised, or it tried to replace something; rolled back
-    INVALID = "invalid"  # bad manifest; its code was not imported
+    FAILED = "failed"
+    INVALID = "invalid"
 
 
 @dataclass
