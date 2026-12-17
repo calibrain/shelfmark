@@ -106,6 +106,8 @@ as the package `shelfmark_providers.<id>`, in order of id.
 - A provider may not replace anything already registered: not a built-in or another provider's
   source, handler, settings tab or group, on-save hook, or metadata provider. It is rejected
   whole.
+- A provider that registers a release source without a download handler is rejected: the source
+  could be searched but never downloaded.
 - A source whose constructor or `is_available()` raises is left out of the source list.
 - An unexpected error from a provider source's `search()` is reported as a failed search for that
   source, not a server error.

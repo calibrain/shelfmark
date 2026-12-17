@@ -126,6 +126,12 @@ def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
         if replaced:
             msg = f"tried to replace already registered {', '.join(replaced)}"
             raise RuntimeError(msg)  # noqa: TRY301
+        without_handler = set(_new_keys(release_sources._SOURCES, before[0])) - set(
+            _new_keys(release_sources._HANDLERS, before[1])
+        )
+        if without_handler:
+            msg = f"registers release source {', '.join(sorted(without_handler))} without a download handler"
+            raise RuntimeError(msg)  # noqa: TRY301
     except Exception as exc:
         roll_back()
         status.error = f"{type(exc).__name__}: {exc}"
@@ -145,10 +151,6 @@ def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
                 provider_name, factory
             )
 
-    handlers = set(release_sources._HANDLERS) - set(before[1])
-    for name in status.release_sources:
-        if name not in handlers:
-            logger.warning("Provider %s registers source %r but no handler", manifest.id, name)
     if not status.release_sources and not status.metadata_providers:
         logger.warning(
             "Provider %s loaded but registered no source or metadata provider", manifest.id

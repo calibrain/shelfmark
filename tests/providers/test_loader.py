@@ -1,5 +1,4 @@
 import json
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -10,7 +9,6 @@ from shelfmark.providers import (
     get_statuses,
     is_provider_source,
     load_providers,
-    loader,
 )
 from shelfmark.providers.state import read_enabled
 from tests.providers.conftest import source_code, write_provider
@@ -296,9 +294,7 @@ def test_source_that_raises_in_is_available_does_not_break_the_list(providers_di
     assert "direct_download" in names
 
 
-def test_source_without_handler_loads_with_a_warning(providers_dir, monkeypatch):
-    log = MagicMock()
-    monkeypatch.setattr(loader, "logger", log)
+def test_source_without_handler_is_rejected(providers_dir):
     write_provider(
         providers_dir,
         "nohandler",
@@ -316,8 +312,11 @@ def test_source_without_handler_loads_with_a_warning(providers_dir, monkeypatch)
 
     load_providers(providers_dir)
 
-    assert _statuses()["nohandler"].state is ProviderState.LOADED
-    assert any("no handler" in call.args[0] for call in log.warning.call_args_list)
+    status = _statuses()["nohandler"]
+    assert status.state is ProviderState.FAILED
+    assert "without a download handler" in (status.error or "")
+    assert "nohandler" not in release_sources._SOURCES
+    assert not is_provider_source("nohandler")
 
 
 @pytest.mark.parametrize(
