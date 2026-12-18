@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import type { SettingsTab } from '../types/settings';
 import {
+  getNextOidcScopes,
   getRestartRequiredFieldKeys,
   mergeFetchedSettingsWithDirtyValues,
   normalizeDependentSelectValues,
@@ -245,5 +246,52 @@ describe('normalizeDependentSelectValues', () => {
       REMOTE_TYPE: '',
       REMOTE_REGION: '',
     });
+  });
+});
+
+describe('getNextOidcScopes', () => {
+  const scopes = ['openid', 'email', 'profile'];
+  const tab = (overrides: Record<string, unknown>) => ({
+    OIDC_SCOPES: scopes,
+    OIDC_GROUP_CLAIM: 'groups',
+    ...overrides,
+  });
+
+  it('adds and removes group claim when OIDC_REQUEST_GROUP_SCOPE is enabled', () => {
+    expect(
+      getNextOidcScopes(
+        tab({ OIDC_USE_ADMIN_GROUP: false, OIDC_REQUEST_GROUP_SCOPE: true }),
+        'OIDC_USE_ADMIN_GROUP',
+        true,
+      ),
+    ).toEqual([...scopes, 'groups']);
+    expect(
+      getNextOidcScopes(
+        tab({
+          OIDC_SCOPES: [...scopes, 'groups'],
+          OIDC_USE_ADMIN_GROUP: true,
+          OIDC_REQUEST_GROUP_SCOPE: true,
+        }),
+        'OIDC_REQUEST_GROUP_SCOPE',
+        false,
+      ),
+    ).toEqual(scopes);
+  });
+
+  it('does not add group claim when OIDC_REQUEST_GROUP_SCOPE is disabled', () => {
+    expect(
+      getNextOidcScopes(
+        tab({ OIDC_USE_ADMIN_GROUP: false, OIDC_REQUEST_GROUP_SCOPE: false }),
+        'OIDC_USE_ADMIN_GROUP',
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      getNextOidcScopes(
+        tab({ OIDC_USE_ADMIN_GROUP: true, OIDC_REQUEST_GROUP_SCOPE: false }),
+        'OIDC_GROUP_CLAIM',
+        'roles',
+      ),
+    ).toBeNull();
   });
 });
