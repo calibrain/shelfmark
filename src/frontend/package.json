@@ -24,17 +24,17 @@
     "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "knip": "^6.53.0",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
+    "knip": "^6.56.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2006",
     "tailwindcss": "^4.2.2",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.3",
     "vitest": "^5.1.2"
   }
 }
