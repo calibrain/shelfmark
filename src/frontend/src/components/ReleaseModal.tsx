@@ -8,6 +8,7 @@ import { useTabIndicator } from '../hooks/ui/useTabIndicator';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useMountEffect } from '../hooks/useMountEffect';
 import { inspectRelease } from '../services/api';
 import type {
   Book,
@@ -639,6 +640,24 @@ function ShimmerBlock({ className }: { className: string }) {
         }}
       />
     </div>
+  );
+}
+
+function TimedSearchMessage({ message, visible }: { message?: string; visible: boolean }) {
+  const [seconds, setSeconds] = useState(0);
+  useMountEffect(() => {
+    const start = performance.now();
+    const timer = window.setInterval(() => {
+      setSeconds(Math.floor((performance.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  });
+
+  if (!visible) return null;
+  return (
+    <>
+      {message || 'Searching Direct Download…'} {seconds}s
+    </>
   );
 }
 
@@ -1367,6 +1386,9 @@ const ReleaseModalSession = ({
 
   const currentTabLoading = loadingBySource[activeTab] ?? false;
   const currentTabError = errorBySource[activeTab] ?? null;
+  const activeStatus = searchStatus?.source === activeTab ? searchStatus : null;
+  const timingDirectDownload = loadingBySource.direct_download && !releasesBySource.direct_download;
+  const showSearchTime = timingDirectDownload && activeTab === 'direct_download';
   const hasActiveTab = activeTab.length > 0;
   const isInitialLoading =
     hasActiveTab &&
@@ -2493,13 +2515,19 @@ const ReleaseModalSession = ({
             </div>
 
             {/* Sticky search status indicator - stays at bottom of visible scroll area */}
-            {searchStatus && searchStatus.source === activeTab && currentTabLoading && (
-              <div className="pointer-events-none sticky bottom-0 z-10 flex items-center justify-center pt-2 pb-4">
+            {(timingDirectDownload || (currentTabLoading && activeStatus)) && (
+              <div
+                hidden={!showSearchTime && !(currentTabLoading && activeStatus)}
+                className="pointer-events-none sticky bottom-0 z-10 flex items-center justify-center pt-2 pb-4"
+              >
                 <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm text-zinc-500 shadow-lg dark:text-zinc-400">
-                  {searchStatus.phase !== 'complete' && searchStatus.phase !== 'error' && (
+                  {activeStatus?.phase !== 'complete' && activeStatus?.phase !== 'error' && (
                     <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
                   )}
-                  {searchStatus.message}
+                  {timingDirectDownload && (
+                    <TimedSearchMessage message={activeStatus?.message} visible={showSearchTime} />
+                  )}
+                  {!showSearchTime && activeStatus?.message}
                 </div>
               </div>
             )}
