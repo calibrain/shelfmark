@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMountEffect } from '../hooks/useMountEffect';
@@ -177,6 +178,7 @@ function RequestConfirmationModalSession({
   });
 
   const preview = enriched ?? basePreview;
+  const { coverPreview, onCoverError } = useCoverPreview(preview?.preview);
 
   if (!preview) return null;
 
@@ -248,11 +250,12 @@ function RequestConfirmationModalSession({
           <div className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-4">
             <div className="flex gap-4">
               <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg border border-(--border-muted) bg-(--bg)">
-                {preview.preview ? (
+                {coverPreview ? (
                   <img
-                    src={preview.preview}
+                    src={coverPreview}
                     alt={`${preview.title} cover`}
                     className="h-full w-full object-cover object-top"
+                    onError={onCoverError}
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center text-[10px] opacity-60">
