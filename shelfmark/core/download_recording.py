@@ -153,11 +153,11 @@ def register_download_recording(
             payload=payload,
         )
 
-    def _record_download_queued(task_id: str, task: Any) -> None:
+    def _record_download_queued(task_id: str, task: Any) -> bool:
         """Persist initial download record when a task enters the queue."""
         history_service = get_download_history_service()
         if history_service is None:
-            return
+            return True
 
         owner_user_id = normalize_positive_int(getattr(task, "user_id", None))
         request_id = normalize_positive_int(getattr(task, "request_id", None))
@@ -186,11 +186,11 @@ def register_download_recording(
             )
         except _OPERATIONAL_ERRORS as exc:
             logger.warning("Failed to record download at queue time for task %s: %s", task_id, exc)
-            return
+            return False
 
         view_state_service = get_activity_view_state_service()
         if view_state_service is None:
-            return
+            return True
 
         try:
             cleared_view_state = 0
@@ -213,8 +213,9 @@ def register_download_recording(
                 )
         except _OPERATIONAL_ERRORS as exc:
             logger.warning("Failed to reset activity viewer state for task %s: %s", task_id, exc)
+        return True
 
-    def _record_download_terminal_snapshot(task_id: str, status: QueueStatus, task: Any) -> None:
+    def _record_download_terminal_snapshot(task_id: str, status: QueueStatus, task: Any) -> bool:
         """Record a finished download: notify, finalize its history and tell the Activity view.
 
         A failed download that cannot be retried also reopens the request it was fulfilling.
@@ -223,7 +224,7 @@ def register_download_recording(
 
         final_status = _queue_status_to_final_activity_status(status)
         if final_status is None:
-            return
+            return True
 
         history_service = get_download_history_service()
         view_state_service = get_activity_view_state_service()
@@ -253,14 +254,15 @@ def register_download_recording(
                 },
             )
 
+        history_finalized = history_service is None or finalized_download
         if user_db is None or status != QueueStatus.ERROR:
-            return
+            return history_finalized
 
         request_id = normalize_positive_int(getattr(task, "request_id", None))
         if request_id is None:
-            return
+            return history_finalized
         if backend.can_retry_download_task(task, status):
-            return
+            return history_finalized
 
         raw_error_message = getattr(task, "status_message", None)
         fallback_reason = (
@@ -289,6 +291,7 @@ def register_download_recording(
                 task_id,
                 exc,
             )
+        return history_finalized
 
     backend.book_queue.set_queue_hook(_record_download_queued)
     backend.book_queue.set_terminal_status_hook(_record_download_terminal_snapshot)
