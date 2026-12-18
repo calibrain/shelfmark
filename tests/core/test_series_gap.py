@@ -81,9 +81,12 @@ class _Hardcover:
         self,
         hits: dict[str, list[dict[str, Any]]] | None = None,
         volumes: dict[int, list[BookMetadata]] | None = None,
+        compilations: set[str] | None = None,
     ) -> None:
         self.hits = hits if hits is not None else {DCC: [{"id": 77, "name": DCC}]}
         self.volumes = volumes if volumes is not None else {77: VOLUMES}
+        # Provider ids Hardcover flags as compilations: dropped when asked to exclude them.
+        self.compilations = compilations or set()
         self.searches: list[str] = []
         self.fetches: list[int] = []
 
@@ -97,7 +100,10 @@ class _Hardcover:
     ) -> SimpleNamespace:
         assert (page, limit) == (1, series_gap._MAX_VOLUMES)
         self.fetches.append(series_id)
-        return SimpleNamespace(books=list(self.volumes.get(series_id, [])), has_more=False)
+        books = list(self.volumes.get(series_id, []))
+        if _kwargs.get("exclude_compilations"):
+            books = [book for book in books if str(book.provider_id) not in self.compilations]
+        return SimpleNamespace(books=books, has_more=False)
 
 
 class _Library:
@@ -680,3 +686,93 @@ class TestRequestVolumes:
             series_gap.request_volumes(db, _Hardcover(), self._items("3"))
 
         assert info.value.status_code == 503
+
+
+class TestSeriesReport:
+    """One Hardcover series by id (the series view), whether or not a library holds it."""
+
+    def test_a_series_no_library_holds_lists_every_volume_for_both_formats(
+        self, libraries, user_db
+    ) -> None:
+        report = series_gap.series_report(user_db, _Hardcover(), 77)
+
+        assert report["formats"] == ["ebook", "audiobook"]
+        assert report["pending"] == 0
+        (row,) = report["series"]
+        assert row["status"] == "ok"
+        assert row["hardcover"] == {"id": 77, "name": DCC, "author": AUTHOR}
+        assert [volume["position"] for volume in row["volumes"]] == [1, 2, 2.5, 3]
+        assert all(
+            volume["statuses"] == {"ebook": "missing", "audiobook": "missing"}
+            for volume in row["volumes"]
+        )
+        assert row["formats"]["ebook"] == {
+            "collected": False,
+            "owned": 0,
+            "requested": 0,
+            "missing": 4,
+        }
+
+    def test_owned_and_requested_volumes_are_marked(self, libraries, user_db) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry("Dungeon Crawler Carl", index=1)]))
+        _request(user_db, "Carl's Doomsday Scenario", "2", "audiobook")
+
+        report = series_gap.series_report(user_db, _Hardcover(), 77)
+
+        assert _statuses(report, "ebook") == {
+            1: "owned",
+            2: "missing",
+            2.5: "missing",
+            3: "missing",
+        }
+        assert _statuses(report, "audiobook") == {
+            1: "missing",
+            2: "requested",
+            2.5: "missing",
+            3: "missing",
+        }
+
+    def test_a_volume_hardcover_flags_as_a_compilation_is_still_listed(
+        self, libraries, user_db
+    ) -> None:
+        hardcover = _Hardcover(compilations={"1"})
+
+        report = series_gap.series_report(user_db, hardcover, 77)
+
+        assert [volume["provider_id"] for volume in report["series"][0]["volumes"]] == [
+            "1",
+            "2",
+            "25",
+            "3",
+        ]
+
+    def test_a_series_hardcover_has_no_volumes_for_says_so(self, libraries, user_db) -> None:
+        report = series_gap.series_report(user_db, _Hardcover(), 999)
+
+        (row,) = report["series"]
+        assert row["status"] == "unresolved"
+        assert row["volumes"] == []
+        assert row["message"]
+
+    def test_a_bad_series_id_is_refused(self, libraries, user_db) -> None:
+        with pytest.raises(series_gap.SeriesGapError):
+            series_gap.series_report(user_db, _Hardcover(), 0)
+
+
+class TestRequestFromTheSeriesView:
+    def test_a_compilation_flagged_volume_can_be_requested(self, libraries, user_db) -> None:
+        hardcover = _Hardcover(compilations={"1"})
+        items = [{"series_id": 77, "provider_id": "1", "content_type": "ebook"}]
+
+        result = series_gap.request_volumes(user_db, hardcover, items)
+
+        assert (result["created"], result["errors"]) == (1, 0)
+        assert result["items"][0]["result"] == "created"
+        assert user_db.list_requests()[0]["book_data"]["provider_id"] == "1"
+
+    def test_a_volume_in_neither_listing_is_still_an_error(self, libraries, user_db) -> None:
+        items = [{"series_id": 77, "provider_id": "999", "content_type": "ebook"}]
+
+        result = series_gap.request_volumes(user_db, _Hardcover(compilations={"1"}), items)
+
+        assert result["items"][0]["result"] == "unknown_volume"

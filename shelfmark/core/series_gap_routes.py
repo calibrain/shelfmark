@@ -30,7 +30,7 @@ LIBRARY_UNAVAILABLE_MESSAGE = "A library could not be read; see the log for whic
 
 
 def register_series_gap_routes(app: Flask, user_db: UserDB) -> None:
-    """Register ``GET /api/admin/series-gaps`` and ``POST /api/admin/series-gaps/requests``."""
+    """Register the admin series-gap routes: the report, one series by id and the request action."""
 
     def _require_admin(
         f: Callable[P, ResponseReturnValue],
@@ -64,6 +64,23 @@ def register_series_gap_routes(app: Flask, user_db: UserDB) -> None:
             return jsonify({"error": _NO_PROVIDER}), 503
         try:
             report = series_gap.build_report(user_db, provider)
+        except LibraryUnavailableError as exc:
+            logger.warning("series-gap: %s", exc)
+            return jsonify({"error": LIBRARY_UNAVAILABLE_MESSAGE}), 503
+        return jsonify(report)
+
+    @app.route("/api/admin/series-gaps/series/<int:series_id>", methods=["GET"])
+    @_require_admin
+    def admin_series_gaps_series(series_id: int) -> Response | tuple[Response, int]:
+        """One Hardcover series in the report's shape, for requesting it from the series view."""
+        provider = _provider()
+        if provider is None:
+            return jsonify({"error": _NO_PROVIDER}), 503
+        try:
+            report = series_gap.series_report(user_db, provider, series_id)
+        except series_gap.SeriesGapError as exc:
+            logger.info("series-gap: series refused: %s", exc)
+            return jsonify({"error": series_gap.INVALID_SERIES_MESSAGE}), 400
         except LibraryUnavailableError as exc:
             logger.warning("series-gap: %s", exc)
             return jsonify({"error": LIBRARY_UNAVAILABLE_MESSAGE}), 503
