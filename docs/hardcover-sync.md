@@ -132,6 +132,8 @@ Each request's release search during a cycle runs under the same time limit as a
 
 **Sync adds nothing and the log says "no Hardcover token configured"** — set **Hardcover API Token** on this tab, or configure the token on the Hardcover metadata provider. A sync without a usable token counts as an error and creates no requests.
 
+**Sync adds nothing and the log says "no admin user exists to own synced requests"** — requests from the token on this tab are owned by the lowest-id admin account. With **No Authentication** (`AUTH_METHOD=none`) there may be no accounts at all, so the sync has no one to give them to, counts an error and creates no requests. Create a local admin under **Settings → Users**; you can keep No Authentication as the sign-in method, the admin only needs to exist.
+
 **Requests appear but nothing downloads** — check **Enable automatic downloads** is on, that the source-priority list for the request's content type contains at least one configured source, and look for `no strict match` lines in the log. A request from another user is only searched on the sources where their policy allows a direct download (or, with requests turned off for them, on every source); with no such source it stays pending for an admin and is not searched. Lowering **Minimum seeders** helps on quiet trackers; loosening the title or author match is deliberately not an option.
 
 **Books you own keep being added** — enable the library check for the format you request (see [Library Check](library-check.md)) and use its test button. A library that cannot be read shows up in the log as a skipped cycle.
