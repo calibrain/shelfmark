@@ -19,6 +19,9 @@ _env_module = None
 _user_db_module = None
 
 _SETTINGS_REFRESH_COOLDOWN_SECONDS = 0.05
+# Times a cache rebuild reads the settings while config file writes land during
+# its reads.
+_REBUILD_ATTEMPTS = 3
 
 
 def _get_registry() -> ModuleType:
@@ -87,21 +90,21 @@ class Config:
         self._user_db_load_attempted = False
         self._initialized = True
         self._loaded = False
+        # Config file write counts of the rebuild pass last swapped in: at its first disk
+        # read (or its start when it read nothing from disk, as inside a save snapshot)
+        # and at its end.
+        self._cache_reads: tuple[int, int] = (-1, -1)
         self._last_refresh_time: float = 0.0
 
     def _ensure_loaded(self) -> None:
         """Ensure settings are loaded from the registry."""
         if self._loaded:
             return
-        with self._cache_lock:
-            if self._loaded:
-                return
-            self._load_settings()
+        self._load_settings()
 
-    def _load_settings(self) -> None:
-        """Load all settings from the registry."""
-        # Ensure all settings modules are imported before loading
-        # This handles cases where config is accessed before settings are registered
+    @staticmethod
+    def _import_settings_modules() -> None:
+        """Import every settings module, so all tabs are registered."""
         try:
             import_module("shelfmark.config.notifications_settings")
             import_module("shelfmark.config.security")
@@ -112,24 +115,81 @@ class Config:
         except ImportError:
             pass
 
+    def _sync_env_once(self) -> None:
+        """On the first load, copy environment values into the config files.
+
+        This keeps ENV values even if the ENV vars are later removed. It writes files,
+        so it holds the config save lock; no cache lock is held at that point.
+        """
+        if getattr(self, "_env_synced", False):
+            return
+        self._import_settings_modules()
         registry = _get_registry()
+        with registry.config_save_lock():
+            if not getattr(self, "_env_synced", False):
+                registry.sync_env_to_config()
+                self._env_synced = True
 
-        # On first load, sync ENV values to config files
-        # This ensures ENV values persist even if ENV vars are later removed
-        if not hasattr(self, "_env_synced"):
-            registry.sync_env_to_config()
-            self._env_synced = True
+    def _load_settings(self) -> None:
+        """Rebuild the settings cache from the registry and the config files.
 
-        # Build field map from all registered tabs
-        self._field_map.clear()
-        self._cache.clear()
+        The values are read before the cache lock is taken, because reading one can
+        run a field's ``live_value`` callback, which may save settings and so take
+        the save lock, while a save handler holding the save lock may refresh. The
+        cache lock only guards swapping in the finished cache.
 
-        with registry.config_files_read_once():
+        Rebuilds are ordered by their reads, not by when they started: a rebuild notes
+        the config file write count at its first disk read and when it ends, and a
+        rebuild replaces the cache only when that pair is not lower
+        than the cached rebuild's. A rebuild whose reads all came before a write
+        therefore never replaces one whose reads all came after it. The settings and
+        onboarding saves force a refresh after their writes (``save_config_file``
+        itself does not refresh); when that refresh succeeds, the cache ends on a
+        reading taken after the write.
+
+        A rebuild whose reads span a write may hold values from both sides of it, and
+        two such rebuilds can share a pair, so it reads again, up to
+        ``_REBUILD_ATTEMPTS`` times. One that still spans a write replaces the cache
+        only with a pair higher than the cached one, never an equal one.
+        """
+        self._sync_env_once()
+        field_map, cache, reads = self._read_settings()
+        for _ in range(_REBUILD_ATTEMPTS - 1):
+            if reads[0] == reads[1]:
+                break
+            field_map, cache, reads = self._read_settings()
+        with self._cache_lock:
+            spans_a_write = reads[0] != reads[1]
+            if reads > self._cache_reads or (reads == self._cache_reads and not spans_a_write):
+                self._field_map, self._cache = field_map, cache
+                self._cache_reads = reads
+                self._loaded = True
+
+    def _read_settings(self) -> tuple[dict[str, tuple], dict[str, Any], tuple[int, int]]:
+        """Read every registered setting.
+
+        Returns key -> (field, tab name), key -> value, and the config file write
+        counts at the start and the end of the pass. A reentrant write during a
+        ``live_value`` callback, including one after the last disk read, is therefore
+        detected as spanning a write. A pass that read from disk starts at the count
+        of its first disk read; one that read nothing from disk, as inside a save
+        snapshot, starts at the count before the pass.
+        """
+        # Ensure all settings modules are imported before loading
+        # This handles cases where config is accessed before settings are registered
+        self._import_settings_modules()
+        registry = _get_registry()
+        before = registry.config_write_count()
+        field_map: dict[str, tuple] = {}
+        cache: dict[str, Any] = {}
+        # A fresh memo: a live_value callback that saves and refreshes inside another
+        # rebuild must not get that rebuild's earlier reads.
+        with registry.config_files_read_once(fresh=True) as reads:
             for key, (field, tab_name) in registry.get_settings_field_map().items():
-                self._field_map[key] = (field, tab_name)
-                self._cache[key] = registry.get_setting_value(field, tab_name)
-
-        self._loaded = True
+                field_map[key] = (field, tab_name)
+                cache[key] = registry.get_setting_value(field, tab_name)
+        first = before if reads.write_counts is None else reads.write_counts[0]
+        return field_map, cache, (first, registry.config_write_count())
 
     def refresh(self, *, force: bool = False) -> None:
         """Refresh all cached settings from config files.
@@ -146,9 +206,7 @@ class Config:
         if not force and (now - self._last_refresh_time) < _SETTINGS_REFRESH_COOLDOWN_SECONDS:
             return
 
-        with self._cache_lock:
-            self._loaded = False
-            self._load_settings()
+        self._load_settings()
         with self._user_settings_cache_lock:
             self._user_settings_cache.clear()
         self._user_db = None

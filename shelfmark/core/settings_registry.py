@@ -1,5 +1,6 @@
 """Plugin settings registry with config file persistence."""
 
+import copy
 import json
 import os
 import re
@@ -7,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Lock
+from threading import Lock, RLock
 from typing import TYPE_CHECKING, Any
 
 from werkzeug.utils import secure_filename
@@ -439,51 +440,179 @@ def _ensure_config_dir(tab_name: str) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
 
 
+class ConfigFileReads:
+    """What one ``config_files_read_once()`` block read from disk, and when.
+
+    ``write_counts`` holds the config file write count at the first and at the last
+    disk read of the block, or None when it read nothing from disk.
+    """
+
+    def __init__(self) -> None:
+        """Start with no file read."""
+        self.files: dict[str, dict[str, Any]] = {}
+        self.write_counts: tuple[int, int] | None = None
+
+    def note_disk_read(self) -> None:
+        """Note the write count for a disk read; called under ``_CONFIG_IO_LOCK``."""
+        first = _config_writes if self.write_counts is None else self.write_counts[0]
+        self.write_counts = (first, _config_writes)
+
+
 # Set while the whole settings cache is being rebuilt. Every field of a tab used to
 # re-read and re-parse that tab's file, so a rebuild parsed each file once per field.
-_config_file_memo: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar(
-    "config_file_memo", default=None
+# Each rebuild pass sets its own (config_files_read_once(fresh=True)).
+_config_file_memo: ContextVar[ConfigFileReads | None] = ContextVar("config_file_memo", default=None)
+
+
+# Set inside config_save_snapshot(): the files as read under _CONFIG_SAVE_LOCK, kept
+# up to date by the saves in the block.
+_save_snapshot: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar(
+    "save_snapshot", default=None
 )
+
+# Lock order: _CONFIG_SAVE_LOCK may be held while _CONFIG_IO_LOCK or the settings cache
+# lock (Config._cache_lock) is taken. Neither of those two is held while another lock is
+# taken or any registered callback runs, so the locks cannot form a cycle.
+#
+# Held by every config file save, by a save from its checks through its writes, and by
+# the first settings load while it copies environment values into the files.
+_CONFIG_SAVE_LOCK = RLock()
+
+# Held while read_config_json reads a file from disk and while _write_json_file writes
+# one in place, so such a read never sees a file another thread is part way through
+# writing. Reads answered from a config_files_read_once() memo or a save snapshot do not
+# touch the disk and do not take it. Nothing else is locked or called while it is held.
+_CONFIG_IO_LOCK = RLock()
+
+# How many times _write_json_file has opened a file for writing, counted under
+# _CONFIG_IO_LOCK. A settings cache rebuild notes it at each of its disk reads, so
+# the cache can keep the rebuild whose reads came after more writes.
+_config_writes = 0
+
+
+def config_write_count() -> int:
+    """Return how many config file writes have started in this process."""
+    with _CONFIG_IO_LOCK:
+        return _config_writes
 
 
 @contextmanager
-def config_files_read_once() -> Iterator[None]:
+def config_files_read_once(*, fresh: bool = False) -> Iterator[ConfigFileReads]:
     """Read each tab's config file at most once inside the block.
 
     Only for a read-only pass such as rebuilding the settings cache; a save inside the
-    block would not be seen by reads after it. Nested calls reuse the outer memo.
+    block would not be seen by reads after it. Nested calls reuse the outer memo and
+    yield its record, unless ``fresh`` is set: a cache rebuild reads the files anew,
+    as a ``live_value`` callback may save and refresh inside another rebuild. Inside
+    ``config_save_snapshot()`` the snapshot already reads each file once, so this adds
+    nothing there, and the record it yields stays empty.
     """
-    if _config_file_memo.get() is not None:
-        yield
+    if _save_snapshot.get() is not None:
+        yield ConfigFileReads()
         return
-    token = _config_file_memo.set({})
+    outer = _config_file_memo.get()
+    if outer is not None and not fresh:
+        yield outer
+        return
+    reads = ConfigFileReads()
+    token = _config_file_memo.set(reads)
     try:
-        yield
+        yield reads
     finally:
         _config_file_memo.reset(token)
 
 
+@contextmanager
+def config_save_lock() -> Iterator[None]:
+    """Hold the lock every config file save takes, without a save snapshot."""
+    with _CONFIG_SAVE_LOCK:
+        yield
+
+
+@contextmanager
+def config_save_snapshot() -> Iterator[None]:
+    """Check and save settings against one reading of the config files.
+
+    The block holds the lock every config file write takes and reads each file
+    once, after taking it, so a save inside the block merges into exactly what
+    the checks before it read. Reads return copies, so a caller that changes
+    what it loaded changes neither the snapshot nor the files. A block inside
+    another one shares the outer snapshot.
+    """
+    with _CONFIG_SAVE_LOCK:
+        if _save_snapshot.get() is not None:
+            yield
+            return
+        token = _save_snapshot.set({})
+        try:
+            yield
+        finally:
+            _save_snapshot.reset(token)
+
+
 def load_config_file(tab_name: str) -> dict[str, Any]:
     """Load a settings tab config file, returning an empty dict on failure."""
+    snapshot = _save_snapshot.get()
+    if snapshot is not None:
+        key = str(_get_config_file_path(tab_name))  # several tabs share settings.json
+        if key not in snapshot:
+            snapshot[key] = _read_config_file(tab_name)
+        return copy.deepcopy(snapshot[key])
     memo = _config_file_memo.get()
     if memo is None:
         return _read_config_file(tab_name)
     config_path = _get_config_file_path(tab_name)
     key = str(config_path)  # several tabs share settings.json
-    if key not in memo:
-        memo[key] = _read_config_file(tab_name)
-    return memo[key]
+    if key not in memo.files:
+        memo.files[key] = _read_config_file(tab_name)
+    return memo.files[key]
+
+
+def read_config_json(config_path: Path) -> dict[str, Any]:
+    """Read a config file from disk, or an empty dict when it does not exist.
+
+    Waits for a write of the file in this process to finish. Raises
+    ``json.JSONDecodeError`` for invalid JSON and ``OSError`` when it cannot be read.
+    A parent that is not a directory also means no file: there cannot be one there.
+    """
+    with _CONFIG_IO_LOCK:
+        memo = _config_file_memo.get()
+        if memo is not None:
+            memo.note_disk_read()
+        # Open directly: Path.exists() returns False for a stat error too, and taking
+        # that as no file would let a save replace the settings it could not read.
+        try:
+            f = config_path.open()
+        except FileNotFoundError, NotADirectoryError:
+            return {}
+        with f:
+            return json.load(f)
+
+
+def _write_json_file(config_path: Path, data: dict[str, Any]) -> None:
+    """Rewrite a config file in place with ``data`` as JSON.
+
+    The JSON is built first, so a value JSON cannot hold fails before the file is
+    opened and truncated, and no code that builds it runs under ``_CONFIG_IO_LOCK``.
+    Inside ``config_save_snapshot()`` the snapshot gets what was written, so later
+    reads and saves in the block see it, whoever wrote it.
+    """
+    global _config_writes
+    payload = json.dumps(data, indent=2)
+    with _CONFIG_IO_LOCK:
+        _config_writes += 1  # also when the write fails: the file may already be truncated
+        with config_path.open("w", encoding="utf-8") as f:
+            f.write(payload)
+    snapshot = _save_snapshot.get()
+    if snapshot is not None:
+        snapshot[str(config_path)] = json.loads(payload)
 
 
 def _read_config_file(tab_name: str) -> dict[str, Any]:
     config_path = _get_config_file_path(tab_name)
 
-    if not config_path.exists():
-        return {}
-
     try:
-        with config_path.open() as f:
-            return json.load(f)
+        return read_config_json(config_path)
     except json.JSONDecodeError:
         logger.exception("Invalid JSON in config file %s", config_path)
         return {}
@@ -492,15 +621,15 @@ def _read_config_file(tab_name: str) -> dict[str, Any]:
 def save_config_file(tab_name: str, values: dict[str, Any]) -> bool:
     """Merge and save persisted settings values for a tab."""
     try:
-        _ensure_config_dir(tab_name)
-        config_path = _get_config_file_path(tab_name)
+        with config_save_snapshot():
+            _ensure_config_dir(tab_name)
+            config_path = _get_config_file_path(tab_name)
 
-        # Load existing config and merge
-        existing = load_config_file(tab_name)
-        existing.update(values)
+            # Load existing config and merge
+            existing = load_config_file(tab_name)
+            existing.update(values)
 
-        with config_path.open("w") as f:
-            json.dump(existing, f, indent=2)
+            _write_json_file(config_path, existing)
 
         logger.info("Saved settings to %s", config_path)
     except Exception:
@@ -559,8 +688,7 @@ def initialize_default_configs() -> bool:
             if defaults:
                 _ensure_config_dir(tab.name)
                 try:
-                    with config_path.open("w") as f:
-                        json.dump(defaults, f, indent=2)
+                    _write_json_file(config_path, defaults)
                     initialized_tabs.append(tab.name)
                 except Exception:
                     logger.exception("Failed to initialize config for %s", tab.name)
@@ -871,8 +999,7 @@ def migrate_download_to_browser_settings() -> None:
 
     try:
         _ensure_config_dir("downloads")
-        with config_path.open("w") as f:
-            json.dump(updated_downloads, f, indent=2)
+        _write_json_file(config_path, updated_downloads)
         logger.info("Migrated download-to-browser setting to content-type selection")
     except Exception:
         logger.exception("Failed to migrate download-to-browser settings")
@@ -1498,6 +1625,54 @@ def _restore_table_secrets(
     return None
 
 
+def _check_and_save(
+    tab_name: str, field_map: dict[str, FieldBase], values_to_save: dict[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    """Check, restore table secrets, transform and write a tab's values against one reading.
+
+    The stored-secret check, the table restore, ``on_save`` and the write all see one
+    reading of the tab's file, taken under the save lock. Returns the values written and None, or the reason nothing was written.
+    """
+    with config_save_snapshot():
+        # A new address must not inherit a stored secret the request left blank.
+        try:
+            blocked_message = stored_secret_save_block_message(tab_name, values_to_save)
+        except OSError:
+            # Unreadable is not empty: without the saved values the check cannot tell
+            # which stored secret the write would keep, so nothing is written.
+            logger.exception("Could not read the saved settings for %s", tab_name)
+            return values_to_save, "Failed to save settings"
+        if blocked_message is not None:
+            return values_to_save, blocked_message
+
+        # A table cell that arrived blank or masked stands for the stored secret, but
+        # only when the row still has the address that secret was saved with.
+        try:
+            restore_error = _restore_table_secrets(tab_name, field_map, values_to_save)
+        except OSError:
+            logger.exception("Could not read the saved settings for %s", tab_name)
+            return values_to_save, "Failed to save settings"
+        if restore_error is not None:
+            return values_to_save, restore_error
+
+        # Call on_save handler if registered (for custom validation/transformation)
+        on_save_handler = get_on_save_handler(tab_name)
+        if on_save_handler:
+            try:
+                result = on_save_handler(values_to_save.copy())
+                if result.get("error"):
+                    return values_to_save, result.get("message") or "Validation failed"
+                # Use the transformed values
+                values_to_save = result.get("values", values_to_save)
+            except Exception as e:
+                logger.exception("on_save handler for %s failed", tab_name)
+                return values_to_save, f"Save handler error: {e!s}"
+
+        if not save_config_file(tab_name, values_to_save):
+            return values_to_save, "Failed to save settings"
+    return values_to_save, None
+
+
 def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
     """Validate, persist, and post-process updates for a settings tab."""
     tab = get_settings_tab(tab_name)
@@ -1554,75 +1729,8 @@ def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
             "requiresRestart": False,
         }
 
-    # Check plain secret pairings and restore masked table cells against one
-    # reading of the saved config file before on_save or writing.
-    with config_files_read_once():
-        # A new address must not inherit a stored secret the request left blank.
-        try:
-            blocked_message = stored_secret_save_block_message(tab_name, values_to_save)
-        except OSError:
-            # Unreadable is not empty: without the saved values the check cannot tell
-            # which stored secret the write would keep, so nothing is written.
-            logger.exception("Could not read the saved settings for %s", tab_name)
-            return {
-                "success": False,
-                "message": "Failed to save settings",
-                "updated": [],
-                "requiresRestart": False,
-            }
-        if blocked_message is not None:
-            return {
-                "success": False,
-                "message": blocked_message,
-                "updated": [],
-                "requiresRestart": False,
-            }
-
-        # A table cell that arrived blank or masked stands for the stored secret, but
-        # only when the row still has the address that secret was saved with.
-        try:
-            restore_error = _restore_table_secrets(tab_name, field_map, values_to_save)
-        except OSError:
-            logger.exception("Could not read the saved settings for %s", tab_name)
-            return {
-                "success": False,
-                "message": "Failed to save settings",
-                "updated": [],
-                "requiresRestart": False,
-            }
-        if restore_error is not None:
-            return {
-                "success": False,
-                "message": restore_error,
-                "updated": [],
-                "requiresRestart": False,
-            }
-
-    # Call on_save handler if registered (for custom validation/transformation)
-    on_save_handler = get_on_save_handler(tab_name)
-    if on_save_handler:
-        try:
-            result = on_save_handler(values_to_save.copy())
-            if result.get("error"):
-                return {
-                    "success": False,
-                    "message": result.get("message", "Validation failed"),
-                    "updated": [],
-                    "requiresRestart": False,
-                }
-            # Use the transformed values
-            values_to_save = result.get("values", values_to_save)
-        except Exception as e:
-            logger.exception("on_save handler for %s failed", tab_name)
-            return {
-                "success": False,
-                "message": f"Save handler error: {e!s}",
-                "updated": [],
-                "requiresRestart": False,
-            }
-
-    # Save to config file
-    if save_config_file(tab_name, values_to_save):
+    values_to_save, error_message = _check_and_save(tab_name, field_map, values_to_save)
+    if error_message is None:
         # Refresh the config singleton so live settings take effect immediately. Forced:
         # the file just changed, so a refresh in the last 50 ms must not stand in for it.
         config_obj = None
@@ -1694,7 +1802,7 @@ def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
         }
     return {
         "success": False,
-        "message": "Failed to save settings",
+        "message": error_message,
         "updated": [],
         "requiresRestart": False,
     }
