@@ -24,9 +24,23 @@ Activity only sends the file Shelfmark delivered. It answers `File not found` wh
 
 The log has a line starting `Local download refused` that says why. A refusal doesn't touch your files, so a book that is still in your destination folder or library can be opened from there.
 
-## A Test button asks for a password again
+## A Test button or a save asks for a password again
 
-Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the connection security or certificate setting) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
+Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the port, connection security or certificate setting) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
+
+Saving works the same way, in Settings and in the onboarding wizard. A save that changes one of those addresses and leaves the password or API key empty is refused, and the message asks for it again. Nothing is written until it is entered. A password or key set through an environment variable is not asked for.
+
+## A saved API key is blank, or a notification URL shows `(removed)`
+
+The settings page doesn't show the API key of a Newznab indexer, and in a notification route URL it shows `(removed)` in place of the part that is a credential. What is saved is still there. Leave a key box empty, or leave a `(removed)` URL as it is, and saving or pressing Test keeps the saved value.
+
+A saved key doesn't follow an indexer to a new address, so if you change an indexer's address, enter its key again. If Shelfmark can't tell which saved row an empty key or a `(removed)` URL belongs to, for example two indexers with the same address and different keys, or two routes whose URLs look the same once masked, it asks for that key or URL again instead of guessing. Type the full value and save.
+
+To remove an indexer's key, delete the indexer and save, then add it again without a key. Doing both in one save brings the saved key back. If other indexers share its address, delete all of them in the first save, then add them back and enter the key of each one that keeps one.
+
+## WireGuard or Tor fails with an iptables error
+
+On some hosts the legacy iptables tables are not loaded and a container cannot load them, so the kill-switch fails with `can't initialize iptables table 'filter': Table does not exist`. When `USING_WIREGUARD` or `USING_TOR` is set and the container starts as root, Shelfmark checks this at startup and switches `iptables`, and separately `ip6tables`, to the nft backend if legacy does not work and nft does. The log shows `[*] iptables-legacy is not usable on this kernel; using iptables-nft.` when it does. If neither backend works the error stays as it was.
 
 ## Reporting an issue
 
