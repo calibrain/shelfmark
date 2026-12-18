@@ -853,7 +853,7 @@ def get_column_config(self) -> ReleaseColumnConfig:
 |----------|------|-------------|
 | `key` | `str` | Data path: `"format"`, `"extra.language"`, `"extra.seeders"` |
 | `label` | `str` | Accessibility label |
-| `render_type` | `ColumnRenderType` | `TEXT`, `BADGE`, `TAGS`, `SIZE`, `NUMBER`, `PEERS`, `INDEXER_PROTOCOL`, `FLAG_ICON`, `FORMAT_CONTENT_TYPE` |
+| `render_type` | `ColumnRenderType` | `TEXT`, `BADGE`, `TAGS`, `SIZE`, `NUMBER`, `PEERS`, `INDEXER_PROTOCOL`, `FLAG_ICON`, `FORMAT_CONTENT_TYPE`, `LIST_ISSUE_COUNTS` (reads `extra.lists` and `extra.reports`) |
 | `align` | `ColumnAlign` | `LEFT`, `CENTER`, `RIGHT` |
 | `width` | `str` | CSS width: `"80px"`, `"minmax(0, 2fr)"` |
 | `hide_mobile` | `bool` | Hide on small screens |

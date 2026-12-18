@@ -147,7 +147,7 @@ export const DetailsModal = ({
     book.info && Object.keys(book.info).length > 0
       ? Object.entries(book.info).filter(([key]) => {
           const normalized = key.toLowerCase();
-          return normalized !== 'language' && normalized !== 'year' && normalized !== 'downloads';
+          return !['language', 'year', 'downloads', 'lists', 'reports'].includes(normalized);
         })
       : [];
   const extendedInfoEntries = [[publisherInfo.label, publisherInfo.value], ...additionalInfo];
