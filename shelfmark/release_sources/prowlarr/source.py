@@ -2,6 +2,7 @@
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from threading import Lock
@@ -411,6 +412,11 @@ PROWLARR_SEARCH_TIMEOUT_SECONDS = 120.0
 # Cloudflare-fronted tracker just moves the cutoff here. Capped short of the
 # gunicorn worker timeout (300s) so the worker is never the thing that gives up.
 _MAX_SEARCH_BUDGET_SECONDS = 240.0
+
+# Indexers in one search pass are queried at the same time, so the pass takes as
+# long as the slowest indexer instead of the sum of all of them. All requests go to
+# Prowlarr, so this stays under requests' default pool of 10 connections per host.
+_MAX_PARALLEL_INDEXER_SEARCHES = 8
 
 
 def _search_budget_seconds(indexer_timeout: int) -> float:
@@ -1268,39 +1274,60 @@ class ProwlarrSource(ReleaseSource):
                 if not target_indexer_ids:
                     return outcome
 
+                searchable_ids: list[int] = []
                 for indexer_id in target_indexer_ids:
                     if indexer_id in disabled_indexers:
                         outcome.skipped += 1
                         unanswered_indexer_ids.add(indexer_id)
-                        continue
-                    # A fallback that runs out of budget keeps what it found, and its
-                    # requests may only use what is left of the budget.
+                    else:
+                        searchable_ids.append(indexer_id)
+                if not searchable_ids:
+                    return outcome
+
+                def search_one(indexer_id: int) -> list[dict] | None:
                     torznab_search = client.torznab_search
                     if mam_only:
+                        # A fallback that runs out of budget keeps what it found, and its
+                        # requests may only use what is left of the budget.
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
-                            break
+                            return None
                         torznab_search = partial(torznab_search, read_timeout=remaining)
                     else:
                         _check_timeout()
-                    outcome.attempted += 1
+                    return torznab_search(
+                        indexer_id=indexer_id,
+                        query=mam_query if mam_query and indexer_id in mam_indexers else query,
+                        categories=cats,
+                        search_type="book",
+                    )
+
+                # The fallback asks one tracker, so it goes one indexer at a time and
+                # can stop at the budget between them.
+                workers = 1 if mam_only else _MAX_PARALLEL_INDEXER_SEARCHES
+                with ThreadPoolExecutor(
+                    max_workers=min(len(searchable_ids), workers),
+                    thread_name_prefix="ProwlarrSearch",
+                ) as executor:
+                    futures = [(i, executor.submit(search_one, i)) for i in searchable_ids]
+
+                # Results keep the indexer order, whatever order the indexers answer in.
+                for indexer_id, future in futures:
                     try:
-                        raw = torznab_search(
-                            indexer_id=indexer_id,
-                            query=mam_query if mam_query and indexer_id in mam_indexers else query,
-                            categories=cats,
-                            search_type="book",
-                        )
+                        raw = future.result()
                     except ProwlarrSearchError as e:
                         # One unreachable indexer must not sink the others, but it
                         # is not "no results" either - record it so the caller can
                         # report a failed search instead of an empty one.
+                        outcome.attempted += 1
                         outcome.failed += 1
                         outcome.last_error = str(e)
                         unanswered_indexer_ids.add(indexer_id)
                         continue
-                    if raw:
-                        outcome.results.extend(raw)
+                    if raw is None:  # not sent: the fallback ran out of budget
+                        continue
+                    outcome.attempted += 1
+                    outcome.results.extend(raw)
 
                 return outcome
 
