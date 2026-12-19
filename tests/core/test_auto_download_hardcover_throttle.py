@@ -37,8 +37,6 @@ def test_a_throttled_lookup_is_an_error_not_a_skip(monkeypatch):
 
 def test_the_lookup_uses_the_sync_token_when_no_metadata_key_is_set(monkeypatch):
     """Sync works with only the sync token, so the lookup it triggers must too."""
-    from shelfmark.core import hardcover_sync
-
     token = "hc_pat_" + "b" * 32
 
     class _Config:
@@ -52,7 +50,6 @@ def test_the_lookup_uses_the_sync_token_when_no_metadata_key_is_set(monkeypatch)
         return None
 
     monkeypatch.setattr("shelfmark.metadata_providers.hardcover.app_config", _Config())
-    monkeypatch.setattr(hardcover_sync, "app_config", _Config())
     monkeypatch.setattr(HardcoverProvider, "get_book", fake_get_book)
 
     auto_download.auto_download_request(

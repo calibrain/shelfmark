@@ -1763,13 +1763,7 @@ def auto_download_request(
     try:
         prov = providers.get(provider_name) if providers is not None else None
         if prov is None:
-            kwargs = get_provider_kwargs(provider_name)
-            if provider_name == "hardcover" and not kwargs.get("api_key"):
-                # Sync runs on the sync token alone, so the lookup it triggers must too.
-                from shelfmark.core.hardcover_sync import _configured_token
-
-                kwargs = {**kwargs, "api_key": _configured_token()}
-            prov = get_provider(provider_name, **kwargs)
+            prov = get_provider(provider_name, **get_provider_kwargs(provider_name))
             if providers is not None:
                 providers[provider_name] = prov
         book = prov.get_book(str(provider_id))
