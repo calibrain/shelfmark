@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -1512,6 +1513,21 @@ def test_a_broken_web_page_full_of_comments_fails_at_once() -> None:
     with pytest.raises(ValueError, match="does not parse as XML"):
         opds._read_document(body, BASE, BASE, "text/html")
     assert time.monotonic() - started < 1
+
+
+@pytest.mark.parametrize(
+    "lead", [b"<!--" + b"x" * 1_000_000 + b"-->", b" " * 1_000_000], ids=["comment", "blank space"]
+)
+def test_a_long_lead_before_the_start_tag_is_scanned_in_little_memory(lead: bytes) -> None:
+    """A regex that keeps state for each byte would need about 120 MB for this megabyte."""
+    body = lead + b"<p>"
+    tracemalloc.start()
+    try:
+        assert not opds._HTML_START.match(body)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 100_000
 
 
 def test_an_xhtml_title_is_read_as_its_text(monkeypatch: pytest.MonkeyPatch) -> None:

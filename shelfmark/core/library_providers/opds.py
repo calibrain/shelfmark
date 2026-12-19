@@ -182,11 +182,11 @@ _SERIES_LABEL = re.compile(r"^\s*(?P<label>[^:]{1,40}?)\s+\d+(?:\.\d+)?\s*:\s+\S
 # Broader titles such as "All" are left out because they could match a user's shelf.
 _CRAWLABLE_REL = f"{_OPDS}crawlable"
 # The start of an HTML document: a byte order mark, blank space and comments may come first.
-# A comment's body cannot contain "-->", so each comment ends where it must and a mismatch
-# costs one pass, not a search through every way of grouping the comments.
+# The atomic group ends each comment at its first "-->" and the possessive quantifiers never
+# give back, so a mismatch costs one pass and no memory for each byte passed over.
 _HTML_START = re.compile(
-    rb"(?:\xef\xbb\xbf)?(?:\s|<!--(?:[^-]|-(?!->))*-->)*<(?:!doctype\s+html|html)[\s>]",
-    re.IGNORECASE,
+    rb"(?:\xef\xbb\xbf)?\s*+(?:(?><!--.*?-->)\s*+)*+<(?:!doctype\s+html|html)[\s>]",
+    re.IGNORECASE | re.DOTALL,
 )
 _FULL_CATALOG_NAMES = ("all books", "all titles")
 _PAGING_ADVICE = (
