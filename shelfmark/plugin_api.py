@@ -31,6 +31,7 @@ from shelfmark.core.settings_registry import (
     register_on_save,
     register_settings,
 )
+from shelfmark.download.network import get_public_session
 from shelfmark.metadata_providers import (
     BookMetadata,
     CheckboxSearchField,
@@ -119,6 +120,7 @@ __all__ = [
     "TextSearchField",
     "build_filename",
     "config",
+    "get_public_session",
     "get_supported_formats_for",
     "register_group",
     "register_handler",

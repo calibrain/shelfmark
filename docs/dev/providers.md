@@ -93,6 +93,11 @@ source, handler and settings tab.
   built-in ones, in the order of the provider ids. A tab of a provider that provides only a
   metadata provider goes in the Metadata Providers group; other tabs stay among the release
   sources. A `group` you name yourself is kept.
+- **Outgoing requests**: fetch a website through `get_public_session()` (a `requests` session with
+  Shelfmark's proxy, Tor and DNS settings, that only reaches public addresses, so a redirect
+  cannot lead it onto your LAN). A provider that uses plain `requests` ignores those settings, and
+  from a network that blocks a site it will not get through. A service you configured yourself,
+  which may live on the LAN, is reached with plain `requests`.
 - **Secrets**: do not give a Test button the form's `current_values` if the tab holds a password.
   The core only protects the built-in tabs from sending a stored secret to an address the user
   just edited.
