@@ -612,6 +612,9 @@ ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
     ("general", "test_calibre_library"): (
         "reads the Calibre database path; the tab's token belongs to the Audiobookshelf test"
     ),
+    ("general", "test_grimmory_library"): (
+        "signs in with the saved Grimmory login from the Downloads tab and ignores form values for it"
+    ),
     ("general", "apply_cross_format_tags"): (
         "writes the tags with the saved Audiobookshelf settings and ignores the form values"
     ),
