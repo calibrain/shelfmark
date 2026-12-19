@@ -101,7 +101,7 @@ Also worth knowing:
   link or redirect elsewhere fails the read, so the credentials never leave the catalog.
 - **Ebooks only.** An entry with an ebook file (EPUB, PDF, MOBI/AZW, FB2, DjVu, CBZ/CBR,
   also inside a container) counts as owned, and so does one in a format Shelfmark does not
-  recognise. Audio-only entries and samples are skipped.
+  recognise. Audio-only entries, samples and offers to buy or subscribe are skipped.
 - **OPDS 1.x only.** An OPDS 2.0 (JSON) catalog is reported as unsupported.
 
 ## How a match is decided

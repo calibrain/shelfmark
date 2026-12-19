@@ -343,9 +343,7 @@ _ZIP = {"type_": "application/zip", "href": "/download/1.zip"}
         ),
         pytest.param(
             _acquisition(
-                rel="http://opds-spec.org/acquisition/buy",
-                type_="text/html",
-                href="/shop/1",
+                **_ZIP,
                 indirect=(
                     '<opds:indirectAcquisition type="application/zip">'
                     '<opds:indirectAcquisition type="audio/mpeg"/>'
@@ -368,6 +366,18 @@ _ZIP = {"type_": "application/zip", "href": "/download/1.zip"}
             ),
             "sample",
             id="a sample is not owning the book",
+        ),
+        pytest.param(
+            _acquisition(
+                rel="http://opds-spec.org/acquisition/buy", type_="text/html", href="/shop/1"
+            ),
+            "sample",
+            id="an offer to buy is not owning the book",
+        ),
+        pytest.param(
+            _acquisition(rel="subscribe", type_="text/html", href="/plans"),
+            "sample",
+            id="an offer to subscribe is not owning the book",
         ),
         pytest.param(
             _acquisition(type_="application/x-mobi8-ebook", href="/get/AZW3/1/lib")
@@ -1494,6 +1504,16 @@ def test_a_broken_feed_fails_rather_than_being_read_as_a_web_page(
         opds._crawl(opds._config())
 
 
+def test_a_broken_web_page_full_of_comments_fails_at_once() -> None:
+    """Comments before the start tag are scanned once, not regrouped on every mismatch."""
+    body = b"<!-- x -->" * 40 + b"<p>"
+    started = time.monotonic()
+
+    with pytest.raises(ValueError, match="does not parse as XML"):
+        opds._read_document(body, BASE, BASE, "text/html")
+    assert time.monotonic() - started < 1
+
+
 def test_an_xhtml_title_is_read_as_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
     entry = (
         '<entry><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">Dune</div></title>'
@@ -1753,7 +1773,7 @@ def test_the_test_button_reports_the_numbers_and_keeps_nothing(
     assert result["success"] is True
     assert "indexed 1 book(s) from 1 feed(s)" in result["message"]
     assert "1 audio-only item(s) skipped" in result["message"]
-    assert "1 sample-only item(s) skipped" in result["message"]
+    assert "1 sample- or purchase-only item(s) skipped" in result["message"]
     # Nothing is stored: a catalog tested but never saved must not answer for the saved one.
     assert library_index._cache["opds"].entries in (None, [])
 

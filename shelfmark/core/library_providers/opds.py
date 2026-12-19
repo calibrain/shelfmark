@@ -61,12 +61,14 @@ _ACCEPT = ", ".join(
 
 _OPDS = "http://opds-spec.org/"
 # OPDS 1.x spells the acquisition relations as URLs under opds-spec.org; 2.0 shortened them
-# to plain words. A sample or preview hands over part of the book, which is not ownership.
+# to plain words. A sample or preview hands over part of the book and an offer to buy or
+# subscribe none of it, so neither is ownership.
 _ACQUISITION_PREFIX = f"{_OPDS}acquisition"
 # "related" is not one: it links another page about the book (COPS: author and series
 # feeds), followed when typed as a feed.
-_ACQUISITION_RELS = frozenset({"acquisition", "download", "buy", "borrow", "subscribe"})
-_NOT_OWNERSHIP_RELS = frozenset({"sample", "preview"})
+_ACQUISITION_RELS = frozenset({"acquisition", "download", "borrow"})
+_NOT_OWNERSHIP_RELS = frozenset({"sample", "preview", "buy", "subscribe"})
+_NOT_OWNERSHIP_SUFFIXES = tuple(f"/{rel}" for rel in _NOT_OWNERSHIP_RELS)
 _PAGINATION_BACK_RELS = frozenset({"previous", "first", "last", "self"})
 # rel values that are worth no request: the same page by another name, a facet (the same
 # books in another order), an image, a login document, or the user's own shelf.
@@ -81,6 +83,7 @@ _NEVER_FOLLOW_RELS = frozenset(
         "describedby",
         *_PAGINATION_BACK_RELS,
         *_ACQUISITION_RELS,
+        *_NOT_OWNERSHIP_RELS,
     }
 )
 _NEVER_FOLLOW_PREFIXES = (
@@ -179,9 +182,11 @@ _SERIES_LABEL = re.compile(r"^\s*(?P<label>[^:]{1,40}?)\s+\d+(?:\.\d+)?\s*:\s+\S
 # Broader titles such as "All" are left out because they could match a user's shelf.
 _CRAWLABLE_REL = f"{_OPDS}crawlable"
 # The start of an HTML document: a byte order mark, blank space and comments may come first.
+# A comment's body cannot contain "-->", so each comment ends where it must and a mismatch
+# costs one pass, not a search through every way of grouping the comments.
 _HTML_START = re.compile(
-    rb"(?:\xef\xbb\xbf)?\s*(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html)[\s>]",
-    re.IGNORECASE | re.DOTALL,
+    rb"(?:\xef\xbb\xbf)?(?:\s|<!--(?:[^-]|-(?!->))*-->)*<(?:!doctype\s+html|html)[\s>]",
+    re.IGNORECASE,
 )
 _FULL_CATALOG_NAMES = ("all books", "all titles")
 _PAGING_ADVICE = (
@@ -408,7 +413,7 @@ def _is_acquisition_rel(rel: str) -> bool:
     if not rel or rel in _NOT_OWNERSHIP_RELS:
         return False
     if rel.startswith(_ACQUISITION_PREFIX):
-        return not rel.endswith(("/sample", "/preview"))
+        return not rel.endswith(_NOT_OWNERSHIP_SUFFIXES)
     return rel in _ACQUISITION_RELS
 
 
@@ -443,10 +448,10 @@ def _acquisition_links(element: Element) -> list[tuple[str, str]]:
 
 
 def _has_preview_link(element: Element) -> bool:
-    """Does this entry link a sample or a preview?"""
+    """Does this entry link a sample, a preview or an offer to buy or subscribe?"""
     return any(
         (rel := (link.get("rel") or "").strip().lower()) in _NOT_OWNERSHIP_RELS
-        or rel.endswith(("/sample", "/preview"))
+        or rel.endswith(_NOT_OWNERSHIP_SUFFIXES)
         for link in _children(element, "link")
     )
 
@@ -1080,7 +1085,7 @@ def check_connection(overrides: Mapping[str, Any] | None = None) -> dict[str, An
     if crawl.audio_only:
         parts.append(f"{crawl.audio_only} audio-only item(s) skipped")
     if crawl.samples:
-        parts.append(f"{crawl.samples} sample-only item(s) skipped")
+        parts.append(f"{crawl.samples} sample- or purchase-only item(s) skipped")
     if crawl.unclassified:
         parts.append(
             f"{crawl.unclassified} item(s) in a format Shelfmark does not recognize counted as owned"
