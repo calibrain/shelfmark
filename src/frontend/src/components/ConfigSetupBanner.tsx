@@ -1,5 +1,8 @@
 import { useCallback, useState } from 'react';
 
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+
 const STORAGE_KEY = 'cwa-config-banner-dismissed';
 
 interface ConfigSetupBannerProps {
@@ -54,6 +57,9 @@ export const ConfigSetupBanner = ({
     }, 150);
   }, [isControlledMode, onClose, setDismissed]);
 
+  useEscapeKey(isVisible, handleClose);
+  const dialogFocus = useDialogFocus();
+
   const handleContinue = useCallback(() => {
     setIsClosing(true);
     setTimeout(() => {
@@ -74,12 +80,14 @@ export const ConfigSetupBanner = ({
         type="button"
         className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
+        tabIndex={-1}
         aria-label="Close settings setup dialog"
       />
 
       {/* Modal */}
       <div
         className={`relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"

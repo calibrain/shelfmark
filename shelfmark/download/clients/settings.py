@@ -391,9 +391,9 @@ def _test_deluge_connection(current_values: dict[str, Any] | None = None) -> dic
 def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Test the rTorrent connection using current form values."""
     import ssl
-    from urllib.parse import quote, urlparse
 
     from shelfmark.core.config import config
+    from shelfmark.download.clients.rtorrent import split_rtorrent_login
 
     current_values = current_values or {}
 
@@ -414,15 +414,7 @@ def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> d
         return {"success": False, "message": f"Connection failed: {e!s}"}
 
     try:
-        # Add HTTP auth to URL if credentials provided. The userinfo is
-        # percent-encoded: a raw "/" or "#" in either value would move the host
-        # or end the authority, and the XML-RPC transport decodes it again
-        # before building the Authorization header.
-        if username and password:
-            parsed = urlparse(url)
-            userinfo = f"{quote(username, safe='')}:{quote(password, safe='')}"
-            url = f"{parsed.scheme}://{userinfo}@{parsed.netloc}{parsed.path}"
-
+        url, headers = split_rtorrent_login(url, username, password)
         rpc_url = url.rstrip("/")
         verify = get_ssl_verify(rpc_url)
         if rpc_url.startswith("https://") and not verify:
@@ -431,10 +423,10 @@ def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> d
             ssl_context.verify_mode = ssl.CERT_NONE
             rpc = xmlrpc_client.ServerProxy(
                 rpc_url,
-                transport=xmlrpc_client.SafeTransport(context=ssl_context),
+                transport=xmlrpc_client.SafeTransport(context=ssl_context, headers=headers),
             )
         else:
-            rpc = xmlrpc_client.ServerProxy(rpc_url)
+            rpc = xmlrpc_client.ServerProxy(rpc_url, headers=headers)
 
         version = rpc.system.client_version()
     except (xmlrpc_client.Error, RuntimeError, OSError, ValueError, TypeError) as e:

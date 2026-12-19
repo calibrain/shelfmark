@@ -210,3 +210,40 @@ def test_direct_download_handler_refuses_hostile_source_id(monkeypatch, tmp_path
     assert result is None
     assert seen == []
     assert victim.read_text() == "keep"
+
+
+def test_a_replaced_attempt_leaves_the_file_the_retry_downloads_to_the_same_path(
+    monkeypatch, tmp_path
+):
+    from shelfmark.core.queue import AttemptFlag
+    from shelfmark.release_sources.direct_download import handler as dd
+
+    def fake_download_book(book_info, book_path, progress_callback, cancel_flag, status_callback):
+        book_path.write_text("the retry's download")
+        # The task was cancelled and queued again while this attempt was downloading.
+        cancel_flag.replaced = True
+        cancel_flag.set()
+        return "https://example.com/file.epub"
+
+    monkeypatch.setattr(dd, "_download_book", fake_download_book)
+    monkeypatch.setattr(dd, "TMP_DIR", tmp_path)
+    monkeypatch.setattr(
+        config,
+        "get",
+        lambda key, default=None: "rename" if key == "FILE_ORGANIZATION" else default,
+    )
+    task = DownloadTask(
+        task_id="replaced",
+        source="direct_download",
+        title="Shared Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+    )
+
+    result = DirectDownloadHandler().download(
+        task, AttemptFlag(), lambda _progress: None, lambda _status, _message: None
+    )
+
+    assert result is None
+    assert (tmp_path / "A. Author - Shared Book (2024).epub").exists()

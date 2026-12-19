@@ -208,7 +208,7 @@ def build_notification_test_result(
                     "message": f"Personal notification route refused: {problem}.",
                 }
 
-    return send_test_notification(urls)
+    return send_test_notification(urls, personal=user_scope)
 
 
 def normalize_notification_routes(value: Any) -> list[dict[str, Any]]:
@@ -344,6 +344,14 @@ def notifications_settings() -> list[SettingsField]:
             style="primary",
             callback=_test_admin_notification_action,
         ),
+        HeadingField(
+            key="user_notifications_heading",
+            title="Default Routes for Users",
+            description=(
+                "Applied to every user who has not set personal routes. Unlike global routes, "
+                "these are sent once per user, so {User} and {Email} work here."
+            ),
+        ),
         TableField(
             key="USER_NOTIFICATION_ROUTES",
             label="",
@@ -374,6 +382,5 @@ def notifications_settings() -> list[SettingsField]:
             add_label="Add Route",
             empty_message="No routes configured.",
             user_overridable=True,
-            hidden_in_ui=True,
         ),
     ]

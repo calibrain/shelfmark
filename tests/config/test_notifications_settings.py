@@ -16,12 +16,13 @@ def test_notifications_tab_registers_expected_fields():
         "notifications_heading",
         "ADMIN_NOTIFICATION_ROUTES",
         "test_admin_notification",
+        "user_notifications_heading",
         "USER_NOTIFICATION_ROUTES",
     }
     assert expected.issubset(fields.keys())
 
     assert fields["USER_NOTIFICATION_ROUTES"].user_overridable is True
-    assert fields["USER_NOTIFICATION_ROUTES"].hidden_in_ui is True
+    assert fields["USER_NOTIFICATION_ROUTES"].hidden_in_ui is False
 
 
 def test_on_save_notifications_rejects_invalid_urls(monkeypatch):
@@ -114,8 +115,9 @@ def test_test_admin_notification_action_uses_current_unsaved_values(monkeypatch)
 
     captured: dict[str, object] = {}
 
-    def _fake_send_test_notification(urls):
+    def _fake_send_test_notification(urls, *, personal):
         captured["urls"] = urls
+        captured["personal"] = personal
         return {"success": True, "message": "ok"}
 
     monkeypatch.setattr(
@@ -138,3 +140,4 @@ def test_test_admin_notification_action_uses_current_unsaved_values(monkeypatch)
         "ntfys://ntfy.sh/shelfmark",
         "ntfys://ntfy.sh/errors",
     ]
+    assert captured["personal"] is False

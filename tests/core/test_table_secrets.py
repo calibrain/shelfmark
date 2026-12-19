@@ -637,7 +637,8 @@ def _install_route_sender(monkeypatch, result=None):
 
     sent: list[list[str]] = []
 
-    def _fake_send(urls):
+    def _fake_send(urls, **kwargs):
+        del kwargs
         sent.append(list(urls))
         return result or {"success": True, "message": "Test notification sent"}
 

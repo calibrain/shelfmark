@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { getMetadataBookInfo } from '../services/api';
@@ -89,6 +90,7 @@ export function RequestConfirmationModal({
   );
 }
 
+/** The open confirmation dialog, mounted fresh per request so its form state starts empty. */
 function RequestConfirmationModalSession({
   payload,
   extraPayloads = EMPTY_PAYLOADS,
@@ -112,6 +114,9 @@ function RequestConfirmationModalSession({
 
   useBodyScrollLock(Boolean(payload));
   useEscapeKey(Boolean(payload), handleClose);
+  // The note is the only text box, so the cursor starts there when notes are allowed.
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const dialogFocus = useDialogFocus(noteRef);
 
   const basePreview = useMemo(() => {
     return payload ? buildRequestConfirmationPreview(payload) : null;
@@ -210,6 +215,7 @@ function RequestConfirmationModalSession({
 
       <div
         className={`relative w-full max-w-xl rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"
@@ -306,6 +312,7 @@ function RequestConfirmationModalSession({
                 Note (optional)
               </label>
               <textarea
+                ref={noteRef}
                 id="request-note"
                 aria-label="Note (optional)"
                 value={note}

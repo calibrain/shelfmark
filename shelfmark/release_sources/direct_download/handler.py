@@ -12,6 +12,7 @@ from shelfmark.core.models import (
     normalize_format,
     resolve_staged_path,
 )
+from shelfmark.core.queue import is_replaced
 from shelfmark.download import network
 from shelfmark.release_sources import (
     BrowseRecord,
@@ -144,7 +145,8 @@ class DirectDownloadHandler(DownloadHandler):
             # Check for cancellation after download
             if cancel_flag.is_set():
                 logger.info("Download cancelled during download: %s", book_info.id)
-                if book_path.exists():
+                # A newer attempt at the same release downloads to the same path.
+                if book_path.exists() and not is_replaced(cancel_flag):
                     book_path.unlink()
                 status_callback("cancelled", "Cancelled")
                 return None

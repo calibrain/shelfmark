@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useMountEffect } from '../../hooks/useMountEffect';
@@ -197,6 +198,7 @@ const SettingsModalSession = ({
     >
   >({});
   const overrideSummaryRequestIdRef = useRef(0);
+  const dialogFocus = useDialogFocus();
 
   const handleClose = useCallback(() => {
     setShowMobileDetail(false);
@@ -396,7 +398,11 @@ const SettingsModalSession = ({
         />
         <div
           className="relative rounded-xl bg-(--bg) p-8 shadow-2xl"
+          {...dialogFocus}
           style={{ background: 'var(--bg)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
         >
           <div className="flex items-center gap-3">
             <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24">
@@ -436,7 +442,11 @@ const SettingsModalSession = ({
         />
         <div
           className="relative max-w-md rounded-xl bg-(--bg) p-8 shadow-2xl"
+          {...dialogFocus}
           style={{ background: 'var(--bg)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
         >
           <div className="space-y-4 text-center">
             <div className="text-red-500">
@@ -475,7 +485,11 @@ const SettingsModalSession = ({
         {tabSync}
         <div
           className={`fixed inset-0 z-50 flex flex-col ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
+          {...dialogFocus}
           style={{ background: 'var(--bg)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
         >
           {!showMobileDetail ? (
             <>
@@ -518,6 +532,7 @@ const SettingsModalSession = ({
 
       <div
         className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"

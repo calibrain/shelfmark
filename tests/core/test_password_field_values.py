@@ -78,7 +78,7 @@ def _stub_onboarding_save(monkeypatch):
 
     monkeypatch.setattr(onboarding, "save_config_file", _fake_save)
     monkeypatch.setattr(onboarding, "mark_onboarding_complete", lambda: True)
-    monkeypatch.setattr(app_config.config, "refresh", lambda: None, raising=False)
+    monkeypatch.setattr(app_config.config, "refresh", lambda **_kwargs: None, raising=False)
 
     return save_calls
 

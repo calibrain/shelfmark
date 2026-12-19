@@ -56,7 +56,7 @@ These environment variables are used at startup before the settings system loads
 | `HIDE_LOCAL_AUTH` | Hide the username/password login form when OIDC is active. | boolean | `false` |
 | `DISABLE_LOCAL_AUTH` | Disable username/password login and remove the local-admin prerequisite for OIDC. Implies HIDE_LOCAL_AUTH; with AUTH_METHOD=builtin, everyone is locked out until auth env vars are changed. | boolean | `false` |
 | `SHELFMARK_API_KEY` | Optional static API key. When set, requests carrying it as 'Authorization: Bearer <key>' (or X-Api-Key) are authenticated as an admin; browser sessions keep working. Unset = off. | string | `unset` |
-| `SHELFMARK_API_KEY_READONLY` | Optional second API key for dashboards and monitors. Send it like SHELFMARK_API_KEY. It can only GET /api/stats (counters only, no titles or user names). Every other request, and any write, is refused with 403, and it never gets a session. Unset = off. | string | `unset` |
+| `SHELFMARK_API_KEY_READONLY` | Optional second API key for dashboards and monitors. Send it like SHELFMARK_API_KEY. It can only GET /api/stats (counters and scheduler health, no titles or user names). Every other request, and any write, is refused with 403, and it never gets a session. Unset = off. | string | `unset` |
 | `OIDC_AUTO_REDIRECT` | Automatically redirect to the OIDC provider instead of showing the login page. | boolean | `false` |
 | `UMASK` | File creation mask for the app process, read by entrypoint.sh. The default 0022 gives files 644 and directories 755. | string (octal) | `0022` |
 | `DOCKERMODE` | Indicates the application is running inside a Docker container. | boolean | `false` |
@@ -151,7 +151,7 @@ Optional static API key. When set, requests carrying it as 'Authorization: Beare
 
 #### `SHELFMARK_API_KEY_READONLY`
 
-Optional second API key for dashboards and monitors. Send it like SHELFMARK_API_KEY. It can only GET /api/stats (counters only, no titles or user names). Every other request, and any write, is refused with 403, and it never gets a session. Unset = off.
+Optional second API key for dashboards and monitors. Send it like SHELFMARK_API_KEY. It can only GET /api/stats (counters and scheduler health, no titles or user names). Every other request, and any write, is refused with 403, and it never gets a session. Unset = off.
 
 - **Type:** string
 - **Default:** `unset`
@@ -315,6 +315,8 @@ Consecutive failed Tor watchdog probes before the container is reset. 2 tolerate
 | `AUDIOBOOKSHELF_URL` | Base URL reachable from the Shelfmark container (not the public URL). Often the host LAN IP, e.g. http://10.0.0.91:13378. | string | _none_ |
 | `AUDIOBOOKSHELF_TOKEN` | API token from Audiobookshelf (Settings > Users > your user > API Token). | string (secret) | _none_ |
 | `AUDIOBOOKSHELF_LIBRARY_IDS` | Comma-separated library IDs to check. Leave blank for all book libraries. | string | _none_ |
+| `CROSS_FORMAT_ABS_TAGGING_ENABLED` | Write the tag to Audiobookshelf on every sync cycle. The API token's user needs the 'Can update' permission. Off, the preview button still works. | boolean | `false` |
+| `CROSS_FORMAT_ABS_TAG` | The tag to put on audiobooks whose ebook is in Calibre. | string | `ebook-in-library` |
 | `SUPPORTED_FORMATS` | Book formats to include in search results. ZIP/RAR archives are extracted automatically and book files are used if found. | string (comma-separated) | `epub,mobi,azw3,fb2,djvu,cbz,cbr` |
 | `SUPPORTED_AUDIOBOOK_FORMATS` | Audiobook formats to include in search results. ZIP/RAR archives are extracted automatically and audiobook files are used if found. | string (comma-separated) | `m4b,mp3,m4a,mp4,flac,ogg,wma,aac,wav,opus,zip,rar` |
 
@@ -401,6 +403,24 @@ Comma-separated library IDs to check. Leave blank for all book libraries.
 
 - **Type:** string
 - **Default:** _none_
+
+#### `CROSS_FORMAT_ABS_TAGGING_ENABLED`
+
+**Tag audiobooks whose ebook is in Calibre**
+
+Write the tag to Audiobookshelf on every sync cycle. The API token's user needs the 'Can update' permission. Off, the preview button still works.
+
+- **Type:** boolean
+- **Default:** `false`
+
+#### `CROSS_FORMAT_ABS_TAG`
+
+**Audiobookshelf tag**
+
+The tag to put on audiobooks whose ebook is in Calibre.
+
+- **Type:** string
+- **Default:** `ebook-in-library`
 
 #### `SUPPORTED_FORMATS`
 
@@ -1130,19 +1150,20 @@ Custom label for the OIDC sign-in button on the login page.
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
 | `HARDCOVER_SYNC_ENABLED` | Periodically sync the selected Hardcover shelves into requests. | boolean | `false` |
-| `HARDCOVER_SYNC_TOKEN` | Bearer token for your Hardcover account. Leave blank to reuse the token from the Hardcover metadata provider. | string (secret) | _none_ |
+| `HARDCOVER_SYNC_TOKEN` | Bearer token for your Hardcover account. Leave blank to reuse the token from the Hardcover metadata provider. Each user can connect their own account instead, in which case their shelf syncs to requests they own and this token is the fallback for everyone else. | string (secret) | _none_ |
 | `HARDCOVER_SYNC_STATUSES` | Which Hardcover reading shelf to pull from. | string (choice) | `1` |
 | `HARDCOVER_SYNC_CONTENT_TYPE` | Content type for synced requests. "Ebooks and audiobooks" creates one request of each per shelf book; every request is checked against its own library and downloaded with its own format guard and source priority. | string (choice) | `audiobook` |
 | `HARDCOVER_SYNC_INTERVAL` | How often the scheduled sync runs (minimum 1 minute). | number | `6` |
 | `HARDCOVER_SYNC_INTERVAL_UNIT` | Whether the sync interval is measured in minutes or hours. | string (choice) | `hours` |
-| `AUTO_DOWNLOAD_ENABLED` | Auto-approve and auto-download matching releases for Hardcover requests. Another user's request is only approved this way where their request policy already lets them download directly; the rest wait for an admin. | boolean | `false` |
+| `AUTO_DOWNLOAD_ENABLED` | Auto-approve and auto-download matching releases for Hardcover requests. Another user's request is only approved this way where their request policy already lets them download directly; the rest wait for an admin, unless the book is already in a library you check, which closes them. | boolean | `false` |
+| `AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS` | For users on Request Book, who leave the choice of release to an admin, pick the release automatically as an admin would: the same strict match, library check and retries as above, on every source not blocked for them. A request nothing matches stays pending for an admin. Requests under Request Release, and blocked ones, are not touched. Needs automatic downloads to be on. | boolean | `false` |
 | `AUTO_DOWNLOAD_SOURCE_PRIORITY` | Drag to set which release sources are tried first for audiobook requests. The first source with a strict match wins. Disabled sources are skipped. | JSON array | _empty list_ |
 | `AUTO_DOWNLOAD_EBOOK_SOURCE_PRIORITY` | Drag to set which release sources are tried first for ebook requests. The first source with a strict match wins. Disabled sources are skipped. | JSON array | _empty list_ |
 | `AUTO_DOWNLOAD_MIN_SEEDERS` | Skip torrent releases with fewer seeders than this. | number | `1` |
 | `AUTO_DOWNLOAD_RETRY_DAYS` | A synced request whose download failed, or was interrupted (a restart, say), goes back to pending after this many days and is tried again, a few per pass. A release that failed is not picked again, and a request is given up on after three failed retries. A download the stall timer cancelled counts as failed; one cancelled by a person, and rejected requests, are never retried. 0 turns retries off. | number | `7` |
 | `AUTO_DOWNLOAD_FAILURE_RETRY_MINUTES` | A download that failed, or that was given up on (stalled, no seeders), goes back to pending this many minutes later and another release is chosen, without waiting for the retry days above or the next sync cycle. The release that failed is not picked again, and a request is given up on after three failed attempts. 0 turns this off. | number | `0` |
 | `AUTO_DOWNLOAD_RETRY_FAILED_RELEASE_DAYS` | A release that failed or stalled is kept out of the search for this many days, then it may be picked again. A torrent that stalled can be revived by new seeds, so a failure should not shut a book out for good. A request is still given up on after three failed attempts. | number | `7` |
-| `AUTO_DOWNLOAD_BACKOFF_MAX_DAYS` | A request that no source has a match for is searched every cycle at first. After three passes in a row with no match it is searched once a day, then every two days, and at most this often apart. A match, or Sync now, starts it over. 0 searches every unmatched request every cycle. | number | `3` |
+| `AUTO_DOWNLOAD_BACKOFF_MAX_DAYS` | A request that no source has a match for is searched every cycle at first. After three passes in a row with no match it is searched once a day, then every two days, and at most this often apart. A match, or either sync button, starts it over. 0 searches every unmatched request every cycle. | number | `3` |
 | `AUTO_DOWNLOAD_EXISTENCE_CHECK_ENABLED` | An audiobook request that stays unmatched is looked up on Audible (US and UK) through your Audiobookshelf server. Either way it stays pending and its reason says what the store answered (with the ASIN when listed), for you to decline or keep; it is checked again after a week. A lookup that fails decides nothing. Needs the Audiobookshelf URL and token below. | boolean | `false` |
 | `AUTO_DOWNLOAD_EXISTENCE_CHECK_AFTER_PASSES` | How many consecutive passes with no strict match a request goes through before the store is asked. A pass that matched, or a reopen, starts the count over. | number | `3` |
 | `AUTO_DOWNLOAD_AUDIOBOOK_MIN_SIZE_PERCENT` | A copy of an audiobook smaller than this share of the largest copy found for the same book is probably a lower-bitrate copy. It is tried after the others, and a single m4b that small is not preferred over a fuller set of chapter files. 0 turns the check off. | number | `67` |
@@ -1163,7 +1184,7 @@ Periodically sync the selected Hardcover shelves into requests.
 
 **Hardcover API Token**
 
-Bearer token for your Hardcover account. Leave blank to reuse the token from the Hardcover metadata provider.
+Bearer token for your Hardcover account. Leave blank to reuse the token from the Hardcover metadata provider. Each user can connect their own account instead, in which case their shelf syncs to requests they own and this token is the fallback for everyone else.
 
 - **Type:** string (secret)
 - **Default:** _none_
@@ -1212,7 +1233,16 @@ Whether the sync interval is measured in minutes or hours.
 
 **Enable automatic downloads**
 
-Auto-approve and auto-download matching releases for Hardcover requests. Another user's request is only approved this way where their request policy already lets them download directly; the rest wait for an admin.
+Auto-approve and auto-download matching releases for Hardcover requests. Another user's request is only approved this way where their request policy already lets them download directly; the rest wait for an admin, unless the book is already in a library you check, which closes them.
+
+- **Type:** boolean
+- **Default:** `false`
+
+#### `AUTO_DOWNLOAD_FULFIL_BOOK_REQUESTS`
+
+**Also fulfil users' book requests**
+
+For users on Request Book, who leave the choice of release to an admin, pick the release automatically as an admin would: the same strict match, library check and retries as above, on every source not blocked for them. A request nothing matches stays pending for an admin. Requests under Request Release, and blocked ones, are not touched. Needs automatic downloads to be on.
 
 - **Type:** boolean
 - **Default:** `false`
@@ -1279,7 +1309,7 @@ A release that failed or stalled is kept out of the search for this many days, t
 
 **Longest wait between searches for an unmatched request (days)**
 
-A request that no source has a match for is searched every cycle at first. After three passes in a row with no match it is searched once a day, then every two days, and at most this often apart. A match, or Sync now, starts it over. 0 searches every unmatched request every cycle.
+A request that no source has a match for is searched every cycle at first. After three passes in a row with no match it is searched once a day, then every two days, and at most this often apart. A match, or either sync button, starts it over. 0 searches every unmatched request every cycle.
 
 - **Type:** number
 - **Default:** `3`
@@ -1429,6 +1459,7 @@ Local and private addresses (LAN IPs, Docker service names, .local/.lan hosts) a
 | `MAIN_LOOP_SLEEP_TIME` | How often the download queue is checked for new items. | number | `5` |
 | `DOWNLOAD_PROGRESS_UPDATE_INTERVAL` | How often download progress is broadcast to the UI. | number | `1` |
 | `CUSTOM_SCRIPT` | Path to a script to run after each successful download. Must be executable. | string | _none_ |
+| `CUSTOM_SCRIPT_PRE_DELIVERY` | Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives. | boolean | `false` |
 | `CUSTOM_SCRIPT_PATH_MODE` | Pass the path to the custom script as an absolute path or relative to the destination folder. | string (choice) | `absolute` |
 | `CUSTOM_SCRIPT_JSON_PAYLOAD` | Send a JSON payload to the script via stdin. Useful for multi-file imports (audiobooks) or richer metadata without relying on path parsing. | boolean | `false` |
 | `DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT` | How long to wait after a torrent or usenet client reports completion for the completed file path to become visible to Shelfmark. Increase this for seedbox or remote-sync workflows. | number | `60` |
@@ -1503,6 +1534,15 @@ Path to a script to run after each successful download. Must be executable.
 
 - **Type:** string
 - **Default:** _none_
+
+#### `CUSTOM_SCRIPT_PRE_DELIVERY`
+
+**Also Run Before Folder Delivery**
+
+Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `CUSTOM_SCRIPT_PATH_MODE`
 
@@ -2224,6 +2264,7 @@ Maximum number of files to request per search (1-200). Results are then filtered
 | `IRC_CHANNEL` | Channel name without the # prefix. Used for all searches unless a separate audiobook channel is configured below. | string | _none_ |
 | `IRC_NICK` | Your IRC nickname (required). Must be unique on the IRC network. | string | _none_ |
 | `IRC_SEARCH_BOT` | The search bot to address queries to (required). Searches are sent as "@<bot> <query>". | string | _none_ |
+| `IRC_JOIN_DELAY` | How long to wait after joining the channel before sending a search or download request. Search bots ignore requests from a nick that has only just joined, so a shorter wait makes the first search on a new connection come back empty. A connection already in the channel does not wait. | number | `8` |
 | `IRC_AUDIOBOOK_CHANNEL` | Optional. Channel name (without the # prefix) for networks that index audiobooks separately, such as Undernet's bookz. Leave blank (the usual setting) to search the main channel above for audiobooks too. | string | _none_ |
 | `IRC_AUDIOBOOK_SEARCH_BOT` | Optional. Search bot for the audiobook channel. Leave blank to reuse the main search bot above. Only used when an audiobook channel is set. | string | _none_ |
 | `IRC_CACHE_TTL` | How long to keep cached search results before they expire. | string (choice) | `2592000` |
@@ -2288,6 +2329,16 @@ The search bot to address queries to (required). Searches are sent as "@<bot> <q
 - **Type:** string
 - **Default:** _none_
 - **Required:** Yes
+
+#### `IRC_JOIN_DELAY`
+
+**Wait after joining (seconds)**
+
+How long to wait after joining the channel before sending a search or download request. Search bots ignore requests from a nick that has only just joined, so a shorter wait makes the first search on a new connection come back empty. A connection already in the channel does not wait.
+
+- **Type:** number
+- **Default:** `8`
+- **Constraints:** min: 0, max: 60
 
 #### `IRC_AUDIOBOOK_CHANNEL`
 

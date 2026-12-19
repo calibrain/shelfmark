@@ -5,7 +5,10 @@ These tests mock the xmlrpc library to test the client logic
 without requiring a running rTorrent instance.
 """
 
+import base64
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -946,3 +949,122 @@ class TestRTorrentClientGetDownloadPath:
             path = client.get_download_path("nonexistent")
 
             assert path is None
+
+
+@pytest.fixture
+def refusing_rtorrent():
+    """Run a local server that answers every XML-RPC call with a 401."""
+    received: list[str | None] = []
+
+    class _Refuse(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            received.append(self.headers.get("Authorization"))
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), _Refuse)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"127.0.0.1:{server.server_port}/RPC2", received
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=5)
+
+
+def _basic(login):
+    return "Basic " + base64.b64encode(login.encode()).decode()
+
+
+@pytest.mark.parametrize(
+    ("userinfo", "username", "password", "sent"),
+    [
+        ("", "alice", "se/cret#1", "alice:se/cret#1"),
+        ("bob:se%2Fcret%231@", "", "", "bob:se/cret#1"),
+        ("old:login@", "alice", "se/cret#1", "alice:se/cret#1"),
+    ],
+)
+def test_a_refused_login_is_not_quoted_in_any_error(
+    monkeypatch, refusing_rtorrent, userinfo, username, password, sent
+):
+    """The client, its statuses and the Test action report a refusal without the login."""
+    address, received = refusing_rtorrent
+    config_values = {
+        "RTORRENT_URL": f"http://{userinfo}{address}",
+        "RTORRENT_USERNAME": username,
+        "RTORRENT_PASSWORD": password,
+    }
+    monkeypatch.setattr(
+        "shelfmark.download.clients.rtorrent.config.get",
+        make_config_getter(config_values),
+    )
+
+    from shelfmark.download.clients.rtorrent import RTorrentClient
+    from shelfmark.download.clients.settings import _test_rtorrent_connection
+
+    client = RTorrentClient()
+    messages = [
+        client.test_connection()[1],
+        client.get_status("a" * 40).message,
+        _test_rtorrent_connection(dict(config_values))["message"],
+    ]
+    with pytest.raises(Exception, match="401") as add_error:
+        client.add_download("magnet:?xt=urn:btih:" + "a" * 40, "Book")
+    messages.append(str(add_error.value))
+
+    assert len(received) >= len(messages)
+    assert set(received) == {_basic(sent)}
+    for message in messages:
+        assert "401" in str(message)
+        assert address in str(message)
+        for fragment in ("alice", "bob", "cret", "old:login", "@"):
+            assert fragment not in str(message)
+
+
+@pytest.mark.parametrize(
+    ("url", "username", "password", "clean_url", "sent"),
+    [
+        ("http://host:8080/RPC2", "", "", "http://host:8080/RPC2", None),
+        ("http://host/RPC2", "alice", "", "http://host/RPC2", None),
+        ("http://carol@host/RPC2", "alice", "", "http://host/RPC2", "carol"),
+        ("https://u:p@[::1]:8080/RPC2", "", "", "https://[::1]:8080/RPC2", "u:p"),
+        ("http://@host/RPC2", "", "", "http://host/RPC2", None),
+        ("http://host/RPC2", "caf\u00e9", "p%2Fss", "http://host/RPC2", "caf\u00e9:p%2Fss"),
+    ],
+)
+def test_split_rtorrent_login(url, username, password, clean_url, sent):
+    """The URL loses its login, and the header carries what the transport used to send."""
+    from shelfmark.download.clients.rtorrent import split_rtorrent_login
+
+    expected = [("Authorization", _basic(sent))] if sent else []
+
+    assert split_rtorrent_login(url, username, password) == (clean_url, expected)
+
+
+def test_unverified_https_transport_carries_the_login(monkeypatch):
+    """ServerProxy drops its headers when given a transport, so the transport takes them."""
+    import xmlrpc.client
+
+    from shelfmark.download.clients import rtorrent
+
+    transports = []
+
+    class _Transport(xmlrpc.client.SafeTransport):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            transports.append(kwargs)
+
+    monkeypatch.setattr(rtorrent, "get_ssl_verify", lambda _url: False)
+    fake = MagicMock()
+    fake.SafeTransport = _Transport
+    monkeypatch.setattr(rtorrent, "get_hardened_xmlrpc_client", lambda: fake)
+    headers = [("Authorization", _basic("alice:secret"))]
+
+    rtorrent._create_rtorrent_server_proxy("https://host/RPC2", headers)
+
+    assert transports[0]["headers"] == headers
+    assert "transport" in fake.ServerProxy.call_args.kwargs

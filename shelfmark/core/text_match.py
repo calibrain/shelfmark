@@ -224,6 +224,35 @@ def strip_alternate_title(title: str) -> str:
     return match.group("main")
 
 
+def is_genre_descriptor(text: str) -> bool:
+    """Whether a subtitle only names the kind of book: "A Novel", "An Epic Fantasy"."""
+    normalized = text.strip().lower()
+
+    # e.g. "A Novel", "An Epic Fantasy", etc. These add noise to indexer queries.
+    if normalized in {"a novel", "a novella", "a story", "a memoir"}:
+        return True
+
+    # Descriptive subtitles like "A [Name] Novel", "An [Name] Mystery", etc.
+    genre_words = (
+        "novel",
+        "novella",
+        "story",
+        "memoir",
+        "tale",
+        "thriller",
+        "mystery",
+        "romance",
+        "adventure",
+        "epic",
+        "saga",
+        "chronicle",
+        "fantasy",
+        "novel-in-stories",
+    )
+    genre_pattern = "|".join(re.escape(w) for w in genre_words)
+    return bool(re.match(rf"^an?\s+.+\s+({genre_pattern})$", normalized))
+
+
 def title_tokens_match(
     title: str | None,
     haystack_tokens: set[str],

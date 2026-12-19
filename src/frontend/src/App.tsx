@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
-import { ActivitySidebar } from './components/activity';
+import { ActivitySidebar, SeriesGapModal } from './components/activity';
 import { AdvancedFilters } from './components/AdvancedFilters';
 import { ConfigSetupBanner } from './components/ConfigSetupBanner';
 import { DetailsModal } from './components/DetailsModal';
@@ -686,6 +686,7 @@ function App() {
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selfSettingsOpen, setSelfSettingsOpen] = useState(false);
+  const [seriesGapsOpen, setSeriesGapsOpen] = useState(false);
   const [configBannerOpen, setConfigBannerOpen] = useState(false);
 
   // Wire up logout callback to clear search state
@@ -704,6 +705,7 @@ function App() {
     resetActivity();
     setSettingsOpen(false);
     setSelfSettingsOpen(false);
+    setSeriesGapsOpen(false);
   }, [handleLogout, resetActivity, resetSearchResultsState]);
 
   const handleSettingsClick = useCallback(() => {
@@ -2197,6 +2199,11 @@ function App() {
           setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
           if (label !== undefined) {
             updateSearchFieldValue(activeQueryOption.field.key, value, label);
+          } else {
+            // Typing replaces a picked suggestion, so clear the pick. The typed text lives in
+            // searchInput; a stale label would be shown over it on every keystroke, and a stale
+            // value would be sent by searches that fall back to the stored field values.
+            updateSearchFieldValue(activeQueryOption.field.key, '');
           }
           return;
         }
@@ -2843,6 +2850,9 @@ function App() {
         onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
         onPinnedOpenChange={setSidebarPinnedOpen}
         pinnedTopOffset={headerHeight}
+        onOpenSeriesGaps={
+          requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
+        }
       />
 
       <ToastContainer toasts={toasts} />
@@ -2861,6 +2871,15 @@ function App() {
         onClose={() => setSelfSettingsOpen(false)}
         onShowToast={showToast}
         onSettingsSaved={handleSettingsSaved}
+      />
+
+      <SeriesGapModal
+        isOpen={seriesGapsOpen}
+        onClose={() => setSeriesGapsOpen(false)}
+        onShowToast={showToast}
+        onRequested={() => {
+          void refreshActivitySnapshot();
+        }}
       />
 
       {/* Auto-show banner on startup for users without config */}

@@ -1,6 +1,7 @@
 """NetworkSession applies the Settings → Network proxy and TLS rules to every request."""
 
 import contextlib
+import urllib.request
 
 import pytest
 
@@ -513,3 +514,44 @@ def test_a_direct_send_with_proxies_none_leaves_a_container_proxy_to_requests(
     session().send(requests.Request("GET", "https://api.example.org/").prepare(), proxies=None)
 
     assert hops == [("https://api.example.org/", "http://container-proxy:3", True)]
+
+
+@pytest.mark.parametrize(
+    ("settings", "environment", "url", "expected"),
+    [
+        ({}, {}, "https://site.example/", None),
+        # NO_PROXY alone is no proxy. requests reports it in the same mapping.
+        ({}, {"NO_PROXY": "nas.example"}, "https://site.example/", None),
+        ({}, {"HTTPS_PROXY": "http://env:1"}, "https://site.example/", "http://env:1"),
+        ({}, {"HTTPS_PROXY": "http://env:1"}, "http://site.example/", None),
+        ({}, {"HTTPS_PROXY": "http://env:1"}, "https://192.168.1.5/", None),
+        (
+            {"PROXY_MODE": "socks5", "SOCKS5_PROXY": "socks5://set:1"},
+            {"HTTPS_PROXY": "http://env:1"},
+            "https://site.example/",
+            "socks5://set:1",
+        ),
+        (
+            {"PROXY_MODE": "http", "HTTP_PROXY": "http://set:1", "NO_PROXY": "site.example"},
+            {},
+            "https://site.example/",
+            None,
+        ),
+    ],
+)
+def test_proxy_for_names_the_proxy_a_request_would_use(
+    monkeypatch, settings, environment, url, expected
+):
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    # macOS adds the system's proxy settings to these.
+    monkeypatch.setattr("requests.utils.getproxies", urllib.request.getproxies_environment)
+    monkeypatch.setattr("requests.utils.proxy_bypass", urllib.request.proxy_bypass_environment)
+    monkeypatch.setattr(
+        network.app_config, "get", lambda key, default=None: settings.get(key, default)
+    )
+
+    assert network.proxy_for(url) == expected

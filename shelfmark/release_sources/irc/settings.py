@@ -98,6 +98,20 @@ def irc_settings() -> list[SettingsField]:
             required=True,
             env_supported=True,
         ),
+        NumberField(
+            key="IRC_JOIN_DELAY",
+            label="Wait after joining (seconds)",
+            default=8,
+            min_value=0,
+            max_value=60,
+            description=(
+                "How long to wait after joining the channel before sending a search or "
+                "download request. Search bots ignore requests from a nick that has only just "
+                "joined, so a shorter wait makes the first search on a new connection come "
+                "back empty. A connection already in the channel does not wait."
+            ),
+            env_supported=True,
+        ),
         HeadingField(
             key="audiobook_heading",
             title="Audiobooks",

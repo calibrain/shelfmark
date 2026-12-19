@@ -25,7 +25,7 @@ def _resolves(*addresses: str):
         del host, port, args, kwargs
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (addr, 0)) for addr in addresses]
 
-    return patch("shelfmark.core.notifications.socket.getaddrinfo", side_effect=_getaddrinfo)
+    return patch("socket.getaddrinfo", side_effect=_getaddrinfo)
 
 
 class TestRouteUrlProblem:
@@ -90,7 +90,7 @@ class TestRouteUrlProblem:
             assert user_route_url_problem("ntfys://ntfy.example.com/topic") is not None
 
     def test_a_name_that_does_not_resolve_has_nothing_to_connect_to(self):
-        with patch("shelfmark.core.notifications.socket.getaddrinfo", side_effect=OSError):
+        with patch("socket.getaddrinfo", side_effect=OSError):
             assert user_route_url_problem("ntfys://nowhere.invalid/topic") is None
 
 
@@ -146,6 +146,7 @@ class TestSending:
             )
 
         assert send.call_args.args[2] == ["json://10.0.0.5:8080/hook"]
+        assert send.call_args.kwargs == {"personal": False}
 
     def test_the_send_checks_again(self):
         with patch.object(notifications, "_send_admin_event") as send:
@@ -157,6 +158,7 @@ class TestSending:
             )
 
         assert send.call_args.args[2] == ["discord://1234567890/abcdefghijk"]
+        assert send.call_args.kwargs == {"personal": True}
 
     def test_admin_routes_are_not_restricted(self):
         with (
@@ -252,7 +254,7 @@ class TestTestEndpoint:
             resp = client.post(self.URL, json=body)
 
         assert resp.status_code == 200
-        send.assert_called_once_with([self.DEFAULT_ROUTE])
+        send.assert_called_once_with([self.DEFAULT_ROUTE], personal=False)
 
     def test_edited_routes_are_checked_even_while_inheriting_the_default(self, client):
         edited = "mailtos://user:pass@10.0.0.5?to=b@example.com"

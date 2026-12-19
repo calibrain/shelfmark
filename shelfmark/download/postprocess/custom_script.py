@@ -27,6 +27,12 @@ logger = setup_logger(__name__)
 
 DEFAULT_CUSTOM_SCRIPT_TIMEOUT_SECONDS = 300  # 5 minutes
 
+# The phase that runs before a folder delivery and can block it.
+PRE_TRANSFER_PHASE = "pre_transfer"
+# Well inside the orchestrator's 5-minute stall timeout, so a slow check ends as a script
+# timeout rather than as a stalled download.
+PRE_TRANSFER_SCRIPT_TIMEOUT_SECONDS = 60
+
 
 def resolve_custom_script_target(target_path: Path, destination: Path, path_mode: str) -> Path:
     """Resolve the path that should be passed as the custom script argument.
@@ -74,13 +80,18 @@ class CustomScriptTransferSummary:
 
 @dataclass(frozen=True)
 class CustomScriptContext:
-    """Runtime context exposed to custom post-process scripts."""
+    """Runtime context exposed to custom post-process scripts.
+
+    ``source_paths`` are the files about to be delivered (``PRE_TRANSFER_PHASE`` only);
+    ``final_paths`` are the files an output delivered (every other phase).
+    """
 
     task: DownloadTask
     phase: str
     output_mode: str
     destination: Path | None = None
     final_paths: list[Path] = field(default_factory=list)
+    source_paths: list[Path] = field(default_factory=list)
     target_path: Path | None = None
     organization_mode: str | None = None
     transfer: CustomScriptTransferSummary | None = None
@@ -199,7 +210,12 @@ def run_custom_script(
             exc.returncode,
             stderr,
         )
-        status_callback("error", f"Custom script failed: {stderr[:100]}")
+        outcome = (
+            "Blocked by custom script"
+            if execution.phase == PRE_TRANSFER_PHASE
+            else "Custom script failed"
+        )
+        status_callback("error", f"{outcome}: {stderr[:100]}")
         return False
     else:
         return True
@@ -229,6 +245,12 @@ def _choose_custom_script_target(
 def _build_custom_script_payload(
     context: CustomScriptContext, *, target_path: Path
 ) -> dict[str, Any]:
+    # Nothing has been delivered before the transfer, so there are no final paths to report.
+    files = (
+        {"source_paths": [str(p) for p in context.source_paths]}
+        if context.phase == PRE_TRANSFER_PHASE
+        else {"final_paths": [str(p) for p in context.final_paths]}
+    )
     payload: dict[str, Any] = {
         "version": 1,
         "phase": context.phase,
@@ -254,7 +276,7 @@ def _build_custom_script_payload(
         "paths": {
             "destination": str(context.destination) if context.destination else None,
             "target": str(target_path),
-            "final_paths": [str(p) for p in context.final_paths],
+            **files,
         },
     }
 
@@ -283,15 +305,21 @@ def maybe_run_custom_script(
     The output handler provides a `CustomScriptContext` describing what it did.
     This function is responsible for choosing the script target, building the
     optional JSON payload, and executing the script.
+
+    ``PRE_TRANSFER_PHASE`` is opt-in, and False from it means the delivery is blocked.
     """
     script_path = getattr(core_config.config, "CUSTOM_SCRIPT", None)
     if not isinstance(script_path, str) or not script_path.strip():
         return True
 
+    is_pre_transfer = context.phase == PRE_TRANSFER_PHASE
+    if is_pre_transfer and not core_config.config.get("CUSTOM_SCRIPT_PRE_DELIVERY", False):
+        return True
+
     target_path = _choose_custom_script_target(
         explicit_target=context.target_path,
         destination=context.destination,
-        final_paths=context.final_paths,
+        final_paths=context.source_paths if is_pre_transfer else context.final_paths,
     )
     if not target_path:
         logger.warning(
@@ -302,9 +330,13 @@ def maybe_run_custom_script(
 
     configured_path_mode = core_config.config.get("CUSTOM_SCRIPT_PATH_MODE", "absolute")
     path_mode = configured_path_mode if isinstance(configured_path_mode, str) else "absolute"
+    if is_pre_transfer:
+        # The files are not in the destination yet, so no path is relative to it.
+        path_mode = "absolute"
 
+    # The payload's phase is how a script tells this run from the one after delivery.
     payload: dict[str, Any] | None = None
-    if core_config.config.get("CUSTOM_SCRIPT_JSON_PAYLOAD", False):
+    if is_pre_transfer or core_config.config.get("CUSTOM_SCRIPT_JSON_PAYLOAD", False):
         payload = _build_custom_script_payload(context, target_path=target_path)
 
     # If no destination is available for this output, fall back to the target's
@@ -335,6 +367,16 @@ def maybe_run_custom_script(
         )
         log_plan_steps(context.task.task_id, steps)
 
+    if is_pre_transfer:
+        status_callback("resolving", "Running custom script before delivery")
+
     return run_custom_script(
-        execution, task_id=context.task.task_id, status_callback=status_callback
+        execution,
+        task_id=context.task.task_id,
+        status_callback=status_callback,
+        timeout_seconds=(
+            PRE_TRANSFER_SCRIPT_TIMEOUT_SECONDS
+            if is_pre_transfer
+            else DEFAULT_CUSTOM_SCRIPT_TIMEOUT_SECONDS
+        ),
     )

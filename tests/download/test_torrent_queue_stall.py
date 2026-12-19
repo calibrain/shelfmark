@@ -320,6 +320,13 @@ def test_usenet_does_not_get_the_torrent_stall_window() -> None:
     assert rec.graces == []
 
 
+def test_a_usenet_job_waiting_in_its_clients_queue_gets_the_queue_grace_too() -> None:
+    # SABnzbd reports a job behind others as "Queued", which its client maps to QUEUED.
+    rec = _poll([_status(Q)] * 3, clock=[5.0, 5.0, 6.0], protocol="usenet")
+
+    assert rec.graces == [bh.QUEUE_GRACE_SECONDS]
+
+
 def test_the_minimum_window_is_derived_from_the_orchestrators_timeout() -> None:
     from shelfmark.download import orchestrator
     from shelfmark.download.activity import STALL_TIMEOUT_SECONDS

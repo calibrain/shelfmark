@@ -220,6 +220,7 @@ export const Dropdown = ({
       ? createPortal(
           <div
             ref={panelRef}
+            data-focus-scope="floating"
             className={`${panelChromeClassName} ${panelClassName ?? ''}`}
             style={{
               position: 'fixed',

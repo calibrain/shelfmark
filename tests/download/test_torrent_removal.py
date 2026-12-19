@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from shelfmark.core.models import DownloadTask
+from shelfmark.core.queue import AttemptFlag
 from shelfmark.download.clients import DownloadState, DownloadStatus
 from shelfmark.release_sources.prowlarr.handler import ProwlarrHandler
 
@@ -37,16 +38,20 @@ Q, D = DownloadState.QUEUED, DownloadState.DOWNLOADING
 # --- removing a torrent that never started -----------------------------------------------
 
 
-def _cancel(status: DownloadStatus, *, existing: bool, protocol: str = "torrent") -> MagicMock:
+def _cancel(
+    status: DownloadStatus, *, existing: bool, protocol: str = "torrent", replaced: bool = False
+) -> MagicMock:
     client = MagicMock()
     client.name = "qbittorrent"
     client.find_existing.return_value = ("dl", status) if existing else None
     client.add_download.return_value = "dl"
     client.remove.return_value = True
-    cancel = Event()
+    cancel = AttemptFlag()
 
     def get_status(_id: str) -> DownloadStatus:
         cancel.set()  # the user cancels while the download is being polled
+        # Or the task is retried meanwhile, and the queue replaces this attempt.
+        cancel.replaced = replaced
         return status
 
     client.get_status.side_effect = get_status
@@ -70,6 +75,49 @@ def test_a_cancelled_torrent_that_downloaded_nothing_is_removed(state: DownloadS
     client = _cancel(_status(state, 0.0), existing=False)
 
     client.remove.assert_called_once_with("dl", delete_files=True)
+
+
+@pytest.mark.parametrize("protocol", ["torrent", "usenet"])
+def test_a_replaced_attempt_leaves_the_job_to_the_retry(protocol: str) -> None:
+    """The retry finds the same job in the client and joins it, so it must not be removed."""
+    client = _cancel(_status(Q, 0.0), existing=False, protocol=protocol, replaced=True)
+
+    client.remove.assert_not_called()
+
+
+def test_a_replaced_attempt_does_not_act_on_the_status_it_was_waiting_for() -> None:
+    """A status that comes back after the retry joined the job is the retry's to act on."""
+    failed = _status(DownloadState.ERROR, 0.0, complete=True)
+    client = _cancel(failed, existing=False, protocol="usenet", replaced=True)
+
+    client.remove.assert_not_called()
+
+
+def test_an_attempt_replaced_while_looking_for_its_job_adds_none() -> None:
+    """Its retry adds the job itself; one added now would be a duplicate nobody removes."""
+    client = MagicMock()
+    client.name = "sabnzbd"
+    cancel = AttemptFlag()
+
+    def find_existing(*_args, **_kwargs):
+        cancel.replaced = True
+        cancel.set()
+
+    client.find_existing.side_effect = find_existing
+    release = {"protocol": "usenet", "downloadUrl": "https://indexer.example/nzb"}
+    with (
+        patch("shelfmark.release_sources.prowlarr.handler.get_release", return_value=release),
+        patch("shelfmark.release_sources.prowlarr.handler.get_client", return_value=client),
+    ):
+        result = ProwlarrHandler().download(
+            task=DownloadTask(task_id="c", source="prowlarr", title="Book"),
+            cancel_flag=cancel,
+            progress_callback=lambda _p: None,
+            status_callback=_Recorder().status,
+        )
+
+    assert result is None
+    client.add_download.assert_not_called()
 
 
 def test_a_cancelled_torrent_with_data_is_left_for_seeding() -> None:

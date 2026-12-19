@@ -2,7 +2,7 @@
 
 import requests
 
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 
 _CHALLENGE_HTML = (
     "<html><head><title>Checking your browser before accessing z-lib.gd</title>"

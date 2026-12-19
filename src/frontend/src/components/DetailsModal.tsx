@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMountEffect } from '../hooks/useMountEffect';
 import type { Book, ButtonStateInfo } from '../types';
@@ -64,6 +65,7 @@ export const DetailsModal = ({
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);
+  const dialogFocus = useDialogFocus();
 
   const hasBookTargets = Boolean(book && isMetadataBook(book) && bookSupportsTargets(book));
 
@@ -167,6 +169,7 @@ export const DetailsModal = ({
         aria-label="Close details"
       />
       <div
+        {...dialogFocus}
         className={`details-container relative z-10 h-full w-full sm:h-auto ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         role="dialog"
         aria-modal="true"

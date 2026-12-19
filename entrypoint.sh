@@ -88,6 +88,44 @@ if [ "$USING_TOR" = "true" ] && [ "$USING_WIREGUARD" = "true" ]; then
     exit 1
 fi
 
+# --- iptables backend selection ---
+# The image uses iptables-legacy, which tor.sh and wireguard.sh were written against.
+# A kernel built without the legacy tables rejects every call ("Table does not exist"),
+# and under `set -e` that stops both scripts. On such a kernel use the nft backend, but
+# only when legacy is unusable and nft works, so hosts that work today are untouched.
+iptables_backend_works() {
+    local backend="$1" table
+    shift
+    for table in "$@"; do
+        "$backend" -t "$table" -L -n >/dev/null 2>&1 || return 1
+    done
+}
+
+# Each family is judged on its own: a host where legacy IPv4 is unusable may still have a
+# working legacy ip6tables, and that one is left alone.
+use_nft_when_legacy_fails() {
+    local tool="$1"
+    shift
+    if iptables_backend_works "${tool}-legacy" "$@"; then
+        return 0
+    fi
+    if iptables_backend_works "${tool}-nft" "$@"; then
+        echo "[*] ${tool}-legacy is not usable on this kernel; using ${tool}-nft."
+        update-alternatives --set "$tool" "/usr/sbin/${tool}-nft" >/dev/null \
+            || echo "[!] Could not switch ${tool} to the nft backend." >&2
+    fi
+}
+
+select_iptables_backend() {
+    use_nft_when_legacy_fails iptables filter nat
+    use_nft_when_legacy_fails ip6tables filter
+}
+# --- end iptables backend selection ---
+
+if [ "$RUN_AS_NON_ROOT" != "true" ] && { [ "$USING_TOR" = "true" ] || [ "$USING_WIREGUARD" = "true" ]; }; then
+    select_iptables_backend
+fi
+
 if [ "$USING_TOR" = "true" ]; then
     if [ "$RUN_AS_NON_ROOT" = "true" ]; then
         echo "USING_TOR=true requires the container to start as root." >&2
