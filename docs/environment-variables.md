@@ -22,6 +22,7 @@ This document lists all configuration options that can be set via environment va
 - [AudiobookBay](#audiobookbay)
 - [Libgen Search](#libgen-search)
 - [Webshare.cz](#websharecz)
+- [Alexandria](#alexandria)
 - [IRC](#irc)
 - [Download Clients](#download-clients)
 - [Metadata Providers](#metadata-providers)
@@ -2251,6 +2252,48 @@ Maximum number of files to request per search (1-200). Results are then filtered
 - **Type:** number
 - **Default:** `50`
 - **Constraints:** min: 1, max: 200
+
+</details>
+
+## Alexandria
+
+| Variable | Description | Type | Default |
+|----------|-------------|------|---------|
+| `ALEXANDRIA_ENABLED` | Search a self-hosted Alexandria index of Anna's Archive metadata and download individual books through it. Requires a running Alexandria server. | boolean | `false` |
+| `ALEXANDRIA_URL` | Base URL of the Alexandria server, for example http://localhost:8473. | string | `http://localhost:8473` |
+| `ALEXANDRIA_MAX_RESULTS` | Maximum number of records to request per search (1-100). | number | `25` |
+
+<details>
+<summary>Detailed descriptions</summary>
+
+#### `ALEXANDRIA_ENABLED`
+
+**Enable Alexandria**
+
+Search a self-hosted Alexandria index of Anna's Archive metadata and download individual books through it. Requires a running Alexandria server.
+
+- **Type:** boolean
+- **Default:** `false`
+
+#### `ALEXANDRIA_URL`
+
+**Alexandria URL**
+
+Base URL of the Alexandria server, for example http://localhost:8473.
+
+- **Type:** string
+- **Default:** `http://localhost:8473`
+- **Required:** Yes
+
+#### `ALEXANDRIA_MAX_RESULTS`
+
+**Max Results**
+
+Maximum number of records to request per search (1-100).
+
+- **Type:** number
+- **Default:** `25`
+- **Constraints:** min: 1, max: 100
 
 </details>
 

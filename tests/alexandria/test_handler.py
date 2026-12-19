@@ -1,0 +1,439 @@
+"""Tests for AlexandriaHandler: prepare, status polling, streaming, cancel and cleanup."""
+
+import threading
+from unittest.mock import MagicMock, patch
+
+import requests
+
+from shelfmark.core.config import config
+from shelfmark.core.models import DownloadTask
+from shelfmark.core.queue import AttemptFlag
+from shelfmark.release_sources.alexandria import handler as alexandria_handler
+from shelfmark.release_sources.alexandria.handler import AlexandriaHandler
+
+_RECORD_ID = "473d40b9629d69b60a48e2fd0dd30b9b"
+_TOKEN = "bf62c1b16bf35428cd7a6c335e5c1cc3"
+_BASE_URL = "http://192.168.1.7:8473"
+_BODY = b"x" * 20480
+_STAGED_NAME = "J. R. R. Tolkien - The Hobbit (2012).epub"
+
+
+def _task(task_id=f"alexandria:{_RECORD_ID}", fmt="epub"):
+    return DownloadTask(
+        task_id=task_id,
+        source="alexandria",
+        title="The Hobbit",
+        author="J. R. R. Tolkien",
+        year="2012",
+        format=fmt,
+        size="420.1 KB",
+    )
+
+
+def _prepared(**overrides):
+    payload = {
+        "url": f"/api/downloads/{_TOKEN}",
+        "filename": "The Hobbit.epub",
+        "bytes": len(_BODY),
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _snapshot(**overrides):
+    payload = {
+        "peers": 0,
+        "connecting": 0,
+        "speed_bps": 0,
+        "progress_bytes": 0,
+        "total_bytes": 0,
+        "finished": False,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _response(payload=None, *, status=200, body=b"", text=""):
+    response = MagicMock()
+    response.status_code = status
+    response.headers = {}
+    response.text = text
+    if payload is not None:
+        response.json.return_value = payload
+    else:
+        response.json.side_effect = ValueError("no json")
+    response.iter_content.return_value = (
+        [body[i : i + 4096] for i in range(0, len(body), 4096)] if body else []
+    )
+    response.__enter__.return_value = response
+    response.__exit__.return_value = False
+    return response
+
+
+class _FakeSession:
+    """Minimal requests-session double routing the three Alexandria calls."""
+
+    def __init__(
+        self,
+        *,
+        prepared=None,
+        post_response=None,
+        statuses=None,
+        stream=None,
+        post_error=None,
+        status_error=None,
+        stream_error=None,
+        on_status=None,
+    ):
+        self.prepared_response = post_response or _response(
+            prepared if prepared is not None else _prepared()
+        )
+        self.statuses = list(statuses or [])
+        self.stream = stream if stream is not None else _response(body=_BODY)
+        self.post_error = post_error
+        self.status_error = status_error
+        self.stream_error = stream_error
+        self.on_status = on_status
+        self.post_calls = []
+        self.status_calls = []
+        self.stream_calls = []
+        self.delete_calls = []
+        self.delete_side_effect = None
+
+    def post(self, url, **kwargs):
+        self.post_calls.append((url, kwargs))
+        if self.post_error is not None:
+            raise self.post_error
+        return self.prepared_response
+
+    def get(self, url, **kwargs):
+        if url.endswith("/status"):
+            self.status_calls.append((url, kwargs))
+            if self.status_error is not None:
+                raise self.status_error
+            response = (
+                self.statuses.pop(0) if self.statuses else _response(_snapshot(finished=True))
+            )
+            if isinstance(response, Exception):
+                raise response
+            if self.on_status is not None:
+                self.on_status()
+            return response
+        self.stream_calls.append((url, kwargs))
+        if self.stream_error is not None:
+            raise self.stream_error
+        return self.stream
+
+    def delete(self, url, **kwargs):
+        self.delete_calls.append((url, kwargs))
+        if self.delete_side_effect is not None:
+            raise self.delete_side_effect
+        return _response(status=204)
+
+
+def _run(
+    tmp_path,
+    session,
+    *,
+    task=None,
+    cancel=None,
+    config_values=None,
+):
+    status = MagicMock()
+    progress = MagicMock()
+    values = {
+        "ALEXANDRIA_URL": _BASE_URL,
+        "FILE_ORGANIZATION": "rename",
+    }
+    values.update(config_values or {})
+    with (
+        patch.object(alexandria_handler, "TMP_DIR", tmp_path),
+        patch.object(alexandria_handler, "_POLL_INTERVAL", 0),
+        patch.object(config, "get", side_effect=lambda k, d=None: values.get(k, d)),
+        patch("shelfmark.download.network.get_session", return_value=session),
+    ):
+        result = AlexandriaHandler().download(
+            task or _task(), cancel or threading.Event(), progress, status
+        )
+    return result, status, progress
+
+
+def test_download_prepares_polls_and_streams_into_tmp_dir(tmp_path):
+    session = _FakeSession(
+        statuses=[
+            _response(
+                _snapshot(
+                    peers=2,
+                    speed_bps=2048,
+                    progress_bytes=10240,
+                    total_bytes=20480,
+                    finished=False,
+                )
+            ),
+            _response(
+                _snapshot(
+                    progress_bytes=20480,
+                    total_bytes=20480,
+                    finished=True,
+                )
+            ),
+        ]
+    )
+
+    result, status, progress = _run(tmp_path, session)
+
+    expected = tmp_path / _STAGED_NAME
+    assert result == str(expected)
+    assert expected.read_bytes() == _BODY
+    assert session.post_calls == [
+        (f"{_BASE_URL}/api/downloads", {"json": {"id": _RECORD_ID}, "timeout": (10, 90)})
+    ]
+    assert [url for url, _ in session.status_calls] == [
+        f"{_BASE_URL}/api/downloads/{_TOKEN}/status",
+        f"{_BASE_URL}/api/downloads/{_TOKEN}/status",
+    ]
+    assert session.stream_calls == [
+        (
+            f"{_BASE_URL}/api/downloads/{_TOKEN}",
+            {"stream": True, "timeout": (10, 60)},
+        )
+    ]
+    assert session.delete_calls == [(f"{_BASE_URL}/api/downloads/{_TOKEN}", {"timeout": (5, 10)})]
+    progress.assert_any_call(50.0)
+    progress.assert_called_with(100.0)
+    status.assert_any_call("resolving", "Fetching torrent metadata via Alexandria")
+    status.assert_any_call("downloading", "")
+    status.assert_any_call("downloading", "50% (2.0 KB/s)")
+    assert not any(call.args[0] == "error" for call in status.call_args_list)
+
+
+def test_download_uses_alexandria_filename_when_organization_none(tmp_path):
+    session = _FakeSession(statuses=[_response(_snapshot(finished=True))])
+    result, _, _ = _run(
+        tmp_path,
+        session,
+        config_values={"FILE_ORGANIZATION": "none"},
+    )
+    assert result == str(tmp_path / "The Hobbit.epub")
+    assert (tmp_path / "The Hobbit.epub").read_bytes() == _BODY
+    assert session.delete_calls
+
+
+def test_download_sanitizes_alexandria_filename_when_organization_none(tmp_path):
+    session = _FakeSession(
+        prepared=_prepared(filename="../../evil/The Hobbit.epub"),
+        statuses=[_response(_snapshot(finished=True))],
+    )
+    result, _, _ = _run(tmp_path, session, config_values={"FILE_ORGANIZATION": "none"})
+    assert result == str(tmp_path / "The Hobbit.epub")
+    assert not (tmp_path.parent / "evil").exists()
+
+
+def test_download_falls_back_to_record_id_when_filename_missing(tmp_path):
+    session = _FakeSession(
+        prepared=_prepared(filename=""),
+        statuses=[_response(_snapshot(finished=True))],
+    )
+    result, _, _ = _run(tmp_path, session, config_values={"FILE_ORGANIZATION": "none"})
+    assert result == str(tmp_path / f"{_RECORD_ID}.epub")
+
+
+def test_download_cancel_before_start_releases_nothing(tmp_path):
+    cancel = threading.Event()
+    cancel.set()
+    session = _FakeSession()
+    result, status, _ = _run(tmp_path, session, cancel=cancel)
+
+    assert result is None
+    assert session.post_calls == []
+    assert session.delete_calls == []
+    status.assert_called_with("cancelled", "Cancelled")
+
+
+def test_download_cancel_during_poll_releases_token(tmp_path):
+    cancel = threading.Event()
+    session = _FakeSession(
+        statuses=[_response(_snapshot(progress_bytes=1024, total_bytes=20480))],
+        on_status=cancel.set,
+    )
+    result, status, _ = _run(tmp_path, session, cancel=cancel)
+
+    assert result is None
+    assert session.stream_calls == []
+    assert session.delete_calls == [(f"{_BASE_URL}/api/downloads/{_TOKEN}", {"timeout": (5, 10)})]
+    status.assert_any_call("cancelled", "Cancelled")
+
+
+def test_download_cancel_mid_stream_removes_partial_file(tmp_path):
+    cancel = threading.Event()
+
+    def chunks():
+        yield b"x" * 4096
+        cancel.set()
+        yield b"y" * 4096
+
+    stream = _response(body=_BODY)
+    stream.iter_content.return_value = chunks()
+    session = _FakeSession(
+        statuses=[_response(_snapshot(finished=True))],
+        stream=stream,
+    )
+    result, status, _ = _run(tmp_path, session, cancel=cancel)
+
+    assert result is None
+    assert not (tmp_path / _STAGED_NAME).exists()
+    assert session.delete_calls
+    status.assert_any_call("cancelled", "Cancelled")
+
+
+def test_download_replaced_attempt_keeps_shared_staged_file(tmp_path):
+    cancel = AttemptFlag()
+
+    def enter(_response_self=None):
+        # The retry was queued while the finished status was being polled.
+        cancel.replaced = True
+        cancel.set()
+        return stream
+
+    existing = tmp_path / _STAGED_NAME
+    existing.write_bytes(b"retry" * 2000)
+    stream = _response(body=_BODY)
+    stream.__enter__.side_effect = enter
+    session = _FakeSession(
+        statuses=[_response(_snapshot(finished=True))],
+        stream=stream,
+    )
+    result, _, _ = _run(tmp_path, session, cancel=cancel)
+
+    assert result is None
+    assert existing.read_bytes() == b"retry" * 2000
+
+
+def test_download_prepare_error_reports_and_skips_status(tmp_path):
+    session = _FakeSession(
+        post_response=_response({"error": "This requires 308.36 GiB to be downloaded."}, status=400)
+    )
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert session.status_calls == []
+    assert session.delete_calls == []
+    status.assert_called_with("error", "This requires 308.36 GiB to be downloaded.")
+
+
+def test_download_prepare_connection_error_reports(tmp_path):
+    session = _FakeSession(post_error=requests.ConnectionError("connection refused"))
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert session.delete_calls == []
+    assert status.call_args.args[0] == "error"
+    assert "Alexandria download failed: connection refused" in status.call_args.args[1]
+
+
+def test_download_invalid_prepare_link_is_rejected(tmp_path):
+    session = _FakeSession(prepared=_prepared(url="/api/downloads/not-a-token"))
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert session.status_calls == []
+    assert session.delete_calls == []
+    status.assert_called_with("error", "Alexandria returned an invalid download link")
+
+
+def test_download_invalid_record_id_is_rejected(tmp_path):
+    session = _FakeSession()
+    result, status, _ = _run(tmp_path, session, task=_task(task_id="alexandria:"))
+
+    assert result is None
+    assert session.post_calls == []
+    status.assert_called_with("error", "Invalid Alexandria release id")
+
+
+def test_download_status_error_reports_and_releases_token(tmp_path):
+    session = _FakeSession(
+        statuses=[
+            _response(
+                _snapshot(
+                    progress_bytes=1024,
+                    total_bytes=20480,
+                    error="torrent entered an error state",
+                )
+            )
+        ]
+    )
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert session.stream_calls == []
+    assert session.delete_calls == [(f"{_BASE_URL}/api/downloads/{_TOKEN}", {"timeout": (5, 10)})]
+    status.assert_called_with("error", "torrent entered an error state")
+
+
+def test_download_status_http_error_reports_and_releases_token(tmp_path):
+    session = _FakeSession(statuses=[_response({"error": "download link expired"}, status=404)])
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    status.assert_called_with("error", "download link expired")
+    assert session.delete_calls
+
+
+def test_download_stream_http_error_cleans_up(tmp_path):
+    session = _FakeSession(
+        statuses=[_response(_snapshot(finished=True))],
+        stream=_response({"error": "this file is not downloaded yet"}, status=500),
+    )
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert status.call_args.args == ("error", "this file is not downloaded yet")
+    assert not (tmp_path / _STAGED_NAME).exists()
+    assert session.delete_calls
+
+
+def test_download_stream_connection_error_cleans_up(tmp_path):
+    session = _FakeSession(
+        statuses=[_response(_snapshot(finished=True))],
+        stream_error=requests.ConnectionError("reset by peer"),
+    )
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert status.call_args.args[0] == "error"
+    assert "Alexandria download failed: reset by peer" in status.call_args.args[1]
+    assert not (tmp_path / _STAGED_NAME).exists()
+    assert session.delete_calls
+
+
+def test_download_too_small_file_is_rejected_and_removed(tmp_path):
+    session = _FakeSession(
+        statuses=[_response(_snapshot(finished=True))],
+        stream=_response(body=b"tiny"),
+    )
+    result, status, _ = _run(tmp_path, session)
+
+    assert result is None
+    assert status.call_args.args == ("error", "Alexandria returned an invalid file")
+    assert not (tmp_path / _STAGED_NAME).exists()
+    assert session.delete_calls
+
+
+def test_download_hostile_format_cannot_escape_tmp_dir(tmp_path):
+    tmp_dir = tmp_path / "tmp"
+    tmp_dir.mkdir()
+    (tmp_path / "config").mkdir()
+    task = _task(fmt="/../config/x")
+    session = _FakeSession(statuses=[_response(_snapshot(finished=True))])
+    result, _, _ = _run(tmp_dir, session, task=task)
+
+    assert not (tmp_path / "config" / "x").exists()
+    assert isinstance(result, str)
+    assert result.startswith(str(tmp_dir))
+
+
+def test_release_token_failure_is_ignored(tmp_path):
+    session = _FakeSession(statuses=[_response(_snapshot(finished=True))])
+    session.delete_side_effect = requests.ConnectionError("gone")
+    result, _, _ = _run(tmp_path, session)
+    assert isinstance(result, str)
