@@ -32,6 +32,12 @@ ACTION_SECRET_DESTINATIONS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[s
         ("AUDIOBOOKSHELF_TOKEN",),
         ("AUDIOBOOKSHELF_URL",),
     ),
+    ("general", "test_opds_library"): (
+        ("OPDS_PASSWORD",),
+        # Feed Paths can name another host (a full URL or a //host path), so it is a
+        # destination like the URL.
+        ("OPDS_URL", "OPDS_FEED_PATHS"),
+    ),
     ("general", "preview_cross_format_tags"): (
         ("AUDIOBOOKSHELF_TOKEN",),
         ("AUDIOBOOKSHELF_URL",),

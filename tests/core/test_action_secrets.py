@@ -547,6 +547,100 @@ def test_rtorrent_changed_url_with_a_stored_password_of_slashes_or_spaces_is_blo
     assert calls == []
 
 
+def _opds_recorder(monkeypatch):
+    """Replace the OPDS walk with one that records the form values it was handed."""
+    calls: list[dict] = []
+
+    def _fake_check_connection(current_values):
+        calls.append(dict(current_values))
+        return {"success": True, "message": "indexed 1 book(s)"}
+
+    monkeypatch.setattr(
+        "shelfmark.core.library_providers.opds.check_connection", _fake_check_connection
+    )
+    return calls
+
+
+OPDS_STORED = {
+    "OPDS_URL": "http://opds.local:8083/opds",
+    "OPDS_PASSWORD": "stored-password",
+    "OPDS_FEED_PATHS": "new,recent",
+}
+
+
+def test_changed_opds_url_without_credentials_is_blocked(monkeypatch):
+    """An OPDS URL change cannot borrow the stored password."""
+    _stored_config(monkeypatch, OPDS_STORED)
+    calls = _opds_recorder(monkeypatch)
+
+    result = execute_action(
+        "general",
+        "test_opds_library",
+        {"OPDS_URL": NEW_URL, "OPDS_PASSWORD": ""},
+    )
+
+    assert result["success"] is False
+    assert "OPDS Password" in result["message"]
+    assert calls == []
+
+
+def test_changed_opds_feed_paths_without_credentials_is_blocked(monkeypatch):
+    """Feed Paths decide where the walk starts too: a full URL can name another host."""
+    _stored_config(monkeypatch, OPDS_STORED)
+    calls = _opds_recorder(monkeypatch)
+
+    result = execute_action(
+        "general",
+        "test_opds_library",
+        {
+            "OPDS_URL": OPDS_STORED["OPDS_URL"],
+            "OPDS_FEED_PATHS": "http://other-host.example/feed",
+            "OPDS_PASSWORD": "",
+        },
+    )
+
+    assert result["success"] is False
+    assert calls == []
+
+
+def test_changed_opds_feed_paths_with_the_password_retyped_is_not_blocked(monkeypatch):
+    """A password entered with the new feed list is what the user meant to test."""
+    _stored_config(monkeypatch, OPDS_STORED)
+    calls = _opds_recorder(monkeypatch)
+    form = {
+        "OPDS_URL": OPDS_STORED["OPDS_URL"],
+        "OPDS_FEED_PATHS": "http://other-host.example/feed",
+        "OPDS_PASSWORD": "new-password",
+    }
+
+    result = execute_action("general", "test_opds_library", form)
+
+    assert result["success"] is True
+    # execute_action drops the tab's blank password fields before the callback.
+    assert calls == [{k: v for k, v in form.items() if v}]
+
+
+def test_saved_opds_address_and_paths_with_blank_secrets_still_tests_the_saved_setup(
+    monkeypatch,
+):
+    """Nothing about the address changed, so the blank boxes mean the saved secrets."""
+    _stored_config(monkeypatch, OPDS_STORED)
+    calls = _opds_recorder(monkeypatch)
+
+    result = execute_action(
+        "general",
+        "test_opds_library",
+        {
+            "OPDS_URL": OPDS_STORED["OPDS_URL"],
+            "OPDS_FEED_PATHS": OPDS_STORED["OPDS_FEED_PATHS"],
+            "OPDS_PASSWORD": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert len(calls) == 1
+
+
 def _action_accepts_current_values(field):
     if not isinstance(field, ActionButton) or field.callback is None:
         return False
@@ -610,7 +704,8 @@ def test_fixed_destination_secrets_are_password_fields():
 # ACTION_SECRET_DESTINATIONS: it sends no secret, or only to a host fixed in code.
 ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
     ("general", "test_calibre_library"): (
-        "reads the Calibre database path; the tab's token belongs to the Audiobookshelf test"
+        "reads the Calibre database path; the tab's tokens belong to the Audiobookshelf "
+        "and OPDS tests"
     ),
     ("general", "apply_cross_format_tags"): (
         "writes the tags with the saved Audiobookshelf settings and ignores the form values"
