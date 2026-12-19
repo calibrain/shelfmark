@@ -20,7 +20,7 @@ from shelfmark.core.settings_registry import (
 )
 from shelfmark.core.utils import get_hardened_xmlrpc_client, normalize_http_url
 from shelfmark.download.activity import STALL_TIMEOUT_SECONDS
-from shelfmark.download.clients._coercion import config_text
+from shelfmark.download.clients._coercion import normalize_http_header_value
 from shelfmark.download.network import NetworkSession, get_session, get_ssl_verify
 
 try:
@@ -453,11 +453,11 @@ def _test_nzbget_connection(current_values: dict[str, Any] | None = None) -> dic
     )
     password = _resolve_string_setting(current_values, config.get, "NZBGET_PASSWORD")
     # An explicitly blank form value previews clearing the saved override.
-    user_agent = config_text(
+    user_agent = normalize_http_header_value(
         current_values["NZBGET_USER_AGENT"]
         if "NZBGET_USER_AGENT" in current_values
         else config.get("NZBGET_USER_AGENT", "")
-    ).strip()
+    )
 
     if not raw_url:
         return {"success": False, "message": "NZBGet URL is required"}

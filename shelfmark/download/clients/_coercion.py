@@ -1,6 +1,10 @@
 """Shared coercion helpers for download client config and option values."""
 
+import re
+
 from shelfmark.core.utils import is_audiobook, normalize_http_url
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def config_text(value: object, default: str = "") -> str:
@@ -10,6 +14,11 @@ def config_text(value: object, default: str = "") -> str:
     if isinstance(value, str):
         return value
     return str(value)
+
+
+def normalize_http_header_value(value: object) -> str:
+    """Strip ASCII control characters and surrounding whitespace from a header value."""
+    return _CONTROL_CHAR_RE.sub("", config_text(value)).strip()
 
 
 def resolve_download_dir(

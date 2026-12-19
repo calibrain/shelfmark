@@ -47,7 +47,7 @@ def test_custom_user_agent_sent_with_nzb_fetch(monkeypatch):
         }
 
 
-@pytest.mark.parametrize("empty_user_agent", ["", " \t "])
+@pytest.mark.parametrize("empty_user_agent", ["", " \t ", "\r\n", " \x00\n "])
 def test_default_user_agent_is_not_overridden(monkeypatch, empty_user_agent):
     client = _client(monkeypatch, empty_user_agent)
     response = MagicMock()
@@ -59,12 +59,30 @@ def test_default_user_agent_is_not_overridden(monkeypatch, empty_user_agent):
 
 
 @pytest.mark.parametrize(
+    "raw_user_agent", ["  MyAllowed\r\nClient/1.0  ", "MyAllowed\x00Client/1.0\x7f"]
+)
+def test_control_characters_are_stripped_from_user_agent(monkeypatch, raw_user_agent):
+    client = _client(monkeypatch, raw_user_agent)
+    response = MagicMock()
+    response.content = b"NZB"
+    with patch("shelfmark.download.clients.nzbget.get_session") as session:
+        session.return_value.get.return_value = response
+        with patch.object(client, "_rpc_call", return_value=42):
+            assert client.add_download("https://example.org/book.nzb", "book") == "42"
+        assert session.return_value.get.call_args.kwargs["headers"] == {
+            "User-Agent": "MyAllowedClient/1.0"
+        }
+
+
+@pytest.mark.parametrize(
     ("form_values", "expected_headers"),
     [
         ({}, {"User-Agent": "SavedClient/1.0"}),
         ({"NZBGET_USER_AGENT": "  FormClient/2.0  "}, {"User-Agent": "FormClient/2.0"}),
+        ({"NZBGET_USER_AGENT": "  Form\r\nClient/2.0  "}, {"User-Agent": "FormClient/2.0"}),
         ({"NZBGET_USER_AGENT": ""}, None),
         ({"NZBGET_USER_AGENT": "  "}, None),
+        ({"NZBGET_USER_AGENT": "\r\n\t"}, None),
     ],
 )
 def test_connection_uses_effective_user_agent(monkeypatch, form_values, expected_headers):

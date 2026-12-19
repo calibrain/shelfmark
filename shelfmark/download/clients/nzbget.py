@@ -16,7 +16,11 @@ from shelfmark.download.clients import (
     register_client,
     with_retry,
 )
-from shelfmark.download.clients._coercion import config_text, normalize_http_config_url
+from shelfmark.download.clients._coercion import (
+    config_text,
+    normalize_http_config_url,
+    normalize_http_header_value,
+)
 from shelfmark.download.network import get_session
 
 logger = setup_logger(__name__)
@@ -48,7 +52,7 @@ class NZBGetClient(DownloadClient):
         self.username = config_text(config.get("NZBGET_USERNAME", "nzbget"), "nzbget")
         self.password = config_text(config.get("NZBGET_PASSWORD", ""))
         self._category = config_text(config.get("NZBGET_CATEGORY", "Books"), "Books")
-        self.user_agent = config_text(config.get("NZBGET_USER_AGENT", "")).strip()
+        self.user_agent = normalize_http_header_value(config.get("NZBGET_USER_AGENT", ""))
 
     @staticmethod
     def is_configured() -> bool:
