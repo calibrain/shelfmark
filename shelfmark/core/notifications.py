@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import re
-import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
@@ -22,6 +20,7 @@ except ImportError:  # pragma: no cover - exercised in tests via monkeypatch
 
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.notification_guard import host_is_public, restrict_to_public_addresses
 from shelfmark.core.request_helpers import is_plain_email_address, normalize_positive_int
 
 if TYPE_CHECKING:
@@ -98,6 +97,16 @@ class NotificationContext:
     error_message: str | None = None
 
 
+def _sendable_url(raw_url: object) -> str:
+    """The URL as it is handed to Apprise.
+
+    Strips invisible/non-ASCII characters that can sneak in via copy-paste (zero-width spaces,
+    smart quotes, non-breaking spaces, etc.). These pass Apprise URL validation but cause
+    UnicodeEncodeError when requests tries to latin-1 encode credentials for Basic Auth headers.
+    """
+    return str(raw_url or "").strip().encode("ascii", errors="ignore").decode("ascii").strip()
+
+
 def _normalize_urls(value: object) -> list[str]:
     if value is None:
         return []
@@ -114,14 +123,7 @@ def _normalize_urls(value: object) -> list[str]:
     normalized: list[str] = []
     seen: set[str] = set()
     for raw_url in raw_values:
-        url = str(raw_url or "").strip()
-        if not url:
-            continue
-        # Strip invisible/non-ASCII characters that can sneak in via copy-paste
-        # (zero-width spaces, smart quotes, non-breaking spaces, etc.).
-        # These pass Apprise URL validation but cause UnicodeEncodeError when
-        # requests tries to latin-1 encode credentials for Basic Auth headers.
-        url = url.encode("ascii", errors="ignore").decode("ascii").strip()
+        url = _sendable_url(raw_url)
         if not url:
             continue
         if url in seen:
@@ -313,26 +315,6 @@ _USER_ROUTE_FIXED_HOST_SCHEMES = frozenset({"discord", "slack", "tgram", "pover"
 _USER_ROUTE_HOST_SCHEMES = frozenset({"ntfy", "ntfys", "gotify", "gotifys"})
 
 
-def _is_public_address(address: str) -> bool:
-    try:
-        parsed = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
-        parsed = parsed.ipv4_mapped
-    return parsed.is_global and not parsed.is_multicast
-
-
-def _host_is_public(host: str) -> bool:
-    """Whether every address the host resolves to is a public one. A host that does not resolve
-    has nothing to connect to, so it passes."""
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except OSError:
-        return True
-    return all(_is_public_address(str(info[4][0])) for info in infos)
-
-
 def _apprise_host(url: str) -> str | None:
     """The host Apprise itself reads from the URL, which can differ from urlsplit's reading."""
     if apprise is None:
@@ -346,7 +328,13 @@ def _apprise_host(url: str) -> str | None:
 
 
 def user_route_url_problem(url: str) -> str | None:
-    """Why a user may not use this URL for a personal route, or None when it is allowed."""
+    """Why a user may not use this URL for a personal route, or None when it is allowed.
+
+    A host that passes can still resolve to a private address later, or redirect to one, so
+    these routes are sent with ``personal=True``, which restricts the connection itself.
+    """
+    # Judged as it will be sent: a character dropped later could otherwise hide the host.
+    url = _sendable_url(url)
     scheme = urlsplit(url).scheme.lower()
     if scheme in _USER_ROUTE_FIXED_HOST_SCHEMES:
         return None
@@ -354,7 +342,7 @@ def user_route_url_problem(url: str) -> str | None:
         return f"'{scheme or url}' is not available for personal notification routes"
     hosts = {urlsplit(url).hostname, _apprise_host(url)} - {None}
     for host in hosts:
-        if not _host_is_public(str(host)):
+        if not host_is_public(str(host)):
             return f"'{host}' is not a public address"
     return None
 
@@ -554,14 +542,25 @@ def _plugin_label(plugin: object, fallback_scheme: str) -> str:
     return " ".join(parts)
 
 
+def _restrict_personal_plugin(plugin: Any, scheme: str) -> None:
+    """Keep a plugin for a user's own route from being led to a private address."""
+    # Set on the plugin: ``redirect=yes`` in the user's URL overrides Apprise's asset-wide flag.
+    plugin.redirects = False
+    if scheme.lower() not in _USER_ROUTE_FIXED_HOST_SCHEMES:
+        restrict_to_public_addresses(plugin)
+
+
 def _dispatch_to_apprise(
     urls: Iterable[str],
     *,
     title: str,
     body: str,
     notify_type: object,
+    personal: bool = False,
 ) -> dict[str, Any]:
     """Send one notification to each Apprise URL and report what was delivered.
+
+    ``personal`` is for routes a user set for themselves, which may only reach public addresses.
 
     The proxy comes from the environment, which network.apply_proxy_environment() keeps
     in step with Settings → Network; this no longer sets it.
@@ -593,6 +592,8 @@ def _dispatch_to_apprise(
         with _capture_apprise_logs(min_level=logging.INFO) as apprise_records:
             try:
                 plugin = apprise.Apprise.instantiate(url, asset=getattr(apobj, "asset", None))
+                if personal and plugin is not None:
+                    _restrict_personal_plugin(plugin, scheme)
             except _APPRISE_DISPATCH_ERRORS as exc:
                 logger.warning(
                     "Failed to register notification route URL for scheme '%s': %s",
@@ -736,11 +737,17 @@ def _create_apprise_client() -> _AppriseClient | None:
 
 
 def _send_admin_event(
-    event: NotificationEvent, context: NotificationContext, urls: list[str]
+    event: NotificationEvent,
+    context: NotificationContext,
+    urls: list[str],
+    *,
+    personal: bool = False,
 ) -> dict[str, Any]:
     title, body = _render_message(context)
     notify_type = _resolve_notify_type(event)
-    return _dispatch_to_apprise(urls, title=title, body=body, notify_type=notify_type)
+    return _dispatch_to_apprise(
+        urls, title=title, body=body, notify_type=notify_type, personal=personal
+    )
 
 
 def notify_admin(event: NotificationEvent, context: NotificationContext) -> None:
@@ -825,7 +832,7 @@ def _dispatch_user_async(
         urls = _allowed_user_urls(urls)
     if not urls:
         return
-    result = _send_admin_event(event, context, urls)
+    result = _send_admin_event(event, context, urls, personal=not admin_default)
     if not result.get("success", False):
         logger.warning(
             "User notification failed for event '%s' (user_id=%s): %s",
@@ -835,8 +842,11 @@ def _dispatch_user_async(
         )
 
 
-def send_test_notification(urls: list[str]) -> dict[str, Any]:
-    """Send a synchronous test notification to the provided URLs."""
+def send_test_notification(urls: list[str], *, personal: bool = False) -> dict[str, Any]:
+    """Send a synchronous test notification to the provided URLs.
+
+    ``personal`` is for routes a user set for themselves, which may only reach public addresses.
+    """
     normalized_urls = _normalize_urls(urls)
     if not normalized_urls:
         return {"success": False, "message": "No notification URLs configured"}
@@ -847,4 +857,6 @@ def send_test_notification(urls: list[str]) -> dict[str, Any]:
         author="Shelfmark",
         username="Shelfmark",
     )
-    return _send_admin_event(NotificationEvent.REQUEST_CREATED, test_context, normalized_urls)
+    return _send_admin_event(
+        NotificationEvent.REQUEST_CREATED, test_context, normalized_urls, personal=personal
+    )

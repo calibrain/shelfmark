@@ -238,7 +238,7 @@ def _bypass_with_recorded_driver(monkeypatch, get_impl):
     driver = object()
     closed: list[object] = []
 
-    async def _create(_url):
+    async def _create():
         return driver
 
     async def _close(drv):

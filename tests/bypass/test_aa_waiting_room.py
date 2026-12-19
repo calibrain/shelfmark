@@ -11,7 +11,7 @@ import requests
 import shelfmark.bypass.internal_bypasser as b
 from shelfmark.bypass import BypassCancelledError
 from shelfmark.bypass.waiting_room import WaitingRoomTimeoutError, is_aa_waiting_room
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 
 URL = "https://annas-archive.gl/slow_download/abc/0/0"
 WAIT = '<html><span class="js-partner-countdown">25</span></html>'

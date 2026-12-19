@@ -14,3 +14,12 @@ class ChallengeNotSolvedError(Exception):
     the case from #1292 - and telling the user to go check that FlareSolverr is
     reachable sends them to fix a service that is working.
     """
+
+
+class PageLoadError(RuntimeError):
+    """Raised when the bypasser's browser could not load the page at all.
+
+    The site never answered, or answered with an HTTP error and no page: the proxy is down,
+    the name does not resolve, the connection was refused. Chrome then shows a page of its
+    own, which is not the site's and says nothing about its protection.
+    """

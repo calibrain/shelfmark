@@ -830,7 +830,7 @@ _DOWNLOAD_COUNT_WORKERS = 5
 _download_count_cache = CacheService(max_size=2000)
 # Keeps connections to the mirror open between lookups. requests' default pool of 10
 # per host already covers _DOWNLOAD_COUNT_WORKERS.
-_inline_info_session = network.NetworkSession()
+_inline_info_session = network.PublicNetworkSession()
 
 
 def _fetch_download_count_inline(book_id: str) -> int | None:
@@ -1437,7 +1437,7 @@ def _extract_libgen_download_url(link: str, cancel_flag: Event | None = None) ->
     headers = {**downloader.DOWNLOAD_HEADERS, "Referer": f"{base_url}/"}
 
     try:
-        response = network.get_session().get(
+        response = network.get_public_session().get(
             link,
             headers=headers,
             timeout=(5, 10),

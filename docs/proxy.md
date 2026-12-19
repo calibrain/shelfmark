@@ -22,6 +22,19 @@ Notifications, qBittorrent, Transmission and [custom scripts](custom-scripts.md#
 
 For signing in through a proxy, see [OIDC](oidc.md#using-an-outbound-proxy).
 
+## Pages that point at your network
+
+Shelfmark refuses to follow a link, redirect or cover address from a book site to a loopback or private address, and the built-in bypasser's browser is held to the same rule.
+
+A mirror you configured can be on your LAN, at the port you configured. That stops applying to a mirror that has answered with a public address, until Shelfmark restarts.
+
+On a direct connection this is checked on the address Shelfmark connects to. In two cases something else makes the connection:
+
+- **With a proxy set**, the proxy looks names up itself. The bypasser's browser is refused private IP addresses, but a name that only the proxy sees as private gets through.
+- **With an external bypasser**, its browser is outside Shelfmark's control.
+
+If either can reach services on your network, limit that in the proxy or with Docker networks.
+
 ## Environment variables
 
 At startup, and after each settings save, Shelfmark sets `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (and their lowercase forms) to match the settings.

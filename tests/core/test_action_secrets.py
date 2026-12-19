@@ -6,7 +6,7 @@ import sys
 import types
 import xmlrpc.client
 from importlib import import_module
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -443,12 +443,12 @@ RTORRENT_STORED = {
 }
 
 
-def _rtorrent_test_urls(monkeypatch):
-    """Record the URLs the rTorrent Test action hands to the XML-RPC client."""
-    urls: list[str] = []
+def _rtorrent_test_calls(monkeypatch):
+    """Record the URL and headers the rTorrent Test action hands to the XML-RPC client."""
+    calls: list[tuple[str, dict[str, str]]] = []
 
-    def _server_proxy(url, transport=None):
-        urls.append(url)
+    def _server_proxy(url, transport=None, headers=()):
+        calls.append((url, dict(headers)))
         return types.SimpleNamespace(system=types.SimpleNamespace(client_version=lambda: "0.9.8"))
 
     fake_xmlrpc = types.SimpleNamespace(
@@ -459,28 +459,27 @@ def _rtorrent_test_urls(monkeypatch):
     monkeypatch.setattr(
         "shelfmark.download.clients.settings.get_hardened_xmlrpc_client", lambda: fake_xmlrpc
     )
-    return urls
+    return calls
 
 
-def _rtorrent_client_url(monkeypatch):
-    """Record the URL the rTorrent download client builds for its proxy."""
+def _rtorrent_client_call(monkeypatch):
+    """Record the URL and headers the rTorrent download client builds for its proxy."""
     from shelfmark.download.clients import rtorrent
 
-    urls: list[str] = []
+    calls: list[tuple[str, dict[str, str]]] = []
 
-    def _record(url):
-        urls.append(url)
+    def _record(url, headers):
+        calls.append((url, dict(headers)))
         return types.SimpleNamespace()
 
     monkeypatch.setattr(rtorrent, "_create_rtorrent_server_proxy", _record)
     rtorrent.RTorrentClient()
-    return urls[0]
+    return calls[0]
 
 
-def _authorization_userinfo(url):
-    """Return the decoded user:password the stdlib XML-RPC transport sends for a URL."""
-    _host, headers, _x509 = xmlrpc.client.Transport().get_host_info(urlsplit(url).netloc)
-    scheme, encoded = dict(headers)["Authorization"].split(" ")
+def _authorization_userinfo(headers):
+    """Return the decoded user:password of a Basic Authorization header."""
+    scheme, encoded = headers["Authorization"].split(" ")
     assert scheme == "Basic"
     return base64.b64decode(encoded).decode()
 
@@ -488,7 +487,7 @@ def _authorization_userinfo(url):
 def test_rtorrent_test_keeps_the_configured_host_for_a_slash_in_the_username(monkeypatch):
     """A slash in the username cannot move the stored password to another host."""
     _stored_config(monkeypatch, {**RTORRENT_STORED, "RTORRENT_USERNAME": "other-host/"})
-    urls = _rtorrent_test_urls(monkeypatch)
+    calls = _rtorrent_test_calls(monkeypatch)
 
     result = execute_action(
         "prowlarr_clients",
@@ -497,11 +496,10 @@ def test_rtorrent_test_keeps_the_configured_host_for_a_slash_in_the_username(mon
     )
 
     assert result["success"] is True
-    assert len(urls) == 1
-    parsed = urlsplit(urls[0])
-    assert parsed.hostname == "rtorrent.local"
-    assert unquote(parsed.username or "") == "other-host/"
-    assert unquote(parsed.password or "") == "stored-password"
+    assert len(calls) == 1
+    url, headers = calls[0]
+    assert urlsplit(url).netloc == urlsplit(RTORRENT_STORED["RTORRENT_URL"]).netloc
+    assert _authorization_userinfo(headers) == "other-host/:stored-password"
 
 
 @pytest.mark.parametrize("special", ["/", "#", "@", ":", "%", "?", " "])
@@ -514,23 +512,20 @@ def test_rtorrent_credentials_survive_the_trip_to_the_authorization_header(monke
         {**RTORRENT_STORED, "RTORRENT_USERNAME": username, "RTORRENT_PASSWORD": password},
     )
 
-    test_urls = _rtorrent_test_urls(monkeypatch)
+    test_calls = _rtorrent_test_calls(monkeypatch)
     result = execute_action(
         "prowlarr_clients",
         "test_rtorrent",
         {"RTORRENT_URL": RTORRENT_STORED["RTORRENT_URL"], "RTORRENT_PASSWORD": ""},
     )
     assert result["success"] is True
-    client_url = _rtorrent_client_url(monkeypatch)
+    client_call = _rtorrent_client_call(monkeypatch)
 
-    for url in (*test_urls, client_url):
-        parsed = urlsplit(url)
-        assert parsed.hostname == "rtorrent.local"
-        assert unquote(parsed.username or "") == username
-        assert unquote(parsed.password or "") == password
-        # HTTP Basic cannot carry a colon in a username, so the transport's
-        # header is compared whole rather than split into its two halves.
-        assert _authorization_userinfo(url) == f"{username}:{password}"
+    for url, headers in (*test_calls, client_call):
+        assert urlsplit(url).netloc == urlsplit(RTORRENT_STORED["RTORRENT_URL"]).netloc
+        # HTTP Basic cannot carry a colon in a username, so the header is
+        # compared whole rather than split into its two halves.
+        assert _authorization_userinfo(headers) == f"{username}:{password}"
 
 
 @pytest.mark.parametrize("stored_password", ["///", "  ", "/ "])
@@ -539,7 +534,7 @@ def test_rtorrent_changed_url_with_a_stored_password_of_slashes_or_spaces_is_blo
 ):
     """A saved password of only slashes or spaces is still a secret that must not travel."""
     _stored_config(monkeypatch, {**RTORRENT_STORED, "RTORRENT_PASSWORD": stored_password})
-    urls = _rtorrent_test_urls(monkeypatch)
+    calls = _rtorrent_test_calls(monkeypatch)
 
     result = execute_action(
         "prowlarr_clients",
@@ -549,7 +544,7 @@ def test_rtorrent_changed_url_with_a_stored_password_of_slashes_or_spaces_is_blo
 
     assert result["success"] is False
     assert "Password" in result["message"]
-    assert urls == []
+    assert calls == []
 
 
 def _action_accepts_current_values(field):

@@ -2179,6 +2179,12 @@ def advanced_settings() -> list[SettingsField]:
             description="Path to a script to run after each successful download. Must be executable.",
             placeholder="/path/to/script.sh",
         ),
+        CheckboxField(
+            key="CUSTOM_SCRIPT_PRE_DELIVERY",
+            label="Also Run Before Folder Delivery",
+            description="Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.",
+            default=False,
+        ),
         SelectField(
             key="CUSTOM_SCRIPT_PATH_MODE",
             label="Custom Script Path Mode",

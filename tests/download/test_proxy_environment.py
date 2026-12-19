@@ -46,6 +46,30 @@ def test_the_proxy_settings_are_written_to_the_environment(settings, monkeypatch
     assert os.environ["no_proxy"] == os.environ["NO_PROXY"]
 
 
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        {"PROXY_MODE": "http", "HTTP_PROXY": _PROXY},
+        {"PROXY_MODE": "socks5", "SOCKS5_PROXY": "socks5://proxy.example.com:1080"},
+    ],
+    ids=["http", "socks5"],
+)
+def test_urllib_reaches_a_loopback_port_without_the_proxy(settings, proxy):
+    """SeleniumBase reaches the browser it starts through urllib, which reads no CIDR entry.
+
+    Sent to the proxy, that connection fails and the internal bypasser cannot start.
+    websockets, which carries the rest of the session, asks the same function.
+    """
+    import urllib.request
+
+    settings.update(proxy)
+
+    network.apply_proxy_environment()
+
+    assert urllib.request.proxy_bypass("127.0.0.1:47079")
+    assert not urllib.request.proxy_bypass("api.hardcover.app:443")
+
+
 def test_no_proxy_lists_the_configured_services_docker_names(settings):
     """A service named by a single-label host is listed; public and dotted hosts are not."""
     import os

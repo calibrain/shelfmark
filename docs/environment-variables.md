@@ -1479,6 +1479,7 @@ Local and private addresses (LAN IPs, Docker service names, .local/.lan hosts) a
 | `MAIN_LOOP_SLEEP_TIME` | How often the download queue is checked for new items. | number | `5` |
 | `DOWNLOAD_PROGRESS_UPDATE_INTERVAL` | How often download progress is broadcast to the UI. | number | `1` |
 | `CUSTOM_SCRIPT` | Path to a script to run after each successful download. Must be executable. | string | _none_ |
+| `CUSTOM_SCRIPT_PRE_DELIVERY` | Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives. | boolean | `false` |
 | `CUSTOM_SCRIPT_PATH_MODE` | Pass the path to the custom script as an absolute path or relative to the destination folder. | string (choice) | `absolute` |
 | `CUSTOM_SCRIPT_JSON_PAYLOAD` | Send a JSON payload to the script via stdin. Useful for multi-file imports (audiobooks) or richer metadata without relying on path parsing. | boolean | `false` |
 | `DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT` | How long to wait after a torrent or usenet client reports completion for the completed file path to become visible to Shelfmark. Increase this for seedbox or remote-sync workflows. | number | `60` |
@@ -1553,6 +1554,15 @@ Path to a script to run after each successful download. Must be executable.
 
 - **Type:** string
 - **Default:** _none_
+
+#### `CUSTOM_SCRIPT_PRE_DELIVERY`
+
+**Also Run Before Folder Delivery**
+
+Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `CUSTOM_SCRIPT_PATH_MODE`
 
@@ -2274,6 +2284,7 @@ Maximum number of files to request per search (1-200). Results are then filtered
 | `IRC_CHANNEL` | Channel name without the # prefix. Used for all searches unless a separate audiobook channel is configured below. | string | _none_ |
 | `IRC_NICK` | Your IRC nickname (required). Must be unique on the IRC network. | string | _none_ |
 | `IRC_SEARCH_BOT` | The search bot to address queries to (required). Searches are sent as "@<bot> <query>". | string | _none_ |
+| `IRC_JOIN_DELAY` | How long to wait after joining the channel before sending a search or download request. Search bots ignore requests from a nick that has only just joined, so a shorter wait makes the first search on a new connection come back empty. A connection already in the channel does not wait. | number | `8` |
 | `IRC_AUDIOBOOK_CHANNEL` | Optional. Channel name (without the # prefix) for networks that index audiobooks separately, such as Undernet's bookz. Leave blank (the usual setting) to search the main channel above for audiobooks too. | string | _none_ |
 | `IRC_AUDIOBOOK_SEARCH_BOT` | Optional. Search bot for the audiobook channel. Leave blank to reuse the main search bot above. Only used when an audiobook channel is set. | string | _none_ |
 | `IRC_CACHE_TTL` | How long to keep cached search results before they expire. | string (choice) | `2592000` |
@@ -2338,6 +2349,16 @@ The search bot to address queries to (required). Searches are sent as "@<bot> <q
 - **Type:** string
 - **Default:** _none_
 - **Required:** Yes
+
+#### `IRC_JOIN_DELAY`
+
+**Wait after joining (seconds)**
+
+How long to wait after joining the channel before sending a search or download request. Search bots ignore requests from a nick that has only just joined, so a shorter wait makes the first search on a new connection come back empty. A connection already in the channel does not wait.
+
+- **Type:** number
+- **Default:** `8`
+- **Constraints:** min: 0, max: 60
 
 #### `IRC_AUDIOBOOK_CHANNEL`
 

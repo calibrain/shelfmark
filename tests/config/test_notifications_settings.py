@@ -115,8 +115,9 @@ def test_test_admin_notification_action_uses_current_unsaved_values(monkeypatch)
 
     captured: dict[str, object] = {}
 
-    def _fake_send_test_notification(urls):
+    def _fake_send_test_notification(urls, *, personal):
         captured["urls"] = urls
+        captured["personal"] = personal
         return {"success": True, "message": "ok"}
 
     monkeypatch.setattr(
@@ -139,3 +140,4 @@ def test_test_admin_notification_action_uses_current_unsaved_values(monkeypatch)
         "ntfys://ntfy.sh/shelfmark",
         "ntfys://ntfy.sh/errors",
     ]
+    assert captured["personal"] is False
