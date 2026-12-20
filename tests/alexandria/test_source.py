@@ -12,6 +12,7 @@ from shelfmark.release_sources import (
     ColumnRenderType,
     LeadingCellType,
     ReleaseProtocol,
+    ReleaseSource,
     SourceUnavailableError,
     get_source,
 )
@@ -102,6 +103,13 @@ def test_registered_under_alexandria():
     assert source.display_name == "Alexandria"
     assert source.supported_content_types == ["ebook"]
     assert source.search_results_are_releases() is False
+
+
+def test_get_record_override_returns_none():
+    source = AlexandriaSource()
+    assert AlexandriaSource.get_record is not ReleaseSource.get_record
+    assert source.get_record(_RECORD_ID) is None
+    assert source.get_record(f"alexandria:{_RECORD_ID}", fetch_download_count=False) is None
 
 
 def test_get_base_url_normalizes_configured_url(config_values):

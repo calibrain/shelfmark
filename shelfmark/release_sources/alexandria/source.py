@@ -37,6 +37,7 @@ from shelfmark.release_sources import (
 if TYPE_CHECKING:
     from shelfmark.core.search_plan import ReleaseSearchPlan
     from shelfmark.metadata_providers import BookMetadata
+    from shelfmark.release_sources import BrowseRecord
 
 logger = setup_logger(__name__)
 
@@ -222,6 +223,21 @@ class AlexandriaSource(ReleaseSource):
         transient hiccup. Live probing belongs to the settings Test Connection button.
         """
         return _is_enabled() and bool(get_base_url())
+
+    def get_record(
+        self,
+        record_id: str,
+        *,
+        fetch_download_count: bool = True,
+    ) -> BrowseRecord | None:
+        """Alexandria has no source-native browse records, so lookup yields None (404).
+
+        Search rows are concrete releases, not browse records, and every field the UI
+        needs is already on the Release. Returning None makes the records route answer
+        404 "Record not found" instead of letting the base class's NotImplementedError
+        surface as a 500.
+        """
+        return None
 
     def get_column_config(self) -> ReleaseColumnConfig:
         """Release table columns: language, format, year and size beside the book cover."""

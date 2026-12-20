@@ -111,7 +111,8 @@ def _progress_message(percent: float, snapshot: dict[str, Any]) -> str:
     if speed:
         message += f" ({_format_speed(speed)}"
         if peers:
-            message += f" · {peers} peers"
+            peer_label = "peer" if peers == 1 else "peers"
+            message += f" · {peers} {peer_label}"
         message += ")"
     return message
 

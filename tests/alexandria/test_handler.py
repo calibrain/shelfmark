@@ -456,3 +456,8 @@ def test_progress_message_keeps_stall_readable_without_speed_or_peer_churn():
 def test_progress_message_includes_speed_and_peers_while_moving():
     snapshot = _snapshot(progress_bytes=10240, total_bytes=20480, peers=4, speed_bps=1258291)
     assert _progress_message(50.0, snapshot) == "50% (1.2 MB/s · 4 peers)"
+
+
+def test_progress_message_uses_singular_peer_label():
+    snapshot = _snapshot(progress_bytes=10240, total_bytes=20480, peers=1, speed_bps=1258291)
+    assert _progress_message(50.0, snapshot) == "50% (1.2 MB/s · 1 peer)"
