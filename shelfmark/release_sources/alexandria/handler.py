@@ -12,8 +12,10 @@ import hashlib
 import re
 import string
 import time
+from contextlib import suppress
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import requests
 
@@ -21,7 +23,6 @@ from shelfmark.config.env import TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import build_filename, normalize_format, resolve_staged_path
-from shelfmark.core.queue import is_replaced
 from shelfmark.download import network
 from shelfmark.download.activity import release_activity_grace, request_activity_grace
 from shelfmark.release_sources import DownloadHandler, register_handler
@@ -146,18 +147,19 @@ def _stream_activity_callback(
 
 
 def _staging_dir(task: DownloadTask) -> Path:
-    """Per-record staging directory so distinct records never share a staging file.
+    """Private staging directory for this attempt, keeping the book basename intact.
 
-    Different Alexandria records can carry identical metadata, so the naming template
-    resolves to the same book basename; the queue only requires distinct record IDs.
-    Two concurrent tasks would then open, truncate and clean up the same file unless
-    each record gets its own directory (the basename itself must stay intact).
+    Distinct records can share metadata (and therefore a basename), and an attempt
+    replaced mid-flight can overlap its replacement for the same record. Each attempt
+    therefore gets its own directory so no two attempts ever open, truncate or clean up
+    the same staged file; the basename inside stays exactly what the naming template or
+    Alexandria's filename dictates.
     """
     record_id = _record_id(task.task_id)
     safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", record_id).strip("._")[:64]
     if not safe_id:
         safe_id = hashlib.blake2b(record_id.encode(), digest_size=8).hexdigest()
-    staging_dir = TMP_DIR / f"alexandria_{safe_id}"
+    staging_dir = TMP_DIR / f"alexandria_{safe_id}_{uuid4().hex[:8]}"
     staging_dir.mkdir(parents=True, exist_ok=True)
     return staging_dir
 
@@ -232,21 +234,21 @@ class AlexandriaHandler(DownloadHandler):
                 cancel_flag,
                 _stream_activity_callback(status_callback),
             ):
-                self._remove_staged(book_path, cancel_flag)
+                self._remove_staged(book_path)
                 status_callback("cancelled", "Cancelled")
                 return None
             if book_path.stat().st_size < _MIN_VALID_FILE_SIZE:
-                self._remove_staged(book_path, cancel_flag)
+                self._remove_staged(book_path)
                 status_callback("error", "Alexandria returned an invalid file")
                 return None
             progress_callback(100.0)
             return str(book_path)
         except _AlexandriaError as exc:
-            self._remove_staged(book_path, cancel_flag)
+            self._remove_staged(book_path)
             status_callback("error", str(exc))
             return None
         except (requests.exceptions.RequestException, OSError, ValueError) as exc:
-            self._remove_staged(book_path, cancel_flag)
+            self._remove_staged(book_path)
             if cancel_flag.is_set():
                 status_callback("cancelled", "Cancelled")
             else:
@@ -258,10 +260,17 @@ class AlexandriaHandler(DownloadHandler):
                 self._release_token(base_url, token)
 
     @staticmethod
-    def _remove_staged(book_path: Path | None, cancel_flag: Event) -> None:
-        """Remove a partial staged file unless a newer attempt owns the same path."""
-        if book_path is not None and not is_replaced(cancel_flag):
-            book_path.unlink(missing_ok=True)
+    def _remove_staged(book_path: Path | None) -> None:
+        """Remove this attempt's partial staged file and its private staging directory.
+
+        Safe even for a replaced attempt: the path lives in this attempt's own directory,
+        so cleanup can never touch the replacement's file.
+        """
+        if book_path is None:
+            return
+        book_path.unlink(missing_ok=True)
+        with suppress(OSError):
+            book_path.parent.rmdir()
 
     def _prepare(self, base_url: str, record_id: str) -> dict[str, Any]:
         """Ask Alexandria to fetch the record's single file and return its token payload."""

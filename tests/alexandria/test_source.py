@@ -601,3 +601,58 @@ def test_search_budget_timeout_stops_without_error(config_values):
     ):
         assert AlexandriaSource().search(_book(), _plan()) == []
     assert session.get.call_count == 1
+
+
+def test_max_results_caps_huge_positive_int(config_values):
+    config_values["ALEXANDRIA_MAX_RESULTS"] = 10**400
+    patcher, session = _get_session(_response([_hit()]))
+    with patcher:
+        AlexandriaSource().search(_book(), _plan())
+    assert session.get.call_args.kwargs["params"]["limit"] == 100
+
+
+def test_search_wrapped_body_read_timeout_stops_when_budget_expired(config_values):
+    wrapped = requests.exceptions.ConnectionError("Read timed out")
+    wrapped.__cause__ = TimeoutError("Read timed out")
+    patcher, session = _get_session(side_effect=wrapped)
+    with (
+        patcher,
+        patch.object(
+            alexandria_source.search_deadline,
+            "expired",
+            side_effect=[False, True, True],
+        ),
+    ):
+        assert AlexandriaSource().search(_book(), _plan()) == []
+    assert session.get.call_count == 1
+
+
+def test_search_json_body_read_timeout_stops_when_budget_expired(config_values):
+    response = _response([_hit()])
+    wrapped = requests.exceptions.ConnectionError("Read timed out")
+    wrapped.__cause__ = TimeoutError("Read timed out")
+    response.json.side_effect = wrapped
+    patcher, _ = _get_session(response)
+    with (
+        patcher,
+        patch.object(
+            alexandria_source.search_deadline,
+            "expired",
+            side_effect=[False, True, True],
+        ),
+    ):
+        assert AlexandriaSource().search(_book(), _plan()) == []
+
+
+def test_search_connection_error_after_budget_expiry_still_raises(config_values):
+    patcher, _ = _get_session(side_effect=requests.exceptions.ConnectionError("refused"))
+    with (
+        patcher,
+        patch.object(
+            alexandria_source.search_deadline,
+            "expired",
+            side_effect=[False, True, True],
+        ),
+        pytest.raises(SourceUnavailableError),
+    ):
+        AlexandriaSource().search(_book(), _plan())

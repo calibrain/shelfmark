@@ -1,6 +1,7 @@
 """Tests for AlexandriaHandler: prepare, status polling, streaming, cancel and cleanup."""
 
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -16,7 +17,22 @@ _TOKEN = "bf62c1b16bf35428cd7a6c335e5c1cc3"
 _BASE_URL = "http://192.168.1.7:8473"
 _BODY = b"x" * 20480
 _STAGED_NAME = "J. R. R. Tolkien - The Hobbit (2012).epub"
-_STAGED_DIR = f"alexandria_{_RECORD_ID}"
+
+
+def _assert_staged(
+    result: object, tmp_path: Path, record_id: str = _RECORD_ID, name: str = _STAGED_NAME
+) -> Path:
+    """Assert ``result`` is an attempt-private staging path and return it."""
+    assert isinstance(result, str)
+    path = Path(result)
+    assert path.name == name
+    assert path.parent.parent == tmp_path
+    assert path.parent.name.startswith(f"alexandria_{record_id}_")
+    return path
+
+
+def _staged_files(tmp_path: Path) -> list[Path]:
+    return [path for path in tmp_path.rglob("*") if path.is_file()]
 
 
 def _task(task_id=f"alexandria:{_RECORD_ID}", fmt="epub"):
@@ -183,8 +199,7 @@ def test_download_prepares_polls_and_streams_into_tmp_dir(tmp_path):
 
     result, status, progress = _run(tmp_path, session)
 
-    expected = tmp_path / _STAGED_DIR / _STAGED_NAME
-    assert result == str(expected)
+    expected = _assert_staged(result, tmp_path)
     assert expected.read_bytes() == _BODY
     assert session.post_calls == [
         (f"{_BASE_URL}/api/downloads", {"json": {"id": _RECORD_ID}, "timeout": (10, 90)})
@@ -217,8 +232,7 @@ def test_download_uses_alexandria_filename_when_organization_none(tmp_path):
         session,
         config_values={"FILE_ORGANIZATION": "none"},
     )
-    expected = tmp_path / _STAGED_DIR / "The Hobbit.epub"
-    assert result == str(expected)
+    expected = _assert_staged(result, tmp_path, name="The Hobbit.epub")
     assert expected.read_bytes() == _BODY
     assert session.delete_calls
 
@@ -229,7 +243,7 @@ def test_download_sanitizes_alexandria_filename_when_organization_none(tmp_path)
         statuses=[_response(_snapshot(finished=True))],
     )
     result, _, _ = _run(tmp_path, session, config_values={"FILE_ORGANIZATION": "none"})
-    assert result == str(tmp_path / _STAGED_DIR / "The Hobbit.epub")
+    _assert_staged(result, tmp_path, name="The Hobbit.epub")
     assert not (tmp_path.parent / "evil").exists()
 
 
@@ -239,7 +253,7 @@ def test_download_falls_back_to_record_id_when_filename_missing(tmp_path):
         statuses=[_response(_snapshot(finished=True))],
     )
     result, _, _ = _run(tmp_path, session, config_values={"FILE_ORGANIZATION": "none"})
-    assert result == str(tmp_path / _STAGED_DIR / f"{_RECORD_ID}.epub")
+    _assert_staged(result, tmp_path, name=f"{_RECORD_ID}.epub")
 
 
 def test_download_cancel_before_start_releases_nothing(tmp_path):
@@ -285,12 +299,17 @@ def test_download_cancel_mid_stream_removes_partial_file(tmp_path):
     result, status, _ = _run(tmp_path, session, cancel=cancel)
 
     assert result is None
-    assert not (tmp_path / _STAGED_DIR / _STAGED_NAME).exists()
+    assert not _staged_files(tmp_path)
+    assert not list(tmp_path.iterdir())
     assert session.delete_calls
     status.assert_any_call("cancelled", "Cancelled")
 
 
-def test_download_replaced_attempt_keeps_shared_staged_file(tmp_path):
+def test_download_replaced_attempt_does_not_touch_replacement_staging(tmp_path):
+    replacement_dir = tmp_path / f"alexandria_{_RECORD_ID}_replacement"
+    replacement_dir.mkdir()
+    replacement = replacement_dir / _STAGED_NAME
+    replacement.write_bytes(b"retry" * 2000)
     cancel = AttemptFlag()
 
     def enter(_response_self=None):
@@ -299,9 +318,6 @@ def test_download_replaced_attempt_keeps_shared_staged_file(tmp_path):
         cancel.set()
         return stream
 
-    existing = tmp_path / _STAGED_DIR / _STAGED_NAME
-    existing.parent.mkdir(parents=True, exist_ok=True)
-    existing.write_bytes(b"retry" * 2000)
     stream = _response(body=_BODY)
     stream.__enter__.side_effect = enter
     session = _FakeSession(
@@ -311,7 +327,8 @@ def test_download_replaced_attempt_keeps_shared_staged_file(tmp_path):
     result, _, _ = _run(tmp_path, session, cancel=cancel)
 
     assert result is None
-    assert existing.read_bytes() == b"retry" * 2000
+    assert replacement.read_bytes() == b"retry" * 2000
+    assert list(tmp_path.iterdir()) == [replacement_dir]
 
 
 def test_download_prepare_error_reports_and_skips_status(tmp_path):
@@ -393,7 +410,7 @@ def test_download_stream_http_error_cleans_up(tmp_path):
 
     assert result is None
     assert status.call_args.args == ("error", "this file is not downloaded yet")
-    assert not (tmp_path / _STAGED_DIR / _STAGED_NAME).exists()
+    assert not list(tmp_path.iterdir())
     assert session.delete_calls
 
 
@@ -407,7 +424,7 @@ def test_download_stream_connection_error_cleans_up(tmp_path):
     assert result is None
     assert status.call_args.args[0] == "error"
     assert "Alexandria download failed: reset by peer" in status.call_args.args[1]
-    assert not (tmp_path / _STAGED_DIR / _STAGED_NAME).exists()
+    assert not list(tmp_path.iterdir())
     assert session.delete_calls
 
 
@@ -420,7 +437,7 @@ def test_download_too_small_file_is_rejected_and_removed(tmp_path):
 
     assert result is None
     assert status.call_args.args == ("error", "Alexandria returned an invalid file")
-    assert not (tmp_path / _STAGED_DIR / _STAGED_NAME).exists()
+    assert not list(tmp_path.iterdir())
     assert session.delete_calls
 
 
@@ -476,11 +493,24 @@ def test_distinct_records_with_identical_metadata_stage_separately(tmp_path):
     session = _FakeSession(statuses=[_response(_snapshot(finished=True))])
     second, _, _ = _run(tmp_path, session, task=_task(task_id="alexandria:otherrecord"))
 
-    assert first == str(tmp_path / f"alexandria_{_RECORD_ID}" / _STAGED_NAME)
-    assert second == str(tmp_path / "alexandria_otherrecord" / _STAGED_NAME)
-    assert first != second
-    assert (tmp_path / f"alexandria_{_RECORD_ID}" / _STAGED_NAME).read_bytes() == _BODY
-    assert (tmp_path / "alexandria_otherrecord" / _STAGED_NAME).read_bytes() == _BODY
+    first_path = _assert_staged(first, tmp_path)
+    second_path = _assert_staged(second, tmp_path, record_id="otherrecord")
+    assert first_path.parent != second_path.parent
+    assert first_path.read_bytes() == _BODY
+    assert second_path.read_bytes() == _BODY
+
+
+def test_overlapping_attempts_for_same_record_stage_separately(tmp_path):
+    session = _FakeSession(statuses=[_response(_snapshot(finished=True))])
+    first, _, _ = _run(tmp_path, session)
+    session = _FakeSession(statuses=[_response(_snapshot(finished=True))])
+    second, _, _ = _run(tmp_path, session)
+
+    first_path = _assert_staged(first, tmp_path)
+    second_path = _assert_staged(second, tmp_path)
+    assert first_path.parent != second_path.parent
+    assert first_path.read_bytes() == _BODY
+    assert second_path.read_bytes() == _BODY
 
 
 def test_download_reports_stream_activity_as_bytes_arrive(tmp_path):
@@ -494,7 +524,11 @@ def test_download_reports_stream_activity_as_bytes_arrive(tmp_path):
     assert ("downloading", "Streaming file (20.0 KB)") in messages
 
 
-def test_download_replaced_attempt_keeps_undersized_staged_file(tmp_path):
+def test_download_replaced_attempt_cleans_up_its_own_staging(tmp_path):
+    replacement_dir = tmp_path / f"alexandria_{_RECORD_ID}_replacement"
+    replacement_dir.mkdir()
+    replacement = replacement_dir / _STAGED_NAME
+    replacement.write_bytes(b"retry" * 2000)
     cancel = AttemptFlag()
     stream = _response(body=b"tiny")
 
@@ -512,4 +546,5 @@ def test_download_replaced_attempt_keeps_undersized_staged_file(tmp_path):
 
     assert result is None
     assert status.call_args.args == ("error", "Alexandria returned an invalid file")
-    assert (tmp_path / _STAGED_DIR / _STAGED_NAME).exists()
+    assert replacement.read_bytes() == b"retry" * 2000
+    assert list(tmp_path.iterdir()) == [replacement_dir]

@@ -94,7 +94,11 @@ def _coerce_positive_int(value: object, default: int) -> int:
     """
     if isinstance(value, bool):
         return default
-    if isinstance(value, int | float) and math.isfinite(value) and value > 0:
+    # Handle ints before floats: math.isfinite(10**400) raises OverflowError, while
+    # _max_results() caps any positive int safely.
+    if isinstance(value, int):
+        return value if value > 0 else default
+    if isinstance(value, float) and math.isfinite(value) and value > 0:
         converted = int(value)
         if converted > 0:
             return converted
@@ -141,6 +145,35 @@ def _budget_bounded_timeout(
 def _selected_languages(languages: list[str] | None) -> set[str]:
     """All valid language codes the plan asks for (empty when unfiltered)."""
     return {code for lang in (languages or []) if (code := _normalize_language_code(lang))}
+
+
+def _caused_by_timeout(exc: BaseException, _seen: set[int] | None = None) -> bool:
+    """Whether ``exc`` is a timeout or wraps one.
+
+    A body-read timeout surfaces as ``requests.ConnectionError`` caused by urllib3's
+    ``ReadTimeoutError`` (a ``TimeoutError``), so the plain ``Timeout`` handler misses it.
+    """
+    seen = _seen if _seen is not None else set()
+    if id(exc) in seen:
+        return False
+    seen.add(id(exc))
+    if isinstance(exc, TimeoutError | requests.exceptions.Timeout):
+        return True
+    candidates = (
+        exc.__cause__,
+        exc.__context__,
+        getattr(exc, "reason", None),
+        *exc.args,
+    )
+    return any(
+        isinstance(candidate, BaseException) and _caused_by_timeout(candidate, seen)
+        for candidate in candidates
+    )
+
+
+def _budget_spent_on_timeout(exc: BaseException) -> bool:
+    """Whether a request failed on a timeout after the search budget already expired."""
+    return search_deadline.expired() and _caused_by_timeout(exc)
 
 
 def _hit_language(hit: dict[str, Any]) -> str | None:
@@ -413,13 +446,10 @@ class AlexandriaSource(ReleaseSource):
             response = network.get_session().get(
                 f"{base_url}/api/search", params=params, timeout=timeout
             )
-        except requests.exceptions.Timeout as exc:
-            if search_deadline.expired():
+        except requests.exceptions.RequestException as exc:
+            if _budget_spent_on_timeout(exc):
                 logger.info("Release search budget spent during Alexandria request")
                 return []
-            msg = f"Alexandria search failed: {exc}"
-            raise SourceUnavailableError(msg) from exc
-        except requests.exceptions.RequestException as exc:
             msg = f"Alexandria search failed: {exc}"
             raise SourceUnavailableError(msg) from exc
 
@@ -430,6 +460,14 @@ class AlexandriaSource(ReleaseSource):
 
         try:
             payload: object = response.json()
+        except requests.exceptions.RequestException as exc:
+            # The body is read here; a stalled body raises ConnectionError wrapping a
+            # read timeout, which must not surface as a source failure once budget is gone.
+            if _budget_spent_on_timeout(exc):
+                logger.info("Release search budget spent while reading Alexandria response")
+                return []
+            msg = f"Alexandria search failed: {exc}"
+            raise SourceUnavailableError(msg) from exc
         except ValueError as exc:
             msg = "Alexandria returned an invalid search response"
             raise SourceUnavailableError(msg) from exc
