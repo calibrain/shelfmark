@@ -47,7 +47,7 @@ def test_custom_user_agent_sent_with_nzb_fetch(monkeypatch):
         }
 
 
-@pytest.mark.parametrize("empty_user_agent", ["", " \t ", "\r\n", " \x00\n "])
+@pytest.mark.parametrize("empty_user_agent", ["", " \t ", "\r\n", " \x00\n ", "🚀\u2013"])
 def test_default_user_agent_is_not_overridden(monkeypatch, empty_user_agent):
     client = _client(monkeypatch, empty_user_agent)
     response = MagicMock()
@@ -59,9 +59,16 @@ def test_default_user_agent_is_not_overridden(monkeypatch, empty_user_agent):
 
 
 @pytest.mark.parametrize(
-    "raw_user_agent", ["  MyAllowed\r\nClient/1.0  ", "MyAllowed\x00Client/1.0\x7f"]
+    "raw_user_agent",
+    [
+        "  MyAllowed\r\nClient/1.0  ",
+        "MyAllowed\x00Client/1.0\x7f",
+        "MyAllowed\u2013Client/1.0🚀",
+    ],
 )
-def test_control_characters_are_stripped_from_user_agent(monkeypatch, raw_user_agent):
+def test_control_and_non_latin1_characters_are_stripped_from_user_agent(
+    monkeypatch, raw_user_agent
+):
     client = _client(monkeypatch, raw_user_agent)
     response = MagicMock()
     response.content = b"NZB"
@@ -80,9 +87,11 @@ def test_control_characters_are_stripped_from_user_agent(monkeypatch, raw_user_a
         ({}, {"User-Agent": "SavedClient/1.0"}),
         ({"NZBGET_USER_AGENT": "  FormClient/2.0  "}, {"User-Agent": "FormClient/2.0"}),
         ({"NZBGET_USER_AGENT": "  Form\r\nClient/2.0  "}, {"User-Agent": "FormClient/2.0"}),
+        ({"NZBGET_USER_AGENT": "  Form\u2013Client/2.0🚀  "}, {"User-Agent": "FormClient/2.0"}),
         ({"NZBGET_USER_AGENT": ""}, None),
         ({"NZBGET_USER_AGENT": "  "}, None),
         ({"NZBGET_USER_AGENT": "\r\n\t"}, None),
+        ({"NZBGET_USER_AGENT": "🚀\u2013"}, None),
     ],
 )
 def test_connection_uses_effective_user_agent(monkeypatch, form_values, expected_headers):

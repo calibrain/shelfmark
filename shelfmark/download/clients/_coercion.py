@@ -4,7 +4,7 @@ import re
 
 from shelfmark.core.utils import is_audiobook, normalize_http_url
 
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_NON_PRINTABLE_LATIN1_RE = re.compile(r"[^\x20-\x7e\xa0-\xff]")
 
 
 def config_text(value: object, default: str = "") -> str:
@@ -17,8 +17,8 @@ def config_text(value: object, default: str = "") -> str:
 
 
 def normalize_http_header_value(value: object) -> str:
-    """Strip ASCII control characters and surrounding whitespace from a header value."""
-    return _CONTROL_CHAR_RE.sub("", config_text(value)).strip()
+    """Strip non-printable/non-Latin-1 characters and surrounding whitespace from a header value."""
+    return _NON_PRINTABLE_LATIN1_RE.sub("", config_text(value)).strip()
 
 
 def resolve_download_dir(
