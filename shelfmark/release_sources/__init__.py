@@ -475,6 +475,16 @@ class DownloadHandler(ABC):
         """
         return
 
+    def discard_replaced_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
+        """Remove a download the orchestrator discards for a replaced attempt.
+
+        Called after ``download`` returned ``temp_path`` but before post-processing, once
+        a newer attempt owns the task. The default does nothing: most handlers stage to a
+        path the replacement reuses. Handlers with attempt-private staging override this
+        to remove their own discarded file without touching the replacement's.
+        """
+        return
+
     def build_retry_resolution_fields(self, release_data: dict[str, Any]) -> dict[str, Any]:
         """Return private queue-time fields needed for restart-safe retry."""
         return {}

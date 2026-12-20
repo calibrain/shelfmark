@@ -718,3 +718,28 @@ def test_a_replaced_worker_leaves_a_staged_file_kept_for_the_retry(monkeypatch, 
 
     assert staged.exists()
     assert task.staged_path == str(staged)
+
+
+def test_a_replaced_worker_discards_its_private_staged_file(monkeypatch, tmp_path):
+    from shelfmark.release_sources.alexandria import handler as alexandria_handler
+    from shelfmark.release_sources.alexandria.handler import AlexandriaHandler
+
+    staged_dir = tmp_path / "alexandria_abc_12345678"
+    staged_dir.mkdir()
+    staged = staged_dir / "Author - Book.epub"
+    staged.write_text("discarded attempt's download")
+
+    def download(_task, _cancel, _progress_callback, _status_callback):
+        # Cancelled and queued again while it was finishing.
+        assert queue.cancel_download("a") is True
+        assert queue.enqueue_existing("a") is True
+        return str(staged)
+
+    orchestrator, queue, handler, flag = _worker_with_real_queue(monkeypatch, download)
+    monkeypatch.setattr(alexandria_handler, "TMP_DIR", tmp_path)
+    handler.discard_replaced_download = AlexandriaHandler().discard_replaced_download
+
+    orchestrator._process_single_download("a", flag)
+
+    assert not staged.exists()
+    assert not staged_dir.exists()

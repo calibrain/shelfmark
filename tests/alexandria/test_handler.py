@@ -548,3 +548,30 @@ def test_download_replaced_attempt_cleans_up_its_own_staging(tmp_path):
     assert status.call_args.args == ("error", "Alexandria returned an invalid file")
     assert replacement.read_bytes() == b"retry" * 2000
     assert list(tmp_path.iterdir()) == [replacement_dir]
+
+
+def test_discard_replaced_download_removes_only_private_staged_files(tmp_path):
+    private_dir = tmp_path / f"alexandria_{_RECORD_ID}_12345678"
+    private_dir.mkdir()
+    private = private_dir / _STAGED_NAME
+    private.write_bytes(_BODY)
+    shared = tmp_path / _STAGED_NAME
+    shared.write_bytes(_BODY)
+    foreign_dir = tmp_path / "other_12345678"
+    foreign_dir.mkdir()
+    foreign = foreign_dir / _STAGED_NAME
+    foreign.write_bytes(_BODY)
+
+    with patch.object(alexandria_handler, "TMP_DIR", tmp_path):
+        handler = AlexandriaHandler()
+        handler.discard_replaced_download(_task(), str(shared))
+        handler.discard_replaced_download(_task(), str(foreign))
+        assert shared.exists()
+        assert foreign.exists()
+        assert private.exists()
+        handler.discard_replaced_download(_task(), str(private))
+
+    assert not private.exists()
+    assert not private_dir.exists()
+    assert shared.exists()
+    assert foreign.exists()

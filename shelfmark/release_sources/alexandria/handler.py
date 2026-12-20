@@ -13,7 +13,7 @@ import re
 import string
 import time
 from contextlib import suppress
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -30,10 +30,10 @@ from shelfmark.release_sources.alexandria.source import get_base_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
     from threading import Event
 
     from shelfmark.core.models import DownloadTask
+    from shelfmark.release_sources import HandoffResult
 
 logger = setup_logger(__name__)
 
@@ -258,6 +258,25 @@ class AlexandriaHandler(DownloadHandler):
         finally:
             if token is not None:
                 self._release_token(base_url, token)
+
+    def discard_replaced_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
+        """Remove this attempt's private staging file when the orchestrator discards it.
+
+        The replacement stages in its own private directory, so this only ever removes the
+        discarded attempt's workspace, never the replacement's file.
+        """
+        if not isinstance(temp_path, str):
+            return
+        path = Path(temp_path)
+        try:
+            owned = (
+                path.parent.parent.resolve() == TMP_DIR.resolve()
+                and path.parent.name.startswith("alexandria_")
+            )
+        except OSError:
+            return
+        if owned:
+            self._remove_staged(path)
 
     @staticmethod
     def _remove_staged(book_path: Path | None) -> None:
