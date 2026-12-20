@@ -7,6 +7,7 @@ single file to Alexandria instead of handing the whole torrent to Shelfmark's to
 client (see handler.py).
 """
 
+import math
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -85,11 +86,18 @@ def _is_enabled() -> bool:
 
 
 def _coerce_positive_int(value: object, default: int) -> int:
-    """Return a positive integer config value or the provided default."""
+    """Return a positive integer config value or the provided default.
+
+    Rejects non-finite floats (``1.0e400`` parses to ``inf`` and ``int(inf)`` raises
+    OverflowError) and values that truncate to zero (``0.5``), which would otherwise be
+    sent to ``/api/search`` as ``limit=0``.
+    """
     if isinstance(value, bool):
         return default
-    if isinstance(value, int | float) and value > 0:
-        return int(value)
+    if isinstance(value, int | float) and math.isfinite(value) and value > 0:
+        converted = int(value)
+        if converted > 0:
+            return converted
     return default
 
 
@@ -103,10 +111,44 @@ def _single_language(languages: list[str] | None) -> str | None:
     """Return the language filter to send when the plan names exactly one code."""
     if not languages or len(languages) != 1:
         return None
-    code = str(languages[0]).strip().lower()
+    code = _normalize_language_code(languages[0])
+    return code or None
+
+
+def _normalize_language_code(value: object) -> str:
+    """Lower-case a language code, or "" when it is not a safe query value."""
+    code = str(value).strip().lower()
     if not code or len(code) > 16 or not all(ch.isalnum() or ch == "-" for ch in code):
-        return None
+        return ""
     return code
+
+
+def _budget_bounded_timeout(
+    deadline: search_deadline.SearchDeadline | None,
+) -> tuple[float, float]:
+    """Cap the search request timeout to the release search budget still remaining.
+
+    Without this an in-flight request could run to the full read timeout after the
+    budget expired, overshooting the deadline by up to one request.
+    """
+    if deadline is None:
+        return _SEARCH_TIMEOUT
+    remaining = max(deadline.remaining, 0.05)
+    connect, read = _SEARCH_TIMEOUT
+    return (min(connect, remaining), min(read, remaining))
+
+
+def _selected_languages(languages: list[str] | None) -> set[str]:
+    """All valid language codes the plan asks for (empty when unfiltered)."""
+    return {code for lang in (languages or []) if (code := _normalize_language_code(lang))}
+
+
+def _hit_language(hit: dict[str, Any]) -> str | None:
+    """The hit's language code, normalized for comparison."""
+    value = hit.get("language")
+    if not isinstance(value, str):
+        return None
+    return value.strip().lower() or None
 
 
 def _build_query_candidates(
@@ -125,13 +167,14 @@ def _build_query_candidates(
         if not expand_search:
             candidates.extend(str(isbn or "").strip() for isbn in plan.isbn_candidates)
         if plan.title_variants:
-            variant = plan.title_variants[0]
-            combined = f"{variant.title} {variant.author}".strip()
-            title_only = (variant.title or "").strip()
-            if combined:
-                candidates.append(combined)
-            if title_only and title_only.lower() != combined.lower():
-                candidates.append(title_only)
+            # Every variant (base title first, then localized titles) is tried in order.
+            for variant in plan.title_variants:
+                combined = f"{variant.title} {variant.author}".strip()
+                title_only = (variant.title or "").strip()
+                if combined:
+                    candidates.append(combined)
+                if title_only and title_only.lower() != combined.lower():
+                    candidates.append(title_only)
         elif book.title:
             candidates.append(book.title.strip())
 
@@ -319,15 +362,26 @@ class AlexandriaSource(ReleaseSource):
         )
         max_results = _max_results()
         language = _single_language(plan.languages)
+        selected_languages = _selected_languages(plan.languages)
+        deadline = search_deadline.current()
         for query in queries:
             if search_deadline.expired():
                 logger.info("Release search budget spent; skipping remaining Alexandria queries")
                 break
             logger.info("Searching Alexandria for: %s", query)
-            hits = self._search_hits(base_url, query, max_results, language, extension)
+            hits = self._search_hits(
+                base_url,
+                query,
+                max_results,
+                language,
+                extension,
+                timeout=_budget_bounded_timeout(deadline),
+            )
             releases: list[Release] = []
             for hit in hits:
                 if not _is_downloadable(hit):
+                    continue
+                if selected_languages and _hit_language(hit) not in selected_languages:
                     continue
                 if normalize_format(hit.get("extension")) not in supported_formats:
                     continue
@@ -347,6 +401,7 @@ class AlexandriaSource(ReleaseSource):
         limit: int,
         language: str | None,
         extension: str | None = None,
+        timeout: tuple[float, float] = _SEARCH_TIMEOUT,
     ) -> list[dict[str, Any]]:
         """Query Alexandria's search endpoint and return its raw hit objects."""
         params: dict[str, str | int] = {"q": query, "limit": limit}
@@ -356,8 +411,14 @@ class AlexandriaSource(ReleaseSource):
             params["extension"] = extension
         try:
             response = network.get_session().get(
-                f"{base_url}/api/search", params=params, timeout=_SEARCH_TIMEOUT
+                f"{base_url}/api/search", params=params, timeout=timeout
             )
+        except requests.exceptions.Timeout as exc:
+            if search_deadline.expired():
+                logger.info("Release search budget spent during Alexandria request")
+                return []
+            msg = f"Alexandria search failed: {exc}"
+            raise SourceUnavailableError(msg) from exc
         except requests.exceptions.RequestException as exc:
             msg = f"Alexandria search failed: {exc}"
             raise SourceUnavailableError(msg) from exc

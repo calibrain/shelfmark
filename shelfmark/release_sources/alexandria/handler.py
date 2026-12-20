@@ -8,7 +8,10 @@ prepares the download, polls its status for progress, then streams the finished 
 into ``TMP_DIR`` for the orchestrator to post-process.
 """
 
+import hashlib
+import re
 import string
+import time
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +38,10 @@ logger = setup_logger(__name__)
 
 _MIN_VALID_FILE_SIZE = 10 * 1024
 _CHUNK_SIZE = 256 * 1024
+# While streaming, report received bytes often enough to keep the orchestrator's stall
+# watchdog satisfied on a slow-but-moving transfer.
+_ACTIVITY_REPORT_BYTES = 1024 * 1024
+_ACTIVITY_REPORT_SECONDS = 5.0
 _POLL_INTERVAL = 1.5
 _PREPARE_TIMEOUT = (10, 90)
 _PREPARE_GRACE_SECONDS = 105.0
@@ -98,14 +105,14 @@ def _progress_message(percent: float, snapshot: dict[str, Any]) -> str:
     """Short status line shown beside the progress bar while Alexandria fetches.
 
     A changed status message counts as download activity and resets Shelfmark's stall
-    watchdog, so it stays static while no bytes arrive: a fluctuating peer count on a
-    0-byte torrent must not make a stalled fetch immortal. Speed and peers appear only
-    once bytes are moving.
+    watchdog, so it stays a single static line while no bytes arrive: a fluctuating peer
+    count (0 <-> 1) on a 0-byte torrent must not make a stalled fetch immortal. Speed and
+    peers appear only once bytes are moving.
     """
     arrived = _non_negative_int(snapshot.get("progress_bytes")) or 0
     peers = _non_negative_int(snapshot.get("peers")) or 0
     if arrived == 0:
-        return "Waiting for peers" if peers == 0 else "0% (peers connected)"
+        return "Waiting for peers"
     message = f"{percent:.0f}%"
     speed = _non_negative_int(snapshot.get("speed_bps"))
     if speed:
@@ -117,18 +124,57 @@ def _progress_message(percent: float, snapshot: dict[str, Any]) -> str:
     return message
 
 
+def _format_bytes(count: int) -> str:
+    """Human-readable byte count for the streaming status line."""
+    size = float(count)
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} MB"
+    if size >= 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{count} B"
+
+
+def _stream_activity_callback(
+    status_callback: Callable[[str, str | None], None],
+) -> Callable[[int], None]:
+    """Status reporter whose message changes with the bytes received while streaming."""
+
+    def report(received: int) -> None:
+        status_callback("downloading", f"Streaming file ({_format_bytes(received)})")
+
+    return report
+
+
+def _staging_dir(task: DownloadTask) -> Path:
+    """Per-record staging directory so distinct records never share a staging file.
+
+    Different Alexandria records can carry identical metadata, so the naming template
+    resolves to the same book basename; the queue only requires distinct record IDs.
+    Two concurrent tasks would then open, truncate and clean up the same file unless
+    each record gets its own directory (the basename itself must stay intact).
+    """
+    record_id = _record_id(task.task_id)
+    safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", record_id).strip("._")[:64]
+    if not safe_id:
+        safe_id = hashlib.blake2b(record_id.encode(), digest_size=8).hexdigest()
+    staging_dir = TMP_DIR / f"alexandria_{safe_id}"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    return staging_dir
+
+
 def _staged_path(task: DownloadTask, prepared: dict[str, Any]) -> Path:
     """Staging path: the naming template, or Alexandria's own file name for "none"."""
+    staging_dir = _staging_dir(task)
     if config.get("FILE_ORGANIZATION", "rename") != "none":
         return resolve_staged_path(
-            TMP_DIR, build_filename(task.title, task.author, task.year, task.format)
+            staging_dir, build_filename(task.title, task.author, task.year, task.format)
         )
     filename = prepared.get("filename")
     name = PurePosixPath(filename.replace("\\", "/")).name if isinstance(filename, str) else ""
     if not name or name in {".", ".."}:
         extension = normalize_format(task.format) or "bin"
         name = f"{_record_id(task.task_id) or 'book'}.{extension}"
-    return resolve_staged_path(TMP_DIR, name)
+    return resolve_staged_path(staging_dir, name)
 
 
 @register_handler("alexandria")
@@ -179,13 +225,18 @@ class AlexandriaHandler(DownloadHandler):
                 return None
 
             book_path = _staged_path(task, prepared)
-            if not self._stream(base_url, token, book_path, cancel_flag):
-                if not is_replaced(cancel_flag):
-                    book_path.unlink(missing_ok=True)
+            if not self._stream(
+                base_url,
+                token,
+                book_path,
+                cancel_flag,
+                _stream_activity_callback(status_callback),
+            ):
+                self._remove_staged(book_path, cancel_flag)
                 status_callback("cancelled", "Cancelled")
                 return None
             if book_path.stat().st_size < _MIN_VALID_FILE_SIZE:
-                book_path.unlink(missing_ok=True)
+                self._remove_staged(book_path, cancel_flag)
                 status_callback("error", "Alexandria returned an invalid file")
                 return None
             progress_callback(100.0)
@@ -271,8 +322,23 @@ class AlexandriaHandler(DownloadHandler):
             raise _AlexandriaError("Alexandria returned an invalid download status")
         return payload
 
-    def _stream(self, base_url: str, token: str, book_path: Path, cancel_flag: Event) -> bool:
-        """Stream the finished file into ``book_path``; False if cancelled midway."""
+    def _stream(
+        self,
+        base_url: str,
+        token: str,
+        book_path: Path,
+        cancel_flag: Event,
+        activity_callback: Callable[[int], None] | None = None,
+    ) -> bool:
+        """Stream the finished file into ``book_path``; False if cancelled midway.
+
+        ``activity_callback`` receives the cumulative byte count as the file arrives so
+        the orchestrator's stall watchdog resets on a slow but moving transfer; repeating
+        the already-completed 100% progress value would not count as activity.
+        """
+        received = 0
+        reported_bytes = 0
+        reported_at = time.monotonic()
         with network.get_session().get(
             f"{base_url}/api/downloads/{token}",
             stream=True,
@@ -289,6 +355,15 @@ class AlexandriaHandler(DownloadHandler):
                         return False
                     if chunk:
                         file.write(chunk)
+                        received += len(chunk)
+                        now = time.monotonic()
+                        if activity_callback is not None and (
+                            received - reported_bytes >= _ACTIVITY_REPORT_BYTES
+                            or now - reported_at >= _ACTIVITY_REPORT_SECONDS
+                        ):
+                            reported_bytes = received
+                            reported_at = now
+                            activity_callback(received)
         return True
 
     @staticmethod

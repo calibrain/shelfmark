@@ -395,11 +395,28 @@ def test_search_sends_single_language_filter(config_values):
     )
 
 
-def test_search_omits_language_filter_for_multiple_languages(config_values):
-    patcher, session = _get_session(_response([_hit()]))
+def test_search_filters_hits_to_all_selected_languages(config_values):
+    hits = [
+        _hit("fr-hit", language="fr"),
+        _hit("de-hit", language="de"),
+        _hit(_RECORD_ID, language="en"),
+    ]
+    patcher, session = _get_session(_response(hits))
     with patcher:
-        AlexandriaSource().search(_book(), _plan(languages=["en", "de"]))
+        releases = AlexandriaSource().search(_book(), _plan(languages=["en", "de"]))
     assert "language" not in session.get.call_args.kwargs["params"]
+    assert [r.source_id for r in releases] == [
+        "alexandria:de-hit",
+        f"alexandria:{_RECORD_ID}",
+    ]
+
+
+def test_search_drops_hits_without_language_when_filter_is_set(config_values):
+    hits = [_hit("no-language", language=None), _hit("de-hit", language="de")]
+    patcher, _ = _get_session(_response(hits))
+    with patcher:
+        releases = AlexandriaSource().search(_book(), _plan(languages=["en", "de"]))
+    assert [r.source_id for r in releases] == ["alexandria:de-hit"]
 
 
 def test_search_clamps_max_results_and_uses_configured_value(config_values):
@@ -522,3 +539,65 @@ def test_build_query_candidates_dedups_when_no_author():
 def test_build_query_candidates_falls_back_to_book_title():
     plan = _plan(title_variants=[])
     assert _build_query_candidates(plan, _book("Dune")) == ["Dune"]
+
+
+def test_build_query_candidates_includes_localized_title_variants():
+    plan = _plan(
+        isbn_candidates=["9780261102217"],
+        title_variants=[
+            ReleaseSearchVariant(title="The Hobbit", author="Tolkien"),
+            ReleaseSearchVariant(title="Der Hobbit", author="Tolkien", languages=["de"]),
+        ],
+    )
+    assert _build_query_candidates(plan, _book()) == [
+        "9780261102217",
+        "The Hobbit Tolkien",
+        "The Hobbit",
+        "Der Hobbit Tolkien",
+        "Der Hobbit",
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [float("inf"), float("-inf"), 0.5, 0],
+)
+def test_max_results_falls_back_to_default_for_unusable_values(config_values, value):
+    config_values["ALEXANDRIA_MAX_RESULTS"] = value
+    patcher, session = _get_session(_response([_hit()]))
+    with patcher:
+        AlexandriaSource().search(_book(), _plan())
+    assert session.get.call_args.kwargs["params"]["limit"] == 25
+
+
+def test_budget_bounded_timeout_caps_to_remaining_budget():
+    deadline = MagicMock(remaining=3.0)
+
+    assert alexandria_source._budget_bounded_timeout(deadline) == (3.0, 3.0)
+    assert alexandria_source._budget_bounded_timeout(None) == (5, 15)
+
+
+def test_search_caps_request_timeout_to_remaining_budget(config_values):
+    patcher, session = _get_session(_response([_hit()]))
+    with (
+        patcher,
+        alexandria_source.search_deadline.search_deadline(1.0),
+    ):
+        AlexandriaSource().search(_book(), _plan())
+    timeout = session.get.call_args.kwargs["timeout"]
+    assert timeout[0] <= 1.0
+    assert timeout[1] <= 1.0
+
+
+def test_search_budget_timeout_stops_without_error(config_values):
+    patcher, session = _get_session(side_effect=requests.exceptions.ReadTimeout("budget spent"))
+    with (
+        patcher,
+        patch.object(
+            alexandria_source.search_deadline,
+            "expired",
+            side_effect=[False, True, True],
+        ),
+    ):
+        assert AlexandriaSource().search(_book(), _plan()) == []
+    assert session.get.call_count == 1
