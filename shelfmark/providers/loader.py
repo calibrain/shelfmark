@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from shelfmark import metadata_providers, release_sources
 from shelfmark.core import settings_registry
+from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.providers.guard import guard_kwargs_factory, guard_metadata_provider
 from shelfmark.providers.manifest import MANIFEST_FILE, ManifestError, read_manifest
@@ -251,3 +252,6 @@ def load_providers(directory: Path) -> None:
             )
             warned = True
         _statuses.append(_load_one(folder, manifest))
+
+    if any(status.state is ProviderState.LOADED for status in _statuses):
+        config.refresh(force=True)

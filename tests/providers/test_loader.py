@@ -4,6 +4,7 @@ import pytest
 
 from shelfmark import metadata_providers, release_sources
 from shelfmark.core import settings_registry
+from shelfmark.core.config import config
 from shelfmark.providers import (
     ProviderState,
     get_statuses,
@@ -53,6 +54,21 @@ def test_enabled_provider_registers_source_handler_and_settings(providers_dir):
     listed = {s["name"]: s for s in release_sources.list_available_sources()}
     assert listed["demo"]["external"] is True
     assert listed["direct_download"]["external"] is False
+
+
+def test_saved_provider_settings_are_readable_once_it_is_loaded(
+    monkeypatch, tmp_path, providers_dir
+):
+    monkeypatch.setattr(settings_registry, "_get_config_dir", lambda: tmp_path)
+    (tmp_path / "plugins").mkdir()
+    (tmp_path / "plugins" / "demo_config.json").write_text(json.dumps({"DEMO_URL": "http://saved"}))
+    write_provider(providers_dir, "demo", source_code("demo"))
+    config.refresh(force=True)
+    assert config.get("DEMO_URL") is None
+
+    load_providers(providers_dir)
+
+    assert config.get("DEMO_URL") == "http://saved"
 
 
 def test_metadata_provider_is_registered_and_rolled_back_on_failure(providers_dir):
@@ -417,7 +433,8 @@ def test_a_group_the_provider_chose_is_kept(providers_dir, metadata_group):
     assert tab.group == "mine"
 
 
-def test_the_metadata_group_is_not_used_when_it_does_not_exist(providers_dir):
+def test_the_metadata_group_is_not_used_when_it_does_not_exist(monkeypatch, providers_dir):
+    monkeypatch.delitem(settings_registry._GROUPS_REGISTRY, "metadata_providers", raising=False)
     _tab_provider(providers_dir, "meta", "meta_config", provides=["metadata_provider"])
 
     load_providers(providers_dir)

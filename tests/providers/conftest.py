@@ -9,6 +9,7 @@ import pytest
 
 from shelfmark import metadata_providers, release_sources
 from shelfmark.core import settings_registry
+from shelfmark.core.config import config
 from shelfmark.providers import loader
 
 
@@ -16,9 +17,11 @@ from shelfmark.providers import loader
 def _isolated_registries():
     """Each test sees the built-in registries as they were, whatever it loads."""
     release_sources._ensure_builtin_sources_registered()
+    config.get("DEBUG")
     registries = loader._registries()
     snapshots = [dict(registry) for registry in registries]
     yield
+    loaded_a_provider = bool(loader._statuses)
     for registry, snapshot in zip(registries, snapshots, strict=True):
         registry.clear()
         registry.update(snapshot)
@@ -27,6 +30,8 @@ def _isolated_registries():
     loader._statuses.clear()
     loader._provider_source_names.clear()
     loader._placed_tabs.clear()
+    if loaded_a_provider:
+        config.refresh(force=True)
 
 
 @pytest.fixture
