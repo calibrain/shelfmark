@@ -90,3 +90,10 @@ def test_read_manifest_reports_unreadable_files(tmp_path):
 
     (folder / "provider.json").write_text(json.dumps(VALID))
     assert read_manifest(folder).name == "Czech Books"
+
+
+def test_a_number_too_long_for_json_is_an_invalid_manifest(tmp_path):
+    (tmp_path / "provider.json").write_text('{"id": "x", "extra": ' + "1" * 5000 + "}")
+
+    with pytest.raises(ManifestError, match="not valid JSON"):
+        read_manifest(tmp_path)

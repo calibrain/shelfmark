@@ -128,7 +128,7 @@ def read_manifest(folder: Path) -> ProviderManifest:
     except (OSError, UnicodeDecodeError) as exc:
         msg = f"{MANIFEST_FILE} cannot be read: {exc}"
         raise ManifestError(msg) from exc
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         msg = f"{MANIFEST_FILE} is not valid JSON: {exc}"
         raise ManifestError(msg) from exc
     return parse_manifest(data, folder.name)

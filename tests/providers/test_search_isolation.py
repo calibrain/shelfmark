@@ -48,3 +48,22 @@ def test_builtin_sources_keep_their_narrow_error_handling(monkeypatch):
 
     with pytest.raises(KeyError):
         release_search.search_source_releases("direct_download", _book())
+
+
+@pytest.mark.parametrize("error", ["KeyError('x')", "RuntimeError('x')"])
+def test_a_provider_source_that_fails_to_construct_is_a_failed_search(providers_dir, error):
+    code = source_code("ctor").replace(
+        "class Source(ReleaseSource):",
+        f"class Source(ReleaseSource):\n    def __init__(self):\n        raise {error}\n",
+        1,
+    )
+    write_provider(providers_dir, "ctor", code)
+    load_providers(providers_dir)
+
+    source, releases, message = release_search.search_source_releases(
+        "ctor", _book(), include_error_detail=False
+    )
+
+    assert source is None
+    assert releases == []
+    assert message == "ctor: search failed"

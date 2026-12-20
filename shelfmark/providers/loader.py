@@ -116,6 +116,23 @@ def _new_keys(registry: dict, snapshot: dict) -> list[str]:
     return sorted(set(registry) - set(snapshot))
 
 
+def _resolve_settings(tab_names: list[str]) -> None:
+    """Evaluate every setting a provider registered, so one that cannot be read fails the load."""
+    for name in tab_names:
+        tab = settings_registry._SETTINGS_REGISTRY[name]
+        for settings_field in settings_registry.iter_value_fields(tab):
+            settings_registry.get_setting_value(settings_field, name)
+
+
+def _sync_settings_env(tab_names: list[str]) -> None:
+    """Persist the environment values of a provider's settings, as is done for the built-in ones."""
+    for name in tab_names:
+        try:
+            settings_registry.sync_tab_env_to_config(settings_registry._SETTINGS_REGISTRY[name])
+        except Exception:
+            logger.exception("Cannot sync the environment values of the %s settings", name)
+
+
 def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
     status = ProviderStatus(
         id=manifest.id, path=str(folder), state=ProviderState.FAILED, manifest=manifest
@@ -123,11 +140,15 @@ def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
     module_name = f"{NAMESPACE}.{manifest.id}"
     registries = _registries()
     before = [dict(registry) for registry in registries]
+    placed_before = list(_placed_tabs)
+    source_names_before = set(_provider_source_names)
 
     def roll_back() -> None:
         for registry, snapshot in zip(registries, before, strict=True):
             registry.clear()
             registry.update(snapshot)
+        _placed_tabs[:] = placed_before
+        _provider_source_names.intersection_update(source_names_before)
         for name in [n for n in sys.modules if n == module_name or n.startswith(module_name + ".")]:
             del sys.modules[name]
 
@@ -148,25 +169,30 @@ def _load_one(folder: Path, manifest: ProviderManifest) -> ProviderStatus:
         if without_handler:
             msg = f"registers release source {', '.join(sorted(without_handler))} without a download handler"
             raise RuntimeError(msg)  # noqa: TRY301
+        status.release_sources = _new_keys(release_sources._SOURCES, before[0])
+        status.metadata_providers = _new_keys(metadata_providers._PROVIDERS, before[2])
+        status.settings_tabs = _new_keys(settings_registry._SETTINGS_REGISTRY, before[4])
+        _place_settings_tabs(manifest, status.settings_tabs)
+        _resolve_settings(status.settings_tabs)
+        _provider_source_names.update(status.release_sources)
+        for provider_name in status.metadata_providers:
+            guard_metadata_provider(provider_name, metadata_providers._PROVIDERS[provider_name])
+            factory = metadata_providers._PROVIDER_KWARGS_FACTORIES.get(provider_name)
+            if factory is not None:
+                metadata_providers._PROVIDER_KWARGS_FACTORIES[provider_name] = guard_kwargs_factory(
+                    provider_name, factory
+                )
     except Exception as exc:
         roll_back()
+        status.release_sources = []
+        status.metadata_providers = []
+        status.settings_tabs = []
         status.error = f"{type(exc).__name__}: {exc}"
         logger.exception("Provider %s failed to load and was skipped", manifest.id)
         return status
 
     status.state = ProviderState.LOADED
-    status.release_sources = _new_keys(release_sources._SOURCES, before[0])
-    status.metadata_providers = _new_keys(metadata_providers._PROVIDERS, before[2])
-    status.settings_tabs = _new_keys(settings_registry._SETTINGS_REGISTRY, before[4])
-    _place_settings_tabs(manifest, status.settings_tabs)
-    _provider_source_names.update(status.release_sources)
-    for provider_name in status.metadata_providers:
-        guard_metadata_provider(provider_name, metadata_providers._PROVIDERS[provider_name])
-        factory = metadata_providers._PROVIDER_KWARGS_FACTORIES.get(provider_name)
-        if factory is not None:
-            metadata_providers._PROVIDER_KWARGS_FACTORIES[provider_name] = guard_kwargs_factory(
-                provider_name, factory
-            )
+    _sync_settings_env(status.settings_tabs)
 
     if not status.release_sources and not status.metadata_providers:
         logger.warning(
@@ -254,4 +280,7 @@ def load_providers(directory: Path) -> None:
         _statuses.append(_load_one(folder, manifest))
 
     if any(status.state is ProviderState.LOADED for status in _statuses):
-        config.refresh(force=True)
+        try:
+            config.refresh(force=True)
+        except Exception:
+            logger.exception("Cannot refresh the settings after loading providers")

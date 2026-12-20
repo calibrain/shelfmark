@@ -572,6 +572,12 @@ def get_source(name: str) -> ReleaseSource:
     return _SOURCES[name]()
 
 
+def is_source_registered(name: str) -> bool:
+    """Whether a release source is registered under ``name``."""
+    _ensure_builtin_sources_registered()
+    return name in _SOURCES
+
+
 def get_handler(name: str) -> DownloadHandler:
     """Get a download handler instance by name."""
     _ensure_builtin_sources_registered()

@@ -575,6 +575,31 @@ def initialize_default_configs() -> bool:
         return True
 
 
+def sync_tab_env_to_config(tab: SettingsTab) -> None:
+    """Write the environment-backed values of one tab into its config file."""
+    values_to_sync = {}
+
+    for settings_field in iter_value_fields(tab):
+        if not getattr(settings_field, "env_supported", True):
+            continue
+
+        if settings_field.live_value is not None:
+            continue
+
+        has_env_value, parsed_value = _get_env_value_for_field(settings_field)
+        if has_env_value:
+            values_to_sync[settings_field.key] = parsed_value
+
+    if values_to_sync:
+        save_config_file(tab.name, values_to_sync)
+        logger.debug(
+            "Synced %s ENV values to %s config: %s",
+            len(values_to_sync),
+            tab.name,
+            list(values_to_sync.keys()),
+        )
+
+
 def sync_env_to_config() -> None:
     """Sync supported environment-backed settings into config files."""
     config_dir = _get_config_dir()
@@ -590,29 +615,7 @@ def sync_env_to_config() -> None:
     initialize_default_configs()
 
     for tab in get_all_settings_tabs():
-        values_to_sync = {}
-
-        for settings_field in iter_value_fields(tab):
-            # Skip fields that don't support ENV vars
-            if not getattr(settings_field, "env_supported", True):
-                continue
-
-            if settings_field.live_value is not None:
-                continue
-
-            has_env_value, parsed_value = _get_env_value_for_field(settings_field)
-            if has_env_value:
-                values_to_sync[settings_field.key] = parsed_value
-
-        # Save synced values to config file (merge with existing)
-        if values_to_sync:
-            save_config_file(tab.name, values_to_sync)
-            logger.debug(
-                "Synced %s ENV values to %s config: %s",
-                len(values_to_sync),
-                tab.name,
-                list(values_to_sync.keys()),
-            )
+        sync_tab_env_to_config(tab)
 
     migrate_legacy_settings()
     migrate_download_to_browser_settings()

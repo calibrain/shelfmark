@@ -25,7 +25,7 @@ def read_enabled(directory: Path) -> set[str]:
             data = json.load(handle)
     except FileNotFoundError:
         return set()
-    except OSError, UnicodeDecodeError, json.JSONDecodeError:
+    except OSError, ValueError:
         logger.exception("Cannot read %s; treating every provider as off", path)
         return set()
 

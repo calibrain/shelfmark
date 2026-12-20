@@ -1,5 +1,6 @@
 """Keep an unexpected error from a provider's metadata provider from escaping as a bare 500."""
 
+import inspect
 import sqlite3
 from functools import wraps
 from typing import TYPE_CHECKING, Any
@@ -43,7 +44,11 @@ def _guarded(name: str, call: Callable[..., Any]) -> Callable[..., Any]:
         except _HANDLED_BY_ROUTES:
             raise
         except Exception as exc:
-            logger.exception("Metadata provider %s failed in %s", name, call.__name__)
+            logger.exception(
+                "Metadata provider %s failed in %s",
+                name,
+                getattr(call, "__name__", type(call).__name__),
+            )
             msg = f"Metadata provider {name} failed ({type(exc).__name__})"
             raise RuntimeError(msg) from exc
 
@@ -53,9 +58,16 @@ def _guarded(name: str, call: Callable[..., Any]) -> Callable[..., Any]:
 def guard_metadata_provider(name: str, provider: type[MetadataProvider]) -> None:
     """Make every error ``provider`` raises one of the kinds the metadata routes already handle."""
     for method in _METHODS:
-        call = getattr(provider, method, None)
-        if call is not None:
-            setattr(provider, method, _guarded(name, call))
+        declared = inspect.getattr_static(provider, method, None)
+        if isinstance(declared, classmethod):
+            guarded: Any = classmethod(_guarded(name, declared.__func__))
+        elif isinstance(declared, staticmethod):
+            guarded = staticmethod(_guarded(name, declared.__func__))
+        elif callable(declared):
+            guarded = _guarded(name, declared)
+        else:
+            continue
+        setattr(provider, method, guarded)
 
 
 def guard_kwargs_factory(

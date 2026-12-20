@@ -481,3 +481,95 @@ def test_every_built_in_source_and_metadata_tab_sorts_before_a_provider_tab():
 
     assert present
     assert max(t.order for t in present) < FIRST_PROVIDER_TAB_ORDER
+
+
+def test_a_metadata_registration_that_cannot_be_guarded_is_rolled_back_and_the_rest_load(
+    providers_dir,
+):
+    write_provider(
+        providers_dir,
+        "bad_meta",
+        """
+        from shelfmark.plugin_api import register_provider
+
+        register_provider("bad_meta")(int)
+        """,
+        manifest={
+            "id": "bad_meta",
+            "name": "Bad",
+            "version": "1",
+            "provides": ["metadata_provider"],
+        },
+    )
+    write_provider(providers_dir, "good", source_code("good"))
+
+    load_providers(providers_dir)
+
+    statuses = _statuses()
+    assert statuses["bad_meta"].state is ProviderState.FAILED
+    assert "bad_meta" not in metadata_providers._PROVIDERS
+    assert statuses["good"].state is ProviderState.LOADED
+
+
+def test_a_failed_provider_leaves_no_trace_in_the_tab_order(providers_dir):
+    write_provider(
+        providers_dir,
+        "a_bad",
+        source_code("a_bad")
+        + """
+from shelfmark.plugin_api import register_provider
+register_provider("a_bad")(int)
+""",
+        manifest={
+            "id": "a_bad",
+            "name": "Bad",
+            "version": "1",
+            "provides": ["release_source", "metadata_provider"],
+        },
+    )
+    write_provider(providers_dir, "b_good", source_code("b_good"))
+
+    load_providers(providers_dir)
+
+    assert _statuses()["a_bad"].state is ProviderState.FAILED
+    assert settings_registry.get_settings_tab("b_good_config").order == FIRST_PROVIDER_TAB_ORDER
+    assert not is_provider_source("a_bad")
+
+
+def test_a_setting_that_cannot_be_read_fails_that_provider_only(providers_dir):
+    write_provider(
+        providers_dir,
+        "live",
+        source_code("live").replace(
+            'TextField(key="LIVE_URL", label="URL", default="")',
+            'TextField(key="LIVE_URL", label="URL", live_value=lambda: 1 / 0)',
+        ),
+    )
+    write_provider(providers_dir, "other", source_code("other"))
+
+    load_providers(providers_dir)
+
+    statuses = _statuses()
+    assert statuses["live"].state is ProviderState.FAILED
+    assert statuses["other"].state is ProviderState.LOADED
+    assert settings_registry.get_settings_tab("live_config") is None
+
+
+def test_environment_values_of_a_provider_setting_are_saved_like_the_built_in_ones(
+    monkeypatch, tmp_path, providers_dir
+):
+    monkeypatch.setattr(settings_registry, "_get_config_dir", lambda: tmp_path)
+    (tmp_path / "plugins").mkdir()
+    monkeypatch.setenv("DEMO_URL", "http://from-env")
+    write_provider(providers_dir, "demo", source_code("demo"))
+
+    load_providers(providers_dir)
+
+    saved = json.loads((tmp_path / "plugins" / "demo_config.json").read_text())
+    assert saved["DEMO_URL"] == "http://from-env"
+
+
+def test_a_number_too_long_for_json_in_the_state_file_turns_everything_off(providers_dir):
+    (providers_dir / ".state.json").write_text('{"enabled": ["a"], "n": ' + "1" * 5000 + "}")
+
+    assert read_enabled(providers_dir) == set()
