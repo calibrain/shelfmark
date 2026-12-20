@@ -9,7 +9,7 @@ from shelfmark.core.config import config
 from shelfmark.core.models import DownloadTask
 from shelfmark.core.queue import AttemptFlag
 from shelfmark.release_sources.alexandria import handler as alexandria_handler
-from shelfmark.release_sources.alexandria.handler import AlexandriaHandler
+from shelfmark.release_sources.alexandria.handler import AlexandriaHandler, _progress_message
 
 _RECORD_ID = "473d40b9629d69b60a48e2fd0dd30b9b"
 _TOKEN = "bf62c1b16bf35428cd7a6c335e5c1cc3"
@@ -202,8 +202,10 @@ def test_download_prepares_polls_and_streams_into_tmp_dir(tmp_path):
     progress.assert_any_call(50.0)
     progress.assert_called_with(100.0)
     status.assert_any_call("resolving", "Fetching torrent metadata via Alexandria")
+    status.assert_any_call("__activity_grace__", "105.0")
+    status.assert_any_call("__activity_grace__", "0.0")
     status.assert_any_call("downloading", "")
-    status.assert_any_call("downloading", "50% (2.0 KB/s)")
+    status.assert_any_call("downloading", "50% (2.0 KB/s · 2 peers)")
     assert not any(call.args[0] == "error" for call in status.call_args_list)
 
 
@@ -437,3 +439,20 @@ def test_release_token_failure_is_ignored(tmp_path):
     session.delete_side_effect = requests.ConnectionError("gone")
     result, _, _ = _run(tmp_path, session)
     assert isinstance(result, str)
+
+
+def test_progress_message_is_static_while_nothing_arrives():
+    assert _progress_message(0.0, _snapshot(peers=0, connecting=4)) == "Waiting for peers"
+    assert (
+        _progress_message(0.0, _snapshot(peers=3, connecting=2, speed_bps=0))
+        == "0% (peers connected)"
+    )
+
+
+def test_progress_message_keeps_stall_readable_without_speed_or_peer_churn():
+    assert _progress_message(37.0, _snapshot(progress_bytes=1024, total_bytes=4096)) == "37%"
+
+
+def test_progress_message_includes_speed_and_peers_while_moving():
+    snapshot = _snapshot(progress_bytes=10240, total_bytes=20480, peers=4, speed_bps=1258291)
+    assert _progress_message(50.0, snapshot) == "50% (1.2 MB/s · 4 peers)"

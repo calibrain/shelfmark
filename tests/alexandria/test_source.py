@@ -1,5 +1,6 @@
 """Tests for AlexandriaSource: availability, query building, hit mapping and errors."""
 
+import base64
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -7,7 +8,13 @@ import requests
 
 from shelfmark.core.search_plan import ReleaseSearchPlan, ReleaseSearchVariant
 from shelfmark.metadata_providers import BookMetadata
-from shelfmark.release_sources import ReleaseProtocol, SourceUnavailableError, get_source
+from shelfmark.release_sources import (
+    ColumnRenderType,
+    LeadingCellType,
+    ReleaseProtocol,
+    SourceUnavailableError,
+    get_source,
+)
 from shelfmark.release_sources.alexandria import source as alexandria_source
 from shelfmark.release_sources.alexandria.source import (
     AlexandriaSource,
@@ -41,12 +48,13 @@ def _hit(record_id=_RECORD_ID, **overrides):
     return hit
 
 
-def _book(title="The Hobbit"):
+def _book(title="The Hobbit", cover_url=None):
     return BookMetadata(
         provider="test",
         provider_id="1",
         title=title,
         authors=["J. R. R. Tolkien"],
+        cover_url=cover_url,
     )
 
 
@@ -93,7 +101,7 @@ def test_registered_under_alexandria():
     source = get_source("alexandria")
     assert source.display_name == "Alexandria"
     assert source.supported_content_types == ["ebook"]
-    assert source.search_results_are_releases() is True
+    assert source.search_results_are_releases() is False
 
 
 def test_get_base_url_normalizes_configured_url(config_values):
@@ -101,11 +109,17 @@ def test_get_base_url_normalizes_configured_url(config_values):
     assert alexandria_source.get_base_url() == "http://192.168.1.7:8473"
 
 
-def test_is_available_checks_enabled_and_health(config_values):
+@pytest.mark.parametrize("bad_url", ["/foo", "ftp://192.168.1.7:8473", "file:///etc/passwd"])
+def test_get_base_url_rejects_non_http_urls(config_values, bad_url):
+    config_values["ALEXANDRIA_URL"] = bad_url
+    assert alexandria_source.get_base_url() == ""
+
+
+def test_is_available_checks_enabled_and_configured(config_values):
     patcher, session = _get_session(_response({"records": 10}))
     with patcher:
         assert AlexandriaSource().is_available() is True
-    session.get.assert_called_once_with("http://192.168.1.7:8473/api/health", timeout=(2, 4))
+    session.get.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -114,6 +128,7 @@ def test_is_available_checks_enabled_and_health(config_values):
         ({"ALEXANDRIA_ENABLED": False}, False),
         ({"ALEXANDRIA_ENABLED": "true"}, False),
         ({"ALEXANDRIA_URL": ""}, False),
+        ({"ALEXANDRIA_URL": "/relative"}, False),
     ],
 )
 def test_is_available_rejects_disabled_or_unconfigured(config_values, overrides, expected):
@@ -121,20 +136,7 @@ def test_is_available_rejects_disabled_or_unconfigured(config_values, overrides,
     patcher, session = _get_session(_response({"records": 10}))
     with patcher:
         assert AlexandriaSource().is_available() is expected
-    if overrides.get("ALEXANDRIA_ENABLED") is False:
-        session.get.assert_not_called()
-
-
-def test_is_available_false_when_health_unreachable(config_values):
-    patcher, _ = _get_session(side_effect=requests.ConnectionError("refused"))
-    with patcher:
-        assert AlexandriaSource().is_available() is False
-
-
-def test_is_available_false_when_health_errors(config_values):
-    patcher, _ = _get_session(_response(status=500))
-    with patcher:
-        assert AlexandriaSource().is_available() is False
+    session.get.assert_not_called()
 
 
 def test_search_maps_hits_and_filters_unqueueable_records(config_values):
@@ -198,8 +200,9 @@ def test_search_uses_isbn_candidate_before_title_query(config_values):
         return _response([_hit()])
 
     patcher, session = _get_session(side_effect=get)
+    source = AlexandriaSource()
     with patcher:
-        releases = AlexandriaSource().search(_book(), _plan(isbn_candidates=["9780261102217"]))
+        releases = source.search(_book(), _plan(isbn_candidates=["9780261102217"]))
 
     assert [r.source_id for r in releases] == [f"alexandria:{_RECORD_ID}"]
     assert calls == [
@@ -207,6 +210,116 @@ def test_search_uses_isbn_candidate_before_title_query(config_values):
         {"q": "The Hobbit J. R. R. Tolkien", "limit": 25},
     ]
     assert session.get.call_count == 2
+    assert getattr(source, "last_search_type", None) == "title_author"
+
+
+def test_search_marks_isbn_hit_as_isbn_search_type(config_values):
+    patcher, _ = _get_session(_response([_hit()]))
+    source = AlexandriaSource()
+    with patcher:
+        releases = source.search(_book(), _plan(isbn_candidates=["9780261102217"]))
+
+    assert len(releases) == 1
+    assert getattr(source, "last_search_type", None) == "isbn"
+
+
+def test_search_skip_isbn_candidates_when_expanding(config_values):
+    calls = []
+
+    def get(url, params=None, timeout=None):
+        assert params is not None
+        calls.append(params["q"])
+        return [_hit()]
+
+    patcher, _ = _get_session(side_effect=lambda *a, **k: _response(get(*a, **k)))
+    source = AlexandriaSource()
+    with patcher:
+        releases = source.search(
+            _book(),
+            _plan(isbn_candidates=["9780261102217"]),
+            expand_search=True,
+        )
+
+    assert calls == ["The Hobbit J. R. R. Tolkien"]
+    assert len(releases) == 1
+    assert getattr(source, "last_search_type", None) == "title_author"
+
+
+def test_search_stops_when_deadline_expired(config_values):
+    patcher, session = _get_session(_response([_hit()]))
+    with (
+        patcher,
+        patch.object(alexandria_source.search_deadline, "expired", return_value=True),
+    ):
+        assert AlexandriaSource().search(_book(), _plan()) == []
+    session.get.assert_not_called()
+
+
+def test_search_filters_unsupported_formats_and_requests_single_format(config_values):
+    hits = [_hit("pdf-hit", extension="pdf"), _hit(_RECORD_ID, extension="epub")]
+    patcher, session = _get_session(_response(hits))
+    with patcher:
+        releases = AlexandriaSource().search(_book(), _plan())
+
+    assert [r.source_id for r in releases] == [f"alexandria:{_RECORD_ID}"]
+    assert "extension" not in session.get.call_args.kwargs["params"]
+
+    config_values["SUPPORTED_FORMATS"] = ["epub"]
+    patcher, session = _get_session(_response(hits))
+    with patcher:
+        releases = AlexandriaSource().search(_book(), _plan())
+
+    assert [r.source_id for r in releases] == [f"alexandria:{_RECORD_ID}"]
+    assert session.get.call_args.kwargs["params"] == {
+        "q": "The Hobbit J. R. R. Tolkien",
+        "limit": 25,
+        "extension": "epub",
+    }
+
+
+def test_search_sets_book_cover_preview_when_caching_enabled(config_values):
+    cover_url = "https://covers.openlibrary.org/b/id/1.jpg"
+    patcher, _ = _get_session(_response([_hit()]))
+    with (
+        patcher,
+        patch("shelfmark.config.env.is_covers_cache_enabled", return_value=True),
+    ):
+        releases = AlexandriaSource().search(_book(cover_url=cover_url), _plan())
+
+    encoded = base64.urlsafe_b64encode(cover_url.encode()).decode()
+    assert releases[0].extra["preview"] == f"/api/covers/test_1?url={encoded}"
+
+
+def test_search_omits_external_preview_when_caching_disabled(config_values):
+    cover_url = "https://covers.openlibrary.org/b/id/1.jpg"
+    patcher, _ = _get_session(_response([_hit()]))
+    with (
+        patcher,
+        patch("shelfmark.config.env.is_covers_cache_enabled", return_value=False),
+    ):
+        releases = AlexandriaSource().search(_book(cover_url=cover_url), _plan())
+
+    assert releases[0].extra == {
+        "author": "J. R. R. Tolkien",
+        "year": "2012",
+        "language": "en",
+        "large_piece": True,
+    }
+
+
+def test_column_config_exposes_sortable_year_size_and_book_thumbnail():
+    column_config = AlexandriaSource().get_column_config()
+    columns = {column.key: column for column in column_config.columns}
+
+    assert list(columns) == ["extra.language", "format", "extra.year", "size"]
+    assert columns["format"].render_type is ColumnRenderType.BADGE
+    assert columns["format"].sortable is True
+    assert columns["extra.year"].sortable is True
+    assert columns["extra.year"].hide_mobile is True
+    assert columns["size"].sortable is True
+    assert columns["size"].sort_key == "size_bytes"
+    assert column_config.leading_cell is not None
+    assert column_config.leading_cell.type is LeadingCellType.THUMBNAIL
 
 
 def test_search_skips_isbn_candidate_when_manual_query(config_values):
@@ -377,6 +490,17 @@ def test_build_query_candidates_isbn_then_title_then_title_only():
     assert _build_query_candidates(plan, _book()) == [
         "9780261102217",
         "0261102214",
+        "The Hobbit Tolkien",
+        "The Hobbit",
+    ]
+
+
+def test_build_query_candidates_expand_search_skips_isbns():
+    plan = _plan(
+        isbn_candidates=["9780261102217", "0261102214"],
+        title_variants=[ReleaseSearchVariant(title="The Hobbit", author="Tolkien")],
+    )
+    assert _build_query_candidates(plan, _book(), expand_search=True) == [
         "The Hobbit Tolkien",
         "The Hobbit",
     ]

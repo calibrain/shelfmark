@@ -20,6 +20,7 @@ from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import build_filename, normalize_format, resolve_staged_path
 from shelfmark.core.queue import is_replaced
 from shelfmark.download import network
+from shelfmark.download.activity import release_activity_grace, request_activity_grace
 from shelfmark.release_sources import DownloadHandler, register_handler
 from shelfmark.release_sources.alexandria.source import get_base_url
 
@@ -36,6 +37,7 @@ _MIN_VALID_FILE_SIZE = 10 * 1024
 _CHUNK_SIZE = 256 * 1024
 _POLL_INTERVAL = 1.5
 _PREPARE_TIMEOUT = (10, 90)
+_PREPARE_GRACE_SECONDS = 105.0
 _STATUS_TIMEOUT = (5, 10)
 _STREAM_TIMEOUT = (10, 60)
 _CANCEL_TIMEOUT = (5, 10)
@@ -93,11 +95,24 @@ def _format_speed(bytes_per_second: int) -> str:
 
 
 def _progress_message(percent: float, snapshot: dict[str, Any]) -> str:
-    """Short status line shown beside the progress bar while Alexandria fetches."""
+    """Short status line shown beside the progress bar while Alexandria fetches.
+
+    A changed status message counts as download activity and resets Shelfmark's stall
+    watchdog, so it stays static while no bytes arrive: a fluctuating peer count on a
+    0-byte torrent must not make a stalled fetch immortal. Speed and peers appear only
+    once bytes are moving.
+    """
+    arrived = _non_negative_int(snapshot.get("progress_bytes")) or 0
+    peers = _non_negative_int(snapshot.get("peers")) or 0
+    if arrived == 0:
+        return "Waiting for peers" if peers == 0 else "0% (peers connected)"
     message = f"{percent:.0f}%"
     speed = _non_negative_int(snapshot.get("speed_bps"))
     if speed:
-        message += f" ({_format_speed(speed)})"
+        message += f" ({_format_speed(speed)}"
+        if peers:
+            message += f" · {peers} peers"
+        message += ")"
     return message
 
 
@@ -143,7 +158,11 @@ class AlexandriaHandler(DownloadHandler):
                 return None
 
             status_callback("resolving", "Fetching torrent metadata via Alexandria")
-            prepared = self._prepare(base_url, record_id)
+            request_activity_grace(status_callback, _PREPARE_GRACE_SECONDS)
+            try:
+                prepared = self._prepare(base_url, record_id)
+            finally:
+                release_activity_grace(status_callback)
             token = _token_from_url(prepared.get("url"))
             if token is None:
                 status_callback("error", "Alexandria returned an invalid download link")

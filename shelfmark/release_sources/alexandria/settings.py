@@ -25,6 +25,8 @@ def _test_alexandria_connection(current_values: dict[str, Any] | None = None) ->
     url = normalize_http_url(raw_url if isinstance(raw_url, str) else "")
     if not url:
         return {"success": False, "message": "Alexandria URL is required"}
+    if not url.startswith(("http://", "https://")):
+        return {"success": False, "message": "Alexandria URL must start with http:// or https://"}
 
     health = check_health(url)
     if health is None:

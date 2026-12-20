@@ -12,13 +12,22 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import requests
 
+from shelfmark.core import search_deadline
 from shelfmark.core.config import config
+from shelfmark.core.formats import get_supported_formats
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import normalize_format
-from shelfmark.core.utils import normalize_http_url
+from shelfmark.core.utils import normalize_http_url, transform_cover_url
 from shelfmark.download import network
 from shelfmark.release_sources import (
+    ColumnAlign,
+    ColumnColorHint,
+    ColumnRenderType,
+    ColumnSchema,
+    LeadingCellConfig,
+    LeadingCellType,
     Release,
+    ReleaseColumnConfig,
     ReleaseProtocol,
     ReleaseSource,
     SourceUnavailableError,
@@ -36,6 +45,7 @@ _DEFAULT_MAX_RESULTS = 25
 _MAX_RESULTS_LIMIT = 100
 _SEARCH_TIMEOUT = (5, 15)
 _HEALTH_TIMEOUT = (2, 4)
+_HTTP_URL_PREFIXES = ("http://", "https://")
 
 
 def get_base_url() -> str:
@@ -43,7 +53,10 @@ def get_base_url() -> str:
     raw = config.get("ALEXANDRIA_URL", _DEFAULT_URL)
     if not isinstance(raw, str):
         raw = _DEFAULT_URL
-    return normalize_http_url(raw)
+    url = normalize_http_url(raw)
+    if not url.startswith(_HTTP_URL_PREFIXES):
+        return ""
+    return url
 
 
 def check_health(base_url: str) -> dict[str, Any] | None:
@@ -95,18 +108,21 @@ def _single_language(languages: list[str] | None) -> str | None:
     return code
 
 
-def _build_query_candidates(plan: ReleaseSearchPlan, book: BookMetadata) -> list[str]:
+def _build_query_candidates(
+    plan: ReleaseSearchPlan, book: BookMetadata, *, expand_search: bool = False
+) -> list[str]:
     """Build ordered, de-duplicated search queries from the plan (mirrors Libgen).
 
     ISBN candidates come first: Alexandria's ``/api/search`` detects an ISBN-13 in ``q``
     and looks it up in its ``record_isbns`` table, which is far more precise than title
-    words.
+    words. ``expand_search`` skips them so the user can see every title+author edition.
     """
     candidates: list[str] = []
     if plan.manual_query:
         candidates.append(plan.manual_query.strip())
     else:
-        candidates.extend(str(isbn or "").strip() for isbn in plan.isbn_candidates)
+        if not expand_search:
+            candidates.extend(str(isbn or "").strip() for isbn in plan.isbn_candidates)
         if plan.title_variants:
             variant = plan.title_variants[0]
             combined = f"{variant.title} {variant.author}".strip()
@@ -171,6 +187,22 @@ def _error_text(response: requests.Response) -> str | None:
     return None
 
 
+def _book_preview(book: BookMetadata) -> str | None:
+    """Return a same-origin cached cover URL for the book, or None when unavailable.
+
+    Release rows have no per-release covers, so they reuse the book cover. External URLs
+    are dropped: the CSP only allows same-origin images, so they would render the
+    "No Cover" fallback anyway.
+    """
+    cover_url = book.cover_url
+    if not cover_url:
+        return None
+    preview = transform_cover_url(cover_url, f"{book.provider}_{book.provider_id}")
+    if not preview or not preview.startswith("/"):
+        return None
+    return preview
+
+
 @register_source("alexandria")
 class AlexandriaSource(ReleaseSource):
     """Release source that searches a self-hosted Alexandria index for ebooks."""
@@ -179,12 +211,64 @@ class AlexandriaSource(ReleaseSource):
     display_name = "Alexandria"
     supported_content_types: ClassVar[list[str]] = ["ebook"]
 
+    def __init__(self) -> None:
+        self.last_search_type: str | None = None
+
     def is_available(self) -> bool:
-        """Available only when explicitly enabled and its health endpoint answers."""
-        if not _is_enabled():
-            return False
-        base_url = get_base_url()
-        return bool(base_url) and check_health(base_url) is not None
+        """Available when explicitly enabled and given a valid HTTP base URL.
+
+        Config-only like the other networked sources: probing ``/api/health`` here would
+        run Alexandria's full record count on every source listing and hide the tab on a
+        transient hiccup. Live probing belongs to the settings Test Connection button.
+        """
+        return _is_enabled() and bool(get_base_url())
+
+    def get_column_config(self) -> ReleaseColumnConfig:
+        """Release table columns: language, format, year and size beside the book cover."""
+        return ReleaseColumnConfig(
+            columns=[
+                ColumnSchema(
+                    key="extra.language",
+                    label="Language",
+                    render_type=ColumnRenderType.BADGE,
+                    align=ColumnAlign.CENTER,
+                    width="60px",
+                    color_hint=ColumnColorHint(type="map", value="language"),
+                    uppercase=True,
+                ),
+                ColumnSchema(
+                    key="format",
+                    label="Format",
+                    render_type=ColumnRenderType.BADGE,
+                    align=ColumnAlign.CENTER,
+                    width="80px",
+                    color_hint=ColumnColorHint(type="map", value="format"),
+                    uppercase=True,
+                    sortable=True,
+                ),
+                ColumnSchema(
+                    key="extra.year",
+                    label="Year",
+                    render_type=ColumnRenderType.TEXT,
+                    align=ColumnAlign.CENTER,
+                    width="60px",
+                    hide_mobile=True,
+                    sortable=True,
+                ),
+                ColumnSchema(
+                    key="size",
+                    label="Size",
+                    render_type=ColumnRenderType.SIZE,
+                    align=ColumnAlign.CENTER,
+                    width="80px",
+                    sortable=True,
+                    sort_key="size_bytes",
+                ),
+            ],
+            grid_template="minmax(0,2fr) 60px 80px 60px 80px",
+            leading_cell=LeadingCellConfig(type=LeadingCellType.THUMBNAIL),
+            supported_filters=["format", "language"],
+        )
 
     def search(
         self,
@@ -195,10 +279,12 @@ class AlexandriaSource(ReleaseSource):
         content_type: str = "ebook",
     ) -> list[Release]:
         """Search Alexandria for records of a book that can be fetched as one file."""
+        self.last_search_type = None
         if content_type not in self.supported_content_types or not _is_enabled():
             return []
 
-        queries = _build_query_candidates(plan, book)
+        preview = _book_preview(book)
+        queries = _build_query_candidates(plan, book, expand_search=expand_search)
         if not queries:
             return []
         base_url = get_base_url()
@@ -206,18 +292,36 @@ class AlexandriaSource(ReleaseSource):
             msg = "Alexandria URL is not configured"
             raise SourceUnavailableError(msg)
 
+        supported_formats = {
+            fmt for fmt in (normalize_format(item) for item in get_supported_formats()) if fmt
+        }
+        extension = next(iter(supported_formats)) if len(supported_formats) == 1 else None
+        isbn_queries = (
+            {str(isbn).strip().lower() for isbn in plan.isbn_candidates if str(isbn).strip()}
+            if not plan.manual_query and not expand_search
+            else set()
+        )
         max_results = _max_results()
         language = _single_language(plan.languages)
         for query in queries:
+            if search_deadline.expired():
+                logger.info("Release search budget spent; skipping remaining Alexandria queries")
+                break
             logger.info("Searching Alexandria for: %s", query)
-            hits = self._search_hits(base_url, query, max_results, language)
-            releases = [
-                release
-                for release in (self._hit_to_release(hit) for hit in hits if _is_downloadable(hit))
-                if release is not None
-            ]
+            hits = self._search_hits(base_url, query, max_results, language, extension)
+            releases: list[Release] = []
+            for hit in hits:
+                if not _is_downloadable(hit):
+                    continue
+                if normalize_format(hit.get("extension")) not in supported_formats:
+                    continue
+                release = self._hit_to_release(hit, preview)
+                if release is not None:
+                    releases.append(release)
             if releases:
+                self.last_search_type = "isbn" if query.lower() in isbn_queries else "title_author"
                 return releases
+        self.last_search_type = "title_author"
         return []
 
     def _search_hits(
@@ -226,11 +330,14 @@ class AlexandriaSource(ReleaseSource):
         query: str,
         limit: int,
         language: str | None,
+        extension: str | None = None,
     ) -> list[dict[str, Any]]:
         """Query Alexandria's search endpoint and return its raw hit objects."""
         params: dict[str, str | int] = {"q": query, "limit": limit}
         if language:
             params["language"] = language
+        if extension:
+            params["extension"] = extension
         try:
             response = network.get_session().get(
                 f"{base_url}/api/search", params=params, timeout=_SEARCH_TIMEOUT
@@ -254,7 +361,7 @@ class AlexandriaSource(ReleaseSource):
             raise SourceUnavailableError(msg)
         return [hit for hit in payload if isinstance(hit, dict)]
 
-    def _hit_to_release(self, hit: dict[str, Any]) -> Release | None:
+    def _hit_to_release(self, hit: dict[str, Any], preview: str | None = None) -> Release | None:
         """Normalize an Alexandria search hit into a Release.
 
         ``source_id`` is namespaced ``alexandria:<record id>`` so it can never collide
@@ -280,6 +387,14 @@ class AlexandriaSource(ReleaseSource):
             else None
         )
         filesize = _non_negative_int(hit.get("filesize"))
+        extra: dict[str, Any] = {
+            "author": author,
+            "year": year,
+            "language": language,
+            "large_piece": hit.get("large_piece") is True,
+        }
+        if preview:
+            extra["preview"] = preview
         return Release(
             source="alexandria",
             source_id=f"alexandria:{record_id}",
@@ -293,14 +408,5 @@ class AlexandriaSource(ReleaseSource):
             protocol=ReleaseProtocol.TORRENT,
             indexer="Alexandria",
             content_type="ebook",
-            extra={
-                "author": author,
-                "year": year,
-                "language": language,
-                "large_piece": hit.get("large_piece") is True,
-            },
+            extra=extra,
         )
-
-    def search_results_are_releases(self) -> bool:
-        """Alexandria search rows are individual records that map to one file each."""
-        return True

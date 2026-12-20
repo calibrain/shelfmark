@@ -74,6 +74,14 @@ def test_connection_requires_url():
     assert result == {"success": False, "message": "Alexandria URL is required"}
 
 
+def test_connection_rejects_non_http_url():
+    result = _test_alexandria_connection({"ALEXANDRIA_URL": "/relative"})
+    assert result == {
+        "success": False,
+        "message": "Alexandria URL must start with http:// or https://",
+    }
+
+
 def test_connection_reports_unreachable_server():
     session = MagicMock()
     session.get.side_effect = requests.ConnectionError("boom")
