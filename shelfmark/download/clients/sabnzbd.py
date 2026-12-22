@@ -18,7 +18,11 @@ from shelfmark.download.clients import (
     register_client,
     with_retry,
 )
-from shelfmark.download.clients._coercion import config_text, normalize_http_config_url
+from shelfmark.download.clients._coercion import (
+    config_text,
+    normalize_http_config_url,
+    nzb_filename_from_name,
+)
 from shelfmark.download.network import get_session
 
 logger = setup_logger(__name__)
@@ -228,7 +232,12 @@ class SABnzbdClient(DownloadClient):
         return result
 
     def _api_post_file(
-        self, nzb_content: bytes, filename: str, nzb_name: str, category: str
+        self,
+        nzb_content: bytes,
+        filename: str,
+        nzb_name: str,
+        category: str,
+        password: str | None = None,
     ) -> Any:
         """Upload an NZB file to SABnzbd using addfile.
 
@@ -244,6 +253,8 @@ class SABnzbdClient(DownloadClient):
             "nzbname": nzb_name,
             "cat": category,
         }
+        if password:
+            request_params["password"] = password
         files = {"name": (filename, nzb_content, "application/x-nzb")}
 
         response = get_session().post(
@@ -450,6 +461,39 @@ class SABnzbdClient(DownloadClient):
             raise
         else:
             return nzo_id
+
+    def add_nzb_content(
+        self,
+        nzb_content: bytes,
+        name: str,
+        category: str | None = None,
+        *,
+        password: str | None = None,
+    ) -> str:
+        """Add an NZB the source built itself, with its archive password attached.
+
+        Args:
+            nzb_content: Raw NZB bytes.
+            name: Display name for the download.
+            category: Category for organization (uses configured default if not specified)
+            password: Optional archive password, passed to SABnzbd's unpacker.
+
+        Returns:
+            SABnzbd nzo_id.
+
+        """
+        resolved_category = category or self._category
+        nzb_filename = nzb_filename_from_name(name)
+        result = self._api_post_file(
+            nzb_content,
+            nzb_filename,
+            name,
+            resolved_category,
+            password=password,
+        )
+        nzo_id = self._extract_nzo_id(result)
+        logger.info("Added NZB content to SABnzbd: %s", nzo_id)
+        return nzo_id
 
     def get_status(self, download_id: str) -> DownloadStatus:
         """Get NZB status by nzo_id.

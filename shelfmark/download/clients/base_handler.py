@@ -117,6 +117,9 @@ class DownloadRequest:
     expected_hash: str | None
     seeding_time_limit: int | None = None  # minutes
     ratio_limit: float | None = None
+    # Set when the source builds the NZB itself instead of pointing at an NZB URL.
+    nzb_content: bytes | None = None
+    archive_password: str | None = None  # password for the client's archive unpacker
 
 
 @dataclass(frozen=True)
@@ -1176,7 +1179,12 @@ class ExternalClientHandler(DownloadHandler, ABC):
             # Check if this download already exists in the client
             status_callback("resolving", f"Checking {client.name}")
             category = self._get_category_for_task(client, task)
-            existing = client.find_existing(request.url, category=category)
+            # A request carrying its own NZB bytes has no client-visible URL to match on.
+            existing = (
+                None
+                if request.nzb_content is not None
+                else client.find_existing(request.url, category=category)
+            )
             # A torrent the client already had is joined, not added again; the card says so.
             # Set here so every path below, including a copy of a finished download, carries it.
             task.reattached = existing is not None
@@ -1239,17 +1247,25 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 while True:
                     status_callback("resolving", f"Sending to {client.name}")
                     try:
-                        download_id = client.add_download(
-                            url=request.url,
-                            name=request.release_name,
-                            category=category,
-                            expected_hash=request.expected_hash,
-                            seeding_time_limit=request.seeding_time_limit,
-                            ratio_limit=request.ratio_limit,
-                            # rTorrent has no category concept, so its audiobook label
-                            # can only be chosen from the content type (#1235).
-                            content_type=task.content_type,
-                        )
+                        if request.nzb_content is not None:
+                            download_id = client.add_nzb_content(
+                                request.nzb_content,
+                                name=request.release_name,
+                                category=category,
+                                password=request.archive_password,
+                            )
+                        else:
+                            download_id = client.add_download(
+                                url=request.url,
+                                name=request.release_name,
+                                category=category,
+                                expected_hash=request.expected_hash,
+                                seeding_time_limit=request.seeding_time_limit,
+                                ratio_limit=request.ratio_limit,
+                                # rTorrent has no category concept, so its audiobook label
+                                # can only be chosen from the content type (#1235).
+                                content_type=task.content_type,
+                            )
                     except Exception as e:
                         if not refresh_attempted:
                             refresh_attempted = True

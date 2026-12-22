@@ -1,6 +1,19 @@
 """Shared coercion helpers for download client config and option values."""
 
+import re
+
 from shelfmark.core.utils import is_audiobook, normalize_http_url
+
+_UNSAFE_NZB_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def nzb_filename_from_name(name: str) -> str:
+    """Build a safe ``.nzb`` upload filename from a release name."""
+    base = _UNSAFE_NZB_FILENAME_CHARS.sub(" ", name or "")
+    base = re.sub(r"\s+", " ", base).strip(" .")
+    if base.lower().endswith(".nzb"):
+        base = base[:-4].rstrip(" .")
+    return f"{base or 'download'}.nzb"
 
 
 def config_text(value: object, default: str = "") -> str:

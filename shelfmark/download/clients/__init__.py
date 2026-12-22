@@ -321,6 +321,36 @@ class DownloadClient(ABC):
 
         """
 
+    def add_nzb_content(
+        self,
+        nzb_content: bytes,
+        name: str,
+        category: str | None = None,
+        *,
+        password: str | None = None,
+    ) -> str:
+        """Add a usenet download whose NZB the source built itself.
+
+        Sources that construct the NZB in-process (e.g. from Usenet headers) hand the
+        bytes over here instead of a URL. ``password`` is the archive password, passed
+        on to the client's unpacker when it supports one.
+
+        Args:
+            nzb_content: Raw NZB file bytes.
+            name: Display name for the download.
+            category: Category/label for organization (None = client default)
+            password: Optional archive password for post-processing.
+
+        Returns:
+            Client-specific download ID.
+
+        Raises:
+            NotImplementedError: When the client cannot accept NZB content.
+
+        """
+        msg = f"{self.name} does not accept NZB content"
+        raise NotImplementedError(msg)
+
     @abstractmethod
     def get_status(self, download_id: str) -> DownloadStatus:
         """Get status of a download.

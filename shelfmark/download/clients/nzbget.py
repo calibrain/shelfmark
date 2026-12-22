@@ -3,6 +3,7 @@
 Uses NZBGet's JSON-RPC API directly via requests (no external dependency).
 """
 
+import base64
 import json
 from typing import Any, NoReturn
 
@@ -16,7 +17,11 @@ from shelfmark.download.clients import (
     register_client,
     with_retry,
 )
-from shelfmark.download.clients._coercion import config_text, normalize_http_config_url
+from shelfmark.download.clients._coercion import (
+    config_text,
+    normalize_http_config_url,
+    nzb_filename_from_name,
+)
 from shelfmark.download.network import get_session
 
 logger = setup_logger(__name__)
@@ -152,8 +157,6 @@ class NZBGetClient(DownloadClient):
             Exception: If adding fails.
 
         """
-        import base64
-
         # Use configured category if not explicitly provided
         resolved_category = category or self._category
 
@@ -167,40 +170,86 @@ class NZBGetClient(DownloadClient):
             # Ensure filename has .nzb extension
             nzb_filename = name if name.endswith(".nzb") else f"{name}.nzb"
 
-            # NZBGet append method parameters (all 10 required):
-            # NZBFilename, Content, Category, Priority, AddToTop, AddPaused,
-            # DupeKey, DupeScore, DupeMode, PPParameters
-            nzb_id = self._rpc_call(
-                "append",
-                [
-                    nzb_filename,  # NZBFilename
-                    nzb_content,  # Content (base64-encoded NZB)
-                    resolved_category,  # Category
-                    0,  # Priority (0 = normal)
-                    False,  # AddToTop
-                    False,  # AddPaused
-                    "",  # DupeKey
-                    0,  # DupeScore
-                    "SCORE",  # DupeMode
-                    [],  # PPParameters (empty array)
-                ],
-            )
-
-            if isinstance(nzb_id, int) and nzb_id > 0:
-                logger.info("Added NZB to NZBGet: %s", nzb_id)
-                return str(nzb_id)
-
-            if isinstance(nzb_id, str):
-                stripped_nzb_id = nzb_id.strip()
-                if stripped_nzb_id.isdigit() and int(stripped_nzb_id) > 0:
-                    logger.info("Added NZB to NZBGet: %s", stripped_nzb_id)
-                    return stripped_nzb_id
-
-            _raise_runtime_error("NZBGet returned invalid ID")
+            return self._append_nzb(nzb_content, nzb_filename, resolved_category, [])
         except requests.RequestException as e:
             logger.exception("Failed to fetch NZB from URL")
             msg = f"Failed to fetch NZB: {e}"
             raise RuntimeError(msg) from e
+        except _NZBGET_CLIENT_ERRORS:
+            logger.exception("NZBGet add failed")
+            raise
+
+    def _append_nzb(
+        self,
+        nzb_content_b64: str,
+        nzb_filename: str,
+        category: str,
+        pp_parameters: list[dict[str, str]],
+    ) -> str:
+        """Append a base64-encoded NZB to NZBGet and return its NZBID as a string."""
+        # NZBGet append method parameters (all 10 required):
+        # NZBFilename, Content, Category, Priority, AddToTop, AddPaused,
+        # DupeKey, DupeScore, DupeMode, PPParameters
+        nzb_id = self._rpc_call(
+            "append",
+            [
+                nzb_filename,  # NZBFilename
+                nzb_content_b64,  # Content (base64-encoded NZB)
+                category,  # Category
+                0,  # Priority (0 = normal)
+                False,  # AddToTop
+                False,  # AddPaused
+                "",  # DupeKey
+                0,  # DupeScore
+                "SCORE",  # DupeMode
+                pp_parameters,  # PPParameters
+            ],
+        )
+
+        if isinstance(nzb_id, int) and nzb_id > 0:
+            logger.info("Added NZB to NZBGet: %s", nzb_id)
+            return str(nzb_id)
+
+        if isinstance(nzb_id, str):
+            stripped_nzb_id = nzb_id.strip()
+            if stripped_nzb_id.isdigit() and int(stripped_nzb_id) > 0:
+                logger.info("Added NZB to NZBGet: %s", stripped_nzb_id)
+                return stripped_nzb_id
+
+        _raise_runtime_error("NZBGet returned invalid ID")
+
+    def add_nzb_content(
+        self,
+        nzb_content: bytes,
+        name: str,
+        category: str | None = None,
+        *,
+        password: str | None = None,
+    ) -> str:
+        """Add an NZB the source built itself; the archive password goes to unpacking.
+
+        Args:
+            nzb_content: Raw NZB bytes.
+            name: Display name for the download.
+            category: Category for organization (uses configured default if not specified)
+            password: Optional archive password, passed as ``*Unpack:Password``.
+
+        Returns:
+            NZBGet download ID (NZBID).
+
+        """
+        resolved_category = category or self._category
+        nzb_filename = nzb_filename_from_name(name)
+        pp_parameters: list[dict[str, str]] = []
+        if password:
+            pp_parameters.append({"*Unpack:Password": password})
+        try:
+            return self._append_nzb(
+                base64.b64encode(nzb_content).decode("ascii"),
+                nzb_filename,
+                resolved_category,
+                pp_parameters,
+            )
         except _NZBGET_CLIENT_ERRORS:
             logger.exception("NZBGet add failed")
             raise
