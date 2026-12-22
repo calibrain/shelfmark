@@ -27,6 +27,8 @@ interface ReleaseModalTabInfo {
   enabled: boolean;
 }
 
+const NO_INDEXERS: string[] = [];
+
 interface UseReleaseSearchSessionOptions {
   book: Book;
   contentType: ContentType;
@@ -55,7 +57,7 @@ interface UseReleaseSearchSessionReturn {
   languageFilter: string[];
   setLanguageFilter: Dispatch<SetStateAction<string[]>>;
   indexerFilter: string[];
-  setIndexerFilter: Dispatch<SetStateAction<string[]>>;
+  setIndexerFilter: (indexers: string[]) => void;
   manualQuery: string;
   setManualQuery: Dispatch<SetStateAction<string>>;
   showManualQuery: boolean;
@@ -156,7 +158,14 @@ export function useReleaseSearchSession(
 
   const [formatFilter, setFormatFilter] = useState('');
   const [languageFilter, setLanguageFilter] = useState([LANGUAGE_OPTION_DEFAULT]);
-  const [indexerFilter, setIndexerFilter] = useState<string[]>([]);
+  // Each source has its own indexers, so each tab keeps its own selection.
+  const [indexerFilterBySource, setIndexerFilterBySource] = useState<Record<string, string[]>>({});
+  const indexerFilter = indexerFilterBySource[activeTab] ?? NO_INDEXERS;
+  const setIndexerFilter = useCallback(
+    (indexers: string[]) =>
+      setIndexerFilterBySource((prev) => ({ ...prev, [activeTab]: indexers })),
+    [activeTab],
+  );
   const [manualQuery, setManualQuery] = useState(defaultShowManualQuery ? defaultManualQuery : '');
   const [showManualQuery, setShowManualQuery] = useState(defaultShowManualQuery);
 
@@ -191,9 +200,7 @@ export function useReleaseSearchSession(
 
   const initializeIndexerFilterForTab = useCallback(
     (tabName: string, response: ReleasesResponse | null | undefined) => {
-      // The filter is shared by all tabs, so only the open one may set it. The others do so
-      // when they are opened.
-      if (!response?.column_config || activeTabRef.current !== tabName) {
+      if (!response?.column_config) {
         return;
       }
 
@@ -203,7 +210,7 @@ export function useReleaseSearchSession(
 
       const defaultIndexers = response.column_config.default_indexers;
       if (defaultIndexers && defaultIndexers.length > 0) {
-        setIndexerFilter(defaultIndexers);
+        setIndexerFilterBySource((prev) => ({ ...prev, [tabName]: defaultIndexers }));
       }
       indexerFilterInitializedRef.current.add(tabName);
     },
@@ -448,7 +455,7 @@ export function useReleaseSearchSession(
     setSearchStatus(null);
     setFormatFilter('');
     setLanguageFilter([LANGUAGE_OPTION_DEFAULT]);
-    setIndexerFilter([]);
+    setIndexerFilterBySource({});
     setManualQuery(defaultShowManualQuery ? defaultManualQuery : '');
     setShowManualQuery(defaultShowManualQuery);
 
@@ -524,8 +531,6 @@ export function useReleaseSearchSession(
         return;
       }
 
-      initializeIndexerFilterForTab(tabName, releasesBySource[tabName]);
-
       if (
         releasesBySource[tabName] === undefined &&
         !loadingBySource[tabName] &&
@@ -534,13 +539,7 @@ export function useReleaseSearchSession(
         void fetchReleaseResults(tabName, { force: false });
       }
     },
-    [
-      errorBySource,
-      fetchReleaseResults,
-      initializeIndexerFilterForTab,
-      loadingBySource,
-      releasesBySource,
-    ],
+    [errorBySource, fetchReleaseResults, loadingBySource, releasesBySource],
   );
 
   const toggleManualQuery = useCallback(() => {
