@@ -22,6 +22,13 @@ def test_search_mode_settings_include_release_source_links_toggle():
     assert field.user_overridable is False
 
 
+def test_searching_all_release_sources_is_opt_in():
+    field = _search_mode_field("SEARCH_ALL_RELEASE_SOURCES")
+
+    assert field.default is False
+    assert field.show_when == {"field": "SEARCH_MODE", "value": "universal"}
+
+
 def test_book_language_is_user_overridable():
     fields = {field.key: field for field in search_mode_settings() if hasattr(field, "key")}
 

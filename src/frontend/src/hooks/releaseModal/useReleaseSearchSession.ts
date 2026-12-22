@@ -32,6 +32,7 @@ interface UseReleaseSearchSessionOptions {
   contentType: ContentType;
   defaultReleaseSource?: string;
   defaultAudiobookReleaseSource?: string;
+  searchAllSources?: boolean;
   defaultShowManualQuery?: boolean;
   bookLanguages: Language[];
   defaultLanguages: string[];
@@ -124,6 +125,7 @@ export function useReleaseSearchSession(
     contentType,
     defaultReleaseSource,
     defaultAudiobookReleaseSource,
+    searchAllSources = false,
     defaultShowManualQuery = false,
     bookLanguages,
     defaultLanguages,
@@ -161,9 +163,10 @@ export function useReleaseSearchSession(
   const indexerFilterInitializedRef = useRef(new Set<string>());
   const initialActiveTabRef = useRef(activeTab);
   const activeTabRef = useRef(activeTab);
-  // Bumped when the results on screen are thrown away (another book, a manual search), so
-  // a slow background source cannot land its old results in the new session.
-  const searchGenerationRef = useRef(0);
+  // The newest request per tab; replies to any other are dropped. Cleared when all results
+  // are thrown away (another book, a manual search), so a slow source cannot land its old
+  // results in the new session.
+  const latestRequestRef = useRef(new Map<string, symbol>());
   const lastStatusTimeRef = useRef(0);
   const pendingStatusRef = useRef<SearchStatusData | null>(null);
   const statusTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -188,7 +191,9 @@ export function useReleaseSearchSession(
 
   const initializeIndexerFilterForTab = useCallback(
     (tabName: string, response: ReleasesResponse | null | undefined) => {
-      if (!response?.column_config) {
+      // The filter is shared by all tabs, so only the open one may set it. The others do so
+      // when they are opened.
+      if (!response?.column_config || activeTabRef.current !== tabName) {
         return;
       }
 
@@ -237,7 +242,6 @@ export function useReleaseSearchSession(
         manualQueryOverride,
         background = false,
       } = options;
-      const generation = searchGenerationRef.current;
 
       if (!book.provider || !book.provider_id || !tabName) {
         return;
@@ -272,6 +276,10 @@ export function useReleaseSearchSession(
         }
       }
 
+      const request = Symbol(tabName);
+      latestRequestRef.current.set(tabName, request);
+      const isSuperseded = () => latestRequestRef.current.get(tabName) !== request;
+
       setLoadingBySource((prev) => ({ ...prev, [tabName]: true }));
       setErrorBySource((prev) => ({ ...prev, [tabName]: null }));
 
@@ -289,7 +297,7 @@ export function useReleaseSearchSession(
           indexersParam,
         );
 
-        if (generation !== searchGenerationRef.current) {
+        if (isSuperseded()) {
           return;
         }
 
@@ -321,7 +329,7 @@ export function useReleaseSearchSession(
 
         initializeIndexerFilterForTab(tabName, response);
       } catch (err) {
-        if (generation !== searchGenerationRef.current) {
+        if (isSuperseded()) {
           return;
         }
         // Nobody has seen this tab yet: leave it unloaded so opening it searches again.
@@ -331,7 +339,7 @@ export function useReleaseSearchSession(
         const message = err instanceof Error ? err.message : 'Failed to fetch releases';
         setErrorBySource((prev) => ({ ...prev, [tabName]: message }));
       } finally {
-        if (generation === searchGenerationRef.current) {
+        if (!isSuperseded()) {
           setLoadingBySource((prev) => ({ ...prev, [tabName]: false }));
           clearSearchStatusForTab(tabName);
         }
@@ -357,13 +365,16 @@ export function useReleaseSearchSession(
     ],
   );
 
-  // Show the open tab as soon as it answers while slower sources load behind it.
-  const searchAllTabs = (
+  // Search the open tab and, when the setting asks for it, every other tab behind it.
+  const searchTabs = (
     tabs: ReleaseModalTabInfo[],
     openTab: string,
     manualQueryOverride?: string,
   ) => {
     void fetchReleaseResults(openTab, { force: true, manualQueryOverride });
+    if (!searchAllSources) {
+      return;
+    }
     for (const tab of tabs) {
       if (tab.name !== openTab) {
         void fetchReleaseResults(tab.name, { force: true, manualQueryOverride, background: true });
@@ -407,7 +418,7 @@ export function useReleaseSearchSession(
       return undefined;
     }
 
-    searchGenerationRef.current += 1;
+    latestRequestRef.current.clear();
     indexerFilterInitializedRef.current = new Set<string>();
     const nextInitialActiveTab = preferredDefaultReleaseSource || '';
     initialActiveTabRef.current = nextInitialActiveTab;
@@ -442,7 +453,7 @@ export function useReleaseSearchSession(
     setShowManualQuery(defaultShowManualQuery);
 
     if (nextActiveTab) {
-      searchAllTabs(tabs, nextActiveTab);
+      searchTabs(tabs, nextActiveTab);
     }
 
     return undefined;
@@ -513,6 +524,8 @@ export function useReleaseSearchSession(
         return;
       }
 
+      initializeIndexerFilterForTab(tabName, releasesBySource[tabName]);
+
       if (
         releasesBySource[tabName] === undefined &&
         !loadingBySource[tabName] &&
@@ -521,7 +534,13 @@ export function useReleaseSearchSession(
         void fetchReleaseResults(tabName, { force: false });
       }
     },
-    [errorBySource, fetchReleaseResults, loadingBySource, releasesBySource],
+    [
+      errorBySource,
+      fetchReleaseResults,
+      initializeIndexerFilterForTab,
+      loadingBySource,
+      releasesBySource,
+    ],
   );
 
   const toggleManualQuery = useCallback(() => {
@@ -588,13 +607,13 @@ export function useReleaseSearchSession(
       invalidateCachedReleases(cacheBook, tab.name, contentType);
     }
 
-    searchGenerationRef.current += 1;
+    latestRequestRef.current.clear();
     setExpandedBySource({});
     setErrorBySource({});
     setReleasesBySource({});
     setLoadingBySource({});
 
-    searchAllTabs(allTabs, activeTab, manualSearchQuery);
+    searchTabs(allTabs, activeTab, manualSearchQuery);
   };
 
   const expandSearch = useCallback(async (): Promise<void> => {

@@ -720,6 +720,17 @@ def search_mode_settings() -> list[SettingsField]:
             show_when={"field": "SEARCH_MODE", "value": "universal"},
             user_overridable=True,
         ),
+        CheckboxField(
+            key="SEARCH_ALL_RELEASE_SOURCES",
+            label="Search All Release Sources at Once",
+            description=(
+                "Start searching every release source when the release modal opens, instead of "
+                "when its tab is opened. Tabs are ready sooner, but every enabled source is "
+                "searched for each book you open."
+            ),
+            default=False,
+            show_when={"field": "SEARCH_MODE", "value": "universal"},
+        ),
         HeadingField(
             key="release_columns_heading",
             title="Release List Columns",
