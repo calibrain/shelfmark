@@ -553,6 +553,28 @@ class TestARetryAfterAPartialDownload:
         assert rec.real[-1][0] == "cancelled"
         assert not (tmp_path / "shelfmark" / "slskd_abc").exists()
 
+    def test_a_replaced_attempt_leaves_the_transfers_and_folder_to_the_retry(
+        self, handler, cfg, tmp_path
+    ):
+        """The retry downloads into the same folder and may have joined these transfers."""
+        from shelfmark.core.queue import AttemptFlag
+
+        cancel = AttemptFlag()
+
+        def replaced(_f, name, _state):
+            if name == FILE_B:
+                cancel.replaced = True
+                cancel.set()
+
+        fake = FakeSlskd(tmp_path, script={FILE_A: [OK], FILE_B: ["InProgress"]})
+        fake.on_get = replaced
+
+        result, _, _ = _run(handler, fake, cancel=cancel)
+
+        assert result is None
+        assert fake.cancelled == []
+        assert (tmp_path / "shelfmark" / "slskd_abc").exists()
+
     def test_the_retry_of_a_failed_attempt_completes(self, handler, cfg, tmp_path):
         first = FakeSlskd(tmp_path, script={FILE_A: [OK], FILE_B: ["Completed, Errored"]})
         assert _run(handler, first)[0] is None

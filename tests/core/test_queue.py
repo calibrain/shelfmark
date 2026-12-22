@@ -1,5 +1,6 @@
 """Tests for queue hook failure handling and cancellation."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -228,3 +229,139 @@ def test_no_identity_is_kept_when_the_file_list_changes_while_it_is_taken(tmp_pa
     recorded = queue.get_task("changing-task")
     assert recorded.download_path == str(book)
     assert recorded.download_identities == {}
+
+
+def test_a_cancel_reaches_a_worker_that_has_not_reported_yet():
+    """get_next leaves a task "queued" until its worker's first status update; cancelling it
+    then must still set the worker's flag, or a worker that never reports never stops."""
+    queue = BookQueue()
+    assert queue.add(_make_task("handed-out")) is True
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    _task_id, cancel_flag = handed_out
+
+    assert queue.cancel_download("handed-out") is True
+
+    assert cancel_flag.is_set()
+    assert queue.get_task_status("handed-out") == QueueStatus.CANCELLED
+
+
+def _hand_out_then_retry(queue: BookQueue, task_id: str):
+    assert queue.add(_make_task(task_id)) is True
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    assert queue.cancel_download(task_id) is True
+    assert queue.enqueue_existing(task_id) is True
+    return handed_out[1]
+
+
+def test_a_replaced_attempt_cannot_change_the_retry_that_replaced_it():
+    """A worker that returns after its task was queued again used to set its final status on
+    the retry, which then never started."""
+    queue = BookQueue()
+    old_flag = _hand_out_then_retry(queue, "retried")
+
+    queue.update_status_message("retried", "Download failed", attempt=old_flag)
+    queue.update_status("retried", QueueStatus.ERROR, attempt=old_flag)
+
+    assert old_flag.is_set()
+    assert queue.get_task_status("retried") == QueueStatus.QUEUED
+    task = queue.get_task("retried")
+    assert task is not None
+    assert task.status_message != "Download failed"
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    assert handed_out[0] == "retried"
+
+
+def test_a_stall_of_a_replaced_attempt_does_not_cancel_the_retry():
+    queue = BookQueue()
+    old_flag = _hand_out_then_retry(queue, "retried")
+
+    assert queue.cancel_download("retried", attempt=old_flag) is False
+    assert queue.get_task_status("retried") == QueueStatus.QUEUED
+
+
+def test_handing_out_a_task_again_replaces_its_last_attempt():
+    queue = BookQueue()
+    old_flag = _hand_out_then_retry(queue, "retried")
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    new_flag = handed_out[1]
+
+    queue.update_status("retried", QueueStatus.DOWNLOADING, attempt=new_flag)
+
+    assert old_flag.is_set()
+    assert not new_flag.is_set()
+    assert queue.get_task_status("retried") == QueueStatus.DOWNLOADING
+
+
+def test_a_task_cancelled_while_queued_and_added_again_is_handed_out_once():
+    """Its first queue entry stayed behind, so the task used to start twice at once."""
+    queue = BookQueue()
+    assert queue.add(_make_task("again")) is True
+    assert queue.cancel_download("again") is True
+    assert queue.add(_make_task("again")) is True
+
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    assert handed_out[0] == "again"
+    assert queue.get_next() is None
+
+
+def test_a_worker_whose_task_was_cleared_cannot_cancel_the_task_added_again():
+    """A cancelled worker that stays blocked past STATUS_TIMEOUT outlives its task's entry."""
+    queue = BookQueue()
+    assert queue.add(_make_task("again")) is True
+    handed_out = queue.get_next()
+    assert handed_out is not None
+    old_flag = handed_out[1]
+    assert queue.cancel_download("again") is True
+    with patch.object(BookQueue, "_status_timeout", timedelta(seconds=0)):
+        queue.refresh()
+    assert queue.get_task("again") is None
+
+    assert queue.add(_make_task("again")) is True
+    assert queue.get_next() is not None
+    queue.update_status("again", QueueStatus.CANCELLED, attempt=old_flag)
+
+    assert queue.get_task_status("again") == QueueStatus.QUEUED
+
+
+def test_a_replaced_attempt_cannot_record_a_download_path_on_the_retry(tmp_path):
+    queue = BookQueue()
+    old_flag = _hand_out_then_retry(queue, "retried")
+    delivered = tmp_path / "Book.epub"
+    delivered.write_text("book")
+
+    queue.update_download_path("retried", str(delivered), complete=True, attempt=old_flag)
+
+    assert queue.get_task_status("retried") == QueueStatus.QUEUED
+    task = queue.get_task("retried")
+    assert task is not None
+    assert task.download_path is None
+
+
+def test_adding_a_task_keeps_the_others_when_a_worker_takes_the_last_entry_meanwhile():
+    """get_next takes entries without the queue lock, so the queue can run out mid-drain."""
+    import queue as queue_module
+
+    queue = BookQueue()
+    assert queue.add(_make_task("waiting")) is True
+    assert queue.add(_make_task("taken")) is True
+    real_get = queue._queue.get_nowait
+    calls = [0]
+
+    def get_nowait():
+        calls[0] += 1
+        if calls[0] == 1:
+            return real_get()
+        # Another thread took "taken" between empty() and this call.
+        real_get()
+        raise queue_module.Empty
+
+    with patch.object(queue._queue, "get_nowait", side_effect=get_nowait):
+        assert queue.add(_make_task("new")) is True
+
+    handed_out = [queue.get_next(), queue.get_next(), queue.get_next()]
+    assert [item[0] for item in handed_out if item is not None] == ["waiting", "new"]

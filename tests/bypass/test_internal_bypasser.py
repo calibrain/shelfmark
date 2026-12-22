@@ -4,10 +4,11 @@ import json
 import os
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 
 
 def test_diamwall_is_detected_until_the_challenge_clears():
@@ -239,7 +240,6 @@ def test_create_cdp_browser_times_out_and_cleans_up(monkeypatch):
     monkeypatch.setattr(internal_bypasser.cdp_driver, "start_async", _never_start)
     monkeypatch.setattr(internal_bypasser, "_get_browser_args", lambda: [])
     monkeypatch.setattr(internal_bypasser, "get_screen_size", lambda: (1280, 800))
-    monkeypatch.setattr(internal_bypasser, "_get_proxy_string", lambda _url: None)
     monkeypatch.setattr(internal_bypasser.env, "DOCKERMODE", True)
     monkeypatch.setattr(
         internal_bypasser,
@@ -248,7 +248,7 @@ def test_create_cdp_browser_times_out_and_cleans_up(monkeypatch):
     )
 
     with pytest.raises(TimeoutError):
-        asyncio.run(internal_bypasser._create_cdp_browser("https://example.com"))
+        asyncio.run(internal_bypasser._create_cdp_browser())
 
     assert cleanup_calls == ["cleanup"]
 
@@ -264,7 +264,6 @@ def test_create_cdp_browser_wraps_plain_startup_exception_and_cleans_up(monkeypa
     monkeypatch.setattr(internal_bypasser.cdp_driver, "start_async", _fail_to_start)
     monkeypatch.setattr(internal_bypasser, "_get_browser_args", lambda: [])
     monkeypatch.setattr(internal_bypasser, "get_screen_size", lambda: (1280, 800))
-    monkeypatch.setattr(internal_bypasser, "_get_proxy_string", lambda _url: None)
     monkeypatch.setattr(internal_bypasser.env, "DOCKERMODE", True)
     monkeypatch.setattr(
         internal_bypasser,
@@ -273,7 +272,7 @@ def test_create_cdp_browser_wraps_plain_startup_exception_and_cleans_up(monkeypa
     )
 
     with pytest.raises(RuntimeError, match="Pure CDP browser startup failed"):
-        asyncio.run(internal_bypasser._create_cdp_browser("https://example.com"))
+        asyncio.run(internal_bypasser._create_cdp_browser())
 
     assert cleanup_calls == ["cleanup"]
 
@@ -299,7 +298,6 @@ def _stub_browser_start(monkeypatch, *, setting, euid, start):
     monkeypatch.setattr(internal_bypasser.cdp_driver, "start_async", _start)
     monkeypatch.setattr(internal_bypasser, "_get_browser_args", lambda: [])
     monkeypatch.setattr(internal_bypasser, "get_screen_size", lambda: (1280, 800))
-    monkeypatch.setattr(internal_bypasser, "_get_proxy_string", lambda _url: None)
     monkeypatch.setattr(internal_bypasser.env, "DOCKERMODE", False)
     return started
 
@@ -332,11 +330,65 @@ def test_create_cdp_browser_passes_sandbox_choice_to_the_driver(monkeypatch, set
     )
 
     with pytest.raises(RuntimeError, match="Pure CDP browser startup failed"):
-        asyncio.run(internal_bypasser._create_cdp_browser("https://example.com"))
+        asyncio.run(internal_bypasser._create_cdp_browser())
 
     sandboxed = setting and euid != 0
     assert started[0]["sandbox"] is sandboxed
     assert explained == ([True] if sandboxed else [])
+
+
+def test_browser_always_goes_through_the_relay(monkeypatch):
+    """Every browser connection is checked, loopback included, and the relay ends with it."""
+    import shelfmark.bypass.internal_bypasser as internal_bypasser
+
+    driver = SimpleNamespace(stop=lambda: None)
+
+    async def _succeed():
+        return driver
+
+    started = _stub_browser_start(monkeypatch, setting=False, euid=1000, start=_succeed)
+    monkeypatch.setattr(internal_bypasser.app_config, "DEFAULT_SLEEP", 0, raising=False)
+
+    async def _run():
+        await internal_bypasser._create_cdp_browser()
+        relay = driver.shelfmark_relay
+        port = relay._server.sockets[0].getsockname()[1]
+        await internal_bypasser._close_cdp_driver(driver)
+        return port, relay._server
+
+    port, after = asyncio.run(_run())
+    args = started[0]["browser_args"]
+    assert f"--proxy-server=http://127.0.0.1:{port}" in args
+    assert "--proxy-bypass-list=<-loopback>" in args
+    assert "proxy" not in started[0]
+    assert after is None
+
+
+def test_cancelled_browser_start_closes_the_relay(monkeypatch):
+    import shelfmark.bypass.internal_bypasser as internal_bypasser
+
+    async def _hang():
+        await asyncio.Event().wait()
+
+    _stub_browser_start(monkeypatch, setting=False, euid=1000, start=_hang)
+    closed = []
+    close = internal_bypasser.BrowserRelay.close
+
+    async def _close(self):
+        closed.append(self)
+        await close(self)
+
+    monkeypatch.setattr(internal_bypasser.BrowserRelay, "close", _close)
+
+    async def _run():
+        task = asyncio.create_task(internal_bypasser._create_cdp_browser())
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run())
+    assert len(closed) == 1
 
 
 def test_create_cdp_browser_cleans_up_before_explaining_off_the_event_loop(monkeypatch):
@@ -359,7 +411,7 @@ def test_create_cdp_browser_cleans_up_before_explaining_off_the_event_loop(monke
     )
 
     with pytest.raises(RuntimeError, match="Pure CDP browser startup failed"):
-        asyncio.run(internal_bypasser._create_cdp_browser("https://example.com"))
+        asyncio.run(internal_bypasser._create_cdp_browser())
 
     assert [name for name, _thread in steps] == ["cleanup", "explain"]
     assert steps[1][1] != threading.get_ident()
@@ -379,7 +431,7 @@ def test_create_cdp_browser_explains_sandbox_startup_timeout(monkeypatch):
     )
 
     with pytest.raises(TimeoutError):
-        asyncio.run(internal_bypasser._create_cdp_browser("https://example.com"))
+        asyncio.run(internal_bypasser._create_cdp_browser())
 
     assert explained == [True]
 
@@ -601,6 +653,38 @@ def test_run_child_process_applies_parent_dns_config(monkeypatch, tmp_path):
 
     assert internal_bypasser._run_child_process() == 0
     assert applied == [("cloudflare", None, True)]
+
+
+def test_public_mirrors_are_shared_with_the_helper_both_ways(monkeypatch, tmp_path):
+    """A mirror that answered publicly in one process may not be private in the other."""
+    import io
+    import json
+
+    import shelfmark.bypass.internal_bypasser as internal_bypasser
+
+    network = internal_bypasser.network
+    sent = []
+
+    def _run(payload, *_args):
+        sent.append(payload)
+        return {"ok": True, "html": "x", "public_mirror_hosts": ["seen-by-helper.example"]}
+
+    monkeypatch.setattr(internal_bypasser._BYPASS_HELPER, "run", _run)
+    network.add_public_mirror_hosts(["seen-by-app.example"])
+    internal_bypasser._get_via_subprocess("https://seen-by-app.example/", 1)
+
+    assert sent[0]["public_mirror_hosts"] == ["seen-by-app.example"]
+    assert "seen-by-helper.example" in network.get_public_mirror_hosts()
+
+    # The helper's side of the same exchange.
+    monkeypatch.setattr(network, "_public_mirror_hosts", set())
+    result_path = tmp_path / "result.json"
+    request = sent[0] | {"result_path": str(result_path), "dns_config": None}
+    monkeypatch.setattr(internal_bypasser, "get", lambda *_a, **_k: "<html>ok</html>")
+    monkeypatch.setattr(internal_bypasser.sys, "stdin", io.StringIO(json.dumps(request)))
+
+    assert internal_bypasser._run_child_process() == 0
+    assert json.loads(result_path.read_text())["public_mirror_hosts"] == ["seen-by-app.example"]
 
 
 def test_apply_parent_dns_config_skips_auto_and_empty(monkeypatch):
@@ -1012,61 +1096,3 @@ def test_helper_watchdog_waits_while_its_parent_is_alive(monkeypatch):
     internal_bypasser._watch_parent_process(999, interval=0.5)
 
     assert sleeps == [0.5, 0.5]
-
-
-def test_host_resolver_rules_use_the_system_resolvers_address_family(monkeypatch):
-    """An IPv6-only host (e.g. NAT64) must not be pinned to an unreachable IPv4 address."""
-    import socket
-
-    import shelfmark.bypass.internal_bypasser as internal_bypasser
-
-    answers = {
-        "aa.v6": [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::ba02:a3ae", 443, 0, 0))],
-        "aa.v4": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("186.2.163.174", 443))],
-    }
-    calls: list[dict[str, object]] = []
-
-    def _getaddrinfo(host, port, *args, **kwargs):
-        calls.append({"args": args, **kwargs})
-        return answers[host]
-
-    monkeypatch.setattr(
-        internal_bypasser.network,
-        "get_available_aa_urls",
-        lambda: ["https://aa.v6", "https://aa.v4"],
-    )
-    monkeypatch.setattr(internal_bypasser.socket, "getaddrinfo", _getaddrinfo)
-
-    assert internal_bypasser._build_host_resolver_rules() == [
-        "MAP aa.v6 [64:ff9b::ba02:a3ae]",
-        "MAP aa.v4 186.2.163.174",
-    ]
-    assert all(socket.AF_INET not in call["args"] and "family" not in call for call in calls)
-
-
-@pytest.mark.parametrize("wrapper", ["system_failover", "custom"])
-def test_host_resolver_rules_work_with_the_custom_dns_wrappers(monkeypatch, wrapper):
-    """With custom DNS on, ``socket.getaddrinfo`` is a wrapper that names its parameters.
-
-    It takes ``socket_type``, not the stdlib's ``type``, so a ``type=`` keyword raised
-    TypeError and no host was pre-resolved.
-    """
-    import socket
-
-    import shelfmark.bypass.internal_bypasser as internal_bypasser
-    from shelfmark.download import network
-
-    answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("186.2.163.174", 443))]
-    monkeypatch.setattr(network, "original_getaddrinfo", lambda *args: answer)
-    if wrapper == "system_failover":
-        resolver = network.create_system_failover_getaddrinfo()
-    else:
-        resolver = network.create_custom_getaddrinfo(
-            lambda host: [], lambda host: [], lambda host: True
-        )
-    monkeypatch.setattr(
-        internal_bypasser.network, "get_available_aa_urls", lambda: ["https://aa.v4"]
-    )
-    monkeypatch.setattr(internal_bypasser.socket, "getaddrinfo", resolver)
-
-    assert internal_bypasser._build_host_resolver_rules() == ["MAP aa.v4 186.2.163.174"]

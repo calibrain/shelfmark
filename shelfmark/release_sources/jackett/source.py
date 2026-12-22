@@ -205,7 +205,7 @@ class JackettSource(ReleaseSource):
             logger.warning("Jackett not configured - skipping search")
             return []
 
-        variants = [v for v in plan.title_variants if v.title]
+        variants = [v for v in [*plan.title_variants, *plan.edition_alias_variants] if v.title]
         if not variants and plan.isbn_candidates:
             variants = [
                 ReleaseSearchVariant(title=isbn, author="", languages=None)
@@ -245,20 +245,36 @@ class JackettSource(ReleaseSource):
                 msg = f"Jackett search timed out after {int(search_budget)}s"
                 raise TimeoutError(msg)
 
-        def search_indexers(query: str, cats: list[int] | None) -> _IndexerSearchOutcome:
+        def search_indexers(
+            query: str,
+            cats: list[int] | None,
+            *,
+            retain_partial: bool,
+            skip_indexers: set[str] | None = None,
+            record_regular_hits: bool = False,
+        ) -> _IndexerSearchOutcome:
             outcome = _IndexerSearchOutcome(results=[])
             for indexer_id in targets:
-                _check_timeout()
-                outcome.attempted += 1
+                if skip_indexers and indexer_id in skip_indexers:
+                    continue
                 try:
-                    outcome.results.extend(
-                        client.torznab_search(
-                            indexer_id=indexer_id,
-                            query=query,
-                            categories=cats,
-                            search_type="book",
-                        )
+                    _check_timeout()
+                    outcome.attempted += 1
+                    raw = client.torznab_search(
+                        indexer_id=indexer_id,
+                        query=query,
+                        categories=cats,
+                        search_type="book",
                     )
+                    if raw:
+                        outcome.results.extend(raw)
+                        if record_regular_hits:
+                            indexers_with_regular_results.add(indexer_id)
+                except TimeoutError as exc:
+                    if not retain_partial:
+                        raise
+                    outcome.timeout = exc
+                    break
                 except JackettSearchError as e:
                     # One failing indexer must not sink the others, but it is not
                     # "no results" either.
@@ -270,47 +286,77 @@ class JackettSource(ReleaseSource):
         all_results: list[dict] = []
         attempted = failed = 0
         last_error: str | None = None
+        alias_timeout: TimeoutError | None = None
+        indexers_with_regular_results: set[str] = set()
 
         try:
             for idx, variant in enumerate(variants, start=1):
-                _check_timeout()
-                query = variant.title
-                if len(variants) > 1:
-                    logger.debug("Jackett query %s/%s: '%s'", idx, len(variants), query)
-
-                outcome = search_indexers(query, categories)
-
-                # Only auto-expand when every request answered: a failure says nothing
-                # about whether the category filter hid the book.
-                if (
-                    not outcome.results
-                    and not outcome.failed
-                    and categories
-                    and auto_expand_enabled
-                ):
+                try:
                     _check_timeout()
-                    logger.info(
-                        "Jackett: no results for query '%s' with category filter, auto-expanding",
+                    query = variant.title
+                    skip_indexers = indexers_with_regular_results if variant.edition_alias else None
+                    if len(variants) > 1:
+                        logger.debug("Jackett query %s/%s: '%s'", idx, len(variants), query)
+
+                    outcome = search_indexers(
                         query,
+                        categories,
+                        retain_partial=variant.edition_alias,
+                        skip_indexers=skip_indexers,
+                        record_regular_hits=not variant.edition_alias,
                     )
-                    expanded = search_indexers(query, None)
-                    outcome.results = expanded.results
-                    outcome.attempted += expanded.attempted
-                    outcome.failed += expanded.failed
-                    outcome.last_error = expanded.last_error or outcome.last_error
-                    self.last_search_type = "expanded"
 
-                attempted += outcome.attempted
-                failed += outcome.failed
-                last_error = outcome.last_error or last_error
+                    # Only auto-expand when every request answered: a failure says nothing
+                    # about whether the category filter hid the book.
+                    if (
+                        outcome.timeout is None
+                        and not outcome.results
+                        and not outcome.failed
+                        and outcome.attempted
+                        and categories
+                        and auto_expand_enabled
+                    ):
+                        _check_timeout()
+                        logger.info(
+                            "Jackett: no results for query '%s' with category filter, auto-expanding",
+                            query,
+                        )
+                        expanded = search_indexers(
+                            query,
+                            None,
+                            retain_partial=variant.edition_alias,
+                            skip_indexers=skip_indexers,
+                            record_regular_hits=not variant.edition_alias,
+                        )
+                        outcome.results = expanded.results
+                        outcome.timeout = expanded.timeout
+                        outcome.attempted += expanded.attempted
+                        outcome.failed += expanded.failed
+                        outcome.last_error = expanded.last_error or outcome.last_error
+                        self.last_search_type = "expanded"
+                    attempted += outcome.attempted
+                    failed += outcome.failed
+                    last_error = outcome.last_error or last_error
 
-                for raw in outcome.results:
-                    key = _result_dedup_key(raw)
-                    if key is not None:
-                        if key in seen_keys:
-                            continue
-                        seen_keys.add(key)
-                    all_results.append(raw)
+                    for raw in outcome.results:
+                        key = _result_dedup_key(raw)
+                        if key is not None:
+                            if key in seen_keys:
+                                continue
+                            seen_keys.add(key)
+                        all_results.append(raw)
+
+                    if outcome.timeout is not None:
+                        alias_timeout = outcome.timeout
+                        break
+                    if variant.edition_alias:
+                        _check_timeout()
+                except TimeoutError as exc:
+                    if not variant.edition_alias:
+                        raise
+                    alias_timeout = exc
+                    break
+
         except TimeoutError as e:
             logger.warning("Jackett search timed out: %s", e)
             raise
@@ -345,8 +391,13 @@ class JackettSource(ReleaseSource):
 
         if results:
             indexers = ", ".join(sorted({r.indexer for r in results if r.indexer})) or "unknown"
+            if alias_timeout is not None:
+                logger.info("Jackett: returning completed results after edition alias timeout")
             logger.info("Jackett: %s results from %s", len(results), indexers)
             return results
+
+        if alias_timeout is not None:
+            raise alias_timeout
 
         logger.debug("Jackett: no results found")
         # An empty list is the UI's "No releases found for this book", so it must

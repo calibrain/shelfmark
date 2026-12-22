@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import shelfmark.core.config as core_config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.queue import is_replaced
 from shelfmark.core.utils import is_audiobook as check_audiobook
 from shelfmark.download.outputs import StatusCallback, register_output
 from shelfmark.download.staging import STAGE_NONE, StageAction
@@ -98,6 +99,7 @@ def process_folder_output(
     """Post-process download to the configured folder destination."""
     from shelfmark.download.postprocess.packs import drop_ignored_files
     from shelfmark.download.postprocess.pipeline import (
+        PRE_TRANSFER_PHASE,
         CustomScriptContext,
         CustomScriptTransferSummary,
         cleanup_output_staging,
@@ -145,8 +147,6 @@ def process_folder_output(
             dest=str(prepared.output_plan.staging_dir),
         )
 
-    # Custom script is run post-transfer (see below).
-
     # If we staged into TMP_DIR, transfer from the staged path and disable hardlinking.
     use_hardlink = plan.use_hardlink and prepared.output_plan.stage_action == STAGE_NONE
     source_path = (
@@ -165,13 +165,41 @@ def process_folder_output(
         is_torrent or preserve_source or prepared.output_plan.stage_action != STAGE_NONE
     )
 
+    # Opt-in check before anything reaches the destination. The custom script also runs
+    # post-transfer (see below). With no files left, the transfer reports the error.
+    extracted_copies = [path for path in prepared.cleanup_paths if path != prepared.working_path]
+    source_paths = drop_ignored_files(prepared.files, task.ignored_files)
+    if source_paths and not cancel_flag.is_set():
+        pre_transfer_context = CustomScriptContext(
+            task=task,
+            phase=PRE_TRANSFER_PHASE,
+            output_mode=plan.output_mode,
+            organization_mode=plan.organization_mode,
+            destination=plan.destination,
+            source_paths=source_paths,
+        )
+        allowed = maybe_run_custom_script(
+            pre_transfer_context, status_callback=status_callback, steps=steps
+        )
+        # A cancel while the script ran is handled as one below, whatever the script said.
+        if not allowed and not cancel_flag.is_set():
+            # A retry starts again from the download itself, so only extracted copies go.
+            cleanup_output_staging(
+                prepared.output_plan,
+                prepared.working_path,
+                task,
+                extracted_copies if preserve_source_on_failure else prepared.cleanup_paths,
+            )
+            return None
+
     if cancel_flag.is_set():
         logger.info("Task %s: cancelled before final transfer", task.task_id)
         cleanup_output_staging(
             prepared.output_plan,
             prepared.working_path,
             task,
-            prepared.cleanup_paths,
+            # Cancelled and already retried: the newer attempt reuses the download.
+            extracted_copies if is_replaced(cancel_flag) else prepared.cleanup_paths,
         )
         return None
 

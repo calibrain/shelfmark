@@ -11,7 +11,12 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 import requests
 from tqdm import tqdm
 
-from shelfmark.bypass import BypassCancelledError, ChallengeNotSolvedError, cookie_store
+from shelfmark.bypass import (
+    BypassCancelledError,
+    ChallengeNotSolvedError,
+    PageLoadError,
+    cookie_store,
+)
 from shelfmark.bypass.challenge import challenge_marker
 from shelfmark.bypass.waiting_room import WaitingRoomTimeoutError, is_aa_waiting_room
 from shelfmark.core import search_deadline
@@ -449,12 +454,13 @@ def html_get_page(
         except WaitingRoomTimeoutError as e:
             logger.info("Waiting room timed out: %s", e)
             return _fail(str(e), bypass_url)
-        except ChallengeNotSolvedError as e:
+        except (ChallengeNotSolvedError, PageLoadError) as e:
             # Not a bypasser malfunction: it ran, and the host answered with something it
-            # cannot clear - DDoS-Guard's manual CAPTCHA, typically. Must precede the
-            # generic handler below, whose "the protection bypasser failed" is what sent
-            # #1292 off to fix a FlareSolverr that was working perfectly.
-            logger.info("Bypass ran but did not clear the protection: %s", e)
+            # cannot clear - DDoS-Guard's manual CAPTCHA, typically - or could not be
+            # reached. Must precede the generic handler below, whose "the protection
+            # bypasser failed" is what sent #1292 off to fix a FlareSolverr that was
+            # working perfectly.
+            logger.info("Bypass ran but did not get the page: %s", e)
             if status_callback:
                 try:
                     status_callback("error", str(e))
@@ -563,7 +569,7 @@ def html_get_page(
             while True:
                 # Try with CF cookies/UA if available (from previous bypass)
                 cookies = _apply_cf_bypass(current_url, headers)
-                request_client = session or network.get_session()
+                request_client = session or network.get_public_session()
                 response = request_client.get(
                     current_url,
                     timeout=REQUEST_TIMEOUT,
@@ -578,7 +584,6 @@ def html_get_page(
                     cookies={**cookies, **handshake_cookies},
                     headers=headers,
                     allow_redirects=allow_redirects,
-                    hooks=network.REDIRECT_GUARD_HOOKS,
                 )
 
                 # Z-Library gates the first hit with a 503 that carries nothing but a
@@ -969,13 +974,12 @@ def download_url(
                 logger.info("Downloading (attempt %s/%s)", attempt + 1, MAX_DOWNLOAD_RETRIES)
                 # Try with CF cookies/UA if available
                 cookies = _apply_cf_bypass(current_url, headers)
-                response = network.get_session().get(
+                response = network.get_public_session().get(
                     current_url,
                     stream=True,
                     timeout=REQUEST_TIMEOUT,
                     cookies=cookies,
                     headers=headers,
-                    hooks=network.REDIRECT_GUARD_HOOKS,
                 )
                 response.raise_for_status()
 
@@ -1141,13 +1145,12 @@ def _try_resume(
                 "Range": f"bytes={start_byte}-",
             }
             cookies = _apply_cf_bypass(url, resume_headers)
-            response = network.get_session().get(
+            response = network.get_public_session().get(
                 url,
                 stream=True,
                 timeout=REQUEST_TIMEOUT,
                 headers=resume_headers,
                 cookies=cookies,
-                hooks=network.REDIRECT_GUARD_HOOKS,
             )
 
             # Check resume support

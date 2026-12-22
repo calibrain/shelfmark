@@ -194,7 +194,7 @@ def test_startup_probe_skips_quarantined_mirrors(monkeypatch):
         response.status_code = 200
         return response
 
-    monkeypatch.setattr(network, "get_session", lambda: SimpleNamespace(get=fake_get))
+    monkeypatch.setattr(network, "get_public_session", lambda: SimpleNamespace(get=fake_get))
     monkeypatch.setattr(network, "_build_aa_urls", lambda: list(MIRRORS))
     monkeypatch.setattr(network, "_get_configured_aa_url", lambda: "auto")
     monkeypatch.setattr(network, "state", {})
@@ -220,7 +220,7 @@ def test_startup_probe_does_not_restore_a_quarantined_mirror(monkeypatch):
     def unreachable(*_args, **_kwargs):
         raise OSError
 
-    monkeypatch.setattr(network, "get_session", lambda: SimpleNamespace(get=unreachable))
+    monkeypatch.setattr(network, "get_public_session", lambda: SimpleNamespace(get=unreachable))
 
     network._initialize_aa_state()
 
