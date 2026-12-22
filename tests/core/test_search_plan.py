@@ -173,3 +173,91 @@ class TestSearchAuthorNormalization:
         )
 
         assert build_release_search_plan(book).primary_query == "Elantris Brandon Sanderson"
+
+
+def test_edition_aliases_stay_off_regular_variants_and_respect_all_languages():
+    book = BookMetadata(
+        provider="hardcover",
+        provider_id="editions",
+        title="Primary",
+        edition_titles={
+            "ebook": {"en": ["Shared", "English only"], "fr": ["shared", "French only"]},
+            "audiobook": {"en": ["Audio only"]},
+        },
+    )
+
+    plan = build_release_search_plan(book, languages=["en", "fr"])
+    assert [v.title for v in plan.title_variants] == ["Primary"]
+    assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
+        ("Primary", ["en", "fr"]),
+    ]
+    assert [(v.title, v.edition_alias) for v in plan.edition_alias_variants] == [
+        ("Shared", True),
+        ("French only", True),
+        ("English only", True),
+    ]
+    unfiltered = build_release_search_plan(book, languages=["all"])
+    assert [v.title for v in unfiltered.title_variants] == ["Primary"]
+    assert unfiltered.edition_alias_variants == []
+
+
+def test_edition_aliases_share_a_small_query_budget_across_languages():
+    book = BookMetadata(
+        provider="hardcover",
+        provider_id="many-editions",
+        title="Primary",
+        edition_titles={
+            "ebook": {
+                "en": ["Primary", "Shared", "shared", *(f"English {i}" for i in range(200))],
+                "fr": ["French first", "SHARED", *(f"French {i}" for i in range(200))],
+            },
+            "audiobook": {"en": ["Audio only"]},
+        },
+    )
+
+    plan = build_release_search_plan(book, languages=["en", "fr"])
+
+    assert [(v.title, v.edition_alias) for v in plan.title_variants] == [
+        ("Primary", False),
+    ]
+    assert [(v.title, v.edition_alias) for v in plan.edition_alias_variants] == [
+        ("Shared", True),
+        ("French first", True),
+        ("English 0", True),
+        ("French 0", True),
+    ]
+    assert [(v.title, v.languages) for v in plan.grouped_title_variants] == [
+        ("Primary", ["en", "fr"]),
+    ]
+
+
+def test_repeated_editions_do_not_cost_other_titles_a_round_robin_turn():
+    book = BookMetadata(
+        provider="hardcover",
+        provider_id="duplicate-editions",
+        title="Primary",
+        edition_titles={
+            "ebook": {
+                "en": [
+                    "Primary",
+                    "Primary.",
+                    "First English",
+                    " first english ",
+                    "First-English.",
+                    "FIRST ENGLISH",
+                    "Next English",
+                ],
+                "fr": ["French one", "French two", "French three"],
+            }
+        },
+    )
+
+    plan = build_release_search_plan(book, languages=["en", "fr"])
+
+    assert [variant.title for variant in plan.title_variants] == ["Primary"]
+    assert [variant.title for variant in plan.edition_alias_variants] == [
+        "First English",
+        "French one",
+        "Next English",
+        "French two",
+    ]

@@ -227,6 +227,9 @@ class BookMetadata:
     # Maps language code (e.g., "de", "German") to localized title
     titles_by_language: dict[str, str] = field(default_factory=dict)
 
+    # Additional edition titles keyed by release content type and ISO language code.
+    edition_titles: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+
 
 def group_languages_by_localized_title(
     base_title: str,
