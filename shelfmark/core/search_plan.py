@@ -72,6 +72,13 @@ class ReleaseSearchPlan:
     manual_query: str | None = None
     indexers: list[str] | None = None  # Indexer names for Prowlarr (overrides settings)
     source_filters: SearchFilters | None = None
+    # Search the content-type categories even when expand_search is set. Only the sources
+    # that have categories (Prowlarr, Newznab, Jackett) read it, through drops_categories.
+    keep_categories: bool = False
+
+    def drops_categories(self, *, expand_search: bool) -> bool:
+        """Whether a source with categories should search without them."""
+        return expand_search and not self.keep_categories
 
     @property
     def primary_query(self) -> str:

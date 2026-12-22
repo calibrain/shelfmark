@@ -223,11 +223,12 @@ class JackettSource(ReleaseSource):
 
         # Audiobooks use 3030 (Audio/Audiobook), ebooks use 7000 (Books)
         search_categories = [3030] if content_type == "audiobook" else [7000]
-        categories = None if expand_search else search_categories
+        drop_categories = plan.drops_categories(expand_search=expand_search)
+        categories = None if drop_categories else search_categories
         if plan.manual_query:
-            self.last_search_type = "manual_expanded" if expand_search else "manual_query"
+            self.last_search_type = "manual_expanded" if drop_categories else "manual_query"
         else:
-            self.last_search_type = "expanded" if expand_search else "categories"
+            self.last_search_type = "expanded" if drop_categories else "categories"
 
         logger.debug(
             "Searching Jackett: %s variant(s), indexers=%s, categories=%s",

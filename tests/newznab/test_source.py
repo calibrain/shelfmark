@@ -412,6 +412,16 @@ class TestSearch:
         _, kwargs = client.search.call_args
         assert kwargs["categories"] is None
 
+    def test_expanded_search_can_keep_categories(self, monkeypatch):
+        client = MagicMock()
+        client.search.return_value = []
+        src = self._patched_source(monkeypatch, client)
+        book = _make_book()
+        plan = replace(_make_plan(book), keep_categories=True)
+        src.search(book, plan, expand_search=True, content_type="ebook")
+        _, kwargs = client.search.call_args
+        assert kwargs["categories"] == [7000]
+
     def test_deduplicates_results_by_guid(self, monkeypatch):
         dup = _make_result(guid="same-guid")
         client = MagicMock()

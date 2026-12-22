@@ -1807,9 +1807,10 @@ def auto_download_request(
             _source, releases, search_error = search_source_releases(
                 source_name,
                 searched_book,
-                # Category filters prevent popular titles from filling an indexer's
-                # result cap with unrelated movies, games, or music.
-                expand_search=False,
+                expand_search=True,
+                # Without the categories, films and music fill an indexer's result cap for
+                # a popular title before any book is returned (#1837).
+                keep_categories=True,
                 content_type=content_type,
                 user_id=coerce_int(request_row.get("user_id"), 0) or None,
             )
