@@ -1,0 +1,239 @@
+"""Tests for the one-off library renaming planner."""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from shelfmark.core.library_rename import (
+    RenameStatus,
+    apply_renames,
+    plan_renames,
+    read_embedded_metadata,
+)
+
+CONTAINER_XML = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+"""
+
+
+def _opf(
+    *,
+    title: str,
+    creator: str | None = "Ursula K. Le Guin",
+    date: str = "1974-04-01",
+    language: str = "en",
+    series: str | None = "Earthsea",
+    series_index: str | None = "2",
+    subtitle: str | None = None,
+) -> str:
+    extras = ""
+    if series:
+        extras += f'<meta name="calibre:series" content="{series}"/>'
+    if series_index:
+        extras += f'<meta name="calibre:series_index" content="{series_index}"/>'
+    subtitle_tag = f"<dc:subtitle>{subtitle}</dc:subtitle>" if subtitle else ""
+    creator_tag = f"<dc:creator>{creator}</dc:creator>" if creator else ""
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>{title}</dc:title>
+    {subtitle_tag}
+    {creator_tag}
+    <dc:language>{language}</dc:language>
+    <dc:date>{date}</dc:date>
+    {extras}
+  </metadata>
+</package>
+"""
+
+
+def _write_epub(path: Path, opf: str) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("META-INF/container.xml", CONTAINER_XML)
+        archive.writestr("OEBPS/content.opf", opf)
+    return path
+
+
+def _epub(path: Path, title: str = "The Tombs of Atuan", **kwargs: object) -> Path:
+    return _write_epub(path, _opf(title=title, **kwargs))
+
+
+FB2_XML = """<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Ursula</first-name><last-name>Le Guin</last-name></author>
+      <book-title>The Farthest Shore</book-title>
+      <date value="1972-01-01">1972</date>
+      <sequence name="Earthsea" number="3"/>
+      <lang>en</lang>
+    </title-info>
+  </description>
+</FictionBook>
+"""
+
+
+def test_reads_epub_metadata(tmp_path: Path) -> None:
+    source = _epub(tmp_path / "book.epub")
+
+    metadata = read_embedded_metadata(source)
+
+    assert metadata is not None
+    assert metadata.title == "The Tombs of Atuan"
+    assert metadata.authors == ("Ursula K. Le Guin",)
+    assert metadata.year == "1974"
+    assert metadata.language == "en"
+    assert metadata.series == "Earthsea"
+    assert metadata.series_position == "2"
+
+
+def test_reads_fb2_metadata(tmp_path: Path) -> None:
+    source = tmp_path / "book.fb2"
+    source.write_text(FB2_XML, encoding="utf-8")
+
+    metadata = read_embedded_metadata(source)
+
+    assert metadata is not None
+    assert metadata.title == "The Farthest Shore"
+    assert metadata.authors == ("Ursula Le Guin",)
+    assert metadata.year == "1972"
+    assert metadata.series == "Earthsea"
+    assert metadata.series_position == "3"
+
+
+def test_format_without_embedded_metadata_is_not_read(tmp_path: Path) -> None:
+    source = tmp_path / "book.mobi"
+    source.write_bytes(b"not really a mobi")
+
+    assert read_embedded_metadata(source) is None
+
+
+def test_damaged_epub_is_reported_rather_than_raising(tmp_path: Path) -> None:
+    source = tmp_path / "broken.epub"
+    source.write_bytes(b"not a zip")
+
+    assert read_embedded_metadata(source) is None
+
+
+def test_plan_renders_the_configured_template(tmp_path: Path) -> None:
+    _epub(tmp_path / "downloaded-book.epub")
+
+    plan = plan_renames(tmp_path, template="{Author} - {Title} ({Year})")
+
+    assert [(item.source.name, item.target.name, item.status) for item in plan] == [
+        (
+            "downloaded-book.epub",
+            "Ursula K. Le Guin - The Tombs of Atuan (1974).epub",
+            RenameStatus.RENAME,
+        )
+    ]
+
+
+def test_plan_leaves_a_file_the_template_already_names(tmp_path: Path) -> None:
+    _epub(tmp_path / "Ursula K. Le Guin - The Tombs of Atuan (1974).epub")
+
+    plan = plan_renames(tmp_path, template="{Author} - {Title} ({Year})")
+
+    assert [item.status for item in plan] == [RenameStatus.UNCHANGED]
+
+
+def test_plan_lists_files_it_cannot_read_and_leaves_them_out(tmp_path: Path) -> None:
+    (tmp_path / "mystery.mobi").write_bytes(b"binary")
+    _epub(tmp_path / "known.epub")
+
+    plan = plan_renames(tmp_path, template="{Title}")
+
+    statuses = {item.source.name: item.status for item in plan}
+    assert statuses["mystery.mobi"] is RenameStatus.UNREADABLE
+    assert statuses["known.epub"] is RenameStatus.RENAME
+
+
+def test_plan_marks_two_books_rendering_the_same_name_as_conflicting(tmp_path: Path) -> None:
+    _epub(tmp_path / "one.epub", title="A Wizard of Earthsea")
+    _epub(tmp_path / "two.epub", title="A Wizard of Earthsea")
+
+    plan = plan_renames(tmp_path, template="{Title}")
+
+    assert [item.status for item in plan] == [RenameStatus.CONFLICT, RenameStatus.CONFLICT]
+    assert "same name" in plan[0].detail
+
+
+def test_plan_marks_a_target_another_file_already_has(tmp_path: Path) -> None:
+    _epub(tmp_path / "duplicate.epub")
+    written = tmp_path / "Ursula K. Le Guin - The Tombs of Atuan (1974).epub"
+    written.write_bytes(b"already here")
+
+    plan = plan_renames(tmp_path, template="{Author} - {Title} ({Year})")
+
+    by_name = {item.source.name: item for item in plan}
+    assert by_name["duplicate.epub"].status is RenameStatus.CONFLICT
+    assert "already has this name" in by_name["duplicate.epub"].detail
+
+
+def test_plan_builds_folders_from_an_organise_template(tmp_path: Path) -> None:
+    _epub(tmp_path / "book.epub")
+
+    plan = plan_renames(tmp_path, template="{Author}/{Title} ({Year})")
+
+    assert plan[0].target is not None
+    assert plan[0].target.relative_to(tmp_path.resolve()).as_posix() == (
+        "Ursula K. Le Guin/The Tombs of Atuan (1974).epub"
+    )
+
+
+def test_plan_ignores_hidden_files_and_never_escapes_the_folder(tmp_path: Path) -> None:
+    _epub(tmp_path / ".DS_Store.epub")
+    _epub(tmp_path / "book.epub", title="../../escape")
+
+    plan = plan_renames(tmp_path, template="{Title}")
+
+    assert [item.source.name for item in plan] == ["book.epub"]
+    assert plan[0].target is not None
+    assert tmp_path.resolve() in plan[0].target.parents
+
+
+def test_plan_honours_the_word_separator(tmp_path: Path) -> None:
+    _epub(tmp_path / "book.epub")
+
+    plan = plan_renames(tmp_path, template="{Author} - {Title}", word_separator=".")
+
+    assert plan[0].target.name == "Ursula.K..Le.Guin - The.Tombs.of.Atuan.epub"
+
+
+def test_apply_moves_the_files_it_planned(tmp_path: Path) -> None:
+    _epub(tmp_path / "book.epub")
+
+    results = apply_renames(tmp_path, template="{Author} - {Title} ({Year})")
+
+    assert [item.status for item in results] == [RenameStatus.RENAME]
+    assert not (tmp_path / "book.epub").exists()
+    assert (tmp_path / "Ursula K. Le Guin - The Tombs of Atuan (1974).epub").exists()
+
+
+def test_apply_leaves_conflicts_where_they_are(tmp_path: Path) -> None:
+    (tmp_path / "book.epub").write_bytes(b"not a zip")
+
+    results = apply_renames(tmp_path, template="{Author} - {Title}")
+
+    assert [item.status for item in results] == [RenameStatus.UNREADABLE]
+    assert (tmp_path / "book.epub").exists()
+
+
+def test_apply_is_idempotent(tmp_path: Path) -> None:
+    _epub(tmp_path / "book.epub")
+
+    apply_renames(tmp_path, template="{Author} - {Title} ({Year})")
+    second_run = apply_renames(tmp_path, template="{Author} - {Title} ({Year})")
+
+    assert [item.status for item in second_run] == [RenameStatus.UNCHANGED]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

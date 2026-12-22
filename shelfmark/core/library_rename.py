@@ -1,0 +1,424 @@
+"""One-off renaming of files already sitting in a library folder.
+
+Shelfmark applies the naming template when it delivers a download, from the metadata
+the release search found for that book. Files that were downloaded (or organised) by
+something else were never given a template to apply, and the app keeps no index of a
+library it did not write, so this module reads the metadata that is already inside the
+files instead: the ``content.opf`` of an EPUB, the ``title-info`` block of an FB2.
+
+Scope is deliberately one action on one folder: read what is embedded, render the
+configured template, report what would move where, and move it only when asked. Nothing
+is tracked afterwards and nothing is renamed that cannot be read -- a file whose
+metadata is missing or unreadable is reported and left alone, because guessing a title
+from a filename would produce a wrong name and the original would already be gone.
+
+The template is the one the user already configured for downloads (see
+``resolve_template``), so a library ends up named the way new arrivals are.
+"""
+
+from __future__ import annotations
+
+import re
+import zipfile
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from defusedxml import ElementTree
+
+from shelfmark.core.logger import setup_logger
+from shelfmark.core.naming import (
+    derive_primary_title,
+    normalize_language_code,
+    parse_naming_template,
+    sanitize_filename,
+)
+
+if TYPE_CHECKING:
+    # defusedxml parses into the stdlib Element type but does not re-export it.
+    from xml.etree.ElementTree import Element
+
+logger = setup_logger(__name__)
+
+# Metadata is read from these containers. Anything else (MOBI, AZW3, PDF, CBZ) has the
+# title in a binary record this module cannot parse without a new dependency, so the
+# file is reported as unreadable rather than renamed from its filename.
+READABLE_SUFFIXES = frozenset({".epub", ".fb2"})
+
+# The container document names the OPF package inside the EPUB. That file and an FB2's
+# title-info are read by local name, because the namespaces differ between OPF 2, OPF 3
+# and FB2 and the values needed from them do not.
+_CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container"
+
+
+class RenameStatus(StrEnum):
+    """What the planner decided for one file."""
+
+    RENAME = "rename"  # target differs from the current name and nothing is in the way
+    UNCHANGED = "unchanged"  # template renders the name the file already has
+    CONFLICT = "conflict"  # another file in the folder, or an existing one, wants this name
+    UNREADABLE = "unreadable"  # no embedded metadata, or the container could not be parsed
+
+
+@dataclass(frozen=True)
+class EmbeddedMetadata:
+    """The template variables read out of one book file."""
+
+    title: str = ""
+    subtitle: str = ""
+    authors: tuple[str, ...] = ()
+    year: str = ""
+    language: str = ""
+    series: str = ""
+    series_position: str = ""
+
+    def template_metadata(self, *, original_name: str) -> dict[str, str]:
+        """Render into the placeholder names ``parse_naming_template`` understands."""
+        author = ", ".join(name for name in self.authors if name)
+        return {
+            "Author": author,
+            "Title": self.title,
+            "PrimaryTitle": derive_primary_title(self.title, self.subtitle),
+            "Subtitle": self.subtitle,
+            "Year": self.year,
+            "Language": normalize_language_code(self.language),
+            "Series": self.series,
+            "SeriesPosition": self.series_position,
+            "OriginalName": original_name,
+        }
+
+
+@dataclass(frozen=True)
+class PlannedRename:
+    """One file, where the template would put it, and whether that is allowed."""
+
+    source: Path
+    target: Path | None
+    status: RenameStatus
+    detail: str = ""
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "source": self.source.name,
+            "target": self.target.name if self.target else "",
+            "status": self.status.value,
+            "detail": self.detail,
+        }
+
+
+def _clean(value: str | None) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _local_name(element: Element) -> str:
+    """The tag without its namespace: OPF 2, OPF 3 and FB2 all spell theirs differently."""
+    return str(element.tag).rsplit("}", 1)[-1]
+
+
+def _children(node: Element | None, name: str) -> list[Element]:
+    if node is None:
+        return []
+    return [child for child in node if _local_name(child) == name]
+
+
+def _first(node: Element | None, *path: str) -> Element | None:
+    """First descendant following a path of local names, e.g. ``("description", "title-info")``."""
+    current: Element | None = node
+    for name in path:
+        if current is None:
+            return None
+        matches = _children(current, name)
+        current = matches[0] if matches else None
+    return current
+
+
+def _text(node: Element | None) -> str:
+    return _clean(node.text) if node is not None else ""
+
+
+def _epub_metadata(path: Path) -> EmbeddedMetadata | None:
+    """Read the OPF package document out of an EPUB."""
+    with zipfile.ZipFile(path) as archive:
+        container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
+        rootfile = next(iter(container.iter(f"{{{_CONTAINER_NS}}}rootfile")), None)
+        opf_path = rootfile.get("full-path") if rootfile is not None else None
+        if not opf_path:
+            return None
+
+        package = ElementTree.fromstring(archive.read(opf_path))
+
+    metadata = _first(package, "metadata")
+    if metadata is None:
+        return None
+
+    def dc(tag: str) -> Element | None:
+        return _first(metadata, tag)
+
+    authors = tuple(
+        name for name in (_text(node) for node in _children(metadata, "creator")) if name
+    )
+    year_match = re.search(r"\d{4}", _text(dc("date")))
+
+    series = ""
+    series_position = ""
+    for meta in _children(metadata, "meta"):
+        name = meta.get("name") or ""
+        if name == "calibre:series":
+            series = _clean(meta.get("content"))
+        elif name == "calibre:series_index":
+            series_position = _clean(meta.get("content"))
+
+    return EmbeddedMetadata(
+        title=_text(dc("title")),
+        subtitle=_text(dc("subtitle")),
+        authors=authors,
+        year=year_match.group(0) if year_match else "",
+        language=_text(dc("language")),
+        series=series,
+        series_position=series_position,
+    )
+
+
+def _fb2_metadata(path: Path) -> EmbeddedMetadata | None:
+    """Read the ``title-info`` block of an FB2 (a single XML file)."""
+    root = ElementTree.parse(path).getroot()
+    info = _first(root, "description", "title-info")
+    if info is None:
+        return None
+
+    authors = []
+    for author in _children(info, "author"):
+        parts = [_text(_first(author, tag)) for tag in ("first-name", "middle-name", "last-name")]
+        name = " ".join(part for part in parts if part)
+        if name:
+            authors.append(name)
+
+    sequence = _first(info, "sequence")
+    year_match = re.search(r"\d{4}", _text(_first(info, "date")))
+
+    return EmbeddedMetadata(
+        title=_text(_first(info, "book-title")),
+        subtitle=_text(_first(info, "subtitle")),
+        authors=tuple(authors),
+        year=year_match.group(0) if year_match else "",
+        language=_text(_first(root, "description", "publish-info", "lang"))
+        or _text(_first(info, "lang")),
+        series=_clean(sequence.get("name")) if sequence is not None else "",
+        series_position=_clean(sequence.get("number")) if sequence is not None else "",
+    )
+
+
+def read_embedded_metadata(path: Path) -> EmbeddedMetadata | None:
+    """Read the metadata inside a book file, or None when there is none to read.
+
+    A damaged file is not an error worth stopping the whole folder for: it is logged
+    and reported as unreadable, so the rest of the folder can still be renamed.
+    """
+    suffix = path.suffix.lower()
+    reader = {".epub": _epub_metadata, ".fb2": _fb2_metadata}.get(suffix)
+    if reader is None:
+        return None
+
+    try:
+        metadata = reader(path)
+    except (ElementTree.ParseError, KeyError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        logger.warning("Could not read metadata from %s: %s", path, exc)
+        return None
+
+    if metadata is None or not metadata.title:
+        return None
+    return metadata
+
+
+def resolve_template() -> str:
+    """The template a rename should apply: the configured one for how files are stored.
+
+    An organise mode puts each book in its own folder, so a library built under it is
+    renamed with the organise template and the files move into folders with it. Every
+    other mode names the file and leaves it where it is.
+    """
+    from shelfmark.download.postprocess.policy import get_file_organization, get_template
+
+    mode = get_file_organization(is_audiobook=False)
+    organization_mode = "organize" if mode == "organize" else "rename"
+    return get_template(is_audiobook=False, organization_mode=organization_mode)
+
+
+def resolve_word_separator() -> str:
+    """The configured word separator, shared with downloads so names stay consistent."""
+    from shelfmark.download.postprocess.policy import get_word_separator
+
+    return get_word_separator()
+
+
+def _candidate_files(folder: Path) -> list[Path]:
+    """Files directly in the folder, in a stable order, skipping dotfiles."""
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError as exc:
+        logger.warning("Could not list %s: %s", folder, exc)
+        return []
+    return [entry for entry in entries if entry.is_file() and not entry.name.startswith(".")]
+
+
+def plan_renames(
+    folder: Path,
+    *,
+    template: str,
+    word_separator: str = " ",
+) -> list[PlannedRename]:
+    """Work out, without touching the filesystem, where each file in ``folder`` goes.
+
+    Collisions are decided across the whole folder before anything is reported as
+    renamable: two books whose metadata renders the same name, and a target another
+    file already occupies, both become ``CONFLICT`` instead of one silently replacing
+    the other.
+    """
+    folder = Path(folder).resolve()
+    plan: list[PlannedRename] = []
+    wanted: dict[Path, list[Path]] = {}
+
+    for source in _candidate_files(folder):
+        metadata = read_embedded_metadata(source)
+        if metadata is None:
+            detail = (
+                "no embedded metadata to rename from"
+                if source.suffix.lower() in READABLE_SUFFIXES
+                else f"{source.suffix.lower() or 'no extension'} carries no embedded metadata"
+            )
+            plan.append(PlannedRename(source, None, RenameStatus.UNREADABLE, detail))
+            continue
+
+        relative = parse_naming_template(
+            template,
+            metadata.template_metadata(original_name=source.stem),
+            allow_path_separators=True,
+            word_separator=word_separator,
+        )
+        if not relative:
+            plan.append(
+                PlannedRename(
+                    source, None, RenameStatus.UNREADABLE, "template rendered an empty name"
+                )
+            )
+            continue
+
+        # A template is user text: keep the result inside the folder being renamed.
+        parts = [sanitize_filename(part) for part in relative.split("/") if part.strip()]
+        parts = [part for part in parts if part and part not in (".", "..")]
+        if not parts:
+            plan.append(
+                PlannedRename(
+                    source, None, RenameStatus.UNREADABLE, "template rendered an empty name"
+                )
+            )
+            continue
+
+        target = folder.joinpath(*parts[:-1], f"{parts[-1]}{source.suffix.lower()}")
+        if target == source:
+            plan.append(PlannedRename(source, target, RenameStatus.UNCHANGED))
+            continue
+
+        wanted.setdefault(target, []).append(source)
+        plan.append(PlannedRename(source, target, RenameStatus.RENAME))
+
+    return _mark_collisions(plan, wanted)
+
+
+def _mark_collisions(
+    plan: list[PlannedRename], wanted: dict[Path, list[Path]]
+) -> list[PlannedRename]:
+    """Turn a planned rename into a conflict when its target is taken."""
+    resolved: list[PlannedRename] = []
+    for item in plan:
+        if item.status is not RenameStatus.RENAME or item.target is None:
+            resolved.append(item)
+            continue
+
+        sharers = wanted.get(item.target, [])
+        if len(sharers) > 1:
+            resolved.append(
+                PlannedRename(
+                    item.source,
+                    item.target,
+                    RenameStatus.CONFLICT,
+                    "another file in this folder renders the same name",
+                )
+            )
+            continue
+
+        if item.target.exists() and item.target != item.source:
+            resolved.append(
+                PlannedRename(
+                    item.source,
+                    item.target,
+                    RenameStatus.CONFLICT,
+                    "a file already has this name",
+                )
+            )
+            continue
+
+        resolved.append(item)
+
+    return resolved
+
+
+def apply_renames(
+    folder: Path,
+    *,
+    template: str,
+    word_separator: str = " ",
+) -> list[PlannedRename]:
+    """Plan again from what is on disk now, then perform the renames that are allowed.
+
+    The plan is rebuilt here rather than taken from the caller: the folder may have
+    changed between the preview and the confirmation, and a path from the request must
+    never be the thing that gets moved. Each item comes back with the status it ended
+    with -- ``RENAME`` means it moved, ``CONFLICT`` that it was left alone.
+    """
+    planned = plan_renames(folder, template=template, word_separator=word_separator)
+    done: list[PlannedRename] = []
+
+    for item in planned:
+        if item.status is not RenameStatus.RENAME or item.target is None:
+            done.append(item)
+            continue
+
+        try:
+            item.target.parent.mkdir(parents=True, exist_ok=True)
+            item.source.rename(item.target)
+        except OSError as exc:
+            logger.warning("Could not rename %s to %s: %s", item.source, item.target, exc)
+            done.append(
+                PlannedRename(
+                    item.source, item.target, RenameStatus.CONFLICT, f"rename failed: {exc}"
+                )
+            )
+            continue
+
+        logger.info("Renamed %s -> %s", item.source.name, item.target)
+        done.append(item)
+
+    return done
+
+
+def summarise(items: list[PlannedRename]) -> dict[str, int]:
+    """Count how many files fall into each status, for the preview header."""
+    counts = {status.value: 0 for status in RenameStatus}
+    for item in items:
+        counts[item.status.value] += 1
+    return counts
+
+
+__all__ = [
+    "EmbeddedMetadata",
+    "PlannedRename",
+    "RenameStatus",
+    "apply_renames",
+    "plan_renames",
+    "read_embedded_metadata",
+    "resolve_template",
+    "resolve_word_separator",
+    "summarise",
+]

@@ -14,6 +14,7 @@ import { getActivityBadgeState } from '../utils/activityBadge';
 import { withBasePath } from '../utils/basePath';
 import { isRecord } from '../utils/objectHelpers';
 import { DropdownList } from './DropdownList';
+import { RenameLibraryModal } from './RenameLibraryModal';
 import type { SearchBarHandle } from './SearchBar';
 import { SearchBar } from './SearchBar';
 
@@ -138,6 +139,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     ref,
   ) => {
     const activityBadge = getActivityBadgeState(statusCounts, isAdmin);
+    const [isRenameOpen, setIsRenameOpen] = useState(false);
     const settingsEnabled = canAccessSettings ?? isAdmin;
     const searchBarRef = useRef<SearchBarHandle>(null);
 
@@ -535,6 +537,34 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                   <span>Report a Bug</span>
                 </a>
 
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeDropdown();
+                      setIsRenameOpen(true);
+                    }}
+                    className="hover-surface flex w-full items-center gap-3 px-4 py-2 text-left transition-colors"
+                    title="Apply the naming template to an existing folder"
+                  >
+                    <svg
+                      className="h-5 w-5"
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth="1.5"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M3.75 9.75h16.5m-16.5 4.5h16.5M3.75 4.5h16.5m-16.5 15h16.5"
+                      />
+                    </svg>
+                    <span>Rename a folder</span>
+                  </button>
+                )}
+
                 {/* Settings Button */}
                 {renderSettingsButton('menu')}
 
@@ -673,6 +703,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     );
 
     return (
+      <>
       <header
         className="sticky top-0 z-40 w-full"
         style={{ background: 'var(--bg)', paddingTop: 'env(safe-area-inset-top)' }}
@@ -757,6 +788,9 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
           )}
         </div>
       </header>
+
+      {isRenameOpen && <RenameLibraryModal onClose={() => setIsRenameOpen(false)} />}
+      </>
     );
   },
 );
