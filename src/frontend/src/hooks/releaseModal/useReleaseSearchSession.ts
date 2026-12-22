@@ -161,6 +161,9 @@ export function useReleaseSearchSession(
   const indexerFilterInitializedRef = useRef(new Set<string>());
   const initialActiveTabRef = useRef(activeTab);
   const activeTabRef = useRef(activeTab);
+  // Bumped when the results on screen are thrown away (another book, a manual search), so
+  // a slow background source cannot land its old results in the new session.
+  const searchGenerationRef = useRef(0);
   const lastStatusTimeRef = useRef(0);
   const pendingStatusRef = useRef<SearchStatusData | null>(null);
   const statusTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -223,6 +226,7 @@ export function useReleaseSearchSession(
         force?: boolean;
         supportsIndexerFilter?: boolean;
         manualQueryOverride?: string;
+        background?: boolean;
       } = {},
     ): Promise<void> => {
       const {
@@ -231,7 +235,9 @@ export function useReleaseSearchSession(
         force = false,
         supportsIndexerFilter = false,
         manualQueryOverride,
+        background = false,
       } = options;
+      const generation = searchGenerationRef.current;
 
       if (!book.provider || !book.provider_id || !tabName) {
         return;
@@ -283,6 +289,10 @@ export function useReleaseSearchSession(
           indexersParam,
         );
 
+        if (generation !== searchGenerationRef.current) {
+          return;
+        }
+
         if (expandSearch) {
           setReleasesBySource((prev) => {
             const existing = prev[tabName];
@@ -311,11 +321,20 @@ export function useReleaseSearchSession(
 
         initializeIndexerFilterForTab(tabName, response);
       } catch (err) {
+        if (generation !== searchGenerationRef.current) {
+          return;
+        }
+        // Nobody has seen this tab yet: leave it unloaded so opening it searches again.
+        if (background && activeTabRef.current !== tabName) {
+          return;
+        }
         const message = err instanceof Error ? err.message : 'Failed to fetch releases';
         setErrorBySource((prev) => ({ ...prev, [tabName]: message }));
       } finally {
-        setLoadingBySource((prev) => ({ ...prev, [tabName]: false }));
-        clearSearchStatusForTab(tabName);
+        if (generation === searchGenerationRef.current) {
+          setLoadingBySource((prev) => ({ ...prev, [tabName]: false }));
+          clearSearchStatusForTab(tabName);
+        }
       }
     },
     [
@@ -337,6 +356,21 @@ export function useReleaseSearchSession(
       releasesBySource,
     ],
   );
+
+  // Show the open tab as soon as it answers while slower sources load behind it.
+  const searchAllTabs = (
+    tabs: ReleaseModalTabInfo[],
+    openTab: string,
+    manualQueryOverride?: string,
+  ) => {
+    void fetchReleaseResults(openTab, { force: true, manualQueryOverride });
+    for (const tab of tabs) {
+      if (tab.name !== openTab) {
+        void fetchReleaseResults(tab.name, { force: true, manualQueryOverride, background: true });
+      }
+    }
+  };
+
   useMountEffect(() => {
     let cancelled = false;
 
@@ -373,6 +407,7 @@ export function useReleaseSearchSession(
       return undefined;
     }
 
+    searchGenerationRef.current += 1;
     indexerFilterInitializedRef.current = new Set<string>();
     const nextInitialActiveTab = preferredDefaultReleaseSource || '';
     initialActiveTabRef.current = nextInitialActiveTab;
@@ -407,7 +442,7 @@ export function useReleaseSearchSession(
     setShowManualQuery(defaultShowManualQuery);
 
     if (nextActiveTab) {
-      void fetchReleaseResults(nextActiveTab, { force: true });
+      searchAllTabs(tabs, nextActiveTab);
     }
 
     return undefined;
@@ -539,7 +574,7 @@ export function useReleaseSearchSession(
     releasesBySource,
   ]);
 
-  const runManualSearch = useCallback(() => {
+  const runManualSearch = () => {
     if (!book.provider || !book.provider_id || !activeTab) {
       return;
     }
@@ -553,24 +588,14 @@ export function useReleaseSearchSession(
       invalidateCachedReleases(cacheBook, tab.name, contentType);
     }
 
+    searchGenerationRef.current += 1;
     setExpandedBySource({});
     setErrorBySource({});
     setReleasesBySource({});
+    setLoadingBySource({});
 
-    void fetchReleaseResults(activeTab, {
-      force: true,
-      manualQueryOverride: manualSearchQuery,
-    });
-  }, [
-    activeTab,
-    allTabs,
-    book.provider,
-    book.provider_id,
-    cacheBook,
-    contentType,
-    fetchReleaseResults,
-    manualQuery,
-  ]);
+    searchAllTabs(allTabs, activeTab, manualSearchQuery);
+  };
 
   const expandSearch = useCallback(async (): Promise<void> => {
     if (!book.provider || !book.provider_id || !activeTab) {
