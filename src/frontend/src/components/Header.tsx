@@ -140,6 +140,15 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
   ) => {
     const activityBadge = getActivityBadgeState(statusCounts, isAdmin);
     const [isRenameOpen, setIsRenameOpen] = useState(false);
+    // The button that opens the folder dialog lives in the dropdown, and the dropdown is
+    // gone by the time the dialog closes, so the focus hook has no opener to return to.
+    // This points at the user-menu button, which stays on the page.
+    const userMenuButtonRef = useRef<HTMLButtonElement>(null);
+    const closeRename = () => {
+      setIsRenameOpen(false);
+      // After the dialog has left the tree, so the focus hook does not pull it back first.
+      window.setTimeout(() => userMenuButtonRef.current?.focus(), 0);
+    };
     const settingsEnabled = canAccessSettings ?? isAdmin;
     const searchBarRef = useRef<SearchBarHandle>(null);
 
@@ -471,6 +480,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
         <div className="relative" ref={dropdownRef}>
           <button
             type="button"
+            ref={userMenuButtonRef}
             onClick={toggleDropdown}
             className={`hover-action relative rounded-full p-2 transition-colors ${
               isDropdownOpen ? 'bg-(--hover-action)' : ''
@@ -789,7 +799,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
         </div>
       </header>
 
-      {isRenameOpen && <RenameLibraryModal onClose={() => setIsRenameOpen(false)} />}
+      {isRenameOpen && <RenameLibraryModal onClose={closeRename} />}
       </>
     );
   },

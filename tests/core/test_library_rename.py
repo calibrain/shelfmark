@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from shelfmark.core import library_rename
 from shelfmark.core.library_rename import (
+    PlannedRename,
     RenameStatus,
     apply_renames,
     plan_renames,
@@ -233,6 +235,41 @@ def test_apply_is_idempotent(tmp_path: Path) -> None:
     second_run = apply_renames(tmp_path, template="{Author} - {Title} ({Year})")
 
     assert [item.status for item in second_run] == [RenameStatus.UNCHANGED]
+
+
+def test_move_refuses_to_replace_a_file_that_appeared(tmp_path: Path) -> None:
+    """A file that landed on the target between the plan and the move stays untouched."""
+    source = tmp_path / "book.epub"
+    source.write_bytes(b"the one being renamed")
+    target = tmp_path / "Arrived while applying.epub"
+    target.write_bytes(b"the one that arrived")
+
+    with pytest.raises(FileExistsError):
+        library_rename._move_without_replacing(source, target)
+
+    assert source.read_bytes() == b"the one being renamed"
+    assert target.read_bytes() == b"the one that arrived"
+
+
+def test_apply_reports_a_conflict_when_the_target_appeared(tmp_path: Path, monkeypatch) -> None:
+    folder = tmp_path / "library"
+    folder.mkdir()
+    source = folder / "book.epub"
+    source.write_bytes(b"original")
+    target = folder / "Named.epub"
+    target.write_bytes(b"arrived later")
+    monkeypatch.setattr(
+        library_rename,
+        "plan_renames",
+        lambda *args, **kwargs: [PlannedRename(source, target, RenameStatus.RENAME)],
+    )
+
+    result = apply_renames(folder, template="{title}")
+
+    assert result[0].status is RenameStatus.CONFLICT
+    assert "appeared" in result[0].detail
+    assert source.read_bytes() == b"original"
+    assert target.read_bytes() == b"arrived later"
 
 
 if __name__ == "__main__":

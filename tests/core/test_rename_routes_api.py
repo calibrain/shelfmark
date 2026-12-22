@@ -124,6 +124,36 @@ def test_preview_requires_a_folder(client) -> None:
     assert response.status_code == 400
 
 
+def test_preview_rejects_a_body_that_is_not_an_object(client) -> None:
+    sign_in(client, user_id="admin-array", is_admin=True)
+
+    response = client.post("/api/library/rename", json=["x"])
+
+    assert response.status_code == 400
+    assert "JSON object" in response.get_json()["error"]
+
+
+def test_apply_rejects_a_body_that_is_not_an_object(client) -> None:
+    sign_in(client, user_id="admin-array-apply", is_admin=True)
+
+    response = client.post("/api/library/rename/apply", json=["x"])
+
+    assert response.status_code == 400
+
+
+def test_preview_rejects_a_path_with_an_embedded_nul_byte(client) -> None:
+    sign_in(client, user_id="admin-nul", is_admin=True)
+
+    response = client.post(
+        "/api/library/rename",
+        data=b'{"folder": "/books\\u0000unsorted"}',
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert "Folder not found" in response.get_json()["error"]
+
+
 def test_routes_refuse_a_signed_in_user_who_is_not_admin(
     main_module, client, library: Path
 ) -> None:

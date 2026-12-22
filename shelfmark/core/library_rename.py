@@ -18,6 +18,7 @@ The template is the one the user already configured for downloads (see
 
 from __future__ import annotations
 
+import os
 import re
 import zipfile
 from dataclasses import dataclass
@@ -364,6 +365,29 @@ def _mark_collisions(
     return resolved
 
 
+def _move_without_replacing(source: Path, target: Path) -> None:
+    """Move ``source`` to ``target``, refusing to overwrite a file that appeared since.
+
+    The plan is built from what is on disk, but the move happens later: a download, a
+    copy, or a second apply can create the destination in between. ``Path.rename``
+    replaces the destination on POSIX, so the arriving file would be gone and the call
+    would still report success. ``os.link`` creates the new name atomically and fails
+    with ``FileExistsError`` if the name is taken; the source is unlinked only after it
+    worked. On filesystems without hard links the move falls back to a checked rename,
+    which narrows the window but cannot close it.
+    """
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except (OSError, NotImplementedError):
+        if target.exists():
+            raise FileExistsError(f"target exists: {target}") from None
+        os.rename(source, target)
+    else:
+        os.unlink(source)
+
+
 def apply_renames(
     folder: Path,
     *,
@@ -387,7 +411,23 @@ def apply_renames(
 
         try:
             item.target.parent.mkdir(parents=True, exist_ok=True)
-            item.source.rename(item.target)
+            _move_without_replacing(item.source, item.target)
+        except FileExistsError:
+            # Something landed on the target between the plan and the move. Leaving the
+            # file alone is the only safe answer: renaming over it would destroy it and
+            # still look like a success.
+            logger.warning(
+                "Left %s alone: %s appeared while applying", item.source.name, item.target
+            )
+            done.append(
+                PlannedRename(
+                    item.source,
+                    item.target,
+                    RenameStatus.CONFLICT,
+                    "the target appeared while the rename was being applied",
+                )
+            )
+            continue
         except OSError as exc:
             logger.warning("Could not rename %s to %s: %s", item.source, item.target, exc)
             done.append(

@@ -60,7 +60,13 @@ def register_rename_routes(
 
     def _folder_from_request() -> Path | tuple[Response, int]:
         """Read the folder out of the request body, or the error to answer with."""
-        payload = request.get_json(silent=True) or {}
+        payload = request.get_json(silent=True)
+        # A body of `["x"]`, `"x"` or `1` is valid JSON but not an object; reading
+        # .get() on it would raise AttributeError and answer 500 instead of 400.
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, dict):
+            return jsonify({"error": "A JSON object is required"}), 400
         raw = payload.get("folder")
         if not isinstance(raw, str) or not raw.strip():
             return jsonify({"error": "A folder path is required"}), 400
@@ -68,7 +74,8 @@ def register_rename_routes(
         folder = Path(raw.strip()).expanduser()
         try:
             resolved = folder.resolve(strict=True)
-        except OSError, RuntimeError:
+        except ValueError, OSError, RuntimeError:
+            # ValueError is what a path with an embedded NUL byte raises from resolve().
             return jsonify({"error": f"Folder not found: {raw.strip()}"}), 400
 
         if not resolved.is_dir():
