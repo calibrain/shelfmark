@@ -630,6 +630,7 @@ ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
     ("webshare_config", "test_webshare"): "logs in to the fixed Webshare host",
     ("hardcover", "test_connection"): "sends the key to the fixed Hardcover API host",
     ("googlebooks", "test_connection"): "sends the key to the fixed Google Books API host",
+    ("abooklink_config", "test_abooklink"): "sends the key to the fixed abook.link API host",
     ("prowlarr_clients", "test_alldebrid"): "sends the key to the fixed AllDebrid API host",
     ("prowlarr_clients", "test_debridlink"): "sends the key to the fixed Debrid-Link API host",
     ("prowlarr_clients", "test_realdebrid"): "sends the key to the fixed Real-Debrid API host",

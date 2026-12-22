@@ -95,6 +95,7 @@ ACTION_SECRET_DESTINATIONS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[s
 # no form value can point them at another address.
 FIXED_DESTINATION_SECRETS: frozenset[str] = frozenset(
     {
+        "ABOOKLINK_API_KEY",
         "ALLDEBRID_API_KEY",
         "DEBRIDLINK_API_KEY",
         "REALDEBRID_API_KEY",
@@ -116,6 +117,8 @@ NOT_SENT_BY_ACTIONS: frozenset[str] = frozenset(
         "HARDCOVER_SYNC_TOKEN",
         # The download sources tab has no action that tests the donator key.
         "AA_DONATOR_KEY",
+        # The abook.link Test Connection checks the API key; the NNTP password is not used.
+        "ABOOKLINK_NNTP_PASS",
     }
 )
 

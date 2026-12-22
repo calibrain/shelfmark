@@ -1,0 +1,181 @@
+"""abook.link download handler - unlocks the post, builds the NZB, feeds the usenet client.
+
+abook.link issues no NZBs: an unlocked post yields a search string and an
+archive password. This handler finds the article headers in the newsgroup,
+assembles the NZB and passes the bytes to the configured usenet download
+client (SABnzbd or NZBGet) together with the archive password.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from shelfmark.core.config import config
+from shelfmark.core.logger import setup_logger
+from shelfmark.download.clients import (
+    DownloadClient,
+    get_client,
+    list_configured_clients,
+)
+from shelfmark.download.clients.base_handler import DownloadRequest, ExternalClientHandler
+from shelfmark.release_sources import register_handler
+from shelfmark.release_sources.abooklink import nntp
+from shelfmark.release_sources.abooklink.api import (
+    AbookLinkApiError,
+    AbookLinkClient,
+    AbookLinkUnlockLimitError,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from shelfmark.core.models import DownloadTask
+
+logger = setup_logger(__name__)
+
+
+def _clean_text(value: object) -> str:
+    """Coerce a config value to a stripped string."""
+    return str(value or "").strip()
+
+
+def _extract_abook_id(value: str) -> str:
+    """Accept a bare release id or an abook.link discussion URL."""
+    text = _clean_text(value)
+    if text.isdigit():
+        return text
+    match = re.search(r"/d/(\d+)", text)
+    return match.group(1) if match else ""
+
+
+def _coerce_port(value: object) -> int:
+    """Valid NNTP port number, defaulting to 563."""
+    try:
+        port = int(str(value))
+    except TypeError, ValueError:
+        return nntp.DEFAULT_PORT
+    return port if 1 <= port <= 65535 else nntp.DEFAULT_PORT
+
+
+@register_handler("abooklink")
+class AbookLinkHandler(ExternalClientHandler):
+    """Handler for abook.link releases: unlock, build the NZB, submit to usenet client."""
+
+    def _get_client(self, protocol: str) -> DownloadClient | None:
+        return get_client(protocol)
+
+    def _list_configured_clients(self) -> list[str]:
+        return list_configured_clients()
+
+    def _resolve_download(
+        self,
+        task: DownloadTask,
+        status_callback: Callable[[str, str | None], None],
+    ) -> DownloadRequest | None:
+        """Unlock the post, assemble the NZB from Usenet headers, hand the bytes over."""
+        abook_id = _extract_abook_id(str(task.task_id or ""))
+        if not abook_id:
+            abook_id = _extract_abook_id(str(task.source_url or ""))
+        if not abook_id:
+            status_callback("error", "Missing abook.link release id")
+            return None
+
+        api_key = _clean_text(config.get("ABOOKLINK_API_KEY", ""))
+        if not api_key:
+            status_callback("error", "abook.link API key is not configured")
+            return None
+
+        client = AbookLinkClient(api_key)
+        status_callback("resolving", "Checking abook.link release")
+        try:
+            item = client.get_book(abook_id)
+        except AbookLinkApiError as exc:
+            status_callback("error", f"abook.link lookup failed: {exc}")
+            return None
+
+        created_at = nntp.parse_iso_date(item.get("createdAt"))
+        if created_at is None:
+            status_callback("error", "abook.link release has no post date to search Usenet with")
+            return None
+
+        status_callback("resolving", "Unlocking release (counts as a thank)")
+        try:
+            unlock = client.unlock_book(abook_id)
+        except AbookLinkUnlockLimitError as exc:
+            wait_s = exc.retry_after or 0
+            when = (
+                (datetime.now(UTC) + timedelta(seconds=wait_s))
+                .astimezone()
+                .strftime("%Y-%m-%d %H:%M")
+                if wait_s
+                else "when the rolling 24h window reopens"
+            )
+            status_callback("error", f"abook.link daily unlock limit reached - retry after {when}")
+            return None
+        except AbookLinkApiError as exc:
+            status_callback("error", f"abook.link unlock failed: {exc}")
+            return None
+
+        search_string = _clean_text(unlock.get("searchString"))
+        password = str(unlock.get("password") or "")
+        if not search_string:
+            status_callback("error", "abook.link unlock returned no search string for this post")
+            return None
+
+        host = _clean_text(config.get("ABOOKLINK_NNTP_HOST", ""))
+        if not host:
+            status_callback("error", "NNTP server is not configured in the abook.link settings")
+            return None
+        port = _coerce_port(config.get("ABOOKLINK_NNTP_PORT", nntp.DEFAULT_PORT))
+        use_ssl = config.get("ABOOKLINK_NNTP_SSL", True) is not False
+        username = _clean_text(config.get("ABOOKLINK_NNTP_USER", ""))
+        nntp_password = str(config.get("ABOOKLINK_NNTP_PASS", "") or "")
+        newsgroup = _clean_text(config.get("ABOOKLINK_NEWSGROUP", "")) or nntp.DEFAULT_NEWSGROUP
+
+        status_callback("resolving", "Searching Usenet headers")
+        try:
+            results = nntp.find_release(
+                host=host,
+                port=port,
+                use_ssl=use_ssl,
+                username=username,
+                password=nntp_password,
+                group=newsgroup,
+                created_at=created_at,
+                search_string=search_string,
+            )
+        except nntp.NntpError as exc:
+            status_callback("error", f"Usenet header search failed: {exc}")
+            return None
+
+        if not results:
+            status_callback(
+                "error",
+                "No matching Usenet headers found around the post date - the post may "
+                "have aged out of your provider's retention",
+            )
+            return None
+
+        nzb_bytes = nntp.build_nzb(results, newsgroup)
+        logger.info(
+            "abook.link: built NZB for post %s (%d file(s), %d bytes) with password %s",
+            abook_id,
+            len(results),
+            len(nzb_bytes),
+            "attached" if password else "absent",
+        )
+        return DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name=str(task.title or "Unknown"),
+            expected_hash=None,
+            nzb_content=nzb_bytes,
+            archive_password=password or None,
+        )
+
+    def cancel(self, task_id: str) -> bool:
+        """Cancel an in-progress download."""
+        logger.debug("Cancel requested for abook.link task: %s", task_id)
+        return super().cancel(task_id)

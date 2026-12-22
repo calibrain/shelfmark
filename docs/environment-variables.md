@@ -20,6 +20,7 @@ This document lists all configuration options that can be set via environment va
 - [Newznab](#newznab)
 - [Soulseek (slskd)](#soulseek-slskd)
 - [AudiobookBay](#audiobookbay)
+- [abook.link](#abooklink)
 - [Libgen Search](#libgen-search)
 - [Webshare.cz](#websharecz)
 - [IRC](#irc)
@@ -2167,6 +2168,105 @@ Delay between requests in seconds to avoid rate limiting (0-10).
 - **Type:** number
 - **Default:** `1.0`
 - **Constraints:** min: 0.0, max: 10.0
+
+</details>
+
+## abook.link
+
+| Variable | Description | Type | Default |
+|----------|-------------|------|---------|
+| `ABOOKLINK_ENABLED` | Include abook.link in audiobook release searches. | boolean | `false` |
+| `ABOOKLINK_API_KEY` | abook.link Settings -> Security -> API keys. Keys start with abook_ and expire after 90 days. | string (secret) | _none_ |
+| `ABOOKLINK_SEARCH_LIMIT` | How many abook.link releases to request per search (1-100). | number | `20` |
+| `ABOOKLINK_NNTP_HOST` | Usenet provider hostname for header lookups. | string | _none_ |
+| `ABOOKLINK_NNTP_PORT` | 563 for SSL (recommended), 119 for plaintext. | number | `563` |
+| `ABOOKLINK_NNTP_SSL` | Encrypt the NNTP connection (port 563). | boolean | `true` |
+| `ABOOKLINK_NNTP_USER` | NNTP Username | string | _none_ |
+| `ABOOKLINK_NNTP_PASS` | NNTP Password | string (secret) | _none_ |
+| `ABOOKLINK_NEWSGROUP` | Group the releases are posted to (abook.link default is alt.binaries.mp3.abooks). | string | _none_ |
+
+<details>
+<summary>Detailed descriptions</summary>
+
+#### `ABOOKLINK_ENABLED`
+
+**Enable abook.link**
+
+Include abook.link in audiobook release searches.
+
+- **Type:** boolean
+- **Default:** `false`
+
+#### `ABOOKLINK_API_KEY`
+
+**API Key**
+
+abook.link Settings -> Security -> API keys. Keys start with abook_ and expire after 90 days.
+
+- **Type:** string (secret)
+- **Default:** _none_
+
+#### `ABOOKLINK_SEARCH_LIMIT`
+
+**Results per Search**
+
+How many abook.link releases to request per search (1-100).
+
+- **Type:** number
+- **Default:** `20`
+- **Constraints:** min: 1, max: 100
+
+#### `ABOOKLINK_NNTP_HOST`
+
+**NNTP Server**
+
+Usenet provider hostname for header lookups.
+
+- **Type:** string
+- **Default:** _none_
+- **Required:** Yes
+
+#### `ABOOKLINK_NNTP_PORT`
+
+**NNTP Port**
+
+563 for SSL (recommended), 119 for plaintext.
+
+- **Type:** number
+- **Default:** `563`
+- **Constraints:** min: 1, max: 65535
+
+#### `ABOOKLINK_NNTP_SSL`
+
+**Use SSL/TLS**
+
+Encrypt the NNTP connection (port 563).
+
+- **Type:** boolean
+- **Default:** `true`
+
+#### `ABOOKLINK_NNTP_USER`
+
+**NNTP Username**
+
+- **Type:** string
+- **Default:** _none_
+
+#### `ABOOKLINK_NNTP_PASS`
+
+**NNTP Password**
+
+- **Type:** string (secret)
+- **Default:** _none_
+
+#### `ABOOKLINK_NEWSGROUP`
+
+**Newsgroup**
+
+Group the releases are posted to (abook.link default is alt.binaries.mp3.abooks).
+
+- **Type:** string
+- **Default:** _none_
 
 </details>
 

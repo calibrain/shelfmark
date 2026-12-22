@@ -62,6 +62,9 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("shelfmark/release_sources/irc/dcc.py", "socket.socket"): (
         "DCC transfers are raw TCP connections, which an HTTP proxy does not carry"
     ),
+    ("shelfmark/release_sources/abooklink/nntp.py", "socket.socket"): (
+        "NNTP header lookups are a raw TCP connection, which an HTTP proxy does not carry"
+    ),
 }
 
 
