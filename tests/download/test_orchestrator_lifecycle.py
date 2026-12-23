@@ -262,7 +262,7 @@ def test_download_task_completes_blackhole_handoff_without_post_processing(
     monkeypatch.setattr(
         handler,
         "_resolve_download",
-        lambda *_args: DownloadRequest(
+        lambda *_args, **_kwargs: DownloadRequest(
             "https://indexer.example/book.torrent", "torrent", "Book", None
         ),
     )

@@ -242,7 +242,8 @@ class NZBGetClient(DownloadClient):
         nzb_filename = nzb_filename_from_name(name)
         pp_parameters: list[dict[str, str]] = []
         if password:
-            pp_parameters.append({"*Unpack:Password": password})
+            # NZBGet's PPParameters is a list of {Name, Value} structures.
+            pp_parameters.append({"Name": "*Unpack:Password", "Value": password})
         try:
             return self._append_nzb(
                 base64.b64encode(nzb_content).decode("ascii"),

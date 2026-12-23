@@ -8,6 +8,7 @@ from threading import Event
 
 import pytest
 
+import shelfmark.release_sources  # noqa: F401  # import before base_handler to avoid a circular import
 from shelfmark.core.models import DownloadTask
 from shelfmark.download.clients import DownloadClient
 from shelfmark.download.clients.base_handler import DownloadRequest, ExternalClientHandler
@@ -26,13 +27,17 @@ class FakeResponse:
 
 
 class RecordingSession:
-    def __init__(self, payload):
+    def __init__(self, payload, *, status_code=200, error=None):
         self.payload = payload
+        self.status_code = status_code
+        self.error = error
         self.calls = []
 
     def post(self, url, **kwargs):
         self.calls.append({"url": url, **kwargs})
-        return FakeResponse(self.payload)
+        if self.error is not None:
+            raise self.error
+        return FakeResponse(self.payload, self.status_code)
 
 
 class TestBaseClientDefault:
@@ -66,7 +71,7 @@ class TestBaseClientDefault:
 
 class TestSabnzbdAddNzbContent:
     @staticmethod
-    def _client(monkeypatch, payload=None):
+    def _client(monkeypatch, payload=None, *, status_code=200, error=None):
         from shelfmark.download.clients import sabnzbd
 
         values = {
@@ -77,7 +82,11 @@ class TestSabnzbdAddNzbContent:
         monkeypatch.setattr(
             sabnzbd.config, "get", lambda key, default=None, **_kw: values.get(key, default)
         )
-        session = RecordingSession(payload or {"status": True, "nzo_ids": ["nzo-1"]})
+        session = RecordingSession(
+            payload or {"status": True, "nzo_ids": ["nzo-1"]},
+            status_code=status_code,
+            error=error,
+        )
         monkeypatch.setattr(sabnzbd, "get_session", lambda: session)
         return sabnzbd.SABnzbdClient(), session
 
@@ -116,6 +125,38 @@ class TestSabnzbdAddNzbContent:
         assert "/" not in filename
         assert ":" not in filename
 
+    def test_http_error_does_not_leak_secrets(self, monkeypatch):
+        client, _session = self._client(monkeypatch, status_code=500)
+        with pytest.raises(RuntimeError) as excinfo:
+            client.add_nzb_content(b"<nzb/>", "Book", password="SECRET_ARCHIVE_PW")
+        message = str(excinfo.value)
+        assert "HTTP 500" in message
+        assert "abc123" not in message
+        assert "SECRET_ARCHIVE_PW" not in message
+
+    def test_connection_error_does_not_leak_secrets(self, monkeypatch):
+        import requests
+
+        error = requests.ConnectionError(
+            "Max retries exceeded with url: http://localhost:8080/api"
+            "?apikey=abc123&mode=addfile&password=SECRET_ARCHIVE_PW"
+        )
+        client, _session = self._client(monkeypatch, error=error)
+        with pytest.raises(RuntimeError) as excinfo:
+            client.add_nzb_content(b"<nzb/>", "Book", password="SECRET_ARCHIVE_PW")
+        message = str(excinfo.value)
+        assert message == "SABnzbd upload failed: ConnectionError"
+        assert "abc123" not in message
+        assert "SECRET_ARCHIVE_PW" not in message
+        # The secret-bearing request error must not survive as a chained traceback.
+        assert excinfo.value.__cause__ is None
+        assert excinfo.value.__suppress_context__ is True
+
+    def test_error_payload_raises(self, monkeypatch):
+        client, _session = self._client(monkeypatch, payload={"status": False, "error": "bad nzb"})
+        with pytest.raises(RuntimeError, match="SABnzbd error: bad nzb"):
+            client.add_nzb_content(b"<nzb/>", "Book")
+
 
 class TestNzbgetAddNzbContent:
     @staticmethod
@@ -145,7 +186,8 @@ class TestNzbgetAddNzbContent:
         assert params[0] == "Book Name.nzb"
         assert base64.b64decode(params[1]) == b"<nzb><file/></nzb>"
         assert params[2] == "Books"
-        assert params[9] == [{"*Unpack:Password": "archivepw"}]
+        # NZBGet's PPParameters is a list of {Name, Value} structures.
+        assert params[9] == [{"Name": "*Unpack:Password", "Value": "archivepw"}]
 
     def test_no_password_leaves_pp_parameters_empty(self, monkeypatch):
         client, session = self._client(monkeypatch)
@@ -159,15 +201,18 @@ class _FakeUsenetClient:
     protocol = "usenet"
     handoff_only = False
 
-    def __init__(self):
+    def __init__(self, *, add_error=None):
         self.added = None
         self.find_existing_calls = 0
+        self.add_error = add_error
 
     def find_existing(self, url, category=None):
         self.find_existing_calls += 1
         return None
 
     def add_nzb_content(self, nzb_content, name, category=None, *, password=None):
+        if self.add_error is not None:
+            raise self.add_error
         self.added = {
             "content": nzb_content,
             "name": name,
@@ -182,8 +227,10 @@ class _Handler(ExternalClientHandler):
         super().__init__()
         self._request = request
         self._client = client
+        self.resolve_cancel_flag = "not called"
 
-    def _resolve_download(self, task, status_callback):
+    def _resolve_download(self, task, status_callback, cancel_flag=None):
+        self.resolve_cancel_flag = cancel_flag
         return self._request
 
     def _get_client(self, protocol):
@@ -228,3 +275,112 @@ class TestExternalHandlerNzbContent:
         }
         assert client.find_existing_calls == 0
         assert not any(status == "error" for status, _ in statuses)
+
+    def test_cancel_flag_reaches_resolve_download(self):
+        client = _FakeUsenetClient()
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _Handler(request, client)
+        flag = Event()
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert handler.resolve_cancel_flag is flag
+
+    def test_empty_nzb_content_is_rejected_before_client_call(self):
+        client = _FakeUsenetClient()
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"",
+        )
+        handler = _Handler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+        statuses: list[tuple[str, str | None]] = []
+
+        result = handler.download(
+            task, Event(), lambda _p: None, lambda s, m=None: statuses.append((s, m))
+        )
+
+        assert result is None
+        assert client.added is None
+        assert statuses[-1] == ("error", "Download request carried no NZB data")
+
+    def test_nzb_content_requires_usenet_protocol(self):
+        client = _FakeUsenetClient()
+        request = DownloadRequest(
+            url="",
+            protocol="torrent",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _Handler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+        statuses: list[tuple[str, str | None]] = []
+
+        result = handler.download(
+            task, Event(), lambda _p: None, lambda s, m=None: statuses.append((s, m))
+        )
+
+        assert result is None
+        assert statuses[-1][0] == "error"
+        assert "usenet" in (statuses[-1][1] or "")
+
+    def test_add_failure_status_message_redacts_credentials(self):
+        secret_error = RuntimeError(
+            "boom calling http://sab:8080/api?apikey=SECRET_KEY&mode=addfile&password=SECRET_PW"
+        )
+        client = _FakeUsenetClient(add_error=secret_error)
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _Handler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+        statuses: list[tuple[str, str | None]] = []
+
+        result = handler.download(
+            task, Event(), lambda _p: None, lambda s, m=None: statuses.append((s, m))
+        )
+
+        assert result is None
+        status, message = statuses[-1]
+        assert status == "error"
+        assert message is not None
+        assert "SECRET_KEY" not in message
+        assert "SECRET_PW" not in message
+        assert "***" in message
+
+    def test_redact_credentials_helper(self):
+        from shelfmark.download.clients.base_handler import redact_credentials
+
+        text = "failed for http://host/api?apikey=abc&password=pw&mode=addfile"
+        redacted = redact_credentials(text)
+        assert "abc" not in redacted
+        assert "pw" not in redacted
+        assert redacted.startswith("failed for http://host/api?***")
+
+    def test_plain_error_message_is_unchanged(self):
+        from shelfmark.download.clients.base_handler import redact_credentials
+
+        assert redact_credentials("Something went wrong") == "Something went wrong"

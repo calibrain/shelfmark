@@ -36,6 +36,7 @@ from shelfmark.release_sources.prowlarr.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from threading import Event
 
     from shelfmark.core.models import DownloadTask
     from shelfmark.download.postprocess.packs import PackFile
@@ -104,6 +105,7 @@ class JackettHandler(ExternalClientHandler):
         self,
         task: DownloadTask,
         status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event | None = None,
     ) -> DownloadRequest | None:
         result = get_release(task.task_id)
         if not result:

@@ -254,17 +254,31 @@ class SABnzbdClient(DownloadClient):
             "cat": category,
         }
         if password:
+            # SABnzbd reads addfile options (including the archive password) from the
+            # query string only, so the password has to travel in the URL. Failures are
+            # reported without the URL below so neither secret reaches the task history.
             request_params["password"] = password
         files = {"name": (filename, nzb_content, "application/x-nzb")}
 
-        response = get_session().post(
-            api_url,
-            params=request_params,
-            files=files,
-            timeout=30,
-        )
-        response.raise_for_status()
-        result = response.json()
+        try:
+            response = get_session().post(
+                api_url,
+                params=request_params,
+                files=files,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            msg = f"SABnzbd upload failed: {exc.__class__.__name__}"
+            raise RuntimeError(msg) from None
+        status_code = response.status_code
+        if isinstance(status_code, int) and status_code >= 400:
+            msg = f"SABnzbd upload failed: HTTP {status_code}"
+            raise RuntimeError(msg)
+        try:
+            result = response.json()
+        except ValueError:
+            msg = "SABnzbd returned an unreadable response"
+            raise RuntimeError(msg) from None
 
         if isinstance(result, dict) and result.get("status") is False:
             error = result.get("error", "Unknown error")

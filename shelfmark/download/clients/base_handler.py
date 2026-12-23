@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import math
+import re
 import shutil
 import time
 from abc import ABC, abstractmethod
@@ -105,6 +106,16 @@ _RETRYABLE_COMPLETED_PATH_ERRNOS = frozenset(
     )
     if code is not None
 )
+
+
+_SECRET_QUERY_RE = re.compile(r"(?i)\b(apikey|api_key|password|passwd|pwd)=([^&\s'\"]+)")
+_URL_QUERY_RE = re.compile(r"(\w+://[^\s'\"<>?]+)\?[^\s'\"<>]+")
+
+
+def redact_credentials(text: str) -> str:
+    """Mask credential query parameters so client errors never leak secrets."""
+    redacted = _SECRET_QUERY_RE.sub(r"\1=***", text)
+    return _URL_QUERY_RE.sub(r"\1?***", redacted)
 
 
 @dataclass(frozen=True)
@@ -357,8 +368,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
         self,
         task: DownloadTask,
         status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event | None = None,
     ) -> DownloadRequest | None:
-        """Resolve source-specific task metadata into a client download request."""
+        """Resolve source-specific task metadata into a client download request.
+
+        ``cancel_flag`` lets slow resolutions (network lookups, header searches)
+        notice a cancelled download; implementations that do not block may ignore it.
+        """
 
     def _on_download_complete(self, task: DownloadTask) -> None:
         """Run post-completion source cleanup hooks."""
@@ -1160,9 +1176,19 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 status_callback("cancelled", "Cancelled")
                 return None
 
-            request = self._resolve_download(task, status_callback)
+            request = self._resolve_download(task, status_callback, cancel_flag=cancel_flag)
             if not request:
                 return None
+
+            if request.nzb_content is not None:
+                if not request.nzb_content:
+                    status_callback("error", "Download request carried no NZB data")
+                    return None
+                if request.protocol != "usenet":
+                    status_callback(
+                        "error", "NZB content can only be sent to a usenet download client"
+                    )
+                    return None
 
             client = self._get_client(request.protocol)
             if not client:
@@ -1283,7 +1309,10 @@ class ExternalClientHandler(DownloadHandler, ABC):
                                 continue
 
                         logger.exception("Failed to add to %s", client.name)
-                        status_callback("error", f"Failed to add to {client.name}: {e}")
+                        status_callback(
+                            "error",
+                            f"Failed to add to {client.name}: {redact_credentials(str(e))}",
+                        )
                         return None
                     break
 
@@ -1334,7 +1363,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
 
         except Exception as e:
             logger.exception("External client download error")
-            status_callback("error", str(e))
+            status_callback("error", redact_credentials(str(e)))
             return None
 
     def _poll_and_complete(

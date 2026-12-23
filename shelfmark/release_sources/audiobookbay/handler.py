@@ -22,6 +22,7 @@ from shelfmark.release_sources.audiobookbay.utils import normalize_hostname
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from threading import Event
 
     from shelfmark.core.models import DownloadTask
     from shelfmark.download.postprocess.packs import PackFile
@@ -141,6 +142,7 @@ class AudiobookBayHandler(ExternalClientHandler):
         self,
         task: DownloadTask,
         status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event | None = None,
     ) -> DownloadRequest | None:
         """Resolve ABB detail page into a magnet-link download request."""
         # A retry must not depend on AudiobookBay being reachable: the torrent may already
