@@ -161,3 +161,84 @@ class TestErrorMapping:
         client, _ = _client_with([FakeResponse(payload=None, bad_json=True)])
         with pytest.raises(AbookLinkApiError, match="unreadable response"):
             client.capabilities()
+
+
+class TestRateLimitRespect:
+    def test_retry_after_http_date_is_parsed(self):
+        from datetime import UTC, datetime, timedelta
+
+        when = datetime.now(UTC) + timedelta(seconds=20)
+        raw = when.strftime("%a, %d %b %Y %H:%M:%S GMT")
+        parsed = api._parse_retry_after(raw)
+        assert parsed is not None
+        assert 15 <= parsed <= 25
+        assert api._parse_retry_after("not a delay") is None
+        assert api._parse_retry_after(None) is None
+
+    def test_rate_limit_long_delay_is_not_retried_early(self, monkeypatch):
+        sleeps = []
+        monkeypatch.setattr(api.time, "sleep", lambda seconds: sleeps.append(seconds))
+        client, session = _client_with(
+            [
+                FakeResponse(
+                    429,
+                    {"error": {"code": "rate_limited", "message": "Slow down"}},
+                    {"Retry-After": "3600"},
+                ),
+                FakeResponse(payload={"ok": True}),
+            ]
+        )
+        with pytest.raises(AbookLinkApiError) as excinfo:
+            client.capabilities()
+        assert excinfo.value.code == "rate_limited"
+        assert len(session.calls) == 1
+        assert sleeps == []
+
+    def test_unlock_limit_is_never_retried(self):
+        client, session = _client_with(
+            [
+                FakeResponse(
+                    429,
+                    {"error": {"code": "unlock_limit", "message": "Daily unlock limit reached"}},
+                    {"Retry-After": "5"},
+                ),
+                FakeResponse(payload={"ok": True}),
+            ]
+        )
+        with pytest.raises(AbookLinkUnlockLimitError):
+            client.unlock_book("1")
+        assert len(session.calls) == 1
+
+
+class TestCancellation:
+    def test_cancelled_flag_stops_before_any_request(self):
+        from threading import Event
+
+        flag = Event()
+        flag.set()
+        client = AbookLinkClient("abook_test_key", cancel_flag=flag)
+        session = FakeSession([])
+        client._session = session
+        with pytest.raises(AbookLinkApiError) as excinfo:
+            client.capabilities()
+        assert excinfo.value.code == "cancelled"
+        assert session.calls == []
+
+    def test_cancelled_flag_interrupts_rate_limit_wait(self):
+        from threading import Event, Timer
+
+        flag = Event()
+        client = AbookLinkClient("abook_test_key", cancel_flag=flag)
+        client._session = FakeSession(
+            [
+                FakeResponse(
+                    429,
+                    {"error": {"code": "rate_limited", "message": "Slow down"}},
+                    {"Retry-After": "30"},
+                )
+            ]
+        )
+        Timer(0.05, flag.set).start()
+        with pytest.raises(AbookLinkApiError) as excinfo:
+            client.capabilities()
+        assert excinfo.value.code == "cancelled"

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import TYPE_CHECKING, Any
 
 import requests
 
 from shelfmark.core.logger import setup_logger
 from shelfmark.download.network import NetworkSession
+
+if TYPE_CHECKING:
+    from threading import Event
 
 logger = setup_logger(__name__)
 
@@ -41,6 +46,24 @@ class AbookLinkUnlockLimitError(AbookLinkApiError):
     """Daily API unlock quota reached (429 unlock_limit)."""
 
 
+def _parse_retry_after(raw: object) -> int | None:
+    """Parse a Retry-After header value (delta-seconds or HTTP-date) to seconds."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    try:
+        when = parsedate_to_datetime(text)
+    except TypeError, ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0, int((when - datetime.now(UTC)).total_seconds()))
+
+
 def _error_from_response(response: requests.Response) -> AbookLinkApiError:
     """Map an error response to an AbookLinkApiError (keeps the API's code/message)."""
     code: str | None = None
@@ -52,10 +75,9 @@ def _error_from_response(response: requests.Response) -> AbookLinkApiError:
     if isinstance(body, dict) and isinstance(body.get("error"), dict):
         code = body["error"].get("code")
         message = str(body["error"].get("message") or message)
-    retry_after: int | None = None
-    raw_retry_after = response.headers.get("Retry-After") if response.headers else None
-    if raw_retry_after and str(raw_retry_after).isdigit():
-        retry_after = int(raw_retry_after)
+    retry_after = _parse_retry_after(
+        response.headers.get("Retry-After") if response.headers else None
+    )
     if response.status_code == 429 and code == "unlock_limit":
         return AbookLinkUnlockLimitError(message, status=429, code=code, retry_after=retry_after)
     return AbookLinkApiError(
@@ -66,11 +88,32 @@ def _error_from_response(response: requests.Response) -> AbookLinkApiError:
 class AbookLinkClient:
     """Client for the abook.link developer API (Bearer key, /api/abook/v1 routes)."""
 
-    def __init__(self, api_key: str, *, timeout: int = REQUEST_TIMEOUT) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout: int = REQUEST_TIMEOUT,
+        cancel_flag: Event | None = None,
+    ) -> None:
         """Initialize the client with a member's API key."""
         self.api_key = str(api_key or "").strip()
         self.timeout = timeout
         self._session = NetworkSession()
+        self._cancel_flag = cancel_flag
+
+    def _check_cancelled(self) -> None:
+        """Raise when the caller asked to cancel the running download."""
+        if self._cancel_flag is not None and self._cancel_flag.is_set():
+            msg = "Cancelled"
+            raise AbookLinkApiError(msg, code="cancelled")
+
+    def _wait(self, seconds: float) -> None:
+        """Sleep between retries, returning immediately when cancelled."""
+        if self._cancel_flag is not None:
+            if self._cancel_flag.wait(seconds):
+                self._check_cancelled()
+        else:
+            time.sleep(seconds)
 
     def _request(
         self,
@@ -95,6 +138,7 @@ class AbookLinkClient:
         }
 
         for attempt in range(_MAX_RATE_LIMIT_RETRIES + 1):
+            self._check_cancelled()
             try:
                 response = self._session.request(
                     method,
@@ -110,10 +154,16 @@ class AbookLinkClient:
 
             if response.status_code == 429:
                 err = _error_from_response(response)
-                if err.code == "rate_limited" and attempt < _MAX_RATE_LIMIT_RETRIES:
-                    wait_s = min(err.retry_after or 5, _MAX_RETRY_AFTER_SECONDS)
+                wait_s = err.retry_after if err.retry_after is not None else 5
+                # Never retry before the server's Retry-After has elapsed: give the
+                # rate-limit error back when the wait is longer than we'll block.
+                if (
+                    err.code == "rate_limited"
+                    and attempt < _MAX_RATE_LIMIT_RETRIES
+                    and wait_s <= _MAX_RETRY_AFTER_SECONDS
+                ):
                     logger.info("abook.link rate limited; waiting %ss before retrying", wait_s)
-                    time.sleep(wait_s)
+                    self._wait(wait_s)
                     continue
                 raise err
             if response.status_code >= 400:

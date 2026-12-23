@@ -176,13 +176,22 @@ def _collect_details(client: AbookLinkClient, items: list[dict]) -> list[tuple[d
     """
     collected: list[tuple[dict, dict, dict]] = []
     lookups_left = DETAIL_LOOKUP_LIMIT
+    seen_ids: set[str] = set()
     for item in items:
+        abook_id = item.get("id")
+        source_id = str(abook_id) if abook_id is not None else None
+        if source_id is not None:
+            if source_id in seen_ids:
+                continue  # duplicate result rows would only burn detail budget
+            seen_ids.add(source_id)
         meta = dict(item.get("book") or {}) if isinstance(item.get("book"), dict) else {}
         details: dict = {}
-        abook_id = item.get("id")
-        if lookups_left > 0 and abook_id is not None:
+        if lookups_left > 0 and source_id is not None:
+            # The budget counts attempts, not successes: a failing endpoint must not
+            # turn the 12-lookup cap into one request per result.
+            lookups_left -= 1
             try:
-                detail_item = client.get_book(str(abook_id))
+                detail_item = client.get_book(source_id)
             except AbookLinkApiError as exc:
                 if exc.status == 429:
                     logger.info("abook.link: stopping detail lookups early (rate limited)")
@@ -190,7 +199,6 @@ def _collect_details(client: AbookLinkClient, items: list[dict]) -> list[tuple[d
                 else:
                     logger.debug("abook.link detail lookup failed for %s: %s", abook_id, exc)
             else:
-                lookups_left -= 1
                 detail_meta = detail_item.get("book")
                 if isinstance(detail_meta, dict):
                     for field in _BOOK_FIELDS:

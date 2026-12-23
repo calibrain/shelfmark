@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+
+# Parses XML the tests build themselves from our own NZB builder (no untrusted input).
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 
@@ -30,6 +33,21 @@ class TestParseIsoDate:
     @pytest.mark.parametrize("value", [None, "", "not a date", 12345])
     def test_invalid_values(self, value):
         assert nntp.parse_iso_date(value) is None
+
+
+class TestDecodeMime:
+    def test_plain_text(self):
+        assert nntp._decode_mime("Dune - Frank Herbert") == "Dune - Frank Herbert"
+
+    def test_encoded_word(self):
+        assert nntp._decode_mime("=?utf-8?Q?Dune_=E2=80=94_Frank?=") == "Dune — Frank"
+
+    def test_unknown_charset_falls_back_to_utf8(self):
+        assert nntp._decode_mime("=?not-a-charset?B?SGVsbG8=?=") == "Hello"
+
+    def test_malformed_header_is_returned_raw(self):
+        raw = "=?broken"
+        assert nntp._decode_mime(raw) == raw
 
 
 class TestSubjectParsing:
@@ -69,46 +87,122 @@ class TestDeriveQueries:
         assert nntp.derive_queries("abook.link - abc") == ["abook.link - abc"]
 
 
-def _header(subject: str, *, poster="Uploader <u@example.com>", number=1, size=100, msg=None):
+class TestNntpConnectionValidation:
+    def test_username_line_break_rejected(self):
+        with pytest.raises(nntp.NntpError, match="username contains a line break"):
+            nntp.NntpConnection("news.example", username="user\nQUIT")
+
+    def test_password_line_break_rejected(self):
+        with pytest.raises(nntp.NntpError, match="password contains a line break"):
+            nntp.NntpConnection("news.example", password="pw\r\nQUIT")
+
+    def test_group_with_whitespace_rejected(self):
+        conn = object.__new__(nntp.NntpConnection)
+        with pytest.raises(nntp.NntpError, match="Invalid newsgroup name"):
+            conn.select_group("alt.binaries.mp3.abooks\r\nQUIT")
+        with pytest.raises(nntp.NntpError, match="Invalid newsgroup name"):
+            conn.select_group("two groups")
+
+
+def _header(
+    subject: str,
+    *,
+    poster="Uploader <u@example.com>",
+    number=1,
+    size=100,
+    msg=None,
+    date="Mon, 04 May 2021 08:00:00 +0000",
+):
     return {
         "num": number,
         "subject": subject,
         "poster": poster,
-        "date": "Mon, 04 May 2021 08:00:00 +0000",
-        "msg_id": msg or f"msg{number}@news",
+        "date": date,
+        "msg_id": f"msg{number}@news" if msg is None else msg,
         "bytes": size,
     }
 
 
+IN_WINDOW = datetime(2021, 5, 4, 12, 0, tzinfo=UTC)
+START = datetime(2021, 5, 4, 0, 0, tzinfo=UTC)
+END = datetime(2021, 5, 5, 0, 0, tzinfo=UTC)
+
+
 class _FakeConn:
-    def __init__(self, headers, *, first=100, last=200):
+    """Fake connection exposing article dates and range-filtered XOVER."""
+
+    def __init__(self, headers, *, first=1, last=1000, dates=IN_WINDOW):
         self.headers = headers
         self.first = first
         self.last = last
+        self.dates = dates
         self.group = None
+        self.xover_ranges: list[tuple[int, int]] = []
 
     def select_group(self, group):
         self.group = group
         return len(self.headers), self.first, self.last
 
+    def article_date(self, article_id):
+        if callable(self.dates):
+            return self.dates(article_id)
+        if isinstance(self.dates, dict):
+            return self.dates.get(article_id)
+        return self.dates
+
     def xover(self, start_id, end_id):
-        yield from self.headers
+        self.xover_ranges.append((start_id, end_id))
+        for hdr in self.headers:
+            if start_id <= hdr["num"] <= end_id:
+                yield hdr
+
+
+def _by_date(date_map: dict[int, datetime]):
+    return lambda article_id: date_map.get(article_id)
+
+
+class TestDateBounds:
+    @staticmethod
+    def _conn():
+        dates = {number: datetime(2021, 1, number, 12, 0, tzinfo=UTC) for number in range(1, 6)}
+        return _FakeConn([], first=1, last=5, dates=_by_date(dates))
+
+    def test_first_on_or_after_finds_boundary(self):
+        conn = self._conn()
+        target = datetime(2021, 1, 3, 0, 0, tzinfo=UTC)
+        assert nntp._first_article_on_or_after(conn, 1, 5, target) == 3
+
+    def test_first_on_or_after_returns_none_when_all_earlier(self):
+        conn = self._conn()
+        target = datetime(2021, 2, 1, tzinfo=UTC)
+        assert nntp._first_article_on_or_after(conn, 1, 5, target) is None
+
+    def test_last_on_or_before_finds_boundary(self):
+        conn = self._conn()
+        target = datetime(2021, 1, 3, 23, 0, tzinfo=UTC)
+        assert nntp._last_article_on_or_before(conn, 1, 5, target) == 3
+
+    def test_last_on_or_before_returns_none_when_all_later(self):
+        conn = self._conn()
+        target = datetime(2020, 12, 31, tzinfo=UTC)
+        assert nntp._last_article_on_or_before(conn, 1, 5, target) is None
+
+    def test_no_readable_dates_raises_instead_of_scanning(self):
+        conn = _FakeConn([], first=1, last=5, dates=None)
+        with pytest.raises(nntp.NntpError, match="no article dates"):
+            nntp.search_headers(conn, "g", START, END, "Dune")
+        assert conn.xover_ranges == []
 
 
 class TestSearchHeaders:
-    def test_groups_segments_by_subject_and_poster(self, monkeypatch):
-        monkeypatch.setattr(nntp, "_find_id_for_date", lambda *_a, **_k: 100)
+    def test_groups_segments_by_subject_and_poster(self):
         headers = [
             _header("Dune - Frank Herbert yEnc (1/2)", number=1, size=100),
             _header("Dune - Frank Herbert yEnc (2/2)", number=2, size=120),
             _header("Unrelated Post yEnc (1/1)", number=3, size=99),
         ]
         results = nntp.search_headers(
-            _FakeConn(headers),
-            "alt.binaries.mp3.abooks",
-            datetime(2021, 5, 4, tzinfo=UTC),
-            datetime(2021, 5, 5, tzinfo=UTC),
-            "Dune",
+            _FakeConn(headers), "alt.binaries.mp3.abooks", START, END, "Dune"
         )
         assert len(results) == 1
         entry = results[0]
@@ -117,40 +211,139 @@ class TestSearchHeaders:
         assert [seg["part"] for seg in entry["segments"]] == [1, 2]
         assert [seg["msg_id"] for seg in entry["segments"]] == ["msg1@news", "msg2@news"]
 
-    def test_match_is_case_insensitive_literal(self, monkeypatch):
-        monkeypatch.setattr(nntp, "_find_id_for_date", lambda *_a, **_k: 100)
+    def test_match_is_case_insensitive_literal(self):
         headers = [_header("dune - frank herbert yEnc (1/1)", number=1)]
-        results = nntp.search_headers(
-            _FakeConn(headers),
-            "g",
-            datetime(2021, 5, 4, tzinfo=UTC),
-            datetime(2021, 5, 5, tzinfo=UTC),
-            "Dune",
-        )
+        results = nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune")
         assert len(results) == 1
 
-    def test_regex_special_chars_are_literal(self, monkeypatch):
-        monkeypatch.setattr(nntp, "_find_id_for_date", lambda *_a, **_k: 100)
+    def test_regex_special_chars_are_literal(self):
         headers = [
             _header("C++ Primer yEnc (1/1)", number=1),
             _header("C Primer yEnc (1/1)", number=2),
         ]
-        results = nntp.search_headers(
-            _FakeConn(headers),
-            "g",
-            datetime(2021, 5, 4, tzinfo=UTC),
-            datetime(2021, 5, 5, tzinfo=UTC),
-            "C++",
-        )
+        results = nntp.search_headers(_FakeConn(headers), "g", START, END, "C++")
         assert len(results) == 1
         assert "C++" in results[0]["sample_subject"]
 
+    def test_incomplete_segment_set_is_dropped(self):
+        headers = [
+            _header("Dune yEnc (1/3)", number=1),
+            _header("Dune yEnc (3/3)", number=3),
+        ]
+        assert nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune") == []
+
+    def test_duplicate_part_numbers_are_dropped(self):
+        headers = [
+            _header("Dune yEnc (1/2)", number=1),
+            _header("Dune yEnc (1/2)", number=2),
+        ]
+        assert nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune") == []
+
+    def test_inconsistent_totals_are_dropped(self):
+        headers = [
+            _header("Dune yEnc (1/2)", number=1),
+            _header("Dune yEnc (2/3)", number=2),
+        ]
+        assert nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune") == []
+
+    def test_zero_byte_or_empty_message_id_segments_are_dropped(self):
+        headers = [
+            _header("Dune yEnc (1/2)", number=1, size=100),
+            _header("Dune yEnc (2/2)", number=2, size=0),
+        ]
+        assert nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune") == []
+        headers = [
+            _header("Dune yEnc (1/2)", number=1, size=100),
+            _header("Dune yEnc (2/2)", number=2, size=100, msg=""),
+        ]
+        assert nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune") == []
+
+    def test_complete_group_with_out_of_order_parts_is_accepted(self):
+        headers = [
+            _header("Dune yEnc (3/3)", number=3, size=30),
+            _header("Dune yEnc (1/3)", number=1, size=10),
+            _header("Dune yEnc (2/3)", number=2, size=20),
+        ]
+        results = nntp.search_headers(_FakeConn(headers), "g", START, END, "Dune")
+        assert len(results) == 1
+        assert [seg["part"] for seg in results[0]["segments"]] == [1, 2, 3]
+        assert results[0]["total_bytes"] == 60
+
+    def test_xover_is_bounded_to_the_date_window(self):
+        dates = {
+            1: datetime(2021, 5, 1, tzinfo=UTC),
+            2: datetime(2021, 5, 4, 8, tzinfo=UTC),
+            3: datetime(2021, 5, 4, 9, tzinfo=UTC),
+            4: datetime(2021, 5, 9, tzinfo=UTC),
+        }
+        headers = [
+            _header("Dune yEnc (1/1)", number=2),
+            _header("Dune Messiah yEnc (1/1)", number=3),
+        ]
+        conn = _FakeConn(headers, first=1, last=4, dates=_by_date(dates))
+        results = nntp.search_headers(conn, "g", START, END, "Dune")
+        assert len(results) == 2
+        assert conn.xover_ranges == [(2, 3)]
+
+    def test_target_after_newest_article_returns_nothing(self):
+        conn = _FakeConn(
+            [_header("Dune yEnc (1/1)", number=1)],
+            first=1,
+            last=1,
+            dates=datetime(2021, 1, 1, tzinfo=UTC),
+        )
+        assert nntp.search_headers(conn, "g", START, END, "Dune") == []
+        assert conn.xover_ranges == []
+
+    def test_target_before_oldest_article_returns_nothing(self):
+        conn = _FakeConn(
+            [_header("Dune yEnc (1/1)", number=1)],
+            first=1,
+            last=1,
+            dates=datetime(2022, 1, 1, tzinfo=UTC),
+        )
+        assert nntp.search_headers(conn, "g", START, END, "Dune") == []
+        assert conn.xover_ranges == []
+
+    def test_oversized_window_is_refused(self):
+        conn = _FakeConn(
+            [],
+            first=1,
+            last=nntp.MAX_SCAN_ARTICLES + 1,
+            dates=IN_WINDOW,
+        )
+        with pytest.raises(nntp.NntpError, match="Date window spans"):
+            nntp.search_headers(conn, "g", START, END, "Dune")
+
+    def test_cancellation_aborts_before_xover(self):
+        conn = _FakeConn([_header("Dune yEnc (1/1)", number=1)])
+        with pytest.raises(nntp.NntpCancelledError):
+            nntp.search_headers(conn, "g", START, END, "Dune", cancel_check=lambda: True)
+        assert conn.xover_ranges == []
+
+    def test_cancellation_between_chunks(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 1)
+        calls = {"n": 0}
+
+        def cancel_after_two():
+            calls["n"] += 1
+            return calls["n"] > 2
+
+        headers = [_header("Dune yEnc (1/1)", number=n) for n in range(1, 5)]
+        conn = _FakeConn(headers, first=1, last=5)
+        with pytest.raises(nntp.NntpCancelledError):
+            nntp.search_headers(conn, "g", START, END, "Dune", cancel_check=cancel_after_two)
+        assert len(conn.xover_ranges) < 4
+
+    def test_expired_deadline_raises_timeout(self):
+        conn = _FakeConn([_header("Dune yEnc (1/1)", number=1)])
+        with pytest.raises(nntp.NntpError, match="timed out"):
+            nntp.search_headers(conn, "g", START, END, "Dune", deadline=time.monotonic() - 1.0)
+
 
 class TestFindRelease:
-    def test_widens_window_when_first_pass_empty(self, monkeypatch):
-        calls = []
-        closed = []
-
+    @staticmethod
+    def _patch_conn(monkeypatch, closed: list):
         class DummyConn:
             def __init__(self, *_a, **_k):
                 pass
@@ -158,13 +351,24 @@ class TestFindRelease:
             def close(self):
                 closed.append(True)
 
-        def fake_search(_conn, group, start_dt, end_dt, query):
+        monkeypatch.setattr(nntp, "NntpConnection", DummyConn)
+
+    def test_widens_window_when_first_pass_empty(self, monkeypatch):
+        calls = []
+        closed = []
+
+        def fake_search(_conn, group, start_dt, end_dt, query, **_kwargs):
             calls.append((start_dt, end_dt, query))
             if len(calls) < 2:
                 return []
-            return [{"segments": [{"part": 1, "bytes": 1, "msg_id": "m1@news"}]}]
+            return [
+                {
+                    "expected_parts": 1,
+                    "segments": [{"part": 1, "bytes": 1, "msg_id": "m1@news"}],
+                }
+            ]
 
-        monkeypatch.setattr(nntp, "NntpConnection", DummyConn)
+        self._patch_conn(monkeypatch, closed)
         monkeypatch.setattr(nntp, "search_headers", fake_search)
         created = datetime(2025, 12, 16, 12, 0, tzinfo=UTC)
         results = nntp.find_release(
@@ -175,6 +379,27 @@ class TestFindRelease:
         # Second window is wider than the first (1 day -> 5 days before).
         assert calls[1][0] < calls[0][0]
         assert closed == [True]
+
+    def test_passes_cancel_check_into_search(self, monkeypatch):
+        seen = {}
+
+        def fake_search(_conn, group, start_dt, end_dt, query, **kwargs):
+            seen.update(kwargs)
+            return []
+
+        self._patch_conn(monkeypatch, [])
+
+        def cancel_check():
+            return False
+
+        monkeypatch.setattr(nntp, "search_headers", fake_search)
+        nntp.find_release(
+            host="news.example",
+            created_at=datetime(2025, 1, 1, tzinfo=UTC),
+            search_string="token123",
+            cancel_check=cancel_check,
+        )
+        assert seen["cancel_check"] is cancel_check
 
     def test_empty_search_string_returns_empty(self):
         assert (
@@ -187,18 +412,11 @@ class TestFindRelease:
     def test_connection_is_closed_on_error(self, monkeypatch):
         closed = []
 
-        class DummyConn:
-            def __init__(self, *_a, **_k):
-                pass
-
-            def close(self):
-                closed.append(True)
-
         def boom(*_a, **_k):
             msg = "GROUP failed"
             raise nntp.NntpError(msg)
 
-        monkeypatch.setattr(nntp, "NntpConnection", DummyConn)
+        self._patch_conn(monkeypatch, closed)
         monkeypatch.setattr(nntp, "search_headers", boom)
         with pytest.raises(nntp.NntpError):
             nntp.find_release(
@@ -208,22 +426,47 @@ class TestFindRelease:
             )
         assert closed == [True]
 
+    def test_cancelled_before_connect(self, monkeypatch):
+        def fail_connect(*_a, **_k):
+            msg = "should not connect"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(nntp, "NntpConnection", fail_connect)
+        with pytest.raises(nntp.NntpCancelledError):
+            nntp.find_release(
+                host="news.example",
+                created_at=datetime(2025, 1, 1, tzinfo=UTC),
+                search_string="token123",
+                cancel_check=lambda: True,
+            )
+
+
+def _complete_entry(**overrides):
+    entry = {
+        "poster": "Uploader <u@example.com>",
+        "timestamp": 1620115200,
+        "sample_subject": "Dune - Frank Herbert yEnc (1/2)",
+        "total_bytes": 220,
+        "expected_parts": 2,
+        "segments": [
+            {"part": 1, "bytes": 100, "msg_id": "msg1@news"},
+            {"part": 2, "bytes": 120, "msg_id": "msg2@news"},
+        ],
+    }
+    entry.update(overrides)
+    return entry
+
 
 class TestBuildNzb:
     @staticmethod
     def _results():
         return [
-            {
-                "poster": "Uploader <u@example.com>",
-                "timestamp": 1620115200,
-                "sample_subject": "Dune - Frank Herbert yEnc (1/2)",
-                "total_bytes": 220,
-                "expected_parts": 2,
-                "segments": [
+            _complete_entry(
+                segments=[
                     {"part": 2, "bytes": 120, "msg_id": "msg2@news"},
                     {"part": 1, "bytes": 100, "msg_id": "msg1@news"},
-                ],
-            },
+                ]
+            ),
             {
                 "poster": "Uploader <u@example.com>",
                 "timestamp": 1620115201,
@@ -251,6 +494,18 @@ class TestBuildNzb:
             ("2", "120", "msg2@news"),
         ]
 
-    def test_empty_results_still_valid_xml(self):
-        root = ET.fromstring(nntp.build_nzb([], "alt.binaries.mp3.abooks"))
-        assert root.tag == "{http://www.newzbin.com/DTD/2003/nzb}nzb"
+    def test_empty_results_raise(self):
+        with pytest.raises(nntp.NntpError, match="No complete Usenet segments"):
+            nntp.build_nzb([], "alt.binaries.mp3.abooks")
+
+    def test_incomplete_result_is_rejected(self):
+        broken = _complete_entry(segments=[{"part": 1, "bytes": 100, "msg_id": "msg1@news"}])
+        with pytest.raises(nntp.NntpError):
+            nntp.build_nzb([broken], "alt.binaries.mp3.abooks")
+
+    def test_incomplete_results_are_skipped_next_to_valid_ones(self):
+        broken = _complete_entry(segments=[{"part": 1, "bytes": 100, "msg_id": "msg1@news"}])
+        valid = _complete_entry()
+        nzb = nntp.build_nzb([broken, valid], "alt.binaries.mp3.abooks")
+        root = ET.fromstring(nzb)
+        assert len(root.findall("nzb:file", NS)) == 1

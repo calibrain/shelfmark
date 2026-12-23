@@ -30,10 +30,16 @@ from shelfmark.release_sources.abooklink.api import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from threading import Event
 
     from shelfmark.core.models import DownloadTask
 
 logger = setup_logger(__name__)
+
+
+def _is_cancelled(cancel_flag: Event | None) -> bool:
+    """True when the download was cancelled."""
+    return cancel_flag is not None and cancel_flag.is_set()
 
 
 def _clean_text(value: object) -> str:
@@ -73,8 +79,17 @@ class AbookLinkHandler(ExternalClientHandler):
         self,
         task: DownloadTask,
         status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event | None = None,
     ) -> DownloadRequest | None:
-        """Unlock the post, assemble the NZB from Usenet headers, hand the bytes over."""
+        """Unlock the post, assemble the NZB from Usenet headers, hand the bytes over.
+
+        Every local prerequisite (settings, usenet client, cancellation) is checked
+        before the unlock call, because an unlock spends the daily thank quota.
+        """
+        if _is_cancelled(cancel_flag):
+            status_callback("cancelled", "Cancelled")
+            return None
+
         abook_id = _extract_abook_id(str(task.task_id or ""))
         if not abook_id:
             abook_id = _extract_abook_id(str(task.source_url or ""))
@@ -87,17 +102,41 @@ class AbookLinkHandler(ExternalClientHandler):
             status_callback("error", "abook.link API key is not configured")
             return None
 
-        client = AbookLinkClient(api_key)
+        host = _clean_text(config.get("ABOOKLINK_NNTP_HOST", ""))
+        if not host:
+            status_callback("error", "NNTP server is not configured in the abook.link settings")
+            return None
+        port = _coerce_port(config.get("ABOOKLINK_NNTP_PORT", nntp.DEFAULT_PORT))
+        use_ssl = config.get("ABOOKLINK_NNTP_SSL", True) is not False
+        username = _clean_text(config.get("ABOOKLINK_NNTP_USER", ""))
+        nntp_password = str(config.get("ABOOKLINK_NNTP_PASS", "") or "")
+        newsgroup = _clean_text(config.get("ABOOKLINK_NEWSGROUP", "")) or nntp.DEFAULT_NEWSGROUP
+
+        if self._get_client("usenet") is None:
+            status_callback(
+                "error",
+                "No usenet download client is configured - add SABnzbd or NZBGet in settings",
+            )
+            return None
+
+        client = AbookLinkClient(api_key, cancel_flag=cancel_flag)
         status_callback("resolving", "Checking abook.link release")
         try:
             item = client.get_book(abook_id)
         except AbookLinkApiError as exc:
-            status_callback("error", f"abook.link lookup failed: {exc}")
+            if exc.code == "cancelled":
+                status_callback("cancelled", "Cancelled")
+            else:
+                status_callback("error", f"abook.link lookup failed: {exc}")
             return None
 
         created_at = nntp.parse_iso_date(item.get("createdAt"))
         if created_at is None:
             status_callback("error", "abook.link release has no post date to search Usenet with")
+            return None
+
+        if _is_cancelled(cancel_flag):
+            status_callback("cancelled", "Cancelled")
             return None
 
         status_callback("resolving", "Unlocking release (counts as a thank)")
@@ -115,7 +154,10 @@ class AbookLinkHandler(ExternalClientHandler):
             status_callback("error", f"abook.link daily unlock limit reached - retry after {when}")
             return None
         except AbookLinkApiError as exc:
-            status_callback("error", f"abook.link unlock failed: {exc}")
+            if exc.code == "cancelled":
+                status_callback("cancelled", "Cancelled")
+            else:
+                status_callback("error", f"abook.link unlock failed: {exc}")
             return None
 
         search_string = _clean_text(unlock.get("searchString"))
@@ -123,16 +165,6 @@ class AbookLinkHandler(ExternalClientHandler):
         if not search_string:
             status_callback("error", "abook.link unlock returned no search string for this post")
             return None
-
-        host = _clean_text(config.get("ABOOKLINK_NNTP_HOST", ""))
-        if not host:
-            status_callback("error", "NNTP server is not configured in the abook.link settings")
-            return None
-        port = _coerce_port(config.get("ABOOKLINK_NNTP_PORT", nntp.DEFAULT_PORT))
-        use_ssl = config.get("ABOOKLINK_NNTP_SSL", True) is not False
-        username = _clean_text(config.get("ABOOKLINK_NNTP_USER", ""))
-        nntp_password = str(config.get("ABOOKLINK_NNTP_PASS", "") or "")
-        newsgroup = _clean_text(config.get("ABOOKLINK_NEWSGROUP", "")) or nntp.DEFAULT_NEWSGROUP
 
         status_callback("resolving", "Searching Usenet headers")
         try:
@@ -145,7 +177,11 @@ class AbookLinkHandler(ExternalClientHandler):
                 group=newsgroup,
                 created_at=created_at,
                 search_string=search_string,
+                cancel_check=lambda: _is_cancelled(cancel_flag),
             )
+        except nntp.NntpCancelledError:
+            status_callback("cancelled", "Cancelled")
+            return None
         except nntp.NntpError as exc:
             status_callback("error", f"Usenet header search failed: {exc}")
             return None
@@ -153,12 +189,20 @@ class AbookLinkHandler(ExternalClientHandler):
         if not results:
             status_callback(
                 "error",
-                "No matching Usenet headers found around the post date - the post may "
+                "No complete Usenet headers found around the post date - the post may "
                 "have aged out of your provider's retention",
             )
             return None
 
-        nzb_bytes = nntp.build_nzb(results, newsgroup)
+        if _is_cancelled(cancel_flag):
+            status_callback("cancelled", "Cancelled")
+            return None
+
+        try:
+            nzb_bytes = nntp.build_nzb(results, newsgroup)
+        except nntp.NntpError as exc:
+            status_callback("error", f"Could not build the NZB: {exc}")
+            return None
         logger.info(
             "abook.link: built NZB for post %s (%d file(s), %d bytes) with password %s",
             abook_id,

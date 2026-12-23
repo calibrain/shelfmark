@@ -12,6 +12,9 @@ import contextlib
 import re
 import socket
 import ssl
+import time
+
+# Only serializes NZB XML (never parses untrusted input), so stdlib ET is safe here.
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from email.header import decode_header
@@ -21,7 +24,7 @@ from typing import TYPE_CHECKING
 from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 logger = setup_logger(__name__)
 
@@ -29,6 +32,9 @@ DEFAULT_NEWSGROUP = "alt.binaries.mp3.abooks"
 DEFAULT_PORT = 563
 XOVER_CHUNK = 25000
 DATE_PROBE_LIMIT = 50
+# Refuse to scan wider date windows (protects provider quota and request time).
+MAX_SCAN_ARTICLES = 150_000
+SEARCH_TIMEOUT_SECONDS = 300.0
 # (days before createdAt, days after createdAt) windows tried in order.
 DATE_WINDOWS = ((1, 1), (5, 2))
 
@@ -37,6 +43,23 @@ SEGMENT_RE = re.compile(r"[\(\[](\d+)/(\d+)[\)\]]")
 
 class NntpError(Exception):
     """NNTP connection or protocol failure."""
+
+
+class NntpCancelledError(NntpError):
+    """The header search was cancelled by the user."""
+
+
+def _abort_check(
+    deadline: float | None,
+    cancel_check: Callable[[], bool] | None,
+) -> None:
+    """Raise when the deadline has passed or the caller asked to cancel."""
+    if cancel_check is not None and cancel_check():
+        msg = "Usenet header search cancelled"
+        raise NntpCancelledError(msg)
+    if deadline is not None and time.monotonic() > deadline:
+        msg = "Usenet header search timed out"
+        raise NntpError(msg)
 
 
 def parse_iso_date(value: object) -> datetime | None:
@@ -61,7 +84,11 @@ def _decode_mime(text: str) -> str:
     out: list[str] = []
     for content, charset in parts:
         if isinstance(content, bytes):
-            out.append(content.decode(charset or "utf-8", errors="replace"))
+            try:
+                out.append(content.decode(charset or "utf-8", errors="replace"))
+            except LookupError, ValueError:
+                # Unknown or malformed charset: decode the bytes as UTF-8.
+                out.append(content.decode("utf-8", errors="replace"))
         else:
             out.append(content)
     return "".join(out)
@@ -85,27 +112,47 @@ class NntpConnection:
         if not host:
             msg = "NNTP server host is not configured"
             raise NntpError(msg)
+        username = str(username or "")
+        password = str(password or "")
+        if "\r" in username or "\n" in username:
+            msg = "NNTP username contains a line break"
+            raise NntpError(msg)
+        if "\r" in password or "\n" in password:
+            msg = "NNTP password contains a line break"
+            raise NntpError(msg)
         self.host = host
+        self.sock: socket.socket | None = None
+        self.file = None
+        self._closed = False
         try:
             raw_sock = socket.create_connection((host, int(port)), timeout=timeout)
         except OSError as exc:
             msg = f"Could not connect to NNTP server {host}:{port}: {exc}"
             raise NntpError(msg) from exc
-        if use_ssl:
-            try:
-                context = ssl.create_default_context()
-                self.sock = context.wrap_socket(raw_sock, server_hostname=host)
-            except ssl.SSLError as exc:
-                raw_sock.close()
-                msg = f"TLS handshake with {host} failed: {exc}"
-                raise NntpError(msg) from exc
-        else:
-            self.sock = raw_sock
-        self.sock.settimeout(timeout)
-        self.file = self.sock.makefile("rb")
+        self.sock = raw_sock
+        try:
+            if use_ssl:
+                try:
+                    context = ssl.create_default_context()
+                    self.sock = context.wrap_socket(raw_sock, server_hostname=host)
+                except ssl.SSLError as exc:
+                    msg = f"TLS handshake with {host} failed: {exc}"
+                    raise NntpError(msg) from exc
+            self.sock.settimeout(timeout)
+            self.file = self.sock.makefile("rb")
+            self._start_session(host, username, password)
+        except NntpError:
+            self.close()
+            raise
+        except OSError as exc:
+            self.close()
+            msg = f"NNTP connection to {host}:{port} failed: {exc}"
+            raise NntpError(msg) from exc
+
+    def _start_session(self, host: str, username: str, password: str) -> None:
+        """Read the greeting and authenticate (raises NntpError on failure)."""
         greeting = self._read_line()
         if not greeting.startswith(("200", "201")):
-            self.close()
             msg = f"Unexpected NNTP greeting from {host}: {greeting[:80]}"
             raise NntpError(msg)
         if username:
@@ -116,7 +163,15 @@ class NntpConnection:
     # -- low level ---------------------------------------------------------
     def _read_line(self) -> str:
         """Read one response line."""
-        line = self.file.readline().decode("utf-8", errors="replace").rstrip("\r\n")
+        if self.file is None:
+            msg = "NNTP connection is not open"
+            raise NntpError(msg)
+        try:
+            raw = self.file.readline()
+        except OSError as exc:
+            msg = f"NNTP read failed: {exc.__class__.__name__}"
+            raise NntpError(msg) from exc
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
         if line == "":
             msg = "Connection closed by NNTP server"
             raise NntpError(msg)
@@ -124,7 +179,14 @@ class NntpConnection:
 
     def _cmd(self, command: str) -> str:
         """Send a command and return the first response line (raises on 4xx/5xx)."""
-        self.sock.sendall((command + "\r\n").encode("utf-8"))
+        if self.sock is None:
+            msg = "NNTP connection is not open"
+            raise NntpError(msg)
+        try:
+            self.sock.sendall((command + "\r\n").encode("utf-8"))
+        except OSError as exc:
+            msg = f"NNTP send failed: {exc.__class__.__name__}"
+            raise NntpError(msg) from exc
         resp = self._read_line()
         if resp.startswith(("4", "5")):
             safe = "AUTHINFO PASS ***" if command.startswith("AUTHINFO PASS") else command
@@ -147,9 +209,13 @@ class NntpConnection:
     # -- commands ----------------------------------------------------------
     def select_group(self, group: str) -> tuple[int, int, int]:
         """Select a newsgroup; returns (count, first, last) article numbers."""
+        group = str(group or "").strip()
+        if not group or any(ch.isspace() for ch in group):
+            msg = f"Invalid newsgroup name: {group!r}"
+            raise NntpError(msg)
         resp = self._cmd(f"GROUP {group}")
         parts = resp.split()
-        if len(parts) < 4:
+        if len(parts) < 4 or not all(part.isdigit() for part in parts[1:4]):
             msg = f"Unexpected GROUP response for {group}: {resp[:80]}"
             raise NntpError(msg)
         return int(parts[1]), int(parts[2]), int(parts[3])
@@ -192,51 +258,96 @@ class NntpConnection:
                 "subject": _decode_mime(cols[1]),
                 "poster": _decode_mime(cols[2]),
                 "date": cols[3],
-                "msg_id": cols[4].strip("<>"),
+                "msg_id": cols[4].strip("<>").strip(),
                 "bytes": int(cols[6]) if cols[6].isdigit() else 0,
             }
 
     def close(self) -> None:
-        """Send QUIT and close the socket."""
-        with contextlib.suppress(NntpError, OSError):
-            self._cmd("QUIT")
-        with contextlib.suppress(OSError):
-            self.file.close()
-        with contextlib.suppress(OSError):
-            self.sock.close()
+        """Send QUIT (briefly) and close the socket."""
+        if self.sock is not None and not self._closed:
+            self._closed = True
+            if self.file is not None:
+                with contextlib.suppress(NntpError, OSError):
+                    self.sock.settimeout(2.0)
+                    self._cmd("QUIT")
+        for resource in (self.file, self.sock):
+            if resource is not None:
+                with contextlib.suppress(OSError):
+                    resource.close()
 
 
-def _find_id_for_date(
+def _probe_article_date(
+    conn: NntpConnection,
+    start_id: int,
+    high: int,
+    *,
+    cancel_check: Callable[[], bool] | None,
+    deadline: float | None,
+) -> tuple[int, datetime] | None:
+    """First article at/after ``start_id`` with a readable Date header."""
+    for offset in range(DATE_PROBE_LIMIT):
+        article_id = start_id + offset
+        if article_id > high:
+            break
+        _abort_check(deadline, cancel_check)
+        dt = conn.article_date(article_id)
+        if dt is not None:
+            return article_id, dt
+    return None
+
+
+def _first_article_on_or_after(
     conn: NntpConnection,
     low: int,
     high: int,
     target: datetime,
     *,
-    find_upper: bool = False,
-) -> int:
-    """Binary-search article numbers by their Date header."""
-    best = high if find_upper else low
+    cancel_check: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> int | None:
+    """Smallest article id whose Date is >= target; None when all are earlier."""
+    result: int | None = None
     while low <= high:
+        _abort_check(deadline, cancel_check)
         mid = (low + high) // 2
-        dt = None
-        for offset in range(DATE_PROBE_LIMIT):
-            if mid + offset > high:
-                break
-            dt = conn.article_date(mid + offset)
-            if dt is not None:
-                mid = mid + offset
-                break
-        if dt is None:
-            break
-        if dt < target:
-            if find_upper:
-                best = mid
+        probed = _probe_article_date(conn, mid, high, cancel_check=cancel_check, deadline=deadline)
+        if probed is None:
+            msg = "News server returned no article dates - XHDR Date may be unsupported"
+            raise NntpError(msg)
+        mid, dt = probed
+        if dt >= target:
+            result = mid
+            high = mid - 1
+        else:
+            low = mid + 1
+    return result
+
+
+def _last_article_on_or_before(
+    conn: NntpConnection,
+    low: int,
+    high: int,
+    target: datetime,
+    *,
+    cancel_check: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> int | None:
+    """Largest article id whose Date is <= target; None when all are later."""
+    result: int | None = None
+    while low <= high:
+        _abort_check(deadline, cancel_check)
+        mid = (low + high) // 2
+        probed = _probe_article_date(conn, mid, high, cancel_check=cancel_check, deadline=deadline)
+        if probed is None:
+            msg = "News server returned no article dates - XHDR Date may be unsupported"
+            raise NntpError(msg)
+        mid, dt = probed
+        if dt <= target:
+            result = mid
             low = mid + 1
         else:
-            if not find_upper:
-                best = mid
             high = mid - 1
-    return best
+    return result
 
 
 def _segment_match(subject: str) -> re.Match[str] | None:
@@ -276,27 +387,71 @@ def derive_queries(search_string: str) -> list[str]:
     return candidates
 
 
+def _is_complete_entry(entry: dict) -> bool:
+    """True when a file group has exactly one valid segment for every part."""
+    total = entry.get("expected_parts")
+    segments = entry.get("segments") or []
+    if not isinstance(total, int) or total < 1 or not segments:
+        return False
+    if not entry.get("parts_consistent", True):
+        return False
+    parts = [seg.get("part") for seg in segments]
+    if len(parts) != total or sorted(parts) != list(range(1, total + 1)):
+        return False
+    for seg in segments:
+        msg_id = str(seg.get("msg_id") or "").strip()
+        size = seg.get("bytes")
+        if not msg_id or not isinstance(size, int) or size <= 0:
+            return False
+    entry["total_bytes"] = sum(seg["bytes"] for seg in segments)
+    return True
+
+
 def search_headers(
     conn: NntpConnection,
     group: str,
     start_dt: datetime,
     end_dt: datetime,
     query: str,
+    *,
+    cancel_check: Callable[[], bool] | None = None,
+    deadline: float | None = None,
 ) -> list[dict]:
-    """Return Usenet file groups whose subjects contain ``query`` in the window."""
+    """Return complete Usenet file groups whose subjects contain ``query``."""
+    _abort_check(deadline, cancel_check)
     pattern = re.compile(re.escape(query), re.IGNORECASE)
     _, first_id, last_id = conn.select_group(group)
-    range_start = _find_id_for_date(conn, first_id, last_id, start_dt, find_upper=False)
-    range_end = _find_id_for_date(conn, range_start, last_id, end_dt, find_upper=True)
+    range_start = _first_article_on_or_after(
+        conn, first_id, last_id, start_dt, cancel_check=cancel_check, deadline=deadline
+    )
+    if range_start is None:
+        return []
+    range_end = _last_article_on_or_before(
+        conn, range_start, last_id, end_dt, cancel_check=cancel_check, deadline=deadline
+    )
+    if range_end is None or range_end < range_start:
+        return []
+    span = range_end - range_start + 1
+    if span > MAX_SCAN_ARTICLES:
+        msg = (
+            f"Date window spans {span} articles (limit {MAX_SCAN_ARTICLES}); "
+            "narrow the post date or newsgroup"
+        )
+        raise NntpError(msg)
 
     grouped: dict[tuple[str, str], dict] = {}
     for chunk_start in range(range_start, range_end + 1, XOVER_CHUNK):
+        _abort_check(deadline, cancel_check)
         chunk_end = min(chunk_start + XOVER_CHUNK - 1, range_end)
         for hdr in conn.xover(chunk_start, chunk_end):
             if not pattern.search(hdr["subject"]):
                 continue
+            if not hdr["msg_id"] or hdr["bytes"] <= 0:
+                continue
             base_subject = clean_base_subject(hdr["subject"])
             part_num, total_parts = extract_segment_num(hdr["subject"])
+            if total_parts < 1 or not 1 <= part_num <= total_parts:
+                continue
             key = (base_subject, hdr["poster"])
             entry = grouped.get(key)
             if entry is None:
@@ -311,15 +466,28 @@ def search_headers(
                     "sample_subject": hdr["subject"],
                     "total_bytes": 0,
                     "expected_parts": total_parts,
+                    "parts_consistent": True,
                     "segments": [],
                 }
-            entry["total_bytes"] += hdr["bytes"]
+            elif entry["expected_parts"] != total_parts:
+                entry["parts_consistent"] = False
             entry["segments"].append(
                 {"part": part_num, "bytes": hdr["bytes"], "msg_id": hdr["msg_id"]}
             )
+
+    complete: list[dict] = []
     for entry in grouped.values():
         entry["segments"].sort(key=lambda seg: seg["part"])
-    return list(grouped.values())
+        if _is_complete_entry(entry):
+            complete.append(entry)
+    dropped = len(grouped) - len(complete)
+    if dropped:
+        logger.warning(
+            "abook.link: dropped %d incomplete Usenet file header group(s) for %s",
+            dropped,
+            group,
+        )
+    return complete
 
 
 def find_release(
@@ -333,18 +501,30 @@ def find_release(
     created_at: datetime,
     search_string: str,
     windows: tuple[tuple[int, int], ...] = DATE_WINDOWS,
+    cancel_check: Callable[[], bool] | None = None,
+    deadline_seconds: float = SEARCH_TIMEOUT_SECONDS,
 ) -> list[dict]:
     """Search the newsgroup around the post date; widen the window if needed."""
     queries = derive_queries(search_string)
     if not queries:
         return []
+    deadline = time.monotonic() + deadline_seconds
+    _abort_check(deadline, cancel_check)
     conn = NntpConnection(host, port, use_ssl=use_ssl, username=username, password=password or "")
     try:
         for before_days, after_days in windows:
             start_dt = created_at - timedelta(days=before_days)
             end_dt = created_at + timedelta(days=after_days)
             for query in queries:
-                results = search_headers(conn, group, start_dt, end_dt, query)
+                results = search_headers(
+                    conn,
+                    group,
+                    start_dt,
+                    end_dt,
+                    query,
+                    cancel_check=cancel_check,
+                    deadline=deadline,
+                )
                 if results:
                     logger.info(
                         "abook.link: matched %d Usenet file(s) in %s for post dated %s",
@@ -359,9 +539,18 @@ def find_release(
 
 
 def build_nzb(results: list[dict], newsgroup: str) -> bytes:
-    """Build NZB XML from grouped segment results."""
+    """Build NZB XML from grouped segment results.
+
+    Raises:
+        NntpError: When no result carries a complete segment set.
+
+    """
+    usable = [entry for entry in results if _is_complete_entry(entry)]
+    if not usable:
+        msg = "No complete Usenet segments available to build an NZB"
+        raise NntpError(msg)
     nzb = ET.Element("nzb", xmlns="http://www.newzbin.com/DTD/2003/nzb")
-    for group_item in results:
+    for group_item in usable:
         file_el = ET.SubElement(
             nzb,
             "file",

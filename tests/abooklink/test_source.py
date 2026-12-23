@@ -226,6 +226,37 @@ class TestSearch:
         book = _make_book()
         releases = src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
         assert len(releases) == 1
+        # Duplicate rows never spend a second detail lookup.
+        assert fake_client.instances[0].detail_calls == ["99123"]
+
+    def test_detail_lookup_budget_counts_failed_attempts(self, abook_config, fake_client):
+        items = [{**SEARCH_ITEM, "id": str(i)} for i in range(1, 16)]
+        fake_client.search_responses = [{"items": items}]
+        for item in items:
+            fake_client.detail_errors[item["id"]] = AbookLinkApiError("boom", status=500)
+        book = _make_book()
+
+        releases = src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+        assert len(releases) == 15
+        assert releases[0].format is None
+        assert len(fake_client.instances[0].detail_calls) == src.DETAIL_LOOKUP_LIMIT
+
+    def test_detail_lookups_stop_at_the_cap(self, abook_config, fake_client):
+        items = [{**SEARCH_ITEM, "id": str(i)} for i in range(1, 16)]
+        fake_client.search_responses = [{"items": items}]
+        for item in items:
+            fake_client.detail_results[item["id"]] = DETAIL_RESPONSE
+        book = _make_book()
+
+        releases = src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+        assert len(releases) == 15
+        calls = fake_client.instances[0].detail_calls
+        assert len(calls) == src.DETAIL_LOOKUP_LIMIT == 12
+        # The 12 enriched rows carry details, the rest keep their search fields only.
+        assert releases[0].format == "m4b"
+        assert releases[12].format is None
 
 
 class TestColumnConfig:

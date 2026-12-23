@@ -116,3 +116,21 @@ def test_connection_falls_back_to_saved_key(monkeypatch):
     result = _test_abooklink_connection({})
     assert result["success"] is True
     assert _FakeClient.keys_seen == ["abook_saved"]
+
+
+def test_connection_server_error_is_not_reported_as_bad_key(monkeypatch):
+    from shelfmark.release_sources.abooklink.api import AbookLinkApiError
+
+    _install(monkeypatch, error=AbookLinkApiError("backend down", status=500))
+    result = _test_abooklink_connection({"ABOOKLINK_API_KEY": "abook_live"})
+    assert result["success"] is False
+    assert result["message"].startswith("Could not reach abook.link")
+    assert "rejected the key" not in result["message"]
+
+
+def test_connection_without_scopes_warns(monkeypatch):
+    _install(monkeypatch, result={})
+    result = _test_abooklink_connection({"ABOOKLINK_API_KEY": "abook_live"})
+    assert result["success"] is True
+    assert "scopes not reported" in result["message"]
+    assert result["details"] == ["Scopes: not reported"]

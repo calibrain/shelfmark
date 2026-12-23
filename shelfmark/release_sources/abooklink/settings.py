@@ -39,7 +39,9 @@ def _test_abooklink_connection(
     try:
         caps = AbookLinkClient(api_key).capabilities()
     except AbookLinkApiError as exc:
-        return {"success": False, "message": f"abook.link rejected the key: {exc}"}
+        if exc.status in (401, 403):
+            return {"success": False, "message": f"abook.link rejected the key: {exc}"}
+        return {"success": False, "message": f"Could not reach abook.link: {exc}"}
 
     details: list[str] = []
     scopes = caps.get("scopes") or caps.get("capabilities") or []
@@ -64,7 +66,13 @@ def _test_abooklink_connection(
                 value = ", ".join(str(v) for v in value[:12])
             details.append(f"{key}: {value}")
 
-    can_unlock = not scope_names or "releases:unlock" in scope_names
+    if not scope_names:
+        return {
+            "success": True,
+            "message": "Connected to abook.link (scopes not reported - cannot confirm unlock permission)",
+            "details": details,
+        }
+    can_unlock = "releases:unlock" in scope_names
     if can_unlock:
         message = "Connected to abook.link"
     else:

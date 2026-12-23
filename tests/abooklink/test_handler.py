@@ -43,9 +43,12 @@ class FakeAbookClient:
     unlock_error: Exception | None = None
     book_calls: list[str] = []
     unlock_calls: list[str] = []
+    cancel_flags: list[object] = []
 
-    def __init__(self, api_key):
+    def __init__(self, api_key, *, cancel_flag=None):
         self.api_key = api_key
+        self.cancel_flag = cancel_flag
+        FakeAbookClient.cancel_flags.append(cancel_flag)
 
     def get_book(self, book_id):
         FakeAbookClient.book_calls.append(book_id)
@@ -85,8 +88,10 @@ def env(monkeypatch):
     FakeAbookClient.unlock_error = None
     FakeAbookClient.book_calls = []
     FakeAbookClient.unlock_calls = []
+    FakeAbookClient.cancel_flags = []
 
     monkeypatch.setattr(handler_module, "AbookLinkClient", FakeAbookClient)
+    monkeypatch.setattr(handler_module, "get_client", lambda _protocol: object())
     monkeypatch.setattr(
         handler_module.config,
         "get",
@@ -104,6 +109,10 @@ def env(monkeypatch):
         handler_module.nntp, "build_nzb", lambda results, group: b"<nzb><file/></nzb>"
     )
     return state
+
+
+def _headers_result():
+    return [{"expected_parts": 1, "segments": [{"part": 1, "bytes": 1, "msg_id": "m1@news"}]}]
 
 
 def _task(**kwargs) -> DownloadTask:
@@ -190,6 +199,7 @@ class TestResolveDownload:
         assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
         assert recorder.last[0] == "error"
         assert "post date" in (recorder.last[1] or "")
+        assert FakeAbookClient.unlock_calls == []
 
     def test_missing_search_string_reports_error(self, env):
         FakeAbookClient.unlock_result = {"password": "archivepw"}
@@ -205,7 +215,7 @@ class TestResolveDownload:
 
         assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
         assert recorder.last[0] == "error"
-        assert "No matching Usenet headers" in (recorder.last[1] or "")
+        assert "No complete Usenet headers" in (recorder.last[1] or "")
 
     def test_nntp_error_reports_error(self, env):
         env["find_error"] = nntp.NntpError("auth failed")
@@ -222,6 +232,90 @@ class TestResolveDownload:
         assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
         assert recorder.last[0] == "error"
         assert "NNTP server is not configured" in (recorder.last[1] or "")
+        # Prerequisites are validated before the unlock: no thank is spent.
+        assert FakeAbookClient.unlock_calls == []
+
+    def test_missing_usenet_client_reports_error_without_unlocking(self, env, monkeypatch):
+        monkeypatch.setattr(handler_module, "get_client", lambda _protocol: None)
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last[0] == "error"
+        assert "No usenet download client" in (recorder.last[1] or "")
+        assert FakeAbookClient.book_calls == []
+        assert FakeAbookClient.unlock_calls == []
+
+    def test_pre_cancelled_task_does_not_unlock(self, env):
+        from threading import Event
+
+        flag = Event()
+        flag.set()
+        recorder = StatusRecorder()
+        handler = AbookLinkHandler()
+
+        assert handler._resolve_download(_task(), recorder, cancel_flag=flag) is None
+        assert recorder.last == ("cancelled", "Cancelled")
+        assert FakeAbookClient.book_calls == []
+        assert FakeAbookClient.unlock_calls == []
+
+    def test_cancel_flag_is_handed_to_the_api_client(self, env):
+        from threading import Event
+
+        env["find_result"] = _headers_result()
+        flag = Event()
+        request = AbookLinkHandler()._resolve_download(_task(), StatusRecorder(), cancel_flag=flag)
+        assert request is not None
+        assert FakeAbookClient.cancel_flags == [flag]
+
+    def test_cancelled_during_lookup_reports_cancelled(self, env):
+        FakeAbookClient.book_error = AbookLinkApiError("Cancelled", code="cancelled")
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last == ("cancelled", "Cancelled")
+        assert FakeAbookClient.unlock_calls == []
+
+    def test_cancelled_during_unlock_reports_cancelled(self, env):
+        FakeAbookClient.unlock_error = AbookLinkApiError("Cancelled", code="cancelled")
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last == ("cancelled", "Cancelled")
+
+    def test_cancelled_during_header_search_reports_cancelled(self, env):
+        FakeAbookClient.unlock_error = None
+        env["find_result"] = _headers_result()
+        env["find_error"] = nntp.NntpCancelledError("cancelled")
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last == ("cancelled", "Cancelled")
+
+    def test_cancel_check_reflects_the_flag(self, env):
+        from threading import Event
+
+        env["find_result"] = _headers_result()
+        flag = Event()
+        request = AbookLinkHandler()._resolve_download(_task(), StatusRecorder(), cancel_flag=flag)
+        assert request is not None
+        cancel_check = env["find_calls"][0]["cancel_check"]
+        assert cancel_check() is False
+        flag.set()
+        assert cancel_check() is True
+
+    def test_nzb_build_failure_reports_error(self, env, monkeypatch):
+        env["find_result"] = _headers_result()
+
+        def broken_build(_results, _group):
+            msg = "No complete Usenet segments available to build an NZB"
+            raise nntp.NntpError(msg)
+
+        monkeypatch.setattr(handler_module.nntp, "build_nzb", broken_build)
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last[0] == "error"
+        assert "Could not build the NZB" in (recorder.last[1] or "")
 
     def test_missing_api_key_reports_error(self, env):
         env["config"]["ABOOKLINK_API_KEY"] = ""
