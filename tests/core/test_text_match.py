@@ -199,6 +199,31 @@ def test_strip_part_suffix(title, expected):
     assert text_match.strip_part_suffix(title) == expected
 
 
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Cross Kill: Alex Cross, Book 25", ("Cross Kill: Alex Cross", 25.0)),
+        ("Cross Kill (Alex Cross, Book 25)", ("Cross Kill (Alex Cross", 25.0)),
+        ("Cross Kill (Alex Cross Book 25)", ("Cross Kill (Alex Cross", 25.0)),
+        ("Dungeon Crawler Carl - Book Seven", ("Dungeon Crawler Carl", 7.0)),
+        ("Dawnshard: Stormlight, Book 3.5", ("Dawnshard: Stormlight", 3.5)),
+        ("Berserk Vol. 07", ("Berserk", 7.0)),
+        ("Berserk, Volume 41", ("Berserk", 41.0)),
+        ("The Lord of the Rings, Part II", ("The Lord of the Rings", 2.0)),
+        ("The Jungle Book 2", None),
+        ("The Jungle-Book 2", None),
+        ("Dungeon Crawler Carl, Books 1-3", None),
+        ("Dungeon Crawler Carl, Book 1-3", None),
+        ("Fahrenheit 451", None),
+        ("Part of Your World", None),
+        ("Book 2", None),
+        ("", None),
+    ],
+)
+def test_split_volume_suffix(title, expected):
+    assert text_match.split_volume_suffix(title) == expected
+
+
 def test_author_surname_skips_a_generational_suffix():
     assert text_match.author_surname("Henry Louis Gates III") == "gates"
     assert text_match.author_surname("50 Cent") == "cent"
