@@ -6,6 +6,7 @@ lookups are free too; unlocking happens in the download handler, once per grab.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import TYPE_CHECKING, ClassVar
 
@@ -111,9 +112,12 @@ def _coerce_size_bytes(value: object) -> int | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        number = int(float(str(value)))
+        parsed = float(str(value))
     except TypeError, ValueError:
         return None
+    if not math.isfinite(parsed):
+        return None
+    number = int(parsed)
     return number if number > 0 else None
 
 
@@ -125,9 +129,10 @@ def _parse_position(value: object) -> float | None:
     if not text:
         return None
     try:
-        return float(text)
+        parsed = float(text)
     except ValueError:
         return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _title_with_year(meta: dict, fallback_subject: str) -> str:
@@ -276,6 +281,7 @@ class AbookLinkSource(ReleaseSource):
                 items = found
                 break
 
+        items = [item for item in items if isinstance(item, dict) and item.get("id") is not None]
         try:
             collected = _collect_details(client, items)
         except AbookLinkApiError as exc:
@@ -284,7 +290,6 @@ class AbookLinkSource(ReleaseSource):
             msg = f"abook.link search failed: {exc}"
             raise SourceUnavailableError(msg) from None
 
-        items = [item for item in items if isinstance(item, dict) and item.get("id") is not None]
         releases: list[Release] = []
         seen_ids: set[str] = set()
         for item, meta, details in collected:

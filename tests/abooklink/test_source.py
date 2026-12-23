@@ -234,6 +234,39 @@ class TestSearch:
         book = _make_book()
         assert src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook") == []
 
+    def test_rows_without_id_are_dropped_before_detail_lookup(self, abook_config, fake_client):
+        fake_client.search_responses = [
+            {"items": [{"subject": "no id"}, {"id": None, "subject": "null id"}, SEARCH_ITEM]}
+        ]
+        book = _make_book()
+
+        releases = src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+        assert len(releases) == 1
+        assert releases[0].source_id == "99123"
+        assert fake_client.instances[0].detail_calls == ["99123"]
+
+    def test_nonfinite_metadata_values_are_ignored(self, abook_config, fake_client):
+        assert src._coerce_size_bytes("inf") is None
+        assert src._coerce_size_bytes("Infinity") is None
+        assert src._coerce_size_bytes("nan") is None
+        assert src._parse_position("inf") is None
+        assert src._parse_position("nan") is None
+
+        detail = {
+            "book": {},
+            "details": {"format": "M4B", "sizeBytes": "Infinity", "narrator": "Ray Porter"},
+        }
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        fake_client.detail_results = {"99123": detail}
+        book = _make_book()
+
+        releases = src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+        assert len(releases) == 1
+        assert releases[0].size is None
+        assert releases[0].size_bytes is None
+
     def test_deadline_cancellation_during_search_raises_source_unavailable(
         self, abook_config, fake_client
     ):
