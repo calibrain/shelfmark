@@ -21,7 +21,7 @@ dependencies = [
     "rarfile",
     "qbittorrent-api>=2026.11.0",
     "transmission-rpc",
-    "authlib>=1.9.11,<1.10",
+    "authlib>=1.9.12,<1.10",
     # Authlib validates ID tokens with joserfc and raises its errors, so the OIDC routes
     # catch joserfc's InvalidClaimError. authlib.jose is deprecated and goes in Authlib 2.0.
     "joserfc>=1.8.0",
@@ -30,7 +30,7 @@ dependencies = [
     # requests cannot speak. Includes socks (socksio) so DoH works over a SOCKS5 proxy.
     # See shelfmark/download/doh_wireformat.py.
     "httpx[http2,socks]>=0.29.0",
-    "publicsuffixlist>=1.1.2.20261204",
+    "publicsuffixlist>=1.1.2.20261214",
     # Runs Tor and WireGuard under tor.sh and wireguard.sh. Installed here and not from apt, which
     # pulls in Debian's Python 3.13.
     "supervisor==4.3.0",
@@ -40,7 +40,7 @@ dependencies = [
 browser = [
     "pyvirtualdisplay",
     "pyautogui",
-    "seleniumbase==4.60.2",
+    "seleniumbase==4.60.4",
     "python-xlib",
 ]
 
@@ -51,7 +51,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-xdist>=3.8.0",
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "vulture>=2.14",
 ]
 
