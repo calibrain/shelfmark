@@ -51,8 +51,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "the Transmission connection test uses the same library"
     ),
     ("shelfmark/bypass/internal_bypasser.py", "seleniumbase"): (
-        "Chromium takes its proxy from launch arguments built by _get_proxy_string(),"
-        " which calls get_proxies()"
+        "Chromium connects through BrowserRelay, which asks network.proxy_for() for the proxy"
+    ),
+    ("shelfmark/bypass/browser_relay.py", "socket.socket"): (
+        "the relay takes over a connection already made through the configured SOCKS proxy"
     ),
     ("shelfmark/release_sources/irc/client.py", "socket.socket"): (
         "IRC is a raw TCP connection, which an HTTP proxy does not carry"

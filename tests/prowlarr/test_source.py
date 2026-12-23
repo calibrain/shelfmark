@@ -5,6 +5,8 @@ Tests the utility functions for parsing release metadata.
 """
 
 # Import the functions to test
+from dataclasses import replace
+
 import pytest
 import requests
 
@@ -381,6 +383,27 @@ class TestProwlarrLocalizedQueries:
         source.search(book, plan, expand_search=True, content_type="audiobook")
 
         assert fake_client.calls == [("my custom", None)]
+
+    def test_expanded_search_can_keep_categories(self, monkeypatch):
+        import shelfmark.release_sources.prowlarr.source as prowlarr_source
+        from shelfmark.core.search_plan import build_release_search_plan
+
+        values = {"PROWLARR_INDEXERS": "", "PROWLARR_AUTO_EXPAND": False}
+        monkeypatch.setattr(
+            prowlarr_source.config, "get", lambda key, default=None: values.get(key, default)
+        )
+        fake_client = FakeTorznabClient()
+        source = ProwlarrSource()
+        monkeypatch.setattr(source, "_get_client", lambda: fake_client)
+        book = BookMetadata(
+            provider="hardcover", provider_id="123", title="The Hobbit", authors=["J.R.R. Tolkien"]
+        )
+
+        plan = replace(build_release_search_plan(book, languages=["en"]), keep_categories=True)
+        source.search(book, plan, expand_search=True, content_type="ebook")
+
+        assert fake_client.calls == [("The Hobbit", [7000])]
+        assert source.last_search_type == "categories"
 
     def test_search_attaches_configured_seed_time_minutes_to_release(self, monkeypatch):
         import shelfmark.release_sources.prowlarr.source as prowlarr_source

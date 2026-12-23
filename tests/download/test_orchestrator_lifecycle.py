@@ -302,7 +302,11 @@ def test_download_task_completes_blackhole_handoff_without_post_processing(
         # The publication is already out of our hands, so a bare "Cancelled" would
         # misdescribe what the watcher is about to do with it.
         assert (
-            call(task.task_id, "Cancelled, but the torrent was already handed off to blackhole")
+            call(
+                task.task_id,
+                "Cancelled, but the torrent was already handed off to blackhole",
+                attempt=cancel,
+            )
             in queue.update_status_message.call_args_list
         )
 
@@ -398,7 +402,7 @@ def test_the_pool_is_big_enough_for_every_source_at_its_limit(monkeypatch):
 
     pool = _run_one_pass(monkeypatch, [], per_source=2)
 
-    assert pool.max_workers == 2 * orchestrator._MAX_SOURCES
+    assert pool.max_workers == 2 * orchestrator._MAX_SOURCES + orchestrator._MAX_ABANDONED_WORKERS
 
 
 def test_a_source_has_room_only_below_its_limit():

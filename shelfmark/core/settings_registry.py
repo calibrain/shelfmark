@@ -550,10 +550,10 @@ def initialize_default_configs() -> bool:
 
             # Collect default values for all fields
             defaults = {}
-            for field in iter_value_fields(tab):
+            for value_field in iter_value_fields(tab):
                 # Only include fields that have a non-None default; live ones aren't saved
-                if field.default is not None and field.live_value is None:
-                    defaults[field.key] = field.default
+                if value_field.default is not None and value_field.live_value is None:
+                    defaults[value_field.key] = value_field.default
 
             # Create config file with defaults if we have any
             if defaults:

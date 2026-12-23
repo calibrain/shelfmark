@@ -7,7 +7,6 @@ import os
 import random
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -25,7 +24,8 @@ from urllib.parse import urlparse
 
 import requests
 
-from shelfmark.bypass import BypassCancelledError
+from shelfmark.bypass import BypassCancelledError, PageLoadError
+from shelfmark.bypass.browser_relay import BrowserRelay
 from shelfmark.bypass.challenge import (
     CLOUDFLARE_INDICATORS,
     DDOS_GUARD_INDICATORS,
@@ -47,7 +47,6 @@ from shelfmark.config.settings import RECORDING_DIR
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.download import network
-from shelfmark.download.network import get_proxies
 
 logger = setup_logger(__name__)
 
@@ -113,6 +112,10 @@ _AA_WAITING_ROOM_POLL_SECONDS = 1.0
 _PARENT_WATCHDOG_INTERVAL_SECONDS = 5.0
 # How much of ffmpeg's stderr to quote when reporting that it died.
 _FFMPEG_ERROR_TAIL_CHARS = 500
+
+
+# The address of every error page Chrome shows in place of a site. No site can use it.
+_CHROME_ERROR_SCHEME = "chrome-error:"
 
 
 class _WaitingRoomSnapshot(TypedDict):
@@ -519,6 +522,9 @@ def _is_bypassed_content(
     title: str, body: str, current_url: str, *, escape_emojis: bool = True
 ) -> bool:
     """Apply the same protection checks to one consistent page snapshot."""
+    if current_url.startswith(_CHROME_ERROR_SCHEME):
+        return False
+
     title, body = title.lower(), body.lower()
     body_len = len(body.strip())
 
@@ -824,11 +830,7 @@ async def _bypass(
 
 
 def _get_browser_args() -> list[str]:
-    """Build extra Chrome arguments, pre-resolving hostnames via patched DNS.
-
-    Pre-resolves AA hostnames and passes IPs to Chrome via --host-resolver-rules,
-    bypassing Chrome's DNS entirely for those hosts.
-    """
+    """Build extra Chrome arguments."""
     arguments = [
         "--ignore-certificate-errors",
         "--ignore-ssl-errors",
@@ -846,44 +848,7 @@ def _get_browser_args() -> list[str]:
             ["--enable-logging", "--v=1", "--log-file=" + str(LOG_DIR / "chrome_browser.log")]
         )
 
-    host_rules = _build_host_resolver_rules()
-    if host_rules:
-        arguments.append(f"--host-resolver-rules={', '.join(host_rules)}")
-        logger.debug("Chrome: Using host resolver rules for %s hosts", len(host_rules))
-    else:
-        logger.warning("Chrome: No hosts could be pre-resolved")
-
     return arguments
-
-
-def _build_host_resolver_rules() -> list[str]:
-    """Pre-resolve AA hostnames and build Chrome host resolver rules."""
-    host_rules = []
-
-    try:
-        for url in network.get_available_aa_urls():
-            hostname = urlparse(url).hostname
-            if not hostname:
-                continue
-
-            try:
-                # Positional: the custom DNS wrappers name this parameter socket_type, so
-                # type= raises TypeError there. 0 leaves the family to the resolver.
-                results = socket.getaddrinfo(hostname, 443, 0, socket.SOCK_STREAM)
-                if results:
-                    family, _, _, _, sockaddr = results[0]
-                    ip = str(sockaddr[0])
-                    target = f"[{ip}]" if family == socket.AF_INET6 else ip
-                    host_rules.append(f"MAP {hostname} {target}")
-                    logger.debug("Chrome: Pre-resolved %s -> %s", hostname, ip)
-                else:
-                    logger.warning("Chrome: No addresses returned for %s", hostname)
-            except socket.gaierror as e:
-                logger.warning("Chrome: Could not pre-resolve %s: %s", hostname, e)
-    except (OSError, RuntimeError, TypeError, ValueError) as e:
-        logger.error_trace(f"Error pre-resolving hostnames for Chrome: {e}")
-
-    return host_rules
 
 
 DRIVER_RESET_ERRORS = {"ProtocolException", "RuntimeError", "TimeoutError"}
@@ -1021,6 +986,26 @@ async def _wait_for_aa_download_page(
         ) from exc
 
 
+async def _check_page_loaded(page: Any, url: str) -> None:
+    """Raise PageLoadError, with Chrome's error code, if the browser shows its error page.
+
+    Read from the page because SeleniumBase drops the error the navigation returned. The
+    code (``ERR_PROXY_CONNECTION_FAILED``, ``HTTP ERROR 500``) is the same in any language.
+    """
+    try:
+        if not (await page.get_current_url() or "").startswith(_CHROME_ERROR_SCHEME):
+            return
+    except _CDP_OPERATION_ERRORS as e:
+        logger.debug("Could not check whether the page loaded: %s", e)
+        return
+    try:
+        code = await page.evaluate("document.querySelector('.error-code')?.textContent || ''")
+    except _CDP_OPERATION_ERRORS:
+        code = ""
+    msg = f"The browser could not load {urlparse(url).hostname}: {code or 'unknown error'}"
+    raise PageLoadError(msg)
+
+
 async def _get(url: str, driver: Any, cancel_flag: Event | None = None) -> str:
     """Fetch URL with Cloudflare bypass using a CDP browser."""
     _check_cancellation(cancel_flag, "Bypass cancelled before starting")
@@ -1041,10 +1026,17 @@ async def _get(url: str, driver: Any, cancel_flag: Event | None = None) -> str:
     except _CDP_OPERATION_ERRORS as e:
         logger.debug("Could not get page info: %s", e)
 
+    await _check_page_loaded(page, url)
+
     logger.debug("Starting bypass process...")
-    if await _bypass(page, cancel_flag=cancel_flag):
+    html = ""
+    bypassed = await _bypass(page, cancel_flag=cancel_flag)
+    if bypassed:
         html = await _read_page_source(page)
         html = await _wait_for_aa_download_page(page, url, html, cancel_flag)
+    # A reload, or the navigation a cleared challenge makes, can fail as well.
+    await _check_page_loaded(page, url)
+    if bypassed:
         await _extract_cookies_from_cdp(driver, page, url)
         return html
 
@@ -1072,6 +1064,7 @@ def _run_bypass_in_current_process(url: str, retry: int, cancel_flag: Event | No
 
     async def _run_bypass() -> str:
         driver = None
+        load_failed = False
         # Stop retrying while there is still time to say so. A challenge nothing can solve
         # would otherwise spend every one of `retry` passes and be cut off mid-pass by the
         # worker deadline, which surfaces to the caller as `RuntimeError: TimeoutError` -
@@ -1079,7 +1072,7 @@ def _run_bypass_in_current_process(url: str, retry: int, cancel_flag: Event | No
         # reverse proxy. Giving up a pass early returns the real "bypass failed" instead.
         deadline = time.monotonic() + timeout - _RESERVE_FOR_CLEAN_FAILURE_SECONDS
         try:
-            driver = await _create_cdp_browser(url)
+            driver = await _create_cdp_browser()
 
             for attempt in range(retry):
                 _check_cancellation(cancel_flag, "Bypass cancelled before attempt")
@@ -1099,6 +1092,14 @@ def _run_bypass_in_current_process(url: str, retry: int, cancel_flag: Event | No
                 except BypassCancelledError, WaitingRoomTimeoutError:
                     # Retrying would restart the same queue in another browser.
                     raise
+                except PageLoadError as e:
+                    # A dropped connection deserves one more try, in the same browser since
+                    # nothing is wrong with it. After that the caller gets the reason, and
+                    # can move to another mirror.
+                    if load_failed or attempt + 1 >= retry or time.monotonic() >= deadline:
+                        raise
+                    load_failed = True
+                    logger.warning("%s; trying once more", e)
                 except _CDP_OPERATION_ERRORS as e:
                     error_details = f"{type(e).__name__}: {e}"
                     logger.warning(
@@ -1110,7 +1111,7 @@ def _run_bypass_in_current_process(url: str, retry: int, cancel_flag: Event | No
                     if type(e).__name__ in DRIVER_RESET_ERRORS:
                         logger.info("Restarting Chrome due to browser error...")
                         await _close_cdp_driver(driver)
-                        driver = await _create_cdp_browser(url)
+                        driver = await _create_cdp_browser()
 
             logger.error("Bypass failed for %s", url)
             return ""
@@ -1134,6 +1135,7 @@ def _run_bypass_in_current_process(url: str, retry: int, cancel_flag: Event | No
 
 def _store_child_bypass_state(payload: dict[str, Any]) -> None:
     import_store(payload.get("cookies"), payload.get("user_agents"))
+    network.add_public_mirror_hosts(payload.get("public_mirror_hosts") or [])
 
 
 def _prepare_child_browser_env(env_vars: dict[str, str]) -> dict[str, str]:
@@ -1385,16 +1387,19 @@ def _get_via_subprocess(url: str, retry: int, cancel_flag: Event | None = None) 
         Path(tempfile.gettempdir()) / f"shelfmark-bypass-{os.getpid()}-{time.time_ns()}.json"
     )
     # DNS provider state lives only in the parent's memory (no disk persistence), so the
-    # freshly spawned helper would otherwise pre-resolve AA hostnames against the system
+    # freshly spawned helper would otherwise resolve AA hostnames with the system
     # resolver - which may be blocked or hijacked by the user's ISP. Pass the parent's
-    # active DNS config so the helper mirrors it (e.g. DoH) when building Chrome's host
-    # resolver rules. Sent with every request, not just at spawn, because a helper outlives
+    # active DNS config so the helper mirrors it (e.g. DoH) when the browser's relay
+    # looks them up. Sent with every request, not just at spawn, because a helper outlives
     # changes the parent makes to its DNS provider.
     payload = {
         "url": url,
         "retry": retry,
         "result_path": str(result_path),
         "dns_config": network.get_dns_config(),
+        # Both ways, as a mirror seen to be public in either process may not turn up on a
+        # private address in the other.
+        "public_mirror_hosts": network.get_public_mirror_hosts(),
     }
     result = _BYPASS_HELPER.run(payload, _BYPASS_SUBPROCESS_TIMEOUT_SECONDS, cancel_flag)
 
@@ -1410,6 +1415,8 @@ def _get_via_subprocess(url: str, retry: int, cancel_flag: Event | None = None) 
             logger.debug("Internal bypasser helper traceback: %s", trace)
         if error_type == WaitingRoomTimeoutError.__name__:
             raise WaitingRoomTimeoutError(error)
+        if error_type == PageLoadError.__name__:
+            raise PageLoadError(error)
         msg = f"{error_type}: {error}"
         raise RuntimeError(msg)
 
@@ -1445,15 +1452,6 @@ def get(url: str, retry: int | None = None, cancel_flag: Event | None = None) ->
         if env.DOCKERMODE and os.environ.get(_BYPASS_CHILD_ENV) != "1":
             return _get_via_subprocess(url, retry, cancel_flag)
         return _run_bypass_in_current_process(url, retry, cancel_flag)
-
-
-def _get_proxy_string(url: str) -> str | None:
-    """Return a single proxy string for CDP, honoring NO_PROXY."""
-    proxies = get_proxies(url)
-    if not proxies:
-        return None
-    proxy_url = proxies.get("https") or proxies.get("http")
-    return proxy_url or None
 
 
 def _use_browser_sandbox() -> bool:
@@ -1516,15 +1514,21 @@ def _log_sandbox_startup_failure() -> None:
     )
 
 
-async def _create_cdp_browser(url: str) -> Any:
+async def _create_cdp_browser() -> Any:
     """Create a fresh CDP browser instance."""
     _load_seleniumbase()
     browser_args = _get_browser_args()
     screen_width, screen_height = get_screen_size()
     display_width = screen_width + 100
     display_height = screen_height + 150
-    proxy = _get_proxy_string(url)
     sandbox = _use_browser_sandbox()
+    relay = BrowserRelay()
+    browser_args = [
+        *browser_args,
+        f"--proxy-server={await relay.start()}",
+        # Chrome skips any proxy for loopback and link-local addresses unless told not to.
+        "--proxy-bypass-list=<-loopback>",
+    ]
 
     logger.debug("Creating Pure CDP browser with args: %s", browser_args)
     logger.debug("Browser screen size: %sx%s", screen_width, screen_height)
@@ -1540,16 +1544,19 @@ async def _create_cdp_browser(url: str) -> Any:
                 lang="en",
                 incognito=True,
                 ad_block=True,
-                proxy=proxy,
                 browser_args=browser_args,
             ),
             timeout=_BROWSER_START_TIMEOUT_SECONDS,
         )
+    except asyncio.CancelledError:
+        await relay.close()
+        raise
     except TimeoutError:
         logger.warning(
             "Pure CDP browser startup timed out after %.0fs",
             _BROWSER_START_TIMEOUT_SECONDS,
         )
+        await relay.close()
         if env.DOCKERMODE:
             _cleanup_orphan_processes()
         if sandbox:
@@ -1565,12 +1572,15 @@ async def _create_cdp_browser(url: str) -> Any:
             _describe_runtime_path("downloaded_files"),
             _describe_runtime_path(tempfile.gettempdir()),
         )
+        await relay.close()
         if env.DOCKERMODE:
             _cleanup_orphan_processes()
         if sandbox:
             await asyncio.to_thread(_log_sandbox_startup_failure)
         msg = f"Pure CDP browser startup failed: {e}"
         raise RuntimeError(msg) from e
+
+    driver.shelfmark_relay = relay
 
     if _has_window_rect_page(driver):
         try:
@@ -1613,6 +1623,10 @@ async def _close_cdp_driver(driver: Any) -> None:
         logger.debug("Stopped CDP browser")
     except _CDP_OPERATION_ERRORS as e:
         logger.debug("CDP stop: %s", e)
+
+    relay = getattr(driver, "shelfmark_relay", None)
+    if isinstance(relay, BrowserRelay):
+        await relay.close()
 
     if env.DOCKERMODE:
         await asyncio.sleep(0.3)
@@ -1790,7 +1804,7 @@ def _try_with_cached_cookies(url: str, hostname: str) -> str | None:
             headers["User-Agent"] = stored_ua
 
         logger.debug("Trying request with cached cookies: %s", url)
-        response = network.get_session().get(
+        response = network.get_public_session().get(
             url,
             cookies=cookies,
             headers=headers,
@@ -1902,8 +1916,8 @@ def _dns_fingerprint(dns_config: dict[str, Any]) -> tuple[str, tuple[str, ...], 
 def _apply_parent_dns_config(dns_config: dict[str, Any]) -> None:
     """Mirror the parent process's active DNS provider in this helper subprocess.
 
-    DNS state is in-memory only, so a helper left to itself would pre-resolve AA hostnames
-    (for Chrome's --host-resolver-rules) against a resolver that may be blocked or
+    DNS state is in-memory only, so a helper left to itself would resolve AA hostnames
+    (for the browser, in its relay) with a resolver that may be blocked or
     hijacked. Re-applying the parent's provider keeps the helper on the same DoH/custom
     resolver the parent already validated.
 
@@ -1982,6 +1996,7 @@ def _handle_child_request(request_line: str) -> int:
     dns_config = request.get("dns_config")
     if isinstance(dns_config, dict):
         _apply_parent_dns_config(dns_config)
+    network.add_public_mirror_hosts(request.get("public_mirror_hosts") or [])
 
     # The parent owns the cookie store; this process only solves. Starting each request
     # from an empty store is what a helper spawned per request gave for free, and losing
@@ -2000,6 +2015,7 @@ def _handle_child_request(request_line: str) -> int:
             "html": html,
             "cookies": cookies,
             "user_agents": user_agents,
+            "public_mirror_hosts": network.get_public_mirror_hosts(),
         }
         _publish_result(result_path, payload)
     except Exception as exc:  # noqa: BLE001 - helper boundary must serialize failures.

@@ -55,6 +55,23 @@ def _coerce_timestamp(value: object) -> float:
     return 0.0
 
 
+def _entry_ttl(entry: dict[str, Any], ttl_seconds: int) -> int:
+    """The TTL that applies to one entry: its own, when shorter than the setting's.
+
+    An unanswered search is cached with a short TTL of its own, so it stops repeat posts for
+    a while without standing in for a real answer for the whole cache duration.
+    """
+    own = entry.get("ttl_seconds")
+    if isinstance(own, bool) or not isinstance(own, int) or own <= 0:
+        return ttl_seconds
+    return own if ttl_seconds == 0 else min(own, ttl_seconds)
+
+
+def _is_expired(entry: dict[str, Any], ttl_seconds: int, now: float) -> bool:
+    ttl = _entry_ttl(entry, ttl_seconds)
+    return ttl != 0 and now - _coerce_timestamp(entry.get("cached_at", 0)) > ttl
+
+
 def _load_cache() -> dict[str, Any]:
     """Load cache from disk."""
     try:
@@ -131,12 +148,12 @@ def get_cached_results(
         cached_at = _coerce_timestamp(entry.get("cached_at", 0))
         age = time.time() - cached_at
 
-        if ttl_seconds != 0 and age > ttl_seconds:
+        if _is_expired(entry, ttl_seconds, time.time()):
             logger.debug(
                 "IRC cache expired for '%s' (age: %.0fs > TTL: %ss)",
                 entry.get("title", cache_key),
                 age,
-                ttl_seconds,
+                _entry_ttl(entry, ttl_seconds),
             )
             # Don't delete here - let cleanup handle it
             return None
@@ -163,6 +180,8 @@ def cache_results(
     title: str,
     releases: list[Release],
     online_servers: list[str] | None = None,
+    *,
+    ttl_seconds: int | None = None,
 ) -> None:
     """Cache the whole IRC answer for a query identity.
 
@@ -171,6 +190,7 @@ def cache_results(
         title: Query text (for logging/display)
         releases: All Release objects from the search (every content type)
         online_servers: List of online server nicks (optional)
+        ttl_seconds: A TTL for this entry alone, used when shorter than the setting's
 
     """
     with _cache_lock:
@@ -179,12 +199,15 @@ def cache_results(
         if "entries" not in cache:
             cache["entries"] = {}
 
-        cache["entries"][cache_key] = {
+        entry: dict[str, Any] = {
             "title": title,
             "releases": [_release_to_dict(r) for r in releases],
             "online_servers": list(online_servers) if online_servers else [],
             "cached_at": time.time(),
         }
+        if ttl_seconds is not None:
+            entry["ttl_seconds"] = ttl_seconds
+        cache["entries"][cache_key] = entry
 
         _save_cache(cache)
         logger.info("Cached %s IRC releases for '%s'", len(releases), title)
@@ -251,10 +274,7 @@ def cleanup_expired(ttl_seconds: int | None = None) -> int:
         entries = cache.get("entries", {})
 
         expired_keys = [
-            key
-            for key, entry in entries.items()
-            if ttl_seconds != 0
-            and current_time - _coerce_timestamp(entry.get("cached_at", 0)) > ttl_seconds
+            key for key, entry in entries.items() if _is_expired(entry, ttl_seconds, current_time)
         ]
 
         for key in expired_keys:
@@ -287,10 +307,7 @@ def get_cache_stats() -> dict[str, Any]:
 
         total = len(entries)
         expired = sum(
-            1
-            for entry in entries.values()
-            if ttl_seconds != 0
-            and current_time - _coerce_timestamp(entry.get("cached_at", 0)) > ttl_seconds
+            1 for entry in entries.values() if _is_expired(entry, ttl_seconds, current_time)
         )
 
         # Calculate total releases cached

@@ -12,7 +12,7 @@ import requests
 
 import shelfmark.bypass.cookie_store as cs
 import shelfmark.download.http as http
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 
 URL = "https://annas-archive.gl/search?q=dune"
 FRESH = {"__ddg1_": "FRESH1", "__ddg2_": "FRESH2"}

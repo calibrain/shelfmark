@@ -122,6 +122,8 @@ def _public_destination_dns(monkeypatch):
         "_system_getaddrinfo",
         lambda *_args, **_kwargs: [(2, 1, 6, "", ("93.184.216.34", 0))],
     )
+    # Remembered for the life of the process, so one test must not decide the next.
+    monkeypatch.setattr(network, "_public_mirror_hosts", set())
 
 
 @pytest.fixture

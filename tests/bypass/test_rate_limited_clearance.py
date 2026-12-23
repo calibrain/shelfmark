@@ -15,7 +15,7 @@ import pytest
 
 import shelfmark.bypass.cookie_store as cs
 import shelfmark.bypass.internal_bypasser as ib
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 
 URL = "https://annas-archive.gl/search?q=dune"
 HOST = "annas-archive.gl"

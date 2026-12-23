@@ -230,6 +230,56 @@ class TestHardcoverSeriesSearch:
         assert captured["exclude_compilations"] == 0
         assert captured["exclude_unreleased"] == 1
 
+    @staticmethod
+    def _resolve(monkeypatch, documents: list[dict], typed: str) -> dict | None:
+        provider = HardcoverProvider(api_key="test-token")
+        hits = [{"document": document} for document in documents]
+        monkeypatch.setattr(
+            provider,
+            "_execute_query",
+            lambda query, variables: {"search": {"results": {"hits": hits, "found": len(hits)}}},
+        )
+        return provider._resolve_series_search_value(typed)
+
+    def test_typed_series_name_ignores_accents_and_prefers_the_most_read_series(self, monkeypatch):
+        # Hardcover lists one series many times: the real one (accented, most readers) and
+        # stray copies by other credits. "asterix" must not land on a copy.
+        documents = [
+            {"id": 203557, "name": "Asterix", "readers_count": 13, "books_count": 12},
+            {"id": 6571, "name": "Astérix", "readers_count": 2522, "books_count": 96},
+            {"id": 204829, "name": "Astérix", "readers_count": 30, "books_count": 10},
+        ]
+
+        resolved = self._resolve(monkeypatch, documents, "asterix")
+
+        assert resolved == {"id": 6571, "name": "Astérix"}
+
+    def test_an_accented_series_name_still_matches_a_typed_one_over_a_longer_name(
+        self, monkeypatch
+    ):
+        documents = [
+            {"id": 1, "name": "Asterix and Obelix", "readers_count": 900},
+            {"id": 2, "name": "Astérix", "readers_count": 5},
+        ]
+
+        assert self._resolve(monkeypatch, documents, "Asterix") == {"id": 2, "name": "Astérix"}
+
+    def test_same_named_series_without_reader_counts_keep_hardcovers_order(self, monkeypatch):
+        documents = [
+            {"id": 9, "name": "Mistborn"},
+            {"id": 3, "name": "Mistborn"},
+        ]
+
+        assert self._resolve(monkeypatch, documents, "mistborn") == {"id": 9, "name": "Mistborn"}
+
+    def test_with_no_name_match_the_best_ranked_hit_wins(self, monkeypatch):
+        documents = [
+            {"id": 4, "name": "The Cosmere", "readers_count": 1},
+            {"id": 5, "name": "Stormlight", "readers_count": 99999},
+        ]
+
+        assert self._resolve(monkeypatch, documents, "brandon") == {"id": 4, "name": "The Cosmere"}
+
     def test_fetch_series_books_by_id_preserves_series_metadata(self, monkeypatch):
         provider = HardcoverProvider(api_key="test-token")
         captured: dict[str, object] = {}

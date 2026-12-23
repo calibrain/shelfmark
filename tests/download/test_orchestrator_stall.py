@@ -5,6 +5,7 @@ call that emits no changing status or progress, so it used to be cancelled at ex
 STALL_TIMEOUT even though the bypasser itself was still working.
 """
 
+from threading import Event
 from unittest.mock import MagicMock
 
 import requests
@@ -273,7 +274,7 @@ def test_cancel_stalled_task_does_not_hold_the_progress_lock(monkeypatch):
     _reset(orchestrator)
     observed: list[bool] = []
 
-    def fake_cancel(_task_id: str) -> bool:
+    def fake_cancel(_task_id: str, **_kwargs: object) -> bool:
         acquired = orchestrator._progress_lock.acquire(blocking=False)
         observed.append(acquired)
         if acquired:
@@ -284,11 +285,13 @@ def test_cancel_stalled_task_does_not_hold_the_progress_lock(monkeypatch):
     mock_queue.cancel_download.side_effect = fake_cancel
     monkeypatch.setattr(orchestrator, "book_queue", mock_queue)
 
-    orchestrator._cancel_stalled_task("book")
+    flag = Event()
+    orchestrator._cancel_stalled_task("book", flag)
 
     assert observed == [True], "_progress_lock was held while cancelling a stalled task"
+    assert flag.is_set()
     mock_queue.update_status_message.assert_called_once_with(
-        "book", f"Download stalled (no activity for {orchestrator.STALL_TIMEOUT}s)"
+        "book", f"Download stalled (no activity for {orchestrator.STALL_TIMEOUT}s)", attempt=flag
     )
 
 
@@ -302,10 +305,27 @@ def test_the_stall_reason_is_set_before_the_cancel_finalises_history(monkeypatch
     mock_queue = MagicMock()
     monkeypatch.setattr(orchestrator, "book_queue", mock_queue)
 
-    orchestrator._cancel_stalled_task("book")
+    flag = Event()
+    orchestrator._cancel_stalled_task("book", flag)
 
     names = [call[0] for call in mock_queue.method_calls]
     assert names.index("update_status_message") < names.index("cancel_download")
+
+
+def test_a_task_that_already_finished_keeps_its_message_when_its_worker_stalls(monkeypatch):
+    import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.core.models import QueueStatus
+
+    _reset(orchestrator)
+    mock_queue = MagicMock()
+    mock_queue.get_task_status.return_value = QueueStatus.COMPLETE
+    monkeypatch.setattr(orchestrator, "book_queue", mock_queue)
+
+    flag = Event()
+    orchestrator._cancel_stalled_task("book", flag)
+
+    mock_queue.update_status_message.assert_not_called()
+    assert flag.is_set()
 
 
 def test_the_stall_message_reports_the_window_the_task_was_given(monkeypatch):
@@ -315,10 +335,11 @@ def test_the_stall_message_reports_the_window_the_task_was_given(monkeypatch):
     monkeypatch.setattr(orchestrator, "book_queue", MagicMock())
     orchestrator.set_activity_grace("book", 1800)
 
-    orchestrator._cancel_stalled_task("book")
+    flag = Event()
+    orchestrator._cancel_stalled_task("book", flag)
 
     orchestrator.book_queue.update_status_message.assert_called_once_with(
-        "book", "Download stalled (no activity for 1800s)"
+        "book", "Download stalled (no activity for 1800s)", attempt=flag
     )
 
 
@@ -330,8 +351,9 @@ def test_a_released_grace_goes_back_to_the_default_in_the_stall_message(monkeypa
     orchestrator.set_activity_grace("book", 1800)
     orchestrator.clear_activity_grace("book")
 
-    orchestrator._cancel_stalled_task("book")
+    flag = Event()
+    orchestrator._cancel_stalled_task("book", flag)
 
     orchestrator.book_queue.update_status_message.assert_called_once_with(
-        "book", f"Download stalled (no activity for {orchestrator.STALL_TIMEOUT}s)"
+        "book", f"Download stalled (no activity for {orchestrator.STALL_TIMEOUT}s)", attempt=flag
     )

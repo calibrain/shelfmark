@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import ipaddress
 import re
 import socket
 import time
@@ -20,7 +19,7 @@ from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.redaction import redact_urls_in_text, safe_url
 from shelfmark.core.utils import normalize_http_url
-from shelfmark.download.network import get_session
+from shelfmark.download.network import get_public_session, get_session, is_public_address
 from shelfmark.download.postprocess.packs import PackFile
 
 logger = setup_logger(__name__)
@@ -253,7 +252,8 @@ def _fetch_torrent_info(url: str) -> TorrentInfo:
             ):
                 request_headers.pop("X-Api-Key", None)
 
-            resp = get_session().get(
+            session = get_session() if trusted else get_public_session()
+            resp = session.get(
                 current_url,
                 timeout=30,
                 allow_redirects=False,
@@ -319,13 +319,6 @@ def _resolve_host_addresses(host: str) -> list[str]:
     return [str(info[4][0]) for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
 
 
-def _is_public_address(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global
-
-
 def _check_torrent_fetch_hop(url: str, *, trusted: bool) -> None:
     """Refuse a fetch hop that is not http(s) or that resolves to a non-public address.
 
@@ -338,7 +331,7 @@ def _check_torrent_fetch_hop(url: str, *, trusted: bool) -> None:
     if trusted:
         return
     addresses = _resolve_host_addresses(parsed.hostname)
-    if not addresses or not all(_is_public_address(address) for address in addresses):
+    if not addresses or not all(is_public_address(address) for address in addresses):
         raise ValueError("torrent fetch refused: address is not public")
 
 
