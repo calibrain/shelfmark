@@ -112,7 +112,8 @@ def abooklink_config_settings() -> list[SettingsField]:
             label="API Key",
             description=(
                 "abook.link Settings -> Security -> API keys. Keys start with abook_ "
-                "and expire after 90 days."
+                "and expire after 30 days, 90 days, 180 days or 1 year (your choice "
+                "when creating the key)."
             ),
             show_when={"field": "ABOOKLINK_ENABLED", "value": True},
         ),

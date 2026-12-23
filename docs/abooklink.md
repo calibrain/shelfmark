@@ -21,7 +21,7 @@ The source is audiobook-only. Searching the catalogue is free; nothing is unlock
 
 ## Setup
 
-1. On abook.link, open **Settings > Security > API keys**, create a key with **Look up and unlock**, and copy it. Keys start with `abook_` and expire after 90 days.
+1. On abook.link, open **Settings > Security > API keys**, create a key with **Look up and unlock**, and copy it. Keys start with `abook_`; the expiry is chosen when creating the key (30 days, 90 days, 180 days or 1 year).
 2. In Shelfmark, open **Settings > abook.link**, enable the source and paste the key into **API Key**, then click **Test Connection** — it reports the key's scopes and your unlock allowance.
 3. Under **Usenet header search**, enter your provider's NNTP server: host, port (563 with SSL, or 119 plain), username and password. The newsgroup defaults to `alt.binaries.mp3.abooks`; leave it unless abook.link announces a change.
 
@@ -50,7 +50,7 @@ Search strings and archive passwords are held in memory only and never logged; t
 
 | Message | Cause / fix |
 |---------|-------------|
-| `abook.link rejected the API key` | Key is invalid, expired (90 days) or lacks the **Look up and unlock** permission — create a fresh key. |
+| `abook.link rejected the API key` | Key is invalid, expired or lacks the **Look up and unlock** permission — create a fresh key. |
 | `No usenet download client is configured` | Configure SABnzbd or NZBGet in **Settings > Download Clients** as a Usenet client. |
 | `NNTP server is not configured` | Fill in the **Usenet header search** section. |
 | `Usenet header search failed: Could not connect…` / `TLS handshake…` | The NNTP connection is direct and does not use Shelfmark's HTTP proxy setting. Check host, port, SSL choice and provider firewall. |
