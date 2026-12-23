@@ -24,6 +24,14 @@ Activity only sends the file Shelfmark delivered. It answers `File not found` wh
 
 The log has a line starting `Local download refused` that says why. A refusal doesn't touch your files, so a book that is still in your destination folder or library can be opened from there.
 
+## Direct Download since Anna's Archive went down
+
+Anna's Archive has lost access to its servers and may not come back. Follow [#1881](https://github.com/calibrain/shelfmark/issues/1881) for what happens next. Changing its mirror URL doesn't help.
+
+Direct Download, including the **Direct** search mode, can still search OceanofPDF, for ebooks. Add its URL under **Mirrors**, keep the bypass enabled, and check that OceanofPDF is on under **Download Sources > Slow downloads**. The Z-Library, LibGen and Welib mirrors only download results that were found through Anna's Archive, so adding them does not give Direct Download anything to search.
+
+The other release sources search on their own and are used in **Universal** search mode: Libgen search (ebooks and comics, using your LibGen mirrors), Prowlarr, Jackett, Newznab, IRC, Soulseek, Webshare.cz and AudiobookBay.
+
 ## A Test button or a save asks for a password again
 
 Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the port, connection security or certificate setting, or for Deluge, the port) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved. If it is set through an environment variable you can't type it in, so save the change first and then test.
