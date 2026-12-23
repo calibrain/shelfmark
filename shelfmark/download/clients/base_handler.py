@@ -1268,6 +1268,11 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     # Replaced while looking: a job added now would be left to a retry that
                     # has added its own.
                     return None
+                if cancel_flag.is_set():
+                    # Cancelled while resolving (e.g. during an NZB header search): do not
+                    # upload the assembled bytes for a task the user already stopped.
+                    status_callback("cancelled", "Cancelled")
+                    return None
                 # No existing download - add new
                 refresh_attempted = False
                 while True:
@@ -1319,6 +1324,17 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 logger.info(
                     "Added to %s: %s for '%s'", client.name, download_id, request.release_name
                 )
+                if request.nzb_content is not None and is_replaced(cancel_flag):
+                    # A URL job can be adopted by the replacing attempt through
+                    # find_existing; a byte-carried NZB cannot, so this job would stay in
+                    # the client with no owner. Remove it and let the replacement re-add.
+                    logger.info(
+                        "Replaced after adding %s to %s; removing the orphaned job",
+                        download_id,
+                        client.name,
+                    )
+                    self._safe_remove_download(client, download_id, request.protocol, "replaced")
+                    return None
                 if request.protocol == "torrent":
                     torrent_ledger.record(download_id, task.task_id)
                 if getattr(client, "handoff_only", False) is True:

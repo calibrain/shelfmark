@@ -201,16 +201,29 @@ class _FakeUsenetClient:
     protocol = "usenet"
     handoff_only = False
 
-    def __init__(self, *, add_error=None):
+    def __init__(self, *, add_error=None, on_add=None):
         self.added = None
         self.find_existing_calls = 0
         self.add_error = add_error
+        self.on_add = on_add
+        self.get_download_path_calls = []
+        self.removed = []
 
     def find_existing(self, url, category=None):
         self.find_existing_calls += 1
         return None
 
+    def get_download_path(self, download_id):
+        self.get_download_path_calls.append(download_id)
+        return None
+
+    def remove(self, download_id, *, delete_files=False):
+        self.removed.append((download_id, delete_files))
+        return True
+
     def add_nzb_content(self, nzb_content, name, category=None, *, password=None):
+        if self.on_add is not None:
+            self.on_add()
         if self.add_error is not None:
             raise self.add_error
         self.added = {
@@ -223,14 +236,17 @@ class _FakeUsenetClient:
 
 
 class _Handler(ExternalClientHandler):
-    def __init__(self, request, client):
+    def __init__(self, request, client, *, on_resolve=None):
         super().__init__()
         self._request = request
         self._client = client
+        self._on_resolve = on_resolve
         self.resolve_cancel_flag = "not called"
 
     def _resolve_download(self, task, status_callback, cancel_flag=None):
         self.resolve_cancel_flag = cancel_flag
+        if self._on_resolve is not None:
+            self._on_resolve(cancel_flag)
         return self._request
 
     def _get_client(self, protocol):
@@ -384,3 +400,54 @@ class TestExternalHandlerNzbContent:
         from shelfmark.download.clients.base_handler import redact_credentials
 
         assert redact_credentials("Something went wrong") == "Something went wrong"
+
+    def test_cancelled_while_resolving_does_not_submit(self):
+        client = _FakeUsenetClient()
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        flag = Event()
+        handler = _Handler(request, client, on_resolve=lambda _flag: flag.set())
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+        statuses: list[tuple[str, str | None]] = []
+
+        result = handler.download(
+            task, flag, lambda _p: None, lambda s, m=None: statuses.append((s, m))
+        )
+
+        assert result is None
+        assert client.added is None
+        assert statuses[-1] == ("cancelled", "Cancelled")
+
+    def test_replaced_after_adding_removes_orphaned_job(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+
+        def mark_replaced():
+            flag.replaced = True
+
+        client = _FakeUsenetClient(on_add=mark_replaced)
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _Handler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        assert client.removed == [("job-42", True)]
+        assert client.get_download_path_calls == ["job-42"]
