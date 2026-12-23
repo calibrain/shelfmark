@@ -28,7 +28,7 @@ The log has a line starting `Local download refused` that says why. A refusal do
 
 Anna's Archive has lost access to its servers and may not come back. Follow [#1881](https://github.com/calibrain/shelfmark/issues/1881) for what happens next. Changing its mirror URL doesn't help.
 
-Direct Download, including the **Direct** search mode, can still search OceanofPDF, for ebooks. Add its URL under **Mirrors**, keep the bypass enabled, and check that OceanofPDF is on under **Download Sources > Slow downloads**. The Z-Library, LibGen and Welib mirrors only download results that were found through Anna's Archive, so adding them does not give Direct Download anything to search.
+Direct Download, including the **Direct** search mode, can still search OceanofPDF, for ebooks. Turn on **Enable Direct Download Source** under **Download Sources**, add the OceanofPDF URL under **Mirrors**, keep the bypass enabled, and check that OceanofPDF is on under **Download Sources > Slow downloads**. The Z-Library, LibGen and Welib mirrors only download results that were found through Anna's Archive, so adding them does not give Direct Download anything to search.
 
 The other release sources search on their own and are used in **Universal** search mode: Libgen search (ebooks and comics, using your LibGen mirrors), Prowlarr, Jackett, Newznab, IRC, Soulseek, Webshare.cz and AudiobookBay.
 
