@@ -101,7 +101,10 @@ class TestSabnzbdAddNzbContent:
         assert call["params"]["mode"] == "addfile"
         assert call["params"]["cat"] == "books"
         assert call["params"]["nzbname"] == "Andy Weir - Project Hail Mary"
-        assert call["params"]["password"] == "archivepw"
+        # The archive password travels in the multipart body, never the URL/query string.
+        assert "password" not in call["params"]
+        assert call["data"] == {"password": "archivepw"}
+        assert "archivepw" not in call["url"]
         filename, content, content_type = call["files"]["name"]
         assert filename == "Andy Weir - Project Hail Mary.nzb"
         assert content == b"<nzb><file/></nzb>"
@@ -111,6 +114,7 @@ class TestSabnzbdAddNzbContent:
         client, session = self._client(monkeypatch)
         client.add_nzb_content(b"<nzb/>", "Book")
         assert "password" not in session.calls[0]["params"]
+        assert "password" not in session.calls[0].get("data", {})
 
     def test_explicit_category_overrides_default(self, monkeypatch):
         client, session = self._client(monkeypatch)

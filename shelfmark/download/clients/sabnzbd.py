@@ -253,17 +253,20 @@ class SABnzbdClient(DownloadClient):
             "nzbname": nzb_name,
             "cat": category,
         }
+        form_data: dict[str, str] = {}
         if password:
-            # SABnzbd reads addfile options (including the archive password) from the
-            # query string only, so the password has to travel in the URL. Failures are
-            # reported without the URL below so neither secret reaches the task history.
-            request_params["password"] = password
+            # SABnzbd merges multipart form fields into the API kwargs for addfile
+            # (see the API reference: addfile is POST multipart/form-data and takes
+            # the addurl parameters). Keep the archive password in the body so it
+            # never appears in the request URL or any access log that records one.
+            form_data["password"] = password
         files = {"name": (filename, nzb_content, "application/x-nzb")}
 
         try:
             response = get_session().post(
                 api_url,
                 params=request_params,
+                data=form_data,
                 files=files,
                 timeout=30,
             )
