@@ -100,7 +100,7 @@ def _normalize_googlebooks_api_key(value: object) -> str:
 
 
 @register_provider_kwargs("googlebooks")
-def _googlebooks_kwargs() -> dict[str, Any]:
+def _googlebooks_kwargs(_user_id: int | None = None) -> dict[str, Any]:
     """Provide Google Books-specific constructor kwargs."""
     return {"api_key": _normalize_googlebooks_api_key(app_config.get("GOOGLEBOOKS_API_KEY", ""))}
 

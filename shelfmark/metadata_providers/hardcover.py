@@ -1070,13 +1070,15 @@ def _featured_series_fields(
 
 
 @register_provider_kwargs("hardcover")
-def _hardcover_kwargs() -> dict[str, Any]:
+def _hardcover_kwargs(user_id: int | None = None) -> dict[str, Any]:
     """Provide Hardcover-specific constructor kwargs."""
     # Sync runs on the sync token alone, so lookups it triggers must be able to as well.
-    return {
-        "api_key": app_config.get("HARDCOVER_API_KEY", "")
-        or app_config.get("HARDCOVER_SYNC_TOKEN", "")
-    }
+    api_key = app_config.get("HARDCOVER_API_KEY", "") or app_config.get("HARDCOVER_SYNC_TOKEN", "")
+    if not api_key and user_id is not None:
+        own_token = app_config.get_user_override("HARDCOVER_SYNC_TOKEN", user_id=user_id)
+        if own_token:
+            return {"api_key": str(own_token).strip(), "own_account": True}
+    return {"api_key": api_key}
 
 
 @register_provider("hardcover")

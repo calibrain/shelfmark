@@ -1674,7 +1674,7 @@ def close_awaiting_request_in_library(
     content_type: str,
     *,
     admin_user_id: int,
-    providers: dict[str, Any],
+    providers: dict[tuple[str, int | None], Any],
 ) -> AutoDownloadOutcome | None:
     """Close a request that needs an admin's approval when its book is already in a library.
 
@@ -1697,11 +1697,14 @@ def close_awaiting_request_in_library(
     provider_id = book_data.get("provider_id") or book_data.get("id")
     if not provider_name or not provider_id or not is_provider_registered(provider_name):
         return None
+    user_id = coerce_int(request_row.get("user_id"), 0) or None
     try:
-        prov = providers.get(provider_name)
+        prov = providers.get((provider_name, user_id))
         if prov is None:
-            prov = get_provider(provider_name, **get_provider_kwargs(provider_name))
-            providers[provider_name] = prov
+            prov = get_provider(
+                provider_name, **get_provider_kwargs(provider_name, user_id=user_id)
+            )
+            providers[(provider_name, user_id)] = prov
         book = prov.get_book(str(provider_id))
     except Exception as exc:  # noqa: BLE001 - provider/network errors shouldn't kill the loop
         logger.warning(
@@ -1730,15 +1733,16 @@ def auto_download_request(
     min_seeders: int,
     queue_release: Callable[..., tuple[bool, str | None]],
     admin_user_id: int,
-    providers: dict[str, Any] | None = None,
+    providers: dict[tuple[str, int | None], Any] | None = None,
     dead_peers: frozenset[str] = frozenset(),
     dead_releases: frozenset[tuple[str, str]] = frozenset(),
     recent_failures: frozenset[tuple[str, str]] | None = None,
 ) -> AutoDownloadOutcome:
     """Search, strict-match, and queue a single pending request.
 
-    ``providers`` lets a pass share one metadata provider (and its HTTP connection) across its
-    requests instead of building one per request.
+    ``providers`` lets a pass share one metadata provider (and its HTTP connection) across a
+    user's requests instead of building one per request. It is keyed by user as well, because a
+    provider may be signed in with that user's own token.
     """
     from shelfmark.core.requests_service import RequestServiceError, fulfil_request
     from shelfmark.metadata_providers import (
@@ -1760,12 +1764,15 @@ def auto_download_request(
     if not provider_name or not provider_id or not is_provider_registered(provider_name):
         return AutoDownloadOutcome(request_id, "skipped", "no usable provider/id")
 
+    user_id = coerce_int(request_row.get("user_id"), 0) or None
     try:
-        prov = providers.get(provider_name) if providers is not None else None
+        prov = providers.get((provider_name, user_id)) if providers is not None else None
         if prov is None:
-            prov = get_provider(provider_name, **get_provider_kwargs(provider_name))
+            prov = get_provider(
+                provider_name, **get_provider_kwargs(provider_name, user_id=user_id)
+            )
             if providers is not None:
-                providers[provider_name] = prov
+                providers[(provider_name, user_id)] = prov
         book = prov.get_book(str(provider_id))
     except Exception as exc:  # noqa: BLE001 - provider/network errors shouldn't kill the loop
         logger.warning("auto-download: metadata lookup failed for request %s: %s", request_id, exc)
@@ -2053,7 +2060,7 @@ def auto_download_pending(
 
     pending = user_db.list_requests(status="pending")
     summary = dict(zeros)
-    providers: dict[str, Any] = {}
+    providers: dict[tuple[str, int | None], Any] = {}
     backoff_days = (
         0
         if ignore_backoff
