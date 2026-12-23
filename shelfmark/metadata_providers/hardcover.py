@@ -1072,7 +1072,11 @@ def _featured_series_fields(
 @register_provider_kwargs("hardcover")
 def _hardcover_kwargs() -> dict[str, Any]:
     """Provide Hardcover-specific constructor kwargs."""
-    return {"api_key": app_config.get("HARDCOVER_API_KEY", "")}
+    # Sync runs on the sync token alone, so lookups it triggers must be able to as well.
+    return {
+        "api_key": app_config.get("HARDCOVER_API_KEY", "")
+        or app_config.get("HARDCOVER_SYNC_TOKEN", "")
+    }
 
 
 @register_provider("hardcover")
