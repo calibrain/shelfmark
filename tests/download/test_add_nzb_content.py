@@ -205,6 +205,8 @@ class _FakeUsenetClient:
         self.added = None
         self.find_existing_calls = 0
         self.add_error = add_error
+        self.add_download_error = None
+        self.add_download_calls = []
         self.on_add = on_add
         self.get_download_path_calls = []
         self.removed = []
@@ -212,6 +214,12 @@ class _FakeUsenetClient:
     def find_existing(self, url, category=None):
         self.find_existing_calls += 1
         return None
+
+    def add_download(self, url, name, category=None, expected_hash=None, **kwargs):
+        self.add_download_calls.append(url)
+        if self.add_download_error is not None:
+            raise self.add_download_error
+        return "job-42"
 
     def get_download_path(self, download_id):
         self.get_download_path_calls.append(download_id)
@@ -259,6 +267,86 @@ class _Handler(ExternalClientHandler):
         assert kwargs["download_id"] == "job-42"
         assert kwargs["added_by_shelfmark"] is True
         return "/downloads/Book"
+
+
+class _PollingHandler(_Handler):
+    """Handler using the real polling loop; optionally hooks request refresh."""
+
+    def __init__(self, request, client, *, on_refresh=None):
+        super().__init__(request, client)
+        self._on_refresh = on_refresh
+        self.refresh_calls = 0
+
+    def _poll_and_complete(self, **kwargs):
+        return ExternalClientHandler._poll_and_complete(self, **kwargs)
+
+    def _refresh_download_request_after_add_failure(self, *, task, request, error, status_callback):
+        self.refresh_calls += 1
+        if self._on_refresh is not None:
+            self._on_refresh()
+        return request
+
+
+class _PollingUsenetClient(_FakeUsenetClient):
+    """Fake client that marks its attempt replaced when polling starts."""
+
+    def __init__(self, flag, **kwargs):
+        super().__init__(**kwargs)
+        self._flag = flag
+        self.status_calls = 0
+
+    def get_status(self, download_id):
+        self.status_calls += 1
+        self._flag.replaced = True
+        self._flag.set()
+        return object()
+
+
+class _RaisingStatusUsenetClient(_FakeUsenetClient):
+    """Fake client that marks its attempt replaced and then fails the status call."""
+
+    def __init__(self, flag):
+        super().__init__()
+        self._flag = flag
+        self.status_calls = 0
+
+    def get_status(self, download_id):
+        self.status_calls += 1
+        self._flag.replaced = True
+        self._flag.set()
+        raise RuntimeError("poll failed")
+
+
+class _CompletedThenReplacedClient(_FakeUsenetClient):
+    """Fake client reporting the download complete on the first status poll."""
+
+    def get_status(self, download_id):
+        from types import SimpleNamespace
+
+        from shelfmark.download.clients import DownloadState
+
+        return SimpleNamespace(
+            progress=100.0,
+            state=DownloadState.COMPLETE,
+            complete=True,
+            message="",
+            file_path=None,
+        )
+
+
+class _WaitReplacedHandler(_PollingHandler):
+    """Handler that marks its attempt replaced while resolving the completed path."""
+
+    def __init__(self, request, client, flag):
+        super().__init__(request, client)
+        self._wait_flag = flag
+        self.wait_calls = 0
+
+    def _wait_for_completed_path(self, **kwargs):
+        self.wait_calls += 1
+        self._wait_flag.replaced = True
+        self._wait_flag.set()
+        return None, "gone"
 
 
 class TestExternalHandlerNzbContent:
@@ -451,3 +539,145 @@ class TestExternalHandlerNzbContent:
         assert result is None
         assert client.removed == [("job-42", True)]
         assert client.get_download_path_calls == ["job-42"]
+
+    def test_cancel_during_refresh_prevents_resubmit(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _PollingUsenetClient(flag)
+        client.add_download_error = RuntimeError("hash detection failed")
+        request = DownloadRequest(
+            url="https://indexer.example/book.torrent",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+        )
+        handler = _PollingHandler(request, client, on_refresh=flag.set)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+        statuses: list[tuple[str, str | None]] = []
+
+        result = handler.download(
+            task, flag, lambda _p: None, lambda s, m=None: statuses.append((s, m))
+        )
+
+        assert result is None
+        assert handler.refresh_calls == 1
+        # The refresh path re-enters the submission loop; the cancel check must run again.
+        assert client.add_download_calls == ["https://indexer.example/book.torrent"]
+        assert statuses[-1] == ("cancelled", "Cancelled")
+        assert client.removed == []
+
+    def test_replaced_inline_job_during_polling_is_removed(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _PollingUsenetClient(flag)
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _PollingHandler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        assert client.removed == [("job-42", True)]
+
+    def test_replaced_url_job_during_polling_is_left_for_the_replacement(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _PollingUsenetClient(flag)
+        request = DownloadRequest(
+            url="https://indexer.example/book.nzb",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+        )
+        handler = _PollingHandler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        # URL jobs stay: the replacing attempt can adopt them through find_existing.
+        assert client.removed == []
+        assert client.add_download_calls == ["https://indexer.example/book.nzb"]
+
+    def test_replaced_inline_job_on_polling_exception_is_removed(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _RaisingStatusUsenetClient(flag)
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _PollingHandler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        assert client.status_calls == 1
+        assert client.removed == [("job-42", True)]
+
+    def test_replaced_url_job_on_polling_exception_is_left(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _RaisingStatusUsenetClient(flag)
+        request = DownloadRequest(
+            url="https://indexer.example/book.nzb",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+        )
+        handler = _PollingHandler(request, client)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        assert client.removed == []
+
+    def test_replaced_inline_job_while_resolving_completed_path_is_removed(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _CompletedThenReplacedClient()
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _WaitReplacedHandler(request, client, flag)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        # The test must exercise the completed-path cancellation site, not an error path.
+        assert handler.wait_calls == 1
+        assert client.removed == [("job-42", True)]

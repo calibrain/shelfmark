@@ -692,14 +692,25 @@ class ExternalClientHandler(DownloadHandler, ABC):
         cancel_flag: Event,
         *,
         remove_if_unstarted: bool,
+        adoptable_by_replacement: bool = True,
     ) -> None:
         if is_replaced(cancel_flag):
-            # A newer attempt at this task may have joined the same job, so it stays.
+            if adoptable_by_replacement:
+                # A newer attempt at this task may have joined the same job, so it stays.
+                logger.info(
+                    "Download cancelled; leaving %s in %s to the attempt that replaced it",
+                    download_id,
+                    client.name,
+                )
+                return
+            # An inline NZB job cannot be found and adopted by the replacing attempt, so
+            # it would stay in the client with no owner: remove it instead.
             logger.info(
-                "Download cancelled; leaving %s in %s to the attempt that replaced it",
+                "Download replaced; removing %s from %s (replacement cannot adopt an inline job)",
                 download_id,
                 client.name,
             )
+            self._safe_remove_download(client, download_id, protocol, "replaced")
             return
         self._handle_cancelled_download(
             client,
@@ -1268,14 +1279,14 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     # Replaced while looking: a job added now would be left to a retry that
                     # has added its own.
                     return None
-                if cancel_flag.is_set():
-                    # Cancelled while resolving (e.g. during an NZB header search): do not
-                    # upload the assembled bytes for a task the user already stopped.
-                    status_callback("cancelled", "Cancelled")
-                    return None
                 # No existing download - add new
                 refresh_attempted = False
                 while True:
+                    if cancel_flag.is_set():
+                        # Cancelled while resolving or refreshing: never submit (or
+                        # resubmit after a refresh) for a task the user already stopped.
+                        status_callback("cancelled", "Cancelled")
+                        return None
                     status_callback("resolving", f"Sending to {client.name}")
                     try:
                         if request.nzb_content is not None:
@@ -1375,6 +1386,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 progress_callback=progress_callback,
                 status_callback=status_callback,
                 added_by_shelfmark=existing is None,
+                inline_job=request.nzb_content is not None,
             )
 
         except Exception as e:
@@ -1393,11 +1405,14 @@ class ExternalClientHandler(DownloadHandler, ABC):
         status_callback: Callable[[str, str | None], None],
         *,
         added_by_shelfmark: bool = False,
+        inline_job: bool = False,
     ) -> str | None:
         """Poll the download client for progress and handle completion.
 
         ``added_by_shelfmark`` is False when the task joined a torrent the client already had;
         such a torrent is never removed on cancel, and its files are never deleted.
+        ``inline_job`` marks a job added from NZB bytes rather than a URL: a replacing
+        attempt has no URL to adopt it by, so a replaced inline job is removed.
         """
         poll_interval = self._poll_interval()
         queued_since: float | None = None
@@ -1621,6 +1636,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     status_callback,
                     cancel_flag,
                     remove_if_unstarted=added_by_shelfmark,
+                    adoptable_by_replacement=not inline_job,
                 )
                 return None
 
@@ -1641,6 +1657,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         status_callback,
                         cancel_flag,
                         remove_if_unstarted=added_by_shelfmark,
+                        adoptable_by_replacement=not inline_job,
                     )
                     return None
                 status_callback(
@@ -1660,7 +1677,9 @@ class ExternalClientHandler(DownloadHandler, ABC):
         except Exception as e:
             logger.exception("Error during download polling")
             status_callback("error", str(e))
-            if not is_replaced(cancel_flag):
+            # A replaced URL job stays for the replacing attempt to adopt; a replaced
+            # inline NZB job cannot be adopted and must not be left orphaned either.
+            if not is_replaced(cancel_flag) or inline_job:
                 self._safe_remove_download(client, download_id, protocol, "polling exception")
             return None
 
