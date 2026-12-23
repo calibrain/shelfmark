@@ -168,3 +168,13 @@ def test_an_instance_token_wins_over_the_users_own(user_db, lookups, monkeypatch
     _download(user_db, row, {})
 
     assert lookups == [(INSTANCE_TOKEN, False)]
+
+
+@pytest.mark.parametrize("setting", ["HARDCOVER_API_KEY", "HARDCOVER_SYNC_TOKEN"])
+def test_a_blank_instance_token_leaves_the_users_own(user_db, lookups, monkeypatch, setting):
+    monkeypatch.setitem(app_config._cache, setting, "   ")
+    row = _request_from(user_db, "first", FIRST_TOKEN)
+
+    _download(user_db, row, {})
+
+    assert lookups == [(FIRST_TOKEN, True)]
