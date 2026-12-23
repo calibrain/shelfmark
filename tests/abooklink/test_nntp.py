@@ -103,6 +103,13 @@ class TestNntpConnectionValidation:
         with pytest.raises(nntp.NntpError, match="Invalid newsgroup name"):
             conn.select_group("two groups")
 
+    def test_group_with_control_characters_rejected(self):
+        conn = object.__new__(nntp.NntpConnection)
+        with pytest.raises(nntp.NntpError, match="Invalid newsgroup name"):
+            conn.select_group("alt.binaries.mp3.abooks\x00extra")
+        with pytest.raises(nntp.NntpError, match="Invalid newsgroup name"):
+            conn.select_group("alt.binaries.mp3.abooks\x7f")
+
 
 def _header(
     subject: str,

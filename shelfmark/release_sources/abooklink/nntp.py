@@ -103,9 +103,9 @@ def validate_credentials(username: str, password: str) -> None:
 
 
 def validate_group(group: str) -> str:
-    """Return a validated newsgroup name (no whitespace or line breaks)."""
+    """Return a validated newsgroup name (no whitespace or control characters)."""
     cleaned = str(group or "").strip()
-    if not cleaned or any(ch.isspace() for ch in cleaned):
+    if not cleaned or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
         msg = f"Invalid newsgroup name: {group!r}"
         raise NntpError(msg)
     return cleaned
