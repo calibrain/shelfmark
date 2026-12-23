@@ -475,13 +475,14 @@ class DownloadHandler(ABC):
         """
         return
 
-    def discard_replaced_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
-        """Remove a download the orchestrator discards for a replaced attempt.
+    def discard_staged_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
+        """Remove a staged download the orchestrator discards before post-processing.
 
-        Called after ``download`` returned ``temp_path`` but before post-processing, once
-        a newer attempt owns the task. The default does nothing: most handlers stage to a
-        path the replacement reuses. Handlers with attempt-private staging override this
-        to remove their own discarded file without touching the replacement's.
+        Called after ``download`` returned ``temp_path`` when a newer attempt replaced
+        the task or the download was cancelled before post-processing. The default does
+        nothing: most handlers stage to a path that can be reused. Handlers with
+        attempt-private staging override this to remove their own file and directory
+        without touching another attempt's workspace.
         """
         return
 

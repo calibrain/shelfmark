@@ -550,7 +550,7 @@ def test_download_replaced_attempt_cleans_up_its_own_staging(tmp_path):
     assert list(tmp_path.iterdir()) == [replacement_dir]
 
 
-def test_discard_replaced_download_removes_only_private_staged_files(tmp_path):
+def test_discard_staged_download_removes_only_private_staged_files(tmp_path):
     private_dir = tmp_path / f"alexandria_{_RECORD_ID}_12345678"
     private_dir.mkdir()
     private = private_dir / _STAGED_NAME
@@ -564,14 +564,63 @@ def test_discard_replaced_download_removes_only_private_staged_files(tmp_path):
 
     with patch.object(alexandria_handler, "TMP_DIR", tmp_path):
         handler = AlexandriaHandler()
-        handler.discard_replaced_download(_task(), str(shared))
-        handler.discard_replaced_download(_task(), str(foreign))
+        handler.discard_staged_download(_task(), str(shared))
+        handler.discard_staged_download(_task(), str(foreign))
         assert shared.exists()
         assert foreign.exists()
         assert private.exists()
-        handler.discard_replaced_download(_task(), str(private))
+        handler.discard_staged_download(_task(), str(private))
 
     assert not private.exists()
     assert not private_dir.exists()
     assert shared.exists()
     assert foreign.exists()
+
+
+def test_post_process_cleanup_removes_empty_private_staging_dir(tmp_path):
+    staging_dir = tmp_path / f"alexandria_{_RECORD_ID}_12345678"
+    staging_dir.mkdir()
+    staged = staging_dir / _STAGED_NAME
+    task = _task()
+    task.staged_path = str(staged)
+
+    with patch.object(alexandria_handler, "TMP_DIR", tmp_path):
+        AlexandriaHandler().post_process_cleanup(task, success=True)
+
+    assert not staging_dir.exists()
+
+
+def test_post_process_cleanup_keeps_unimported_file_for_retry(tmp_path):
+    staging_dir = tmp_path / f"alexandria_{_RECORD_ID}_12345678"
+    staging_dir.mkdir()
+    staged = staging_dir / _STAGED_NAME
+    staged.write_bytes(_BODY)
+    task = _task()
+    task.staged_path = str(staged)
+
+    with patch.object(alexandria_handler, "TMP_DIR", tmp_path):
+        handler = AlexandriaHandler()
+        handler.post_process_cleanup(task, success=True)
+        handler.post_process_cleanup(task, success=False)
+
+    assert staged.read_bytes() == _BODY
+    assert staging_dir.exists()
+
+
+def test_post_process_cleanup_ignores_shared_and_foreign_dirs(tmp_path):
+    shared = tmp_path / _STAGED_NAME
+    shared.write_bytes(_BODY)
+    foreign_dir = tmp_path / "other_12345678"
+    foreign_dir.mkdir()
+    foreign = foreign_dir / _STAGED_NAME
+    foreign.write_bytes(_BODY)
+
+    with patch.object(alexandria_handler, "TMP_DIR", tmp_path):
+        handler = AlexandriaHandler()
+        for staged in (shared, foreign):
+            task = _task()
+            task.staged_path = str(staged)
+            handler.post_process_cleanup(task, success=True)
+
+    assert foreign_dir.exists()
+    assert tmp_path.exists()

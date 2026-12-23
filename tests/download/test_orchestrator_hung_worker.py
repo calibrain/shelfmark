@@ -737,7 +737,33 @@ def test_a_replaced_worker_discards_its_private_staged_file(monkeypatch, tmp_pat
 
     orchestrator, queue, handler, flag = _worker_with_real_queue(monkeypatch, download)
     monkeypatch.setattr(alexandria_handler, "TMP_DIR", tmp_path)
-    handler.discard_replaced_download = AlexandriaHandler().discard_replaced_download
+    handler.discard_staged_download = AlexandriaHandler().discard_staged_download
+
+    orchestrator._process_single_download("a", flag)
+
+    assert not staged.exists()
+    assert not staged_dir.exists()
+
+
+def test_cancel_after_download_discards_private_staged_file(monkeypatch, tmp_path):
+    from shelfmark.download.postprocess import workspace
+    from shelfmark.release_sources.alexandria import handler as alexandria_handler
+    from shelfmark.release_sources.alexandria.handler import AlexandriaHandler
+
+    staged_dir = tmp_path / "alexandria_abc_12345678"
+    staged_dir.mkdir()
+    staged = staged_dir / "Author - Book.epub"
+    staged.write_text("cancelled attempt's download")
+
+    def download(_task, cancel, _progress_callback, _status_callback):
+        cancel.set()
+        return str(staged)
+
+    orchestrator, _queue, handler, flag = _worker_with_real_queue(monkeypatch, download)
+    monkeypatch.setattr(alexandria_handler, "TMP_DIR", tmp_path)
+    monkeypatch.setattr(orchestrator, "is_torrent_source", lambda _path, _task: False)
+    monkeypatch.setattr(workspace, "is_managed_workspace_path", lambda _path: True)
+    handler.discard_staged_download = AlexandriaHandler().discard_staged_download
 
     orchestrator._process_single_download("a", flag)
 

@@ -164,6 +164,15 @@ def _staging_dir(task: DownloadTask) -> Path:
     return staging_dir
 
 
+def _is_owned_staging_path(path: Path) -> bool:
+    """Whether ``path`` lives in an Alexandria attempt-private staging directory."""
+    try:
+        parent = path.parent.resolve()
+        return parent.parent == TMP_DIR.resolve() and parent.name.startswith("alexandria_")
+    except OSError:
+        return False
+
+
 def _staged_path(task: DownloadTask, prepared: dict[str, Any]) -> Path:
     """Staging path: the naming template, or Alexandria's own file name for "none"."""
     staging_dir = _staging_dir(task)
@@ -259,24 +268,34 @@ class AlexandriaHandler(DownloadHandler):
             if token is not None:
                 self._release_token(base_url, token)
 
-    def discard_replaced_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
+    def discard_staged_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
         """Remove this attempt's private staging file when the orchestrator discards it.
 
-        The replacement stages in its own private directory, so this only ever removes the
-        discarded attempt's workspace, never the replacement's file.
+        Used for replaced and cancelled attempts; the path lives in this attempt's own
+        directory, so cleanup never touches another attempt's workspace.
         """
         if not isinstance(temp_path, str):
             return
         path = Path(temp_path)
-        try:
-            owned = (
-                path.parent.parent.resolve() == TMP_DIR.resolve()
-                and path.parent.name.startswith("alexandria_")
-            )
-        except OSError:
-            return
-        if owned:
+        if _is_owned_staging_path(path):
             self._remove_staged(path)
+
+    def post_process_cleanup(self, task: DownloadTask, *, success: bool) -> None:
+        """Remove the attempt's private staging dir once a successful import moved the file out.
+
+        Only an empty directory is removed: a failed import keeps the staged file for a
+        retry, and the post-processing pipeline may still hold files there.
+        """
+        if not success:
+            return
+        staged = task.staged_path
+        if not isinstance(staged, str) or not staged:
+            return
+        path = Path(staged)
+        if not _is_owned_staging_path(path):
+            return
+        with suppress(OSError):
+            path.parent.rmdir()
 
     @staticmethod
     def _remove_staged(book_path: Path | None) -> None:
