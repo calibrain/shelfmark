@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, ClassVar
 
+from shelfmark.core import search_deadline
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.release_sources import (
@@ -37,6 +38,8 @@ SOURCE_NAME = "abooklink"
 DEFAULT_LIMIT = 20
 # Detail lookups (format/narrator/size/cover) cost one free GET /books/{id} each.
 DETAIL_LOOKUP_LIMIT = 12
+# Raised when the release search budget runs out (search_deadline) mid-catalogue call.
+DEADLINE_MESSAGE = "The abook.link search ran out of time; try again shortly"
 
 _FORMAT_RE = re.compile(r"(m4b|mp3|m4a|flac|aac|ogg|opus|zip|rar)", re.IGNORECASE)
 _BOOK_FIELDS = ("format", "narrator", "series", "seriesNumber", "year", "author", "title")
@@ -193,6 +196,8 @@ def _collect_details(client: AbookLinkClient, items: list[dict]) -> list[tuple[d
             try:
                 detail_item = client.get_book(source_id)
             except AbookLinkApiError as exc:
+                if exc.code == "cancelled":
+                    raise
                 if exc.status == 429:
                     logger.info("abook.link: stopping detail lookups early (rate limited)")
                     lookups_left = 0
@@ -244,7 +249,7 @@ class AbookLinkSource(ReleaseSource):
             logger.debug("abook.link: no search query available")
             return []
 
-        client = AbookLinkClient(api_key)
+        client = AbookLinkClient(api_key, cancel_flag=search_deadline.cancel_event())
         limit = _search_limit()
         items: list[dict] = []
         for params in candidates:
@@ -255,6 +260,8 @@ class AbookLinkSource(ReleaseSource):
             try:
                 resp = client.search_books(limit=limit, **params)
             except AbookLinkApiError as exc:
+                if exc.code == "cancelled":
+                    raise SourceUnavailableError(DEADLINE_MESSAGE) from None
                 if exc.status in (401, 403):
                     msg = (
                         "abook.link rejected the API key. Create a fresh key under "
@@ -262,16 +269,25 @@ class AbookLinkSource(ReleaseSource):
                     )
                     raise SourceUnavailableError(msg) from None
                 logger.warning("abook.link search failed: %s", exc)
-                return []
+                msg = f"abook.link search failed: {exc}"
+                raise SourceUnavailableError(msg) from None
             found = resp.get("items")
             if isinstance(found, list) and found:
                 items = found
                 break
 
+        try:
+            collected = _collect_details(client, items)
+        except AbookLinkApiError as exc:
+            if exc.code == "cancelled":
+                raise SourceUnavailableError(DEADLINE_MESSAGE) from None
+            msg = f"abook.link search failed: {exc}"
+            raise SourceUnavailableError(msg) from None
+
         items = [item for item in items if isinstance(item, dict) and item.get("id") is not None]
         releases: list[Release] = []
         seen_ids: set[str] = set()
-        for item, meta, details in _collect_details(client, items):
+        for item, meta, details in collected:
             source_id = str(item.get("id"))
             if source_id in seen_ids:
                 continue

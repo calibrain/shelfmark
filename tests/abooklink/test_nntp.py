@@ -150,7 +150,7 @@ class _FakeConn:
             return self.dates.get(article_id)
         return self.dates
 
-    def xover(self, start_id, end_id):
+    def xover(self, start_id, end_id, *, cancel_check=None, deadline=None):
         self.xover_ranges.append((start_id, end_id))
         for hdr in self.headers:
             if start_id <= hdr["num"] <= end_id:
@@ -323,17 +323,68 @@ class TestSearchHeaders:
 
     def test_cancellation_between_chunks(self, monkeypatch):
         monkeypatch.setattr(nntp, "XOVER_CHUNK", 1)
-        calls = {"n": 0}
-
-        def cancel_after_two():
-            calls["n"] += 1
-            return calls["n"] > 2
-
         headers = [_header("Dune yEnc (1/1)", number=n) for n in range(1, 5)]
         conn = _FakeConn(headers, first=1, last=5)
         with pytest.raises(nntp.NntpCancelledError):
-            nntp.search_headers(conn, "g", START, END, "Dune", cancel_check=cancel_after_two)
-        assert len(conn.xover_ranges) < 4
+            # Cancel only once the first XOVER chunk has actually run.
+            nntp.search_headers(
+                conn, "g", START, END, "Dune", cancel_check=lambda: len(conn.xover_ranges) >= 1
+            )
+        assert len(conn.xover_ranges) == 1
+
+    def test_xover_checks_cancel_between_response_lines(self):
+        class _XoverConn(nntp.NntpConnection):
+            def __init__(self, lines):
+                self._lines = iter(lines)
+
+            def _cmd(self, command):
+                return "224"
+
+            def _read_line(self):
+                return next(self._lines)
+
+        conn = _XoverConn(
+            [
+                "1\tsubj\tposter\tMon, 04 May 2021 08:00:00 +0000\t<m1@news>\t\t100\tref",
+                "2\tsubj\tposter\tMon, 04 May 2021 08:00:00 +0000\t<m2@news>\t\t100\tref",
+                ".",
+            ]
+        )
+        calls = {"n": 0}
+
+        def cancel_after_first_line():
+            calls["n"] += 1
+            return calls["n"] > 1
+
+        seen: list[int] = []
+        with pytest.raises(nntp.NntpCancelledError):
+            for hdr in conn.xover(1, 2, cancel_check=cancel_after_first_line):
+                seen.append(hdr["num"])
+        assert seen == [1]
+
+    def test_sparse_article_dates_keep_valid_boundaries(self):
+        dates = {
+            1: datetime(2021, 5, 4, 12, 0, tzinfo=UTC),
+            3: datetime(2021, 5, 9, 12, 0, tzinfo=UTC),
+        }
+        conn = _FakeConn(
+            [_header("Dune yEnc (1/1)", number=1)], first=1, last=3, dates=_by_date(dates)
+        )
+        results = nntp.search_headers(
+            conn, "g", datetime(2021, 5, 3, tzinfo=UTC), datetime(2021, 5, 5, tzinfo=UTC), "Dune"
+        )
+        assert len(results) == 1
+        assert conn.xover_ranges == [(1, 1)]
+
+    def test_sparse_dates_boundary_functions_ignore_unreadable_tail(self):
+        dates = {
+            1: datetime(2021, 5, 4, 12, 0, tzinfo=UTC),
+            3: datetime(2021, 5, 9, 12, 0, tzinfo=UTC),
+        }
+        conn = _FakeConn([], first=1, last=3, dates=_by_date(dates))
+        target = datetime(2021, 5, 5, tzinfo=UTC)
+        assert nntp._first_article_on_or_after(conn, 1, 3, target) == 3
+        assert nntp._last_article_on_or_before(conn, 1, 3, target) == 1
 
     def test_expired_deadline_raises_timeout(self):
         conn = _FakeConn([_header("Dune yEnc (1/1)", number=1)])

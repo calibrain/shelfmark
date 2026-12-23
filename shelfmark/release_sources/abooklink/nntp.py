@@ -94,6 +94,23 @@ def _decode_mime(text: str) -> str:
     return "".join(out)
 
 
+def validate_credentials(username: str, password: str) -> None:
+    """Reject credentials that would break an NNTP command line."""
+    for value, label in ((username, "username"), (password, "password")):
+        if "\r" in value or "\n" in value:
+            msg = f"NNTP {label} contains a line break"
+            raise NntpError(msg)
+
+
+def validate_group(group: str) -> str:
+    """Return a validated newsgroup name (no whitespace or line breaks)."""
+    cleaned = str(group or "").strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        msg = f"Invalid newsgroup name: {group!r}"
+        raise NntpError(msg)
+    return cleaned
+
+
 class NntpConnection:
     """Synchronous NNTP client: connect, select group, XHDR Date, XOVER."""
 
@@ -114,12 +131,7 @@ class NntpConnection:
             raise NntpError(msg)
         username = str(username or "")
         password = str(password or "")
-        if "\r" in username or "\n" in username:
-            msg = "NNTP username contains a line break"
-            raise NntpError(msg)
-        if "\r" in password or "\n" in password:
-            msg = "NNTP password contains a line break"
-            raise NntpError(msg)
+        validate_credentials(username, password)
         self.host = host
         self.sock: socket.socket | None = None
         self.file = None
@@ -209,10 +221,7 @@ class NntpConnection:
     # -- commands ----------------------------------------------------------
     def select_group(self, group: str) -> tuple[int, int, int]:
         """Select a newsgroup; returns (count, first, last) article numbers."""
-        group = str(group or "").strip()
-        if not group or any(ch.isspace() for ch in group):
-            msg = f"Invalid newsgroup name: {group!r}"
-            raise NntpError(msg)
+        group = validate_group(group)
         resp = self._cmd(f"GROUP {group}")
         parts = resp.split()
         if len(parts) < 4 or not all(part.isdigit() for part in parts[1:4]):
@@ -237,10 +246,18 @@ class NntpConnection:
             dt = dt.replace(tzinfo=UTC)
         return dt.astimezone(UTC)
 
-    def xover(self, start_id: int, end_id: int) -> Iterator[dict]:
+    def xover(
+        self,
+        start_id: int,
+        end_id: int,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
+        deadline: float | None = None,
+    ) -> Iterator[dict]:
         """Yield header dicts for an article-number range."""
         self._cmd(f"XOVER {start_id}-{end_id}")
         while True:
+            _abort_check(deadline, cancel_check)
             line = self._read_line()
             if line == ".":
                 break
@@ -296,6 +313,57 @@ def _probe_article_date(
     return None
 
 
+def _find_boundary(
+    conn: NntpConnection,
+    low: int,
+    high: int,
+    target: datetime,
+    *,
+    want_upper: bool,
+    cancel_check: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> int | None:
+    """Binary search for a date boundary, tolerating unreadable (missing) articles.
+
+    With ``want_upper`` the largest id with Date <= target is returned, otherwise the
+    smallest id with Date >= target. An interval with no readable date stops the
+    search with whatever boundary was already established; only a search that never
+    read any date at all raises (XHDR Date unsupported), so sparse retention never
+    discards a valid bound or falls back into scanning the whole group.
+    """
+    result: int | None = None
+    saw_date = False
+    while low <= high:
+        _abort_check(deadline, cancel_check)
+        mid = (low + high) // 2
+        probed = _probe_article_date(conn, mid, high, cancel_check=cancel_check, deadline=deadline)
+        if probed is None:
+            # The missing block may sit at the boundary itself: probe from the low edge
+            # of the remaining interval before treating it as unreadable.
+            probed = _probe_article_date(
+                conn, low, high, cancel_check=cancel_check, deadline=deadline
+            )
+        if probed is None:
+            break
+        mid, dt = probed
+        saw_date = True
+        if want_upper:
+            if dt <= target:
+                result = mid
+                low = mid + 1
+            else:
+                high = mid - 1
+        elif dt >= target:
+            result = mid
+            high = mid - 1
+        else:
+            low = mid + 1
+    if result is None and not saw_date:
+        msg = "News server returned no article dates - XHDR Date may be unsupported"
+        raise NntpError(msg)
+    return result
+
+
 def _first_article_on_or_after(
     conn: NntpConnection,
     low: int,
@@ -305,22 +373,16 @@ def _first_article_on_or_after(
     cancel_check: Callable[[], bool] | None = None,
     deadline: float | None = None,
 ) -> int | None:
-    """Smallest article id whose Date is >= target; None when all are earlier."""
-    result: int | None = None
-    while low <= high:
-        _abort_check(deadline, cancel_check)
-        mid = (low + high) // 2
-        probed = _probe_article_date(conn, mid, high, cancel_check=cancel_check, deadline=deadline)
-        if probed is None:
-            msg = "News server returned no article dates - XHDR Date may be unsupported"
-            raise NntpError(msg)
-        mid, dt = probed
-        if dt >= target:
-            result = mid
-            high = mid - 1
-        else:
-            low = mid + 1
-    return result
+    """Smallest article id whose Date is >= target; None when none can be found."""
+    return _find_boundary(
+        conn,
+        low,
+        high,
+        target,
+        want_upper=False,
+        cancel_check=cancel_check,
+        deadline=deadline,
+    )
 
 
 def _last_article_on_or_before(
@@ -332,22 +394,16 @@ def _last_article_on_or_before(
     cancel_check: Callable[[], bool] | None = None,
     deadline: float | None = None,
 ) -> int | None:
-    """Largest article id whose Date is <= target; None when all are later."""
-    result: int | None = None
-    while low <= high:
-        _abort_check(deadline, cancel_check)
-        mid = (low + high) // 2
-        probed = _probe_article_date(conn, mid, high, cancel_check=cancel_check, deadline=deadline)
-        if probed is None:
-            msg = "News server returned no article dates - XHDR Date may be unsupported"
-            raise NntpError(msg)
-        mid, dt = probed
-        if dt <= target:
-            result = mid
-            low = mid + 1
-        else:
-            high = mid - 1
-    return result
+    """Largest article id whose Date is <= target; None when none can be found."""
+    return _find_boundary(
+        conn,
+        low,
+        high,
+        target,
+        want_upper=True,
+        cancel_check=cancel_check,
+        deadline=deadline,
+    )
 
 
 def _segment_match(subject: str) -> re.Match[str] | None:
@@ -443,7 +499,7 @@ def search_headers(
     for chunk_start in range(range_start, range_end + 1, XOVER_CHUNK):
         _abort_check(deadline, cancel_check)
         chunk_end = min(chunk_start + XOVER_CHUNK - 1, range_end)
-        for hdr in conn.xover(chunk_start, chunk_end):
+        for hdr in conn.xover(chunk_start, chunk_end, cancel_check=cancel_check, deadline=deadline):
             if not pattern.search(hdr["subject"]):
                 continue
             if not hdr["msg_id"] or hdr["bytes"] <= 0:

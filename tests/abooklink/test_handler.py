@@ -245,6 +245,40 @@ class TestResolveDownload:
         assert FakeAbookClient.book_calls == []
         assert FakeAbookClient.unlock_calls == []
 
+    def test_invalid_newsgroup_reports_error_without_unlocking(self, env):
+        env["config"]["ABOOKLINK_NEWSGROUP"] = "alt.binaries.mp3.abooks other"
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last[0] == "error"
+        assert "Invalid newsgroup name" in (recorder.last[1] or "")
+        assert FakeAbookClient.unlock_calls == []
+
+    def test_credential_line_break_reports_error_without_unlocking(self, env):
+        env["config"]["ABOOKLINK_NNTP_PASS"] = "pw\r\nQUIT"
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder) is None
+        assert recorder.last[0] == "error"
+        assert "line break" in (recorder.last[1] or "")
+        assert FakeAbookClient.unlock_calls == []
+
+    def test_cancelled_during_nzb_build_reports_cancelled(self, env, monkeypatch):
+        from threading import Event
+
+        env["find_result"] = _headers_result()
+        flag = Event()
+
+        def build_and_cancel(_results, _group):
+            flag.set()
+            return b"<nzb><file/></nzb>"
+
+        monkeypatch.setattr(handler_module.nntp, "build_nzb", build_and_cancel)
+        recorder = StatusRecorder()
+
+        assert AbookLinkHandler()._resolve_download(_task(), recorder, cancel_flag=flag) is None
+        assert recorder.last == ("cancelled", "Cancelled")
+
     def test_pre_cancelled_task_does_not_unlock(self, env):
         from threading import Event
 

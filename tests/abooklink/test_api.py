@@ -175,6 +175,13 @@ class TestRateLimitRespect:
         assert api._parse_retry_after("not a delay") is None
         assert api._parse_retry_after(None) is None
 
+    def test_retry_after_fractional_http_date_rounds_up(self):
+        from datetime import UTC, datetime, timedelta
+
+        when = datetime.now(UTC) + timedelta(seconds=20.4)
+        raw = when.strftime("%a, %d %b %Y %H:%M:%S GMT")
+        assert api._parse_retry_after(raw) >= 20
+
     def test_rate_limit_long_delay_is_not_retried_early(self, monkeypatch):
         sleeps = []
         monkeypatch.setattr(api.time, "sleep", lambda seconds: sleeps.append(seconds))

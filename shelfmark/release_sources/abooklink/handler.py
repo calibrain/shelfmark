@@ -111,6 +111,12 @@ class AbookLinkHandler(ExternalClientHandler):
         username = _clean_text(config.get("ABOOKLINK_NNTP_USER", ""))
         nntp_password = str(config.get("ABOOKLINK_NNTP_PASS", "") or "")
         newsgroup = _clean_text(config.get("ABOOKLINK_NEWSGROUP", "")) or nntp.DEFAULT_NEWSGROUP
+        try:
+            newsgroup = nntp.validate_group(newsgroup)
+            nntp.validate_credentials(username, nntp_password)
+        except nntp.NntpError as exc:
+            status_callback("error", str(exc))
+            return None
 
         if self._get_client("usenet") is None:
             status_callback(
@@ -202,6 +208,9 @@ class AbookLinkHandler(ExternalClientHandler):
             nzb_bytes = nntp.build_nzb(results, newsgroup)
         except nntp.NntpError as exc:
             status_callback("error", f"Could not build the NZB: {exc}")
+            return None
+        if _is_cancelled(cancel_flag):
+            status_callback("cancelled", "Cancelled")
             return None
         logger.info(
             "abook.link: built NZB for post %s (%d file(s), %d bytes) with password %s",

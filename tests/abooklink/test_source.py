@@ -45,8 +45,9 @@ class FakeClient:
     detail_errors: dict = {}
     instances: list = []
 
-    def __init__(self, api_key):
+    def __init__(self, api_key, *, cancel_flag=None):
         self.api_key = api_key
+        self.cancel_flag = cancel_flag
         self.search_calls = []
         self.detail_calls = []
         FakeClient.instances.append(self)
@@ -201,10 +202,52 @@ class TestSearch:
         with pytest.raises(SourceUnavailableError, match="abook.link rejected the API key"):
             src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
 
-    def test_other_api_errors_return_nothing(self, abook_config, fake_client):
+    def test_other_api_errors_raise_source_unavailable(self, abook_config, fake_client):
         fake_client.search_responses = [AbookLinkApiError("backend down", status=500)]
         book = _make_book()
+        with pytest.raises(SourceUnavailableError, match="backend down"):
+            src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+    def test_empty_catalogue_result_is_not_an_error(self, abook_config, fake_client):
+        fake_client.search_responses = [{"items": []}, {"items": []}]
+        book = _make_book()
         assert src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook") == []
+
+    def test_deadline_cancellation_during_search_raises_source_unavailable(
+        self, abook_config, fake_client
+    ):
+        fake_client.search_responses = [AbookLinkApiError("Cancelled", code="cancelled")]
+        book = _make_book()
+        with pytest.raises(SourceUnavailableError, match="ran out of time"):
+            src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+    def test_deadline_cancellation_during_detail_lookup_raises_source_unavailable(
+        self, abook_config, fake_client
+    ):
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        fake_client.detail_errors = {
+            "99123": AbookLinkApiError("Cancelled", code="cancelled"),
+        }
+        book = _make_book()
+        with pytest.raises(SourceUnavailableError, match="ran out of time"):
+            src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+    def test_search_deadline_cancel_event_is_handed_to_the_client(self, abook_config, fake_client):
+        from shelfmark.core import search_deadline
+
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        book = _make_book()
+        with search_deadline.search_deadline(30):
+            src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+        cancel_flag = fake_client.instances[0].cancel_flag
+        assert cancel_flag is not None
+        assert cancel_flag.is_set() is False
+
+    def test_outside_a_deadline_no_cancel_flag_is_passed(self, abook_config, fake_client):
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        book = _make_book()
+        src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+        assert fake_client.instances[0].cancel_flag is None
 
     def test_detail_lookup_stops_on_rate_limit(self, abook_config, fake_client):
         items = []

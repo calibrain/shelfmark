@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -61,7 +62,8 @@ def _parse_retry_after(raw: object) -> int | None:
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
-    return max(0, int((when - datetime.now(UTC)).total_seconds()))
+    # Round up so a sub-second remainder never turns into an immediate retry.
+    return max(0, math.ceil((when - datetime.now(UTC)).total_seconds()))
 
 
 def _error_from_response(response: requests.Response) -> AbookLinkApiError:
