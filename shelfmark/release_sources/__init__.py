@@ -522,6 +522,7 @@ _BUILTIN_SOURCE_MODULES = (
     "shelfmark.release_sources.prowlarr",
     "shelfmark.release_sources.slskd",
     "shelfmark.release_sources.webshare",
+    "shelfmark.release_sources.zlibrary",
 )
 _builtin_source_state = {"loaded": False}
 
