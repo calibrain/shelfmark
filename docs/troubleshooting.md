@@ -38,6 +38,10 @@ A saved key doesn't follow an indexer to a new address, so if you change an inde
 
 To remove an indexer's key, delete the indexer and save, then add it again without a key. Doing both in one save brings the saved key back. If other indexers share its address, delete all of them in the first save, then add them back and enter the key of each one that keeps one.
 
+## A release is listed under another edition's title
+
+For a book found through Hardcover, a release search on Prowlarr, Newznab and Jackett can also try up to four other edition titles, in your search languages and for the format you are after (ebook or audiobook). They are only sent to indexers that returned nothing for the usual titles. A manual query is sent as you typed it, so if you know the title an indexer uses, search for that.
+
 ## WireGuard or Tor fails with an iptables error
 
 On some hosts the legacy iptables tables are not loaded and a container cannot load them, so the kill-switch fails with `can't initialize iptables table 'filter': Table does not exist`. When `USING_WIREGUARD` or `USING_TOR` is set and the container starts as root, Shelfmark checks this at startup and switches `iptables`, and separately `ip6tables`, to the nft backend if legacy does not work and nft does. The log shows `[*] iptables-legacy is not usable on this kernel; using iptables-nft.` when it does. If neither backend works the error stays as it was.
