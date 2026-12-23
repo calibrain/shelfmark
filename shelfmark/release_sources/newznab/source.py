@@ -385,7 +385,8 @@ class NewznabSource(ReleaseSource):
             return []
 
         # Category selection — omit categories when expanding search
-        categories = None if expand_search else _configured_categories(content_type)
+        drop_categories = plan.drops_categories(expand_search=expand_search)
+        categories = None if drop_categories else _configured_categories(content_type)
 
         auto_expand = config.get("NEWZNAB_AUTO_EXPAND", False)
         deadline = time.monotonic() + NEWZNAB_SEARCH_TIMEOUT_SECONDS

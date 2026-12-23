@@ -1808,6 +1808,9 @@ def auto_download_request(
                 source_name,
                 searched_book,
                 expand_search=True,
+                # Without the categories, films and music fill an indexer's result cap for
+                # a popular title before any book is returned (#1837).
+                keep_categories=True,
                 content_type=content_type,
                 user_id=coerce_int(request_row.get("user_id"), 0) or None,
             )
