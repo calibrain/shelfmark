@@ -349,6 +349,28 @@ class _WaitReplacedHandler(_PollingHandler):
         return None, "gone"
 
 
+class _CompletedPathReplacedHandler(_PollingHandler):
+    """Handler whose completed-path probe succeeds, but the attempt was replaced meanwhile."""
+
+    def __init__(self, request, client, flag):
+        super().__init__(request, client)
+        self._wait_flag = flag
+        self.wait_calls = 0
+        self.handle_calls = 0
+
+    def _wait_for_completed_path(self, **kwargs):
+        from pathlib import Path
+
+        self.wait_calls += 1
+        self._wait_flag.replaced = True
+        self._wait_flag.set()
+        return Path("/downloads/Book"), None
+
+    def _handle_completed_file(self, **kwargs):
+        self.handle_calls += 1
+        return "/downloads/Book"
+
+
 class TestExternalHandlerNzbContent:
     def test_uses_add_nzb_content_and_skips_find_existing(self):
         client = _FakeUsenetClient()
@@ -681,3 +703,51 @@ class TestExternalHandlerNzbContent:
         # The test must exercise the completed-path cancellation site, not an error path.
         assert handler.wait_calls == 1
         assert client.removed == [("job-42", True)]
+
+    def test_replaced_inline_job_during_completed_path_probe_is_removed(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _CompletedThenReplacedClient()
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _CompletedPathReplacedHandler(request, client, flag)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        assert handler.wait_calls == 1
+        # Returned before importing: the orchestrator would discard a replaced result.
+        assert handler.handle_calls == 0
+        assert client.removed == [("job-42", True)]
+
+    def test_replaced_url_job_during_completed_path_probe_is_kept(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _CompletedThenReplacedClient()
+        request = DownloadRequest(
+            url="https://indexer.example/book.nzb",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+        )
+        handler = _CompletedPathReplacedHandler(request, client, flag)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        # URL jobs keep the adoption path: the completed file is handled as before.
+        assert result == "/downloads/Book"
+        assert handler.handle_calls == 1
+        assert client.removed == []

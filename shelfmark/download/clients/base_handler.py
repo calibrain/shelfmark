@@ -1667,6 +1667,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 )
                 return None
 
+            if inline_job and is_replaced(cancel_flag):
+                # Replaced during the final path probe: the orchestrator discards this
+                # attempt's result, and a replacing attempt cannot adopt an inline NZB
+                # job by URL, so remove it rather than importing and orphaning it.
+                self._safe_remove_download(client, download_id, protocol, "replaced")
+                return None
+
             result = self._handle_completed_file(
                 source_path=source_path_obj,
                 protocol=protocol,
