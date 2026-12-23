@@ -16,10 +16,12 @@ from shelfmark.core.settings_registry import (
     MultiSelectField,
     PasswordField,
     SettingsField,
+    config_save_snapshot,
     get_setting_value,
     get_settings_field_map,
     get_settings_tab,
     is_value_from_env,
+    read_config_json,
     save_config_file,
     serialize_field,
 )
@@ -47,17 +49,14 @@ def is_onboarding_complete() -> bool:
     if not ONBOARDING:
         return True
 
-    config_file = _get_config_dir() / "settings.json"
-    if not config_file.exists():
-        return False
-
     try:
-        with config_file.open() as f:
-            config = json.load(f)
-            return config.get(ONBOARDING_STORAGE_KEY, False)
+        # Waits for a save of settings.json in this process, which rewrites the file in
+        # place: read mid-write, the flag would look unset and reopen onboarding.
+        config = read_config_json(_get_config_dir() / "settings.json")
     except (json.JSONDecodeError, OSError) as e:
         logger.warning("Could not read onboarding status from settings.json: %s", e)
         return False
+    return config.get(ONBOARDING_STORAGE_KEY, False)
 
 
 def mark_onboarding_complete() -> bool:
@@ -115,6 +114,35 @@ def _without_env_owned(tab_name: str, tab_data: dict[str, Any]) -> dict[str, Any
         for key, value in tab_data.items()
         if key not in field_map or not is_value_from_env(field_map[key][0])
     }
+
+
+def _write_onboarding_settings(writes: dict[str, dict[str, Any]]) -> str | None:
+    """Write each tab, then the completion flag; return why it stopped, or None."""
+    for tab_name, tab_data in writes.items():
+        if not save_config_file(tab_name, tab_data):
+            return f"Could not save the {tab_name} settings. Nothing after them was saved."
+        logger.info("Saved onboarding settings to %s: %s", tab_name, list(tab_data.keys()))
+    if not mark_onboarding_complete():
+        return "The settings were saved, but onboarding could not be marked complete."
+    return None
+
+
+def _refresh_config_after_onboarding() -> None:
+    """Reload the settings cache after the onboarding writes, also after a failed one.
+
+    The tabs before a failed write were saved. Forced: the files just changed, so a
+    refresh in the last 50 ms must not stand in for it. A failed reload is logged
+    and leaves what was written, and the result reported for it, as they are; the
+    next refresh reads the files again.
+    """
+    try:
+        from shelfmark.core.config import config
+
+        config.refresh(force=True)
+    except ImportError as e:
+        logger.debug("Could not refresh config after onboarding: %s", e)
+    except Exception:
+        logger.exception("Onboarding settings were written, but reloading the settings failed")
 
 
 def _clone_field_with_overrides(field: SettingsField, **overrides: object) -> SettingsField:
@@ -739,27 +767,20 @@ def save_onboarding_settings(values: dict[str, Any]) -> dict[str, Any]:
             if (kept := _without_env_owned(tab_name, tab_data))
         }
 
-        # Refuse before anything is written: a new address must not inherit a
-        # stored secret the form left blank.
-        for tab_name, tab_data in writes.items():
-            blocked_message = stored_secret_save_block_message(tab_name, tab_data)
-            if blocked_message is not None:
-                return {"success": False, "message": blocked_message}
+        with config_save_snapshot():
+            # Refuse before anything is written: a new address must not inherit a
+            # stored secret the form left blank.
+            for tab_name, tab_data in writes.items():
+                blocked_message = stored_secret_save_block_message(tab_name, tab_data)
+                if blocked_message is not None:
+                    return {"success": False, "message": blocked_message}
 
-        for tab_name, tab_data in writes.items():
-            save_config_file(tab_name, tab_data)
-            logger.info("Saved onboarding settings to %s: %s", tab_name, list(tab_data.keys()))
+            failure_message = _write_onboarding_settings(writes)
 
-        # Mark onboarding as complete
-        mark_onboarding_complete()
+        _refresh_config_after_onboarding()
 
-        # Refresh config
-        try:
-            from shelfmark.core.config import config
-
-            config.refresh(force=True)
-        except ImportError as e:
-            logger.debug("Could not refresh config after onboarding: %s", e)
+        if failure_message is not None:
+            return {"success": False, "message": failure_message}
 
     except Exception as e:
         logger.exception("Failed to save onboarding settings")
