@@ -26,7 +26,7 @@ The log has a line starting `Local download refused` that says why. A refusal do
 
 ## A Test button or a save asks for a password again
 
-Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the port, connection security or certificate setting, or for Deluge, the port) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved.
+Saved password fields come back empty, and leaving one empty keeps what is saved. If you change a service's address (or, for email, the port, connection security or certificate setting, or for Deluge, the port) and press its Test button, enter the password or API key again. A saved one is not sent to an address that hasn't been saved. If it is set through an environment variable you can't type it in, so save the change first and then test.
 
 Saving works the same way, in Settings and in the onboarding wizard. A save that changes one of those addresses and leaves the password or API key empty is refused, and the message asks for it again. Nothing is written until it is entered. A password or key set through an environment variable is not asked for.
 
@@ -34,7 +34,7 @@ Saving works the same way, in Settings and in the onboarding wizard. A save that
 
 The settings page doesn't show the API key of a Newznab indexer, and in a notification route URL it shows `(removed)` in place of the part that is a credential. What is saved is still there. Leave a key box empty, or leave a `(removed)` URL as it is, and saving or pressing Test keeps the saved value.
 
-A saved key doesn't follow an indexer to a new address, so if you change an indexer's address, enter its key again. The save is not refused if you leave it empty, and that indexer is saved without a key. If Shelfmark can't tell which saved row an empty key or a `(removed)` URL belongs to, for example two indexers with the same address and different keys, or two routes whose URLs look the same once masked, it asks for that key or URL again instead of guessing. Type the full value and save.
+A saved key doesn't follow an indexer to a new address, so if you change an indexer's address, enter its key again. The save is not refused if you leave it empty, and unless another saved indexer already uses the new address, that indexer is saved without a key. If Shelfmark can't tell which saved row an empty key or a `(removed)` URL belongs to, for example two indexers with the same address and different keys, or two routes whose URLs look the same once masked, it asks for that key or URL again instead of guessing. Type the full value and save.
 
 To remove an indexer's key, delete the indexer and save, then add it again without a key. Doing both in one save brings the saved key back. If other indexers share its address, delete all of them in the first save, then add them back and enter the key of each one that keeps one.
 
