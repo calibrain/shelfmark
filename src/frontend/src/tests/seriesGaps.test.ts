@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { SeriesGapRequestResult, SeriesGapSeries, SeriesGapVolume } from '../services/api';
 import {
+  browsedSeries,
   formatPosition,
+  leadingSeries,
   missingItems,
   missingItemsForFormat,
   selectionKey,
   seriesHasGaps,
+  statusLabels,
   summarizeRequestResult,
   toggleItem,
   withItems,
@@ -187,5 +190,96 @@ describe('summarizeRequestResult', () => {
         }),
       ),
     ).toBe('Requested 2 volumes, 1 already requested, 1 already in the library, 1 error');
+  });
+});
+
+const book = (series_id: string | undefined, series_name?: string) => ({
+  series_id,
+  series_name,
+});
+
+describe('browsedSeries', () => {
+  it('names the series every listed book belongs to', () => {
+    expect(browsedSeries([book('6571', 'Astérix'), book('6571', 'Astérix')])).toEqual({
+      id: 6571,
+      name: 'Astérix',
+    });
+  });
+
+  it('is null when the books come from different series', () => {
+    expect(browsedSeries([book('6571', 'Astérix'), book('77', 'Dungeon Crawler Carl')])).toBeNull();
+  });
+
+  it('is null when nothing is listed or no book carries a series', () => {
+    expect(browsedSeries([])).toBeNull();
+    expect(browsedSeries([book(undefined)])).toBeNull();
+  });
+
+  it('is null for a series id that is not a Hardcover number', () => {
+    expect(browsedSeries([book('abc', 'Something')])).toBeNull();
+    expect(browsedSeries([book('0', 'Something')])).toBeNull();
+  });
+
+  it('falls back to a generic name when the books do not carry one', () => {
+    expect(browsedSeries([book('6571')])).toEqual({ id: 6571, name: 'Series 6571' });
+  });
+
+  it('skips books without a series when the rest agree', () => {
+    expect(browsedSeries([book(undefined), book('6571', 'Astérix')])).toEqual({
+      id: 6571,
+      name: 'Astérix',
+    });
+  });
+});
+
+const many = (id: string, name: string, count: number) =>
+  Array.from({ length: count }, () => book(id, name));
+
+describe('leadingSeries', () => {
+  it('is the series most of the listed books belong to', () => {
+    const books = [...many('6571', 'Astérix', 24), book(undefined)];
+
+    expect(leadingSeries(books)).toEqual({ id: 6571, name: 'Astérix' });
+  });
+
+  it('picks the larger series when a search mixes several', () => {
+    const books = [...many('1150', 'Dune', 18), ...many('202993', 'Dune Sequels', 2)];
+
+    expect(leadingSeries(books)).toEqual({ id: 1150, name: 'Dune' });
+  });
+
+  it('is null when no series has two listed books, so a one-off search offers nothing', () => {
+    expect(leadingSeries([book('1', 'A'), book('2', 'B'), book(undefined)])).toBeNull();
+    expect(leadingSeries([])).toBeNull();
+  });
+
+  it('breaks a tie toward the series listed first', () => {
+    const books = [...many('7', 'Seven', 2), ...many('8', 'Eight', 2)];
+
+    expect(leadingSeries(books)).toEqual({ id: 7, name: 'Seven' });
+  });
+
+  it('ignores ids that are not Hardcover series numbers', () => {
+    expect(leadingSeries(many('abc', 'Nope', 3))).toBeNull();
+  });
+});
+
+describe('statusLabels', () => {
+  it('keeps the report wording for the series-gap report', () => {
+    expect(statusLabels(false)).toEqual({
+      owned: 'Owned',
+      collection: 'In a collection',
+      requested: 'Requested',
+      missing: 'Missing',
+    });
+  });
+
+  it('says what a missing volume is when requesting a series: not in a library, not searched yet', () => {
+    expect(statusLabels(true)).toEqual({
+      owned: 'In library',
+      collection: 'In a collection',
+      requested: 'Requested',
+      missing: 'Not in library',
+    });
   });
 });

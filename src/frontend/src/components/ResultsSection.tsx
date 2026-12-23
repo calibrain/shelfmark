@@ -30,6 +30,10 @@ interface ResultsSectionProps {
   onSortChange: (value: string) => void;
   metadataSortOptions?: SortOption[];
   showSortControl?: boolean;
+  /** Set on a series view for an admin: opens the dialog that requests the series' volumes. */
+  onRequestSeries?: () => void;
+  /** Named on the button when the series comes from the results rather than a series view. */
+  requestSeriesName?: string;
   // Pagination (universal mode)
   hasMore?: boolean;
   isLoadingMore?: boolean;
@@ -55,6 +59,8 @@ export const ResultsSection = ({
   onSortChange,
   metadataSortOptions,
   showSortControl = true,
+  onRequestSeries,
+  requestSeriesName,
   hasMore,
   isLoadingMore,
   onLoadMore,
@@ -153,6 +159,25 @@ export const ResultsSection = ({
 
         {/* Right: View toggle buttons - Desktop: show all 3, Mobile: show Compact and List only */}
         <div className="ml-auto flex items-center gap-2">
+          {onRequestSeries && (
+            <button
+              type="button"
+              onClick={onRequestSeries}
+              className="hover-action rounded-full px-3 py-1.5 text-sm font-medium text-gray-900 transition-colors dark:text-gray-100"
+              title={
+                requestSeriesName
+                  ? `Request the volumes of ${requestSeriesName}`
+                  : 'Request the volumes of this series'
+              }
+            >
+              Request series
+              {requestSeriesName && (
+                <span className="ml-1 inline-block max-w-40 truncate align-bottom opacity-70">
+                  : {requestSeriesName}
+                </span>
+              )}
+            </button>
+          )}
           {isDesktop && (
             <button
               type="button"

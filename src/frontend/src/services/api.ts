@@ -996,6 +996,15 @@ export const getSeriesGapReport = async (refresh = false): Promise<SeriesGapRepo
   return fetchJSON<SeriesGapReport>(url, {}, SERIES_GAP_TIMEOUT_MS);
 };
 
+/** One Hardcover series in the report's shape, for requesting it from the series view. */
+export const getSeriesGapSeries = async (seriesId: number): Promise<SeriesGapReport> => {
+  return fetchJSON<SeriesGapReport>(
+    `${API_BASE}/admin/series-gaps/series/${encodeURIComponent(String(seriesId))}`,
+    {},
+    SERIES_GAP_TIMEOUT_MS,
+  );
+};
+
 export const requestSeriesGapVolumes = async (
   items: SeriesGapRequestItem[],
 ): Promise<SeriesGapRequestResult> => {
