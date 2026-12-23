@@ -128,7 +128,7 @@ An admin sees who declined a request and when on its card, with the admin note i
 
 A fulfilled request downloads as the person who made it, not the admin who approved it, so `{User}` in a destination or naming template gives the requester's name.
 
-A search result that already has a pending request carries an amber **Requested** pill for each format it was requested in. The pill comes from the pending requests in the Activity sidebar and goes when the request is decided, so a fulfilled, rejected or cancelled request doesn't show one.
+A search result that already has a pending request carries an amber **Requested** pill for each format it was requested in. The pill comes from the pending requests in your Activity sidebar, so users see it for their own requests and admins for everyone's. It goes once no pending request for that book and format is left.
 
 ### Retrying a failed release
 
