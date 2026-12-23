@@ -312,15 +312,20 @@ class TestSearchHeaders:
         assert nntp.search_headers(conn, "g", START, END, "Dune") == []
         assert conn.xover_ranges == []
 
-    def test_oversized_window_is_refused(self):
-        conn = _FakeConn(
-            [],
-            first=1,
-            last=nntp.MAX_SCAN_ARTICLES + 1,
-            dates=IN_WINDOW,
-        )
-        with pytest.raises(nntp.NntpError, match="Date window spans"):
-            nntp.search_headers(conn, "g", START, END, "Dune")
+    def test_large_window_scans_in_chunks_instead_of_refusing(self):
+        last_id = nntp.LARGE_SCAN_ARTICLES + 1
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/2)", number=last_id - 1, size=100),
+            _header("Dune - Frank Herbert yEnc (2/2)", number=last_id, size=120),
+        ]
+        conn = _FakeConn(headers, first=1, last=last_id, dates=IN_WINDOW)
+        results = nntp.search_headers(conn, "g", START, END, "Dune")
+        assert len(results) == 1
+        assert len(results[0]["segments"]) == 2
+        chunk = nntp.XOVER_CHUNK
+        assert len(conn.xover_ranges) == (last_id - 1) // chunk + 1
+        assert conn.xover_ranges[0] == (1, chunk)
+        assert conn.xover_ranges[-1] == (last_id, last_id)
 
     def test_cancellation_aborts_before_xover(self):
         conn = _FakeConn([_header("Dune yEnc (1/1)", number=1)])

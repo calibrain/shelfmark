@@ -32,8 +32,9 @@ DEFAULT_NEWSGROUP = "alt.binaries.mp3.abooks"
 DEFAULT_PORT = 563
 XOVER_CHUNK = 25000
 DATE_PROBE_LIMIT = 50
-# Refuse to scan wider date windows (protects provider quota and request time).
-MAX_SCAN_ARTICLES = 150_000
+# Log when a date window is wider than this; the scan still proceeds in O(1)
+# XOVER_CHUNK requests, bounded by the deadline and cancellation checks.
+LARGE_SCAN_ARTICLES = 150_000
 SEARCH_TIMEOUT_SECONDS = 300.0
 # (days before createdAt, days after createdAt) windows tried in order.
 DATE_WINDOWS = ((1, 1), (5, 2))
@@ -488,12 +489,14 @@ def search_headers(
     if range_end is None or range_end < range_start:
         return []
     span = range_end - range_start + 1
-    if span > MAX_SCAN_ARTICLES:
-        msg = (
-            f"Date window spans {span} articles (limit {MAX_SCAN_ARTICLES}); "
-            "narrow the post date or newsgroup"
+    if span > LARGE_SCAN_ARTICLES:
+        logger.info(
+            "abook.link: large header scan (%d articles) in %s; "
+            "streaming in %d-article XOVER chunks",
+            span,
+            group,
+            XOVER_CHUNK,
         )
-        raise NntpError(msg)
 
     grouped: dict[tuple[str, str], dict] = {}
     for chunk_start in range(range_start, range_end + 1, XOVER_CHUNK):
