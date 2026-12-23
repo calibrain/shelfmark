@@ -263,6 +263,24 @@ def _candidate_files(folder: Path) -> list[Path]:
     return [entry for entry in entries if entry.is_file() and not entry.name.startswith(".")]
 
 
+def _ignores_case(folder: Path) -> bool:
+    """True when two names that differ only by case are the same file in this folder.
+
+    The planner groups targets to spot two books rendering the same name, and the
+    grouping has to match the filesystem: on a case-insensitive one ``Book`` and ``book``
+    are one file and the pair belongs in the preview as a conflict, not in apply as
+    "the target appeared". Casefolding everywhere would reject two distinct books on a
+    case-sensitive filesystem, so the folder is asked rather than the platform.
+    """
+    swapped = folder.name.swapcase()
+    if not swapped or swapped == folder.name:
+        return os.name == "nt"
+    try:
+        return folder.stat().st_ino == folder.with_name(swapped).stat().st_ino
+    except OSError:
+        return os.name == "nt"
+
+
 def plan_renames(
     folder: Path,
     *,
@@ -278,7 +296,8 @@ def plan_renames(
     """
     folder = Path(folder).resolve()
     plan: list[PlannedRename] = []
-    wanted: dict[Path, list[Path]] = {}
+    wanted: dict[str, list[Path]] = {}
+    ignores_case = _ignores_case(folder)
 
     for source in _candidate_files(folder):
         metadata = read_embedded_metadata(source)
@@ -321,14 +340,19 @@ def plan_renames(
             plan.append(PlannedRename(source, target, RenameStatus.UNCHANGED))
             continue
 
-        wanted.setdefault(target, []).append(source)
+        wanted.setdefault(_target_key(target, ignores_case), []).append(source)
         plan.append(PlannedRename(source, target, RenameStatus.RENAME))
 
-    return _mark_collisions(plan, wanted)
+    return _mark_collisions(plan, wanted, ignores_case)
+
+
+def _target_key(target: Path, ignores_case: bool) -> str:
+    """The name two files have to be compared on, given what the filesystem does."""
+    return str(target).casefold() if ignores_case else str(target)
 
 
 def _mark_collisions(
-    plan: list[PlannedRename], wanted: dict[Path, list[Path]]
+    plan: list[PlannedRename], wanted: dict[str, list[Path]], ignores_case: bool
 ) -> list[PlannedRename]:
     """Turn a planned rename into a conflict when its target is taken."""
     resolved: list[PlannedRename] = []
@@ -337,7 +361,7 @@ def _mark_collisions(
             resolved.append(item)
             continue
 
-        sharers = wanted.get(item.target, [])
+        sharers = wanted.get(_target_key(item.target, ignores_case), [])
         if len(sharers) > 1:
             resolved.append(
                 PlannedRename(
@@ -385,7 +409,17 @@ def _move_without_replacing(source: Path, target: Path) -> None:
             raise FileExistsError(f"target exists: {target}") from None
         os.rename(source, target)
     else:
-        os.unlink(source)
+        try:
+            os.unlink(source)
+        except OSError:
+            # The new name is in place but the old one could not be removed -- a writable
+            # subdirectory under a read-only source folder does it. Two names for one
+            # file is worse than the rename not happening, so the link is taken back.
+            try:
+                os.unlink(target)
+            except OSError:
+                logger.warning("Could not undo the link at %s after a failed rename", target)
+            raise
 
 
 def apply_renames(

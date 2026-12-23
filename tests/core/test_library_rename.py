@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import zipfile
 from pathlib import Path
 
@@ -270,6 +271,53 @@ def test_apply_reports_a_conflict_when_the_target_appeared(tmp_path: Path, monke
     assert "appeared" in result[0].detail
     assert source.read_bytes() == b"original"
     assert target.read_bytes() == b"arrived later"
+
+
+def test_move_takes_the_link_back_when_the_source_cannot_be_removed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A read-only source folder leaves the file under its new name only, never twice."""
+    source = tmp_path / "book.epub"
+    source.write_bytes(b"original")
+    target = tmp_path / "Named.epub"
+    real_unlink = os.unlink
+    calls = {"n": 0}
+
+    def failing_once(path):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError(13, "denied", str(path))
+        return real_unlink(path)
+
+    monkeypatch.setattr(library_rename.os, "unlink", failing_once)
+
+    with pytest.raises(PermissionError):
+        library_rename._move_without_replacing(source, target)
+
+    assert source.read_bytes() == b"original"
+    assert not target.exists()
+
+
+def test_two_books_differing_only_by_case_conflict_on_a_case_insensitive_folder(
+    tmp_path: Path, monkeypatch
+) -> None:
+    folder = tmp_path / "library"
+    folder.mkdir()
+    _epub(folder / "first.epub", title="Book")
+    _epub(folder / "second.epub", title="book")
+    monkeypatch.setattr(library_rename, "_ignores_case", lambda _folder: True)
+
+    plan = plan_renames(folder, template="{title}")
+
+    assert [item.status for item in plan] == [RenameStatus.CONFLICT, RenameStatus.CONFLICT]
+
+
+def test_case_sensitivity_comes_from_the_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "Library"
+    folder.mkdir()
+    # The probe compares the folder with its own name in the other case, so it answers
+    # from the filesystem rather than the platform.
+    assert isinstance(library_rename._ignores_case(folder), bool)
 
 
 if __name__ == "__main__":
