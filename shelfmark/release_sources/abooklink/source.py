@@ -149,7 +149,7 @@ def _build_search_params(plan: ReleaseSearchPlan, book: BookMetadata) -> list[di
             candidates.append(cleaned)
 
     if plan.manual_query:
-        add({"q": plan.manual_query})
+        add({"query": plan.manual_query})
 
     variants = plan.title_variants or []
     for variant in variants[:3]:

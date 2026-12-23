@@ -52,8 +52,29 @@ class FakeClient:
         self.detail_calls = []
         FakeClient.instances.append(self)
 
-    def search_books(self, **params):
-        self.search_calls.append(params)
+    def search_books(
+        self,
+        *,
+        query=None,
+        title=None,
+        author=None,
+        narrator=None,
+        series=None,
+        board=None,
+        limit=None,
+        before=None,
+    ):
+        params = {
+            "query": query,
+            "title": title,
+            "author": author,
+            "narrator": narrator,
+            "series": series,
+            "board": board,
+            "limit": limit,
+            "before": before,
+        }
+        self.search_calls.append({k: v for k, v in params.items() if v is not None})
         response = FakeClient.search_responses.pop(0)
         if isinstance(response, Exception):
             raise response
@@ -242,6 +263,25 @@ class TestSearch:
         cancel_flag = fake_client.instances[0].cancel_flag
         assert cancel_flag is not None
         assert cancel_flag.is_set() is False
+
+    def test_manual_query_uses_the_supported_keyword(self, abook_config, fake_client):
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        book = _make_book()
+        plan = ReleaseSearchPlan(
+            languages=["en"],
+            isbn_candidates=[],
+            author="Andy Weir",
+            title_variants=[],
+            grouped_title_variants=[],
+            manual_query="hail mary",
+        )
+
+        releases = src.AbookLinkSource().search(book, plan, content_type="audiobook")
+
+        assert len(releases) == 1
+        first_call = fake_client.instances[0].search_calls[0]
+        assert first_call.get("query") == "hail mary"
+        assert "q" not in first_call
 
     def test_outside_a_deadline_no_cancel_flag_is_passed(self, abook_config, fake_client):
         fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
