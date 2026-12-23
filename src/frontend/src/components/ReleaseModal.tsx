@@ -1088,26 +1088,13 @@ const ReleaseModalSession = ({
   );
 
   // Filter and sort releases based on settings and user selection
-  const filteredReleases = useMemo(() => {
+  const { filteredReleases, hiddenBySupportedFormat } = useMemo(() => {
     const releases = releasesBySource[activeTab]?.releases || [];
     const effectiveLower = new Set(effectiveFormats.map((f) => f.toLowerCase()));
     const supportsIndexerFilter = columnConfig.supported_filters?.includes('indexer');
     const selectedFormat = formatFilter.toLowerCase();
 
-    // First, filter
-    let filtered = releases.filter((r) => {
-      // Format filtering
-      const releaseFormats = getReleaseFormats(r);
-
-      if (formatFilter) {
-        // User selected a specific format - match if any format on the release matches
-        if (!releaseFormats.includes(selectedFormat)) return false;
-      } else if (releaseFormats.length > 0) {
-        // No specific filter - show only releases that include at least one supported format
-        if (!releaseFormats.some((fmt) => effectiveLower.has(fmt))) return false;
-      }
-      // Releases with no format info pass through when no filter is set (show all)
-
+    const matchingFilters = releases.filter((r) => {
       // Language filtering - use r.language when provided by enriched indexers
       // Releases with no language (null/undefined) always pass
       const releaseLang = r.language;
@@ -1131,6 +1118,13 @@ const ReleaseModalSession = ({
       return true;
     });
 
+    let filtered = matchingFilters.filter((r) => {
+      const releaseFormats = getReleaseFormats(r);
+      if (formatFilter) return releaseFormats.includes(selectedFormat);
+      return releaseFormats.length === 0 || releaseFormats.some((fmt) => effectiveLower.has(fmt));
+    });
+    const formatsExcludedReleases = !formatFilter && filtered.length < matchingFilters.length;
+
     // Then, sort by explicit column/format, or default to book-title relevance with exact author boost
     if (currentSort?.key === FORMAT_SORT_KEY && currentSort.value) {
       filtered = sortReleasesByFormat(filtered, currentSort.value, currentSort.direction);
@@ -1143,7 +1137,7 @@ const ReleaseModalSession = ({
       filtered = sortReleasesByBookMatch(filtered, titleCandidates, authorCandidates);
     }
 
-    return filtered;
+    return { filteredReleases: filtered, hiddenBySupportedFormat: formatsExcludedReleases };
   }, [
     releasesBySource,
     activeTab,
@@ -1415,6 +1409,8 @@ const ReleaseModalSession = ({
   let emptyStateMessage = 'No releases found for this book.';
   if (formatFilter) {
     emptyStateMessage = `No ${formatFilter.toUpperCase()} releases found. Try a different format.`;
+  } else if (hiddenBySupportedFormat) {
+    emptyStateMessage = 'Matching releases were hidden because their formats are not enabled.';
   } else if (isCombinedMode) {
     emptyStateMessage = `No ${currentCombinedPhaseLabel.toLowerCase()} releases found.`;
   }
