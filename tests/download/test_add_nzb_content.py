@@ -350,11 +350,12 @@ class _WaitReplacedHandler(_PollingHandler):
 
 
 class _CompletedPathReplacedHandler(_PollingHandler):
-    """Handler whose completed-path probe succeeds, but the attempt was replaced meanwhile."""
+    """Handler whose completed-path probe succeeds, but the attempt was replaced/cancelled."""
 
-    def __init__(self, request, client, flag):
+    def __init__(self, request, client, flag, *, replaced=True):
         super().__init__(request, client)
         self._wait_flag = flag
+        self._replaced = replaced
         self.wait_calls = 0
         self.handle_calls = 0
 
@@ -362,7 +363,8 @@ class _CompletedPathReplacedHandler(_PollingHandler):
         from pathlib import Path
 
         self.wait_calls += 1
-        self._wait_flag.replaced = True
+        if self._replaced:
+            self._wait_flag.replaced = True
         self._wait_flag.set()
         return Path("/downloads/Book"), None
 
@@ -751,3 +753,27 @@ class TestExternalHandlerNzbContent:
         assert result == "/downloads/Book"
         assert handler.handle_calls == 1
         assert client.removed == []
+
+    def test_cancelled_inline_job_during_completed_path_probe_is_removed(self):
+        from shelfmark.core.queue import AttemptFlag
+
+        flag = AttemptFlag()
+        client = _CompletedThenReplacedClient()
+        request = DownloadRequest(
+            url="",
+            protocol="usenet",
+            release_name="Book",
+            expected_hash=None,
+            nzb_content=b"<nzb/>",
+        )
+        handler = _CompletedPathReplacedHandler(request, client, flag, replaced=False)
+        task = DownloadTask(
+            task_id="t1", source="abooklink", title="Book", content_type="audiobook"
+        )
+
+        result = handler.download(task, flag, lambda _p: None, lambda _s, _m=None: None)
+
+        assert result is None
+        assert handler.wait_calls == 1
+        assert handler.handle_calls == 0
+        assert client.removed == [("job-42", True)]
