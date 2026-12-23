@@ -257,6 +257,20 @@ class TestSource:
         cats = [c.kwargs["categories"] for c in client.torznab_search.call_args_list]
         assert cats == [[7000], None]
 
+    @pytest.mark.parametrize(
+        ("keep_categories", "expected"), [(False, None), (True, [7000])], ids=["drop", "keep"]
+    )
+    def test_expanded_search_categories(self, jackett_config, keep_categories, expected):
+        client = MagicMock()
+        client.indexer_timeout = 30
+        client.torznab_search.return_value = []
+        with patch.object(JackettSource, "_get_client", return_value=client):
+            JackettSource().search(
+                _book(), _plan(keep_categories=keep_categories), expand_search=True
+            )
+
+        assert client.torznab_search.call_args.kwargs["categories"] == expected
+
     def test_is_available_requires_enabled_url_and_key(self, jackett_config):
         assert JackettSource().is_available()
         jackett_config["JACKETT_API_KEY"] = ""

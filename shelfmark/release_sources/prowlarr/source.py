@@ -1158,12 +1158,13 @@ class ProwlarrSource(ReleaseSource):
         # Manual query override should behave like normal Prowlarr searches:
         # - default: search within the content-type categories
         # - expand: rerun without categories
+        drop_categories = plan.drops_categories(expand_search=expand_search)
         if plan.manual_query:
-            categories = None if expand_search else search_categories
-            self.last_search_type = "manual_expanded" if expand_search else "manual_query"
+            categories = None if drop_categories else search_categories
+            self.last_search_type = "manual_expanded" if drop_categories else "manual_query"
         else:
-            categories = None if expand_search else search_categories
-            self.last_search_type = "expanded" if expand_search else "categories"
+            categories = None if drop_categories else search_categories
+            self.last_search_type = "expanded" if drop_categories else "categories"
 
         if plan.manual_query:
             query_type = "manual"
