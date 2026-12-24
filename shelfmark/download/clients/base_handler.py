@@ -460,38 +460,24 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 normalized = str(configured).strip() or None
             return normalized
 
-        def _resolve(config_key: str) -> tuple[str | None, bool]:
-            """The category for the task's user, and whether it is their own override.
+        # An audiobook with no audiobook category falls back to the book category.
+        key_maps = (audiobook_keys, book_keys) if is_audiobook(task.content_type) else (book_keys,)
+        keys = [key_map[client.name] for key_map in key_maps if client.name in key_map]
 
-            The override is read once, so one saved meanwhile cannot make the global value
-            count as the user's own. A blank override counts as unset.
-            """
-            if task.user_id is not None:
-                own = _text(config.get_user_override(config_key, user_id=task.user_id))
-                if own is not None:
-                    return own, True
-            return _text(config.get(config_key, "")), False
-
-        book_key = book_keys.get(client.name)
-        if is_audiobook(task.content_type):
-            audiobook_key = audiobook_keys.get(client.name)
-            if audiobook_key is None:
-                return None
-            audiobook_category, users_own_audiobook = _resolve(audiobook_key)
-            if users_own_audiobook and audiobook_category is not None:
-                return audiobook_category
-            # A user's own book category beats the global audiobook one: it is how they keep
-            # their downloads apart from everyone else's.
-            if book_key is not None:
-                book_category, users_own_book = _resolve(book_key)
-                if users_own_book and book_category is not None:
-                    return book_category
-            if audiobook_category is not None:
-                return audiobook_category
-
-        if book_key is None:
-            return None
-        return _resolve(book_key)[0]
+        # Every value of the user's own beats the global ones: it is how they keep their
+        # downloads apart from everyone else's. A blank one counts as unset.
+        own = (
+            config.get_user_overrides(keys, user_id=task.user_id)
+            if task.user_id is not None
+            else {}
+        )
+        for key in keys:
+            if (category := _text(own.get(key))) is not None:
+                return category
+        for key in keys:
+            if (category := _text(config.get(key, ""))) is not None:
+                return category
+        return None
 
     def _get_tags_for_task(self, client: DownloadClient, task: DownloadTask) -> object:
         """Get the task user's qBittorrent tags, or None for a client without tags."""

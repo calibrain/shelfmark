@@ -379,7 +379,6 @@ def test_a_blank_book_override_is_unset(per_user_config, client_name):
             {"QBITTORRENT_CATEGORY_AUDIOBOOK": "sam-audiobooks"},
             {"sam-books", "sam-audiobooks"},
             id="moves-from-book-to-audiobook",
-            marks=pytest.mark.xfail(strict=True, reason="the two overrides are read apart"),
         ),
     ],
 )
