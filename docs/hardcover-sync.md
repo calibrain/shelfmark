@@ -88,6 +88,8 @@ an admin can still sync users' accounts by hand with **Sync (all)**.
 
 The same account answers for the user in search. With a token of their own, a user sees their own lists in the **List** filter, their own lists and reading statuses on search results, can change those lists, and can paste a link to one of their private lists. A user without an account of their own sees none of that, and an admin without one uses the account of the Hardcover metadata provider's token. Public search fields and suggestions are the same for everyone. Lists are kept apart per account, so one user's lists never appear in another's search.
 
+When neither the metadata provider nor this tab has a token, automatic downloads look up a user's request with that user's own token.
+
 When a user connects a token, each scheduled run syncs their shelf on their own token and
 the requests it creates are owned by them, deduplicated against their own requests rather
 than the whole instance. Accounts are synced one at a time, so a token that has expired or
