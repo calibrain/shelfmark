@@ -142,8 +142,8 @@ def test_log_io_failure_does_not_mask_launch_failure(debug_browser, monkeypatch,
     assert "private filesystem detail" not in caplog.text
 
 
-def test_log_creation_is_private(debug_browser):
-    """Only the owner can read the log."""
+def test_log_is_reserved_owner_only(debug_browser):
+    """The empty file starts owner-only; Chromium sets its own mode once it writes."""
     path = log_path(bypass._get_browser_args())
     assert path.is_file()
     if os.name == "posix":

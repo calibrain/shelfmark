@@ -833,7 +833,7 @@ _BROWSER_LOG_RETENTION = 10
 
 
 def _create_browser_log() -> Path | None:
-    """Reserve a private, unique log; diagnostics must never prevent startup."""
+    """Reserve a unique log; diagnostics must never prevent startup."""
     try:
         # Resolved once, so creating and pruning cannot disagree about which directory.
         log_dir = LOG_DIR.resolve()
