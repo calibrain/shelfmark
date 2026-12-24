@@ -953,9 +953,13 @@ function App() {
     effectiveSearchMode === 'universal' ? defaultMetadataProviderForContentType || null : null;
   const previousMetadataProviderRef = useRef<string | null>(null);
   const metadataProviderBaselineSetRef = useRef(false);
-  const providerSaveRequestIdRef = useRef(0);
+  const providerSaveRequestIdsRef = useRef<Record<string, number>>({});
   const syncMetadataProviderBaseline = useCallback(
-    (nextContentType: ContentType, nextCombinedMode: boolean) => {
+    (
+      nextContentType: ContentType,
+      nextCombinedMode: boolean,
+      resetIfProviderChanges: boolean = false,
+    ) => {
       const resolvedContentType = allowedContentTypes.includes(nextContentType)
         ? nextContentType
         : (allowedContentTypes[0] ?? nextContentType);
@@ -969,9 +973,16 @@ function App() {
               configuredMetadataProvider,
               configuredAudiobookMetadataProvider,
             });
-      metadataProviderBaselineSetRef.current = true;
-      previousMetadataProviderRef.current =
+      const nextEffectiveProvider =
         effectiveSearchMode === 'universal' ? nextProvider || null : null;
+      if (
+        resetIfProviderChanges &&
+        shouldResetSearchOnProviderChange(effectiveMetadataProvider, nextEffectiveProvider)
+      ) {
+        resetProviderScopedSearchState();
+      }
+      metadataProviderBaselineSetRef.current = true;
+      previousMetadataProviderRef.current = nextEffectiveProvider;
     },
     [
       allowedContentTypes,
@@ -980,7 +991,9 @@ function App() {
       configuredAudiobookMetadataProvider,
       configuredCombinedMetadataProvider,
       configuredMetadataProvider,
+      effectiveMetadataProvider,
       effectiveSearchMode,
+      resetProviderScopedSearchState,
     ],
   );
   useDependencyEffect(() => {
@@ -2322,19 +2335,27 @@ function App() {
           setConfiguredMetadataProvider(provider);
         }
       };
-      const saveRequestId = ++providerSaveRequestIdRef.current;
+      const saveRequestId = (providerSaveRequestIdsRef.current[key] ?? 0) + 1;
+      providerSaveRequestIdsRef.current[key] = saveRequestId;
       updateSelfUser({ settings: { [key]: provider } })
         .then(() => {
-          if (saveRequestId !== providerSaveRequestIdRef.current) {
+          if (providerSaveRequestIdsRef.current[key] !== saveRequestId) {
             return undefined;
           }
           // Only switch locally (and reset the current search) after the
-          // latest preference save succeeds; a failed or obsolete write keeps
-          // the current results and provider.
+          // latest save for this preference succeeds; a failed or obsolete
+          // write keeps the current results and provider.
           applyProvider();
           return loadConfig('settings-saved');
         })
-        .catch((err) => console.error('Failed to save metadata provider:', err));
+        .catch((err) => {
+          console.error('Failed to save metadata provider:', err);
+          if (providerSaveRequestIdsRef.current[key] === saveRequestId) {
+            // A previous successful write for this key may have been superseded
+            // by this failed one; reload once to reconcile server state.
+            void loadConfig('settings-saved');
+          }
+        });
     },
     [effectiveCombinedMode, effectiveContentType, effectiveMetadataProvider, loadConfig],
   );
@@ -3060,7 +3081,6 @@ function App() {
         combinedMode={combinedMode}
         combinedModeAllowed={combinedModeAllowed}
         isRemount={urlSearchNonce > 0}
-        resetProviderScopedSearchState={resetProviderScopedSearchState}
         queryTargets={queryTargets}
         advancedFilters={advancedFilters}
         resolvedMetadataDefaultSort={resolvedMetadataDefaultSort}

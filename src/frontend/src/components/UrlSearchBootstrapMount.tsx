@@ -24,14 +24,17 @@ interface UrlSearchBootstrapMountProps {
   combinedMode: boolean;
   combinedModeAllowed: boolean;
   isRemount: boolean;
-  resetProviderScopedSearchState: () => void;
   queryTargets: QueryTargetOption[];
   advancedFilters: AdvancedFilterState;
   resolvedMetadataDefaultSort: string;
   resolvedMetadataSortOptions: SortOption[];
   setContentType: (value: ContentType) => void;
   setCombinedMode: (value: boolean) => void;
-  syncMetadataProviderBaseline: (nextContentType: ContentType, nextCombinedMode: boolean) => void;
+  syncMetadataProviderBaseline: (
+    nextContentType: ContentType,
+    nextCombinedMode: boolean,
+    resetIfProviderChanges?: boolean,
+  ) => void;
   setSearchInput: (value: string) => void;
   setAdvancedFilters: Dispatch<SetStateAction<AdvancedFilterState>>;
   setShowAdvanced: (value: boolean) => void;
@@ -54,7 +57,6 @@ export const UrlSearchBootstrapMount = ({
   combinedMode,
   combinedModeAllowed,
   isRemount,
-  resetProviderScopedSearchState,
   queryTargets,
   advancedFilters,
   resolvedMetadataDefaultSort,
@@ -86,14 +88,14 @@ export const UrlSearchBootstrapMount = ({
     } else if (urlContentTypeOverride && combinedMode) {
       nextCombinedMode = false;
     }
-    if (isRemount && !parsedParams.hasSearchParams) {
-      // A content-type-only remount still needs the old provider's results cleared.
-      // Keep the link's own Search By assignment below, after this reset.
-      resetProviderScopedSearchState();
-    }
-    // The provider-scoped reset effect must treat the content/combined switch
-    // requested by a shared link as initialization, not a user provider switch.
-    syncMetadataProviderBaseline(nextContentType, nextCombinedMode);
+    // For content-type-only remounts, clear old provider results only when the
+    // effective provider actually changes; the link's Search By assignment
+    // below still wins after that reset.
+    syncMetadataProviderBaseline(
+      nextContentType,
+      nextCombinedMode,
+      isRemount && !parsedParams.hasSearchParams,
+    );
 
     if (urlContentTypeOverride) {
       // Mark the shared link's type as an explicit choice even when it matches
