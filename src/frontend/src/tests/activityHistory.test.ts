@@ -1,7 +1,87 @@
 import { describe, it, expect } from 'vitest';
 
-import { dedupeHistoryItems } from '../components/activity/activityHistory';
+import { appendUniqueHistoryRows, collectHistoryWindow, dedupeHistoryItems } from '../components/activity/activityHistory';
 import type { ActivityItem } from '../components/activity/activityTypes';
+import type { ActivityHistoryItem } from '../services/api';
+
+const makeHistoryRow = (id: string): ActivityHistoryItem => ({
+  id,
+  user_id: 7,
+  item_type: 'download',
+  item_key: `download:${id}`,
+  dismissed_at: '2026-02-13T12:00:00Z',
+  snapshot: null,
+  origin: null,
+  final_status: 'complete',
+  terminal_at: null,
+  request_id: null,
+  source_id: null,
+});
+
+describe('appendUniqueHistoryRows', () => {
+  it('deduplicates overlapping pages while preserving order', () => {
+    const current = [makeHistoryRow('a'), makeHistoryRow('b')];
+
+    const next = appendUniqueHistoryRows(current, [
+      makeHistoryRow('b'),
+      makeHistoryRow('c'),
+      makeHistoryRow('a'),
+      makeHistoryRow('d'),
+    ]);
+
+    expect(next.map((row) => row.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('collectHistoryWindow', () => {
+  it('deduplicates overlapping pages and refills the requested window', async () => {
+    const pages: Record<number, ActivityHistoryItem[]> = {
+      0: [makeHistoryRow('1'), makeHistoryRow('2'), makeHistoryRow('3')],
+      3: [makeHistoryRow('3'), makeHistoryRow('4')],
+      5: [makeHistoryRow('5')],
+    };
+    const calls: Array<[number, number]> = [];
+
+    const window = await collectHistoryWindow(
+      5,
+      async (limit, offset) => {
+        calls.push([limit, offset]);
+        return (pages[offset] ?? []).slice(0, limit);
+      },
+      () => false,
+      3,
+    );
+
+    expect(window).not.toBeNull();
+    expect(window?.rows.map((row) => row.id)).toEqual(['1', '2', '3', '4', '5']);
+    expect(window?.hasMore).toBe(true);
+    expect(window?.offset).toBe(6);
+    expect(calls).toEqual([
+      [3, 0],
+      [2, 3],
+      [1, 5],
+    ]);
+  });
+
+  it('reports no more rows when a page is short', async () => {
+    const window = await collectHistoryWindow(
+      5,
+      async () => [makeHistoryRow('1'), makeHistoryRow('2')],
+      () => false,
+      5,
+    );
+
+    expect(window?.rows.map((row) => row.id)).toEqual(['1', '2']);
+    expect(window?.hasMore).toBe(false);
+    expect(window?.offset).toBe(2);
+  });
+
+  it('returns null when the request is cancelled', async () => {
+    const window = await collectHistoryWindow(5, async () => [makeHistoryRow('1')], () => true, 5);
+
+    expect(window).toBeNull();
+  });
+});
 
 const makeRequestItem = (overrides: Partial<ActivityItem> = {}): ActivityItem => ({
   id: 'request-42',
