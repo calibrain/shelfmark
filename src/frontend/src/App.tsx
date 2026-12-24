@@ -953,6 +953,7 @@ function App() {
     effectiveSearchMode === 'universal' ? defaultMetadataProviderForContentType || null : null;
   const previousMetadataProviderRef = useRef<string | null>(null);
   const metadataProviderBaselineSetRef = useRef(false);
+  const providerSaveRequestIdRef = useRef(0);
   const syncMetadataProviderBaseline = useCallback(
     (nextContentType: ContentType, nextCombinedMode: boolean) => {
       const resolvedContentType = allowedContentTypes.includes(nextContentType)
@@ -2321,10 +2322,15 @@ function App() {
           setConfiguredMetadataProvider(provider);
         }
       };
+      const saveRequestId = ++providerSaveRequestIdRef.current;
       updateSelfUser({ settings: { [key]: provider } })
         .then(() => {
+          if (saveRequestId !== providerSaveRequestIdRef.current) {
+            return undefined;
+          }
           // Only switch locally (and reset the current search) after the
-          // preference save succeeds; a failed write keeps the current results.
+          // latest preference save succeeds; a failed or obsolete write keeps
+          // the current results and provider.
           applyProvider();
           return loadConfig('settings-saved');
         })
@@ -3034,6 +3040,8 @@ function App() {
   const searchFieldsSettled =
     metadataConfigSessionKey === null ||
     activeMetadataConfigState?.sessionKey === metadataConfigSessionKey;
+  const awaitingContentTypeDefault =
+    contentTypeDefaultPending && !parsedParams?.contentType && !parsedParams?.combinedMode;
   const awaitingSearchByTarget = Boolean(
     parsedParams?.searchBy && !findQueryTarget(queryTargets, parsedParams.searchBy),
   );
@@ -3042,6 +3050,7 @@ function App() {
     parsedParams &&
     config &&
     !hasExecutedUrlSearchBootstrap &&
+    !awaitingContentTypeDefault &&
     (searchFieldsSettled || !awaitingSearchByTarget) ? (
       <UrlSearchBootstrapMount
         key={urlSearchNonce}
@@ -3050,6 +3059,8 @@ function App() {
         contentType={contentType}
         combinedMode={combinedMode}
         combinedModeAllowed={combinedModeAllowed}
+        isRemount={urlSearchNonce > 0}
+        resetProviderScopedSearchState={resetProviderScopedSearchState}
         queryTargets={queryTargets}
         advancedFilters={advancedFilters}
         resolvedMetadataDefaultSort={resolvedMetadataDefaultSort}

@@ -294,6 +294,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       if (!query) {
         setBooks([]);
         setLastSearchQuery('');
+        setIsSearching(false);
         return;
       }
       setIsSearching(true);

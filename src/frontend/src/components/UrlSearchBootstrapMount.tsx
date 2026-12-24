@@ -23,6 +23,8 @@ interface UrlSearchBootstrapMountProps {
   contentType: ContentType;
   combinedMode: boolean;
   combinedModeAllowed: boolean;
+  isRemount: boolean;
+  resetProviderScopedSearchState: () => void;
   queryTargets: QueryTargetOption[];
   advancedFilters: AdvancedFilterState;
   resolvedMetadataDefaultSort: string;
@@ -51,6 +53,8 @@ export const UrlSearchBootstrapMount = ({
   contentType,
   combinedMode,
   combinedModeAllowed,
+  isRemount,
+  resetProviderScopedSearchState,
   queryTargets,
   advancedFilters,
   resolvedMetadataDefaultSort,
@@ -81,6 +85,11 @@ export const UrlSearchBootstrapMount = ({
       nextCombinedMode = true;
     } else if (urlContentTypeOverride && combinedMode) {
       nextCombinedMode = false;
+    }
+    if (isRemount && !parsedParams.hasSearchParams) {
+      // A content-type-only remount still needs the old provider's results cleared.
+      // Keep the link's own Search By assignment below, after this reset.
+      resetProviderScopedSearchState();
     }
     // The provider-scoped reset effect must treat the content/combined switch
     // requested by a shared link as initialization, not a user provider switch.
