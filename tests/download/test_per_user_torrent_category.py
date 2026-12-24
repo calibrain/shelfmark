@@ -174,9 +174,7 @@ def test_everyone_else_keeps_the_global_rtorrent_label(user_id, content_type, ex
 
 
 @pytest.mark.usefixtures("per_user_config")
-@pytest.mark.parametrize(
-    "content_type", [pytest.param("audiobook", marks=NOT_YET_PER_USER), "ebook"]
-)
+@pytest.mark.parametrize("content_type", ["audiobook", "ebook"])
 @pytest.mark.parametrize("client_name", OTHER_CLIENTS)
 def test_a_users_own_category_reaches_the_other_clients(client_name, content_type):
     kind = "audiobooks" if content_type == "audiobook" else "books"

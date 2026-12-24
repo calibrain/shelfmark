@@ -856,6 +856,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "transmission"},
+            user_overridable=True,
         ),
         CheckboxField(
             key="TRANSMISSION_SEPARATE_DOWNLOAD_DIRS",
@@ -941,6 +942,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "deluge"},
+            user_overridable=True,
         ),
         CheckboxField(
             key="DELUGE_SEPARATE_DOWNLOAD_DIRS",
@@ -1203,6 +1205,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
+            user_overridable=True,
         ),
         # --- SABnzbd Settings ---
         TextField(
@@ -1242,6 +1245,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "sabnzbd"},
+            user_overridable=True,
         ),
         # Note: Usenet client download path must be mounted identically in both containers.
         SelectField(
