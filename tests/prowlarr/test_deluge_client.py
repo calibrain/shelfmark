@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from shelfmark.download.clients import DownloadStatus
 from shelfmark.download.clients.torrent_utils import TorrentInfo
 
@@ -304,3 +306,27 @@ class TestDelugeClientErrors:
 
         assert client._authenticated is False
         assert client._connected is False
+
+
+@pytest.mark.xfail(strict=True, reason="a refused label is logged at debug level")
+def test_a_label_deluge_refuses_is_logged_as_a_warning(monkeypatch):
+    """Deluge only takes labels in [a-z0-9_.-]: "Sam Books" leaves the torrent unlabeled.
+
+    A label-based importer then never sees the torrent, so the log has to say so where an
+    admin will look, not at debug level.
+    """
+    from shelfmark.download.clients import deluge
+    from shelfmark.download.clients.deluge import DelugeClient, DelugeRpcError
+    from tests.core.fakes import capture_log
+
+    client = DelugeClient.__new__(DelugeClient)
+
+    def rpc_call(method, *_args):
+        if method == "label.set_torrent":
+            raise DelugeRpcError("Unknown Label")
+
+    monkeypatch.setattr(client, "_rpc_call", rpc_call)
+    warnings = capture_log(monkeypatch, deluge.logger, "warning")
+
+    assert client._try_set_label("abc123", "Sam Books") is False
+    assert any("Sam Books" in line and "abc123" in line for line in warnings), warnings
