@@ -662,8 +662,8 @@ function App() {
   const openDownloadsSidebar = useCallback(() => {
     setDownloadsSidebarOpen(true);
     void refreshActivitySnapshot();
-    prefetchActivityHistory();
     refreshHistoryIfLoaded();
+    prefetchActivityHistory();
   }, [prefetchActivityHistory, refreshActivitySnapshot, refreshHistoryIfLoaded]);
   const toggleDownloadsSidebar = useCallback(() => {
     if (downloadsSidebarOpen) {
@@ -672,8 +672,8 @@ function App() {
     }
     setDownloadsSidebarOpen(true);
     void refreshActivitySnapshot();
-    prefetchActivityHistory();
     refreshHistoryIfLoaded();
+    prefetchActivityHistory();
   }, [
     downloadsSidebarOpen,
     prefetchActivityHistory,
