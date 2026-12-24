@@ -18,6 +18,7 @@ import pytest
 from shelfmark.core.config import config
 from shelfmark.core.models import DownloadTask
 from shelfmark.release_sources.audiobookbay.handler import AudiobookBayHandler
+from tests.core.fakes import capture_log
 
 GLOBAL_CATEGORIES = {
     "QBITTORRENT_CATEGORY": "books",
@@ -303,3 +304,39 @@ def test_a_users_own_book_category_beats_the_global_audiobook_category(
         _category_used(client_name, user_id=SAM, content_type="audiobook")
         == (SAM_CATEGORIES[book_key])
     )
+
+
+def test_a_reused_download_keeps_its_category_and_tags_and_the_log_says_so(
+    per_user_config, monkeypatch
+):
+    """A torrent the client already has is joined as it is: Sam's category is not applied to it."""
+    from shelfmark.download.clients import base_handler
+
+    logged = capture_log(monkeypatch, base_handler.logger, "info")
+    client = MagicMock()
+    client.name = "qbittorrent"
+    client.find_existing.return_value = ("existing_id", MagicMock(complete=False))
+    task = DownloadTask(
+        task_id="https://audiobookbay.lu/abss/test-book/",
+        source="audiobookbay",
+        title="Test Book",
+        content_type="audiobook",
+        user_id=SAM,
+    )
+    with (
+        patch(
+            "shelfmark.release_sources.audiobookbay.handler.scraper.extract_magnet_link",
+            return_value="magnet:?xt=urn:btih:abc123",
+        ),
+        patch("shelfmark.release_sources.audiobookbay.handler.get_client", return_value=client),
+        patch.object(AudiobookBayHandler, "_poll_and_complete", return_value=None),
+    ):
+        AudiobookBayHandler().download(
+            task=task,
+            cancel_flag=Event(),
+            progress_callback=lambda _progress: None,
+            status_callback=lambda _status, _message=None: None,
+        )
+    client.add_download.assert_not_called()
+    client.change_category.assert_not_called()
+    assert any("keeps the category and tags it already has" in line for line in logged)

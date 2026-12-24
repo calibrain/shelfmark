@@ -1217,7 +1217,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
 
             if existing:
                 download_id, existing_status = existing
-                logger.info("Found existing download in %s: %s", client.name, download_id)
+                # Joined as it is: changing another user's torrent could move or stop it.
+                logger.info(
+                    "Found existing download in %s: %s. It keeps the category and tags it "
+                    "already has, whatever this user has set",
+                    client.name,
+                    download_id,
+                )
 
                 # If already complete, skip straight to file handling
                 if existing_status.complete:
