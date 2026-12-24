@@ -709,3 +709,12 @@ def test_matching_tokenises_the_title_once_for_all_entries(monkeypatch: pytest.M
 
     assert library_index.match_entries(_book(), entries) is None
     assert len(calls) <= 2
+
+
+def test_a_number_word_in_the_title_does_not_stand_in_for_the_volume() -> None:
+    """The shelf title says volume 2; its series position was left at 1."""
+    book = BookMetadata(
+        provider="hardcover", provider_id="1", title="Two Worlds, Vol. 1", authors=["Ann Author"]
+    )
+    entry = _volume_entry("Two Worlds, Vol. 2", "Ann Author", "Two Worlds", 1.0)
+    assert library_index.match_entries(book, [entry]) is None

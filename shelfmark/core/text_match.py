@@ -227,7 +227,11 @@ def split_volume_suffix(title: str) -> tuple[str, float] | None:
     if not match:
         return None
     number = canonical_numeral(match.group("number").lower())
-    return None if number.isalpha() else (match.group("main"), float(number))
+    try:
+        return match.group("main"), float(number)
+    except ValueError:
+        # A word that is not a number ("Book Club"), letters outside a-z included.
+        return None
 
 
 # "The Hobbit, or There and Back Again", "Moby-Dick; or, The Whale": a main title, a

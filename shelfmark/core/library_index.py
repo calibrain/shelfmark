@@ -257,6 +257,11 @@ def _is_volume(
     """
     if entry.series_index != number:
         return False
+    # The entry's own marker is compared by itself: a number word in the work title
+    # ("Two Worlds, Vol. 2") must not stand in for the volume asked for.
+    own = split_volume_suffix(entry.title)
+    if own is not None and own[1] != number:
+        return False
     series_toks = set(significant_tokens(entry.series_name)) - PACKAGING_MARKERS
     shelf_numbers = {tok for tok in numeral_tokens(entry.title) if tok.isdigit()}
     return (
