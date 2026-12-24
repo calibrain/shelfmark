@@ -176,6 +176,17 @@ export function useReleaseSearchSession(
   // are thrown away (another book, a manual search), so a slow source cannot land its old
   // results in the new session.
   const latestRequestRef = useRef(new Map<string, symbol>());
+  // Background searches by tab. They are cancelled once nobody is waiting for them, because
+  // over HTTP/1.1 a few slow ones use up the browser's connections to the server.
+  const backgroundSearchesRef = useRef(new Map<string, AbortController>());
+  const cancelBackgroundSearches = (exceptTab?: string) => {
+    for (const [tabName, controller] of backgroundSearchesRef.current) {
+      if (tabName !== exceptTab) {
+        controller.abort();
+      }
+    }
+    backgroundSearchesRef.current.clear();
+  };
   const lastStatusTimeRef = useRef(0);
   const pendingStatusRef = useRef<SearchStatusData | null>(null);
   const statusTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -286,6 +297,10 @@ export function useReleaseSearchSession(
       const request = Symbol(tabName);
       latestRequestRef.current.set(tabName, request);
       const isSuperseded = () => latestRequestRef.current.get(tabName) !== request;
+      const backgroundSearch = background ? new AbortController() : undefined;
+      if (backgroundSearch) {
+        backgroundSearchesRef.current.set(tabName, backgroundSearch);
+      }
 
       setLoadingBySource((prev) => ({ ...prev, [tabName]: true }));
       setErrorBySource((prev) => ({ ...prev, [tabName]: null }));
@@ -302,6 +317,7 @@ export function useReleaseSearchSession(
           contentType,
           currentManualQuery,
           indexersParam,
+          backgroundSearch?.signal,
         );
 
         if (isSuperseded()) {
@@ -417,6 +433,8 @@ export function useReleaseSearchSession(
     void fetchSources();
     return () => {
       cancelled = true;
+      // The tab on screen finishes, so its results are cached for the next time.
+      cancelBackgroundSearches(activeTabRef.current);
     };
   });
 
@@ -426,6 +444,7 @@ export function useReleaseSearchSession(
     }
 
     latestRequestRef.current.clear();
+    cancelBackgroundSearches();
     indexerFilterInitializedRef.current = new Set<string>();
     const nextInitialActiveTab = preferredDefaultReleaseSource || '';
     initialActiveTabRef.current = nextInitialActiveTab;
@@ -607,6 +626,7 @@ export function useReleaseSearchSession(
     }
 
     latestRequestRef.current.clear();
+    cancelBackgroundSearches();
     setExpandedBySource({});
     setErrorBySource({});
     setReleasesBySource({});

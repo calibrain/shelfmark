@@ -206,7 +206,7 @@ async function fetchJSON<T>(
     const res = await fetch(url, {
       ...opts,
       credentials: 'include', // Enable cookies for session
-      signal: controller.signal,
+      signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
       headers,
     });
 
@@ -856,6 +856,7 @@ export const getReleases = async (
   contentType?: string,
   manualQuery?: string,
   indexers?: string[],
+  signal?: AbortSignal,
 ): Promise<ReleasesResponse> => {
   const params = new URLSearchParams({
     provider,
@@ -886,7 +887,7 @@ export const getReleases = async (
     params.set('indexers', indexers.join(','));
   }
   // Let the backend control timeouts for release searches (can be long-running).
-  return fetchJSON<ReleasesResponse>(`${API_BASE}/releases?${params.toString()}`, {}, null);
+  return fetchJSON<ReleasesResponse>(`${API_BASE}/releases?${params.toString()}`, { signal }, null);
 };
 
 // Admin user management API
