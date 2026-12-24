@@ -79,10 +79,11 @@ What each client does with a user's category:
 
 - **qBittorrent** creates a category it does not have yet.
 - **Transmission** and **rTorrent** take any label; nothing has to exist first.
-- **Deluge** creates a label it does not have yet. Labels need Deluge's Label plugin: with the plugin off, the download goes in with no label.
-- **NZBGet** and **SABnzbd** are sent the category as it is. Add each user's category in the client too if it needs its own folder, and keep that folder at a path Shelfmark can see (see [Configuration](configuration.md)).
+- **Deluge** creates a label it does not have yet. Labels need Deluge's Label plugin, and may use only lowercase letters, digits, `_`, `-` and `.`: any other label, such as `Sam Books`, leaves the download with no label, and the log warns.
+- **NZBGet** keeps a category it does not have under that name. Add it in NZBGet if it needs its own folder, and keep that folder at a path Shelfmark can see (see [Configuration](configuration.md)).
+- **SABnzbd** files a job whose category it does not have under its Default (`*`) category. Add each user's category in SABnzbd first, spelled exactly as in Shelfmark.
 
-A torrent the client already has, such as one another user started, is joined as it is: it keeps the category and tags it already has, and the log says so. SABnzbd only joins a job already in this user's category, so two users with different categories get a job each. NZBGet always adds a new job.
+A torrent the client already has, such as one another user started, is joined as it is: it keeps the category and tags it already has, and the log says so. SABnzbd only joins a job already in this user's category, so two users with different categories get a job each. NZBGet deletes a second copy of an NZB it already has, whatever its category, so a second request for the same release while the first is in NZBGet fails.
 
 ### Request Policy (admin-only)
 
