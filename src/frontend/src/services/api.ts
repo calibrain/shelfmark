@@ -197,6 +197,13 @@ async function fetchJSON<T>(
   const controller = new AbortController();
   const timeoutId =
     timeoutMs && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  // Forwarded by hand: AbortSignal.any is missing in some browsers the build still targets.
+  const callerSignal = opts.signal;
+  if (callerSignal?.aborted) {
+    controller.abort();
+  } else {
+    callerSignal?.addEventListener('abort', () => controller.abort(), { once: true });
+  }
   const headers = new Headers(opts.headers);
   if (!headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -206,7 +213,7 @@ async function fetchJSON<T>(
     const res = await fetch(url, {
       ...opts,
       credentials: 'include', // Enable cookies for session
-      signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
+      signal: controller.signal,
       headers,
     });
 
@@ -264,8 +271,8 @@ async function fetchJSON<T>(
     // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- fetch() returns untyped JSON; callers provide the expected response shape at the boundary
     return res.json();
   } catch (error) {
-    // Handle abort/timeout errors
-    if (error instanceof Error && error.name === 'AbortError') {
+    // An abort the caller did not ask for is our own timeout
+    if (error instanceof Error && error.name === 'AbortError' && !callerSignal?.aborted) {
       throw new TimeoutError(
         'Request timed out. Check your network connection or proxy configuration.',
       );
