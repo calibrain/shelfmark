@@ -3191,6 +3191,7 @@ Enable Databáze knih as a metadata provider for book searches
 |----------|-------------|------|---------|
 | `DNB_ENABLED` | Enable DNB as a metadata provider for book searches | boolean | `false` |
 | `DNB_DEFAULT_SORT` | Default sort order for DNB search results. | string (choice) | `relevance` |
+| `DNB_OPENLIBRARY_COVERS` | Look up missing covers by ISBN in Open Library for DNB results (Open Library covers API limit: 100 requests per 5 minutes per IP). | boolean | `false` |
 | `DNB_USE_BOOK_LANGUAGES` | Filter DNB results by Default Book Languages: each user's own setting, else the system default. DNB also catalogs translations into many other languages. | boolean | `true` |
 
 <details>
@@ -3214,6 +3215,15 @@ Default sort order for DNB search results.
 - **Type:** string (choice)
 - **Default:** `relevance`
 - **Options:** `relevance` (Most relevant), `newest` (Newest), `oldest` (Oldest)
+
+#### `DNB_OPENLIBRARY_COVERS`
+
+**Use Open Library covers**
+
+Look up missing covers by ISBN in Open Library for DNB results (Open Library covers API limit: 100 requests per 5 minutes per IP).
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `DNB_USE_BOOK_LANGUAGES`
 
