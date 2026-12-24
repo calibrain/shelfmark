@@ -440,11 +440,11 @@ class MetadataProvider(ABC):
 
 # Provider registry
 _PROVIDERS: dict[str, type[MetadataProvider]] = {}
-_PROVIDER_KWARGS_FACTORIES: dict[str, Callable[[], dict[str, Any]]] = {}
+_PROVIDER_KWARGS_FACTORIES: dict[str, Callable[[int | None], dict[str, Any]]] = {}
 ProviderType = TypeVar("ProviderType", bound=MetadataProvider)
 ProviderKwargsFactory = TypeVar(
     "ProviderKwargsFactory",
-    bound=Callable[[], dict[str, Any]],
+    bound=Callable[[int | None], dict[str, Any]],
 )
 
 
@@ -465,13 +465,13 @@ def register_provider_kwargs(
 ) -> Callable[[ProviderKwargsFactory], ProviderKwargsFactory]:
     """Register a provider kwargs factory.
 
-    The decorated function should return a Dict of kwargs to pass to the
-    provider constructor. This allows each provider to define its own
+    The decorated function takes an optional user id and returns a Dict of kwargs to pass
+    to the provider constructor. This allows each provider to define its own
     configuration requirements without polluting the core module.
 
     Example:
         @register_provider_kwargs("hardcover")
-        def _hardcover_kwargs() -> Dict:
+        def _hardcover_kwargs(user_id: int | None = None) -> Dict:
             from shelfmark.core.config import config
             return {"api_key": config.get("HARDCOVER_API_KEY", "")}
 
@@ -500,11 +500,14 @@ def list_providers() -> list[dict]:
     ]
 
 
-def get_provider_kwargs(provider_name: str) -> dict:
-    """Get provider-specific initialization kwargs from registered factory."""
+def get_provider_kwargs(provider_name: str, user_id: int | None = None) -> dict:
+    """Get provider-specific initialization kwargs from registered factory.
+
+    With ``user_id``, a factory may fall back to that user's own credentials.
+    """
     factory = _PROVIDER_KWARGS_FACTORIES.get(provider_name)
     if factory:
-        return factory()
+        return factory(user_id)
     return {}
 
 

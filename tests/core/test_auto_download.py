@@ -93,7 +93,7 @@ def _stub_provider(monkeypatch, book):
     monkeypatch.setattr(
         "shelfmark.metadata_providers.is_provider_registered", lambda name: name == "hardcover"
     )
-    monkeypatch.setattr("shelfmark.metadata_providers.get_provider_kwargs", lambda _name: {})
+    monkeypatch.setattr("shelfmark.metadata_providers.get_provider_kwargs", lambda _name, **_kw: {})
     monkeypatch.setattr(
         "shelfmark.metadata_providers.get_provider", lambda _name, **_kwargs: _Provider()
     )
@@ -1665,7 +1665,7 @@ def test_one_metadata_provider_serves_a_whole_pass(user_db, monkeypatch):
     monkeypatch.setattr(
         "shelfmark.metadata_providers.is_provider_registered", lambda name: name == "hardcover"
     )
-    monkeypatch.setattr("shelfmark.metadata_providers.get_provider_kwargs", lambda _n: {})
+    monkeypatch.setattr("shelfmark.metadata_providers.get_provider_kwargs", lambda _n, **_kw: {})
     monkeypatch.setattr("shelfmark.metadata_providers.get_provider", _get_provider)
     providers: dict = {}
 
@@ -1697,7 +1697,7 @@ def test_without_a_shared_dict_each_request_still_builds_its_own_provider(user_d
     monkeypatch.setattr(
         "shelfmark.metadata_providers.is_provider_registered", lambda name: name == "hardcover"
     )
-    monkeypatch.setattr("shelfmark.metadata_providers.get_provider_kwargs", lambda _n: {})
+    monkeypatch.setattr("shelfmark.metadata_providers.get_provider_kwargs", lambda _n, **_kw: {})
     monkeypatch.setattr(
         "shelfmark.metadata_providers.get_provider",
         lambda _n, **_k: built.append(1) or _Provider(),
