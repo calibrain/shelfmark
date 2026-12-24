@@ -34,7 +34,7 @@ import { useAuth } from './hooks/useAuth';
 import { useDownloadTracking } from './hooks/useDownloadTracking';
 import { useLatestCallback } from './hooks/useLatestCallback';
 import { useMediaQuery } from './hooks/useMediaQuery';
-import { useMountEffect } from './hooks/useMountEffect';
+import { useDependencyEffect, useMountEffect } from './hooks/useMountEffect';
 import { useRealtimeStatus } from './hooks/useRealtimeStatus';
 import { useRequestPolicy } from './hooks/useRequestPolicy';
 import { useRequests } from './hooks/useRequests';
@@ -91,7 +91,10 @@ import { wasDownloadQueuedAfterResponseError } from './utils/downloadRecovery';
 import { getDynamicOptionGroup } from './utils/dynamicFieldOptions';
 import { retryRequestId } from './utils/failedDownloadButton';
 import { resolveDefaultLanguageCodes } from './utils/languageFilters';
-import { getConfiguredMetadataProviderForContentType } from './utils/metadataProviders';
+import {
+  getConfiguredMetadataProviderForContentType,
+  shouldResetSearchOnProviderChange,
+} from './utils/metadataProviders';
 import { getEffectiveMetadataSort } from './utils/metadataSort';
 import { isRecord } from './utils/objectHelpers';
 import { policyTrace } from './utils/policyTrace';
@@ -504,6 +507,7 @@ function App() {
     updateAdvancedFilters,
     handleSearch,
     handleResetSearch,
+    resetProviderSearchState,
     reSortByDownloads,
     searchFieldValues,
     updateSearchFieldValue,
@@ -652,6 +656,11 @@ function App() {
   const [activeQueryTarget, setActiveQueryTarget] = useState(
     () => getSearchByPreference() || 'general',
   );
+  const resetProviderScopedSearchState = useCallback(() => {
+    resetSearchResultsState();
+    resetProviderSearchState();
+    setActiveQueryTarget('general');
+  }, [resetProviderSearchState, resetSearchResultsState]);
   const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(false);
   const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(() =>
     getInitialPinnedPreference(),
@@ -938,6 +947,27 @@ function App() {
         });
   const effectiveMetadataProvider =
     effectiveSearchMode === 'universal' ? defaultMetadataProviderForContentType || null : null;
+  const previousMetadataProviderRef = useRef<string | null>(null);
+  const metadataProviderBaselineSetRef = useRef(false);
+  useDependencyEffect(() => {
+    if (effectiveSearchMode !== 'universal') {
+      return;
+    }
+    if (!metadataProviderBaselineSetRef.current) {
+      metadataProviderBaselineSetRef.current = true;
+      previousMetadataProviderRef.current = effectiveMetadataProvider;
+      return;
+    }
+    const previousProvider = previousMetadataProviderRef.current;
+    previousMetadataProviderRef.current = effectiveMetadataProvider;
+    if (!shouldResetSearchOnProviderChange(previousProvider, effectiveMetadataProvider)) {
+      return;
+    }
+    // A target such as Hardcover's Series is hidden (not cleared) while another provider is
+    // active. Switching back would revive it and turn the next title search into a series
+    // search with no results, so reset provider-scoped search state on every provider change.
+    resetProviderScopedSearchState();
+  }, [effectiveMetadataProvider, effectiveSearchMode, resetProviderScopedSearchState]);
   const metadataConfigSessionKey =
     isAuthenticated && effectiveSearchMode === 'universal'
       ? `${effectiveContentType}:${effectiveMetadataProvider ?? ''}`
@@ -2229,6 +2259,9 @@ function App() {
 
   const handleMetadataProviderChange = useCallback(
     (provider: string) => {
+      if (provider === effectiveMetadataProvider) {
+        return;
+      }
       if (effectiveCombinedMode) {
         setConfiguredCombinedMetadataProvider(provider);
       } else if (effectiveContentType === 'audiobook') {
@@ -2246,7 +2279,7 @@ function App() {
         .then(() => loadConfig('settings-saved'))
         .catch((err) => console.error('Failed to save metadata provider:', err));
     },
-    [effectiveCombinedMode, effectiveContentType, loadConfig],
+    [effectiveCombinedMode, effectiveContentType, effectiveMetadataProvider, loadConfig],
   );
 
   const buildCurrentSearchRequest = useCallback(

@@ -15,3 +15,9 @@ export const getConfiguredMetadataProviderForContentType = ({
 
   return configuredMetadataProvider || null;
 };
+
+/** A provider switch must clear provider-scoped search state, but initial config loading must not. */
+export const shouldResetSearchOnProviderChange = (
+  previousProvider: string | null,
+  nextProvider: string | null,
+): boolean => Boolean(previousProvider && nextProvider && previousProvider !== nextProvider);
