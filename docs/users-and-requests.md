@@ -85,6 +85,8 @@ What each client does with a user's category:
 
 A torrent the client already has, such as one another user started, is joined as it is: it keeps the category and tags it already has, and the log says so. SABnzbd only joins a job already in this user's category, so two users with different categories get a job each. NZBGet deletes a second copy of an NZB it already has, whatever its category, so a second request for the same release while the first is in NZBGet fails.
 
+The global **Torrent Completion Action** still runs after each import, on a joined torrent too. **Change Category** replaces the user's category (in Transmission it adds a label), and **Remove** takes the torrent out of the client.
+
 ### Request Policy (admin-only)
 
 Admins can override the default ebook/audiobook modes and request rules for individual users. See [Per-User Overrides](#per-user-overrides) below.
