@@ -258,6 +258,9 @@ class AbookLinkSource(ReleaseSource):
         """Search the abook.link catalogue (audiobooks only, no unlocks spent)."""
         if content_type != "audiobook":
             return []
+        if not self.is_available():
+            logger.debug("abook.link source is disabled or has no API key")
+            return []
         api_key = _api_key()
         if not api_key:
             logger.debug("abook.link API key is not configured")

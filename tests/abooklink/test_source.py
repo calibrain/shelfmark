@@ -169,6 +169,12 @@ class TestSearch:
         assert src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook") == []
         assert fake_client.instances == []
 
+    def test_disabled_source_returns_nothing(self, abook_config, fake_client):
+        abook_config["ABOOKLINK_ENABLED"] = False
+        book = _make_book()
+        assert src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook") == []
+        assert fake_client.instances == []
+
     def test_maps_release_with_details(self, abook_config, fake_client):
         fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
         fake_client.detail_results = {"99123": DETAIL_RESPONSE}

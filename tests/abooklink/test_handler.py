@@ -100,6 +100,11 @@ def env(monkeypatch):
     monkeypatch.setattr(handler_module, "get_client", lambda _protocol: object())
     monkeypatch.setattr(
         handler_module.config,
+        "get_all",
+        lambda: dict(state["config"]),
+    )
+    monkeypatch.setattr(
+        handler_module.config,
         "get",
         lambda key, default=None, **_kw: state["config"].get(key, default),
     )

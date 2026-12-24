@@ -111,20 +111,23 @@ class AbookLinkHandler(ExternalClientHandler):
             status_callback("error", "Missing abook.link release id")
             return None
 
-        api_key = _clean_text(config.get("ABOOKLINK_API_KEY", ""))
+        # Read one snapshot so a settings refresh between reads cannot pair the old
+        # provider host with a newly saved password (or vice versa).
+        settings = config.get_all()
+        api_key = _clean_text(settings.get("ABOOKLINK_API_KEY", ""))
         if not api_key:
             status_callback("error", "abook.link API key is not configured")
             return None
 
-        host = _clean_text(config.get("ABOOKLINK_NNTP_HOST", ""))
+        host = _clean_text(settings.get("ABOOKLINK_NNTP_HOST", ""))
         if not host:
             status_callback("error", "NNTP server is not configured in the abook.link settings")
             return None
-        port = _coerce_port(config.get("ABOOKLINK_NNTP_PORT", nntp.DEFAULT_PORT))
-        use_ssl = config.get("ABOOKLINK_NNTP_SSL", True) is not False
-        username = _clean_text(config.get("ABOOKLINK_NNTP_USER", ""))
-        nntp_password = str(config.get("ABOOKLINK_NNTP_PASS", "") or "")
-        newsgroup = _clean_text(config.get("ABOOKLINK_NEWSGROUP", "")) or nntp.DEFAULT_NEWSGROUP
+        port = _coerce_port(settings.get("ABOOKLINK_NNTP_PORT", nntp.DEFAULT_PORT))
+        use_ssl = settings.get("ABOOKLINK_NNTP_SSL", True) is not False
+        username = _clean_text(settings.get("ABOOKLINK_NNTP_USER", ""))
+        nntp_password = str(settings.get("ABOOKLINK_NNTP_PASS", "") or "")
+        newsgroup = _clean_text(settings.get("ABOOKLINK_NEWSGROUP", "")) or nntp.DEFAULT_NEWSGROUP
         try:
             newsgroup = nntp.validate_group(newsgroup)
             nntp.validate_credentials(username, nntp_password)
