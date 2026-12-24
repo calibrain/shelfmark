@@ -714,92 +714,92 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
 
     return (
       <>
-      <header
-        className="sticky top-0 z-40 w-full"
-        style={{ background: 'var(--bg)', paddingTop: 'env(safe-area-inset-top)' }}
-      >
-        <div className="mx-auto max-w-full px-4 py-4 sm:px-6 lg:px-8">
-          {/* When search is active: stack on mobile, side-by-side on desktop */}
-          {showSearch && (
-            <div className="animate-pop-up flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              {/* Logo + Icon buttons - appear first on mobile (above search), last on desktop (right side) */}
-              <div className="flex w-full items-center justify-between lg:order-2 lg:w-auto lg:justify-end">
-                {/* Logo - visible on mobile only, aligned left */}
-                {logoUrl &&
-                  (onLogoClick ? (
-                    <button
-                      type="button"
-                      onClick={onLogoClick}
-                      className="shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:hidden"
-                      aria-label="Reset search"
-                    >
-                      <img src={logoUrl} alt="" className="h-10 w-10" />
-                    </button>
-                  ) : (
-                    <img
-                      src={logoUrl}
-                      alt="Shelfmark logo"
-                      className="h-10 w-10 shrink-0 lg:hidden"
-                    />
-                  ))}
+        <header
+          className="sticky top-0 z-40 w-full"
+          style={{ background: 'var(--bg)', paddingTop: 'env(safe-area-inset-top)' }}
+        >
+          <div className="mx-auto max-w-full px-4 py-4 sm:px-6 lg:px-8">
+            {/* When search is active: stack on mobile, side-by-side on desktop */}
+            {showSearch && (
+              <div className="animate-pop-up flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                {/* Logo + Icon buttons - appear first on mobile (above search), last on desktop (right side) */}
+                <div className="flex w-full items-center justify-between lg:order-2 lg:w-auto lg:justify-end">
+                  {/* Logo - visible on mobile only, aligned left */}
+                  {logoUrl &&
+                    (onLogoClick ? (
+                      <button
+                        type="button"
+                        onClick={onLogoClick}
+                        className="shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:hidden"
+                        aria-label="Reset search"
+                      >
+                        <img src={logoUrl} alt="" className="h-10 w-10" />
+                      </button>
+                    ) : (
+                      <img
+                        src={logoUrl}
+                        alt="Shelfmark logo"
+                        className="h-10 w-10 shrink-0 lg:hidden"
+                      />
+                    ))}
 
-                {iconButtonsNode}
+                  {iconButtonsNode}
+                </div>
+
+                {/* Search bar - appear second on mobile (below logo+icons), first on desktop (left side) */}
+                <div className="flex flex-1 items-center gap-4 lg:order-1">
+                  {/* Logo - visible on desktop only, aligned with search */}
+                  {logoUrl &&
+                    (onLogoClick ? (
+                      <button
+                        type="button"
+                        onClick={onLogoClick}
+                        className="hidden shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:block"
+                        aria-label="Reset search"
+                      >
+                        <img src={logoUrl} alt="" className="h-12 w-12" />
+                      </button>
+                    ) : (
+                      <img
+                        src={logoUrl}
+                        alt="Shelfmark logo"
+                        className="hidden h-12 w-12 shrink-0 lg:block"
+                      />
+                    ))}
+                  <SearchBar
+                    ref={searchBarRef}
+                    className="flex-1 lg:w-[calc(50vw+5rem)] lg:flex-none"
+                    value={searchInput}
+                    valueLabel={searchInputLabel}
+                    onChange={handleSearchChange}
+                    onSubmit={handleHeaderSearch}
+                    onAdvancedToggle={onAdvancedToggle}
+                    isAdvancedActive={isAdvancedActive}
+                    isLoading={isLoading}
+                    contentType={contentType}
+                    onContentTypeChange={onContentTypeChange}
+                    allowedContentTypes={allowedContentTypes}
+                    combinedMode={combinedMode}
+                    combinedModeLocked={combinedModeLocked}
+                    onCombinedModeChange={onCombinedModeChange}
+                    queryTargets={queryTargets}
+                    activeQueryTarget={activeQueryTarget}
+                    onQueryTargetChange={onQueryTargetChange}
+                    activeQueryField={activeQueryField}
+                    optionsLayout="popover"
+                  />
+                </div>
               </div>
+            )}
 
-              {/* Search bar - appear second on mobile (below logo+icons), first on desktop (left side) */}
-              <div className="flex flex-1 items-center gap-4 lg:order-1">
-                {/* Logo - visible on desktop only, aligned with search */}
-                {logoUrl &&
-                  (onLogoClick ? (
-                    <button
-                      type="button"
-                      onClick={onLogoClick}
-                      className="hidden shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:block"
-                      aria-label="Reset search"
-                    >
-                      <img src={logoUrl} alt="" className="h-12 w-12" />
-                    </button>
-                  ) : (
-                    <img
-                      src={logoUrl}
-                      alt="Shelfmark logo"
-                      className="hidden h-12 w-12 shrink-0 lg:block"
-                    />
-                  ))}
-                <SearchBar
-                  ref={searchBarRef}
-                  className="flex-1 lg:w-[calc(50vw+5rem)] lg:flex-none"
-                  value={searchInput}
-                  valueLabel={searchInputLabel}
-                  onChange={handleSearchChange}
-                  onSubmit={handleHeaderSearch}
-                  onAdvancedToggle={onAdvancedToggle}
-                  isAdvancedActive={isAdvancedActive}
-                  isLoading={isLoading}
-                  contentType={contentType}
-                  onContentTypeChange={onContentTypeChange}
-                  allowedContentTypes={allowedContentTypes}
-                  combinedMode={combinedMode}
-                  combinedModeLocked={combinedModeLocked}
-                  onCombinedModeChange={onCombinedModeChange}
-                  queryTargets={queryTargets}
-                  activeQueryTarget={activeQueryTarget}
-                  onQueryTargetChange={onQueryTargetChange}
-                  activeQueryField={activeQueryField}
-                  optionsLayout="popover"
-                />
-              </div>
-            </div>
-          )}
+            {/* When search is NOT active: show icon buttons only on the right */}
+            {!showSearch && (
+              <div className="flex min-h-[48px] items-center justify-end">{iconButtonsNode}</div>
+            )}
+          </div>
+        </header>
 
-          {/* When search is NOT active: show icon buttons only on the right */}
-          {!showSearch && (
-            <div className="flex min-h-[48px] items-center justify-end">{iconButtonsNode}</div>
-          )}
-        </div>
-      </header>
-
-      {isRenameOpen && <RenameLibraryModal onClose={closeRename} />}
+        {isRenameOpen && <RenameLibraryModal onClose={closeRename} />}
       </>
     );
   },

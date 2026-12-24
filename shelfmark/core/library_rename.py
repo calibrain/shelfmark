@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -99,13 +100,44 @@ class PlannedRename:
     status: RenameStatus
     detail: str = ""
 
-    def as_dict(self) -> dict[str, str]:
+    def as_dict(self, root: Path | None = None) -> dict[str, str]:
+        """The rename as the preview sends it.
+
+        Both paths are given relative to ``root`` when one is passed: in organize mode
+        the file also moves into subfolders, and a bare file name would hide where it
+        lands.
+        """
+
+        def shown(path: Path | None) -> str:
+            if path is None:
+                return ""
+            if root is not None:
+                try:
+                    return path.relative_to(root).as_posix()
+                except ValueError:
+                    return path.name
+            return path.name
+
         return {
-            "source": self.source.name,
-            "target": self.target.name if self.target else "",
+            "source": shown(self.source),
+            "target": shown(self.target),
             "status": self.status.value,
             "detail": self.detail,
         }
+
+
+def _is_author(node: Element) -> bool:
+    """Whether a creator is the author, rather than someone who worked on the book.
+
+    Illustrators, translators and editors are listed as creators with a role. Naming a
+    file after the illustrator is worse than leaving the year out, so a creator whose
+    role is set to anything but ``aut`` is skipped. A creator with no role at all is
+    taken to be an author, which is what most files do.
+    """
+    for key, value in node.attrib.items():
+        if key.rsplit("}", 1)[-1] == "role":
+            return value.strip().lower() in ("aut", "")
+    return True
 
 
 def _clean(value: str | None) -> str:
@@ -157,7 +189,11 @@ def _epub_metadata(path: Path) -> EmbeddedMetadata | None:
         return _first(metadata, tag)
 
     authors = tuple(
-        name for name in (_text(node) for node in _children(metadata, "creator")) if name
+        name
+        for node in _children(metadata, "creator")
+        if _is_author(node)
+        for name in (_text(node),)
+        if name
     )
     year_match = re.search(r"\d{4}", _text(dc("date")))
 
@@ -223,7 +259,19 @@ def read_embedded_metadata(path: Path) -> EmbeddedMetadata | None:
 
     try:
         metadata = reader(path)
-    except (ElementTree.ParseError, KeyError, OSError, ValueError, zipfile.BadZipFile) as exc:
+    except (
+        ElementTree.ParseError,
+        KeyError,
+        NotImplementedError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as exc:
+        # zipfile lets a damaged entry surface as zlib.error, RuntimeError or
+        # NotImplementedError depending on where it breaks; all of them mean the same
+        # thing here -- this file cannot be read.
         logger.warning("Could not read metadata from %s: %s", path, exc)
         return None
 
@@ -258,8 +306,10 @@ def _candidate_files(folder: Path) -> list[Path]:
     try:
         entries = sorted(folder.iterdir())
     except OSError as exc:
+        # Reporting an empty folder here would tell the admin their books are gone when
+        # the truth is that we could not look. The caller answers with an error.
         logger.warning("Could not list %s: %s", folder, exc)
-        return []
+        raise
     return [entry for entry in entries if entry.is_file() and not entry.name.startswith(".")]
 
 
@@ -404,19 +454,19 @@ def _move_without_replacing(source: Path, target: Path) -> None:
         os.link(source, target)
     except FileExistsError:
         raise
-    except (OSError, NotImplementedError):
+    except OSError, NotImplementedError:
         if target.exists():
             raise FileExistsError(f"target exists: {target}") from None
-        os.rename(source, target)
+        source.rename(target)
     else:
         try:
-            os.unlink(source)
+            source.unlink()
         except OSError:
             # The new name is in place but the old one could not be removed -- a writable
             # subdirectory under a read-only source folder does it. Two names for one
             # file is worse than the rename not happening, so the link is taken back.
             try:
-                os.unlink(target)
+                target.unlink()
             except OSError:
                 logger.warning("Could not undo the link at %s after a failed rename", target)
             raise

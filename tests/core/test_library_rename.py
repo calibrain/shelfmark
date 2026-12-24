@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -280,16 +280,16 @@ def test_move_takes_the_link_back_when_the_source_cannot_be_removed(
     source = tmp_path / "book.epub"
     source.write_bytes(b"original")
     target = tmp_path / "Named.epub"
-    real_unlink = os.unlink
+    real_unlink = Path.unlink
     calls = {"n": 0}
 
-    def failing_once(path):
+    def failing_once(self, missing_ok: bool = False):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise PermissionError(13, "denied", str(path))
-        return real_unlink(path)
+            raise PermissionError(13, "denied", str(self))
+        return real_unlink(self, missing_ok=missing_ok)
 
-    monkeypatch.setattr(library_rename.os, "unlink", failing_once)
+    monkeypatch.setattr(Path, "unlink", failing_once)
 
     with pytest.raises(PermissionError):
         library_rename._move_without_replacing(source, target)
@@ -318,6 +318,72 @@ def test_case_sensitivity_comes_from_the_folder(tmp_path: Path) -> None:
     # The probe compares the folder with its own name in the other case, so it answers
     # from the filesystem rather than the platform.
     assert isinstance(library_rename._ignores_case(folder), bool)
+
+
+def test_only_the_author_goes_into_the_name(tmp_path: Path) -> None:
+    """Illustrators and translators are creators too, and would take the author's place."""
+    opf = _opf(title="The Tombs of Atuan").replace(
+        "<dc:creator>Ursula K. Le Guin</dc:creator>",
+        '<dc:creator opf:role="ill">Pauline Baynes</dc:creator>'
+        '<dc:creator opf:role="aut">Ursula K. Le Guin</dc:creator>'
+        '<dc:creator opf:role="trl">Someone Else</dc:creator>',
+    )
+    source = _write_epub(tmp_path / "book.epub", opf)
+
+    metadata = read_embedded_metadata(source)
+
+    assert metadata is not None
+    assert metadata.authors == ("Ursula K. Le Guin",)
+
+
+def test_creator_without_a_role_is_still_an_author(tmp_path: Path) -> None:
+    source = _epub(tmp_path / "book.epub")
+
+    metadata = read_embedded_metadata(source)
+
+    assert metadata is not None
+    assert metadata.authors == ("Ursula K. Le Guin",)
+
+
+def test_a_damaged_archive_is_reported_rather_than_raising(tmp_path: Path, monkeypatch) -> None:
+    source = _epub(tmp_path / "book.epub")
+
+    def broken(_path):
+        raise zlib.error("invalid distance too far back")
+
+    monkeypatch.setattr(library_rename, "_epub_metadata", broken)
+
+    assert read_embedded_metadata(source) is None
+
+
+def test_a_folder_that_cannot_be_listed_is_an_error(tmp_path: Path, monkeypatch) -> None:
+    folder = tmp_path / "library"
+    folder.mkdir()
+    original = Path.iterdir
+
+    def refuse(self):
+        if self == folder:
+            raise PermissionError(13, "denied", str(self))
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+
+    with pytest.raises(OSError):
+        plan_renames(folder, template="{title}")
+
+
+def test_preview_shows_where_the_file_lands(tmp_path: Path) -> None:
+    """In organize mode the file also moves into folders, so the name alone is not enough."""
+    item = PlannedRename(
+        tmp_path / "book.epub",
+        tmp_path / "Ursula K. Le Guin" / "Earthsea" / "A Wizard of Earthsea.epub",
+        RenameStatus.RENAME,
+    )
+
+    shown = item.as_dict(tmp_path)
+
+    assert shown["target"] == "Ursula K. Le Guin/Earthsea/A Wizard of Earthsea.epub"
+    assert shown["source"] == "book.epub"
 
 
 if __name__ == "__main__":

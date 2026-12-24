@@ -19,6 +19,7 @@ from flask import jsonify, request, session
 
 from shelfmark.core import library_rename
 from shelfmark.core.logger import setup_logger
+from shelfmark.download.fs import run_blocking_io
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -96,8 +97,11 @@ def register_rename_routes(
 
         template, word_separator = _settings()
         try:
-            items = library_rename.plan_renames(
-                folder, template=template, word_separator=word_separator
+            items = run_blocking_io(
+                library_rename.plan_renames,
+                folder,
+                template=template,
+                word_separator=word_separator,
             )
         except OSError as exc:
             logger.error_trace(f"Rename preview failed for {folder}: {exc}")
@@ -107,7 +111,7 @@ def register_rename_routes(
             {
                 "folder": str(folder),
                 "template": template,
-                "items": [item.as_dict() for item in items],
+                "items": [item.as_dict(folder) for item in items],
                 "counts": library_rename.summarise(items),
             }
         )
@@ -122,8 +126,11 @@ def register_rename_routes(
 
         template, word_separator = _settings()
         try:
-            items = library_rename.apply_renames(
-                folder, template=template, word_separator=word_separator
+            items = run_blocking_io(
+                library_rename.apply_renames,
+                folder,
+                template=template,
+                word_separator=word_separator,
             )
         except OSError as exc:
             logger.error_trace(f"Rename failed for {folder}: {exc}")
@@ -133,7 +140,7 @@ def register_rename_routes(
             {
                 "folder": str(folder),
                 "template": template,
-                "items": [item.as_dict() for item in items],
+                "items": [item.as_dict(folder) for item in items],
                 "counts": library_rename.summarise(items),
             }
         )
