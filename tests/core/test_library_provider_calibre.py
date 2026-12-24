@@ -474,6 +474,32 @@ def test_series_metadata_and_printing_words_in_the_title_do_not_hide_the_book(
     assert _owned(entries, "Kiss the Girls", "James Patterson") == "owned"
 
 
+def test_a_series_and_volume_in_the_searched_title_do_not_hide_an_owned_book(
+    tmp_path: Path, calibre_library: Callable[..., Path]
+) -> None:
+    path = tmp_path / "metadata.db"
+    _library_with(
+        path,
+        [
+            (1, "This Inevitable Ruin", "Matt Dinniman", "Dungeon Crawler Carl"),
+            (2, "Dungeon Crawler Carl (Books 4-6)", "Matt Dinniman", "Dungeon Crawler Carl"),
+        ],
+    )
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE books SET series_index = 7 WHERE id = 1")
+    conn.execute("UPDATE books SET series_index = 2 WHERE id = 2")
+    conn.commit()
+    conn.close()
+    calibre_library(path=path, create=False)
+    entries = calibre.CalibreLibrary().fetch_entries()
+
+    title = "This Inevitable Ruin: Dungeon Crawler Carl, Book"
+    assert _owned(entries, f"{title} 7", "Matt Dinniman") == "owned"
+    assert _owned(entries, f"{title} 6", "Matt Dinniman") is None
+    # Second on the shelf, but a set of several volumes rather than the second one.
+    assert _owned(entries, "Dungeon Crawler Carl, Book 2", "Matt Dinniman") is None
+
+
 def test_entries_carry_the_series_its_position_and_the_first_author(
     tmp_path: Path, calibre_library: Callable[..., Path]
 ) -> None:

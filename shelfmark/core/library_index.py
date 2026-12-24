@@ -21,12 +21,16 @@ from typing import TYPE_CHECKING, Any
 from shelfmark.core.library_providers import all_providers
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.text_match import (
+    PACKAGING_MARKERS,
     author_surname,
     bundle_markers,
     extra_work_tokens,
+    is_bundle_title,
     isbn_variants,
+    numeral_tokens,
     significant_tokens,
     significant_tokens_match,
+    split_volume_suffix,
 )
 
 if TYPE_CHECKING:
@@ -240,6 +244,40 @@ def _text_match(query: MatchQuery, entry: LibraryEntry, title_toks: list[str]) -
     return "owned"
 
 
+def _is_volume(
+    query: MatchQuery, entry: LibraryEntry, title_toks: list[str], number: float
+) -> bool:
+    """Whether the "Book ``number``" that ``query``'s title ends in is this entry's position.
+
+    The title has to name the entry's series as well, or the number may count something
+    else: "War and Peace, Book 1" is not the first of "Penguin Classics". A set filed at
+    that position ("Books 4-6" as the second) is not that volume either, and a number in
+    the entry's own title outranks the position, which Calibre sets to 1 by default. Every
+    other word has to be on the shelf too: one missing word can name a spin-off ("Ex").
+    """
+    if entry.series_index != number:
+        return False
+    # The entry's own marker is compared by itself: a number word in the work title
+    # ("Two Worlds, Vol. 2") must not stand in for the volume asked for.
+    own = split_volume_suffix(entry.title)
+    if own is not None and own[1] != number:
+        return False
+    series_toks = set(significant_tokens(entry.series_name)) - PACKAGING_MARKERS
+    # Its own marker was compared above, so "Vol. 3.50" is not read as the numbers 3 and 50.
+    rest = own[0] if own else entry.title
+    shelf_numbers = {tok for tok in numeral_tokens(rest) if tok.isdigit()}
+    # The title rule lets a two-letter word pass, and "Ex" is a spin-off of its own.
+    short_words = {tok for tok in significant_tokens(rest) if len(tok) == 2 and not tok.isdigit()}
+    return (
+        bool(series_toks)
+        and short_words - set(entry.context_tokens) <= set(title_toks)
+        and series_toks <= set(title_toks)
+        and significant_tokens_match(title_toks, entry.tokens, 1.0)
+        and shelf_numbers <= set(numeral_tokens(query.title))
+        and not is_bundle_title(entry.title, query.title)
+    )
+
+
 def find_match(query: MatchQuery, entries: list[LibraryEntry]) -> tuple[str, LibraryEntry] | None:
     """The entry holding ``query`` and how: ``("owned", entry)``, ``("collection", entry)``.
 
@@ -253,8 +291,14 @@ def find_match(query: MatchQuery, entries: list[LibraryEntry]) -> tuple[str, Lib
 
     collection: tuple[str, LibraryEntry] | None = None
     title_toks = significant_tokens(query.title)
+    # "This Inevitable Ruin: Dungeon Crawler Carl, Book 7": a shelf keeps the 7 as the
+    # book's series position, not among its words, so the marker is compared with that.
+    main_title, number = split_volume_suffix(query.title) or ("", None)
+    main_toks = significant_tokens(main_title)
     for entry in entries:
         kind = _text_match(query, entry, title_toks)
+        if kind is None and number is not None and _is_volume(query, entry, main_toks, number):
+            kind = _text_match(query, entry, main_toks)
         if kind == "owned":
             return "owned", entry
         if kind == "collection":
