@@ -17,6 +17,49 @@ import { isRecord } from '../utils/objectHelpers';
 import { getActivityErrorMessage } from './useActivity.helpers.js';
 
 const HISTORY_PAGE_SIZE = 50;
+const HISTORY_FETCH_LIMIT = 5000;
+
+interface HistoryWindow {
+  rows: ActivityHistoryItem[];
+  hasMore: boolean;
+}
+
+const loadHistoryWindow = async (
+  limit: number,
+  isCancelled: () => boolean,
+): Promise<HistoryWindow | null> => {
+  const collected: ActivityHistoryItem[] = [];
+  let offset = 0;
+  let remaining = limit;
+  let hasMore = false;
+
+  const fetchNextPage = async (): Promise<boolean> => {
+    if (remaining <= 0) {
+      return true;
+    }
+    const pageLimit = Math.min(HISTORY_FETCH_LIMIT, remaining);
+    const page = await listActivityHistory(pageLimit, offset);
+    if (isCancelled()) {
+      return false;
+    }
+    const normalizedPage = Array.isArray(page) ? page : [];
+    collected.push(...normalizedPage);
+    offset += normalizedPage.length;
+    if (normalizedPage.length < pageLimit) {
+      hasMore = false;
+      return true;
+    }
+    remaining -= normalizedPage.length;
+    if (remaining <= 0) {
+      hasMore = true;
+      return true;
+    }
+    return fetchNextPage();
+  };
+
+  const completed = await fetchNextPage();
+  return completed ? { rows: collected, hasMore } : null;
+};
 
 const parseTimestamp = (value: string | null | undefined, fallback: number = 0): number => {
   if (!value) {
@@ -309,11 +352,13 @@ export const useActivity = ({
   const historyRequestIdRef = useRef(0);
   const historyWindowSizeRef = useRef(0);
   const pendingLoadMoreRef = useRef(false);
+  const historyRefreshQueuedRef = useRef(false);
 
   const resetActivityHistory = useCallback(() => {
     historyRequestIdRef.current += 1;
     historyWindowSizeRef.current = 0;
     pendingLoadMoreRef.current = false;
+    historyRefreshQueuedRef.current = false;
     setActivityHistoryRows([]);
     setActivityHistoryOffset(0);
     setActivityHistoryHasMore(false);
@@ -370,25 +415,28 @@ export const useActivity = ({
 
     const requestId = ++historyRequestIdRef.current;
     const pendingLoadMore = pendingLoadMoreRef.current;
-    pendingLoadMoreRef.current = false;
     const loadedWindowSize = Math.max(
       HISTORY_PAGE_SIZE,
       historyWindowSizeRef.current + (pendingLoadMore ? HISTORY_PAGE_SIZE : 0),
     );
     setActivityHistoryLoading(true);
     try {
-      const rows = await listActivityHistory(loadedWindowSize, 0);
-      if (requestId !== historyRequestIdRef.current) {
+      const historyWindow = await loadHistoryWindow(
+        loadedWindowSize,
+        () => requestId !== historyRequestIdRef.current,
+      );
+      if (!historyWindow) {
         return;
       }
-      const normalizedRows = Array.isArray(rows) ? rows : [];
-      historyWindowSizeRef.current = normalizedRows.length;
-      setActivityHistoryRows(normalizedRows);
-      setActivityHistoryOffset(normalizedRows.length);
-      setActivityHistoryHasMore(normalizedRows.length === loadedWindowSize);
+      pendingLoadMoreRef.current = false;
+      historyWindowSizeRef.current = historyWindow.rows.length;
+      setActivityHistoryRows(historyWindow.rows);
+      setActivityHistoryOffset(historyWindow.rows.length);
+      setActivityHistoryHasMore(historyWindow.hasMore);
       setActivityHistoryLoaded(true);
     } catch (error) {
       if (requestId === historyRequestIdRef.current) {
+        historyRefreshQueuedRef.current = false;
         console.warn('Failed to refresh activity history:', error);
       }
     } finally {
@@ -460,6 +508,8 @@ export const useActivity = ({
       void refreshActivitySnapshot();
       if (activityHistoryLoaded) {
         void refreshActivityHistory();
+      } else if (activityHistoryLoading) {
+        historyRefreshQueuedRef.current = true;
       }
     };
     const refreshWhenVisible = () => {
@@ -482,11 +532,20 @@ export const useActivity = ({
     };
   }, [
     activityHistoryLoaded,
+    activityHistoryLoading,
     isAuthenticated,
     refreshActivitySnapshot,
     refreshActivityHistory,
     socket,
   ]);
+
+  useEffect(() => {
+    if (!activityHistoryLoaded || activityHistoryLoading || !historyRefreshQueuedRef.current) {
+      return;
+    }
+    historyRefreshQueuedRef.current = false;
+    void refreshActivityHistory();
+  }, [activityHistoryLoaded, activityHistoryLoading, refreshActivityHistory]);
 
   const requestItems = useMemo(
     () =>
@@ -511,10 +570,13 @@ export const useActivity = ({
 
   const refreshHistoryIfLoaded = useCallback(() => {
     if (!activityHistoryLoaded) {
+      if (activityHistoryLoading) {
+        historyRefreshQueuedRef.current = true;
+      }
       return;
     }
     void refreshActivityHistory();
-  }, [activityHistoryLoaded, refreshActivityHistory]);
+  }, [activityHistoryLoaded, activityHistoryLoading, refreshActivityHistory]);
 
   const dismissItems = useCallback(
     (items: ActivityDismissPayload[], optimisticKeys: string[], errorMessage: string) => {
