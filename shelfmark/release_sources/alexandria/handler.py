@@ -38,7 +38,9 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 _MIN_VALID_FILE_SIZE = 10 * 1024
-_CHUNK_SIZE = 256 * 1024
+# Small reads: requests.iter_content can wait for the full chunk size before yielding, so
+# a large chunk delays both the cancel check and the activity report on slow transfers.
+_CHUNK_SIZE = 4 * 1024
 # While streaming, report received bytes often enough to keep the orchestrator's stall
 # watchdog satisfied on a slow-but-moving transfer.
 _ACTIVITY_REPORT_BYTES = 1024 * 1024
@@ -281,13 +283,12 @@ class AlexandriaHandler(DownloadHandler):
             self._remove_staged(path)
 
     def post_process_cleanup(self, task: DownloadTask, *, success: bool) -> None:
-        """Remove the attempt's private staging dir once a successful import moved the file out.
+        """Remove the attempt's private staging dir once its file is no longer needed.
 
-        Only an empty directory is removed: a failed import keeps the staged file for a
-        retry, and the post-processing pipeline may still hold files there.
+        Runs after a successful import or a cancellation during post-processing. Only an
+        empty directory is removed: a failed import keeps the staged file for a retry, and
+        ``rmdir`` leaves any nonempty directory (with those files) intact.
         """
-        if not success:
-            return
         staged = task.staged_path
         if not isinstance(staged, str) or not staged:
             return

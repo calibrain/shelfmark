@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 
 from shelfmark.core.config import config
@@ -577,7 +578,8 @@ def test_discard_staged_download_removes_only_private_staged_files(tmp_path):
     assert foreign.exists()
 
 
-def test_post_process_cleanup_removes_empty_private_staging_dir(tmp_path):
+@pytest.mark.parametrize("success", [True, False])
+def test_post_process_cleanup_removes_empty_private_staging_dir(tmp_path, success):
     staging_dir = tmp_path / f"alexandria_{_RECORD_ID}_12345678"
     staging_dir.mkdir()
     staged = staging_dir / _STAGED_NAME
@@ -585,7 +587,7 @@ def test_post_process_cleanup_removes_empty_private_staging_dir(tmp_path):
     task.staged_path = str(staged)
 
     with patch.object(alexandria_handler, "TMP_DIR", tmp_path):
-        AlexandriaHandler().post_process_cleanup(task, success=True)
+        AlexandriaHandler().post_process_cleanup(task, success=success)
 
     assert not staging_dir.exists()
 
@@ -624,3 +626,14 @@ def test_post_process_cleanup_ignores_shared_and_foreign_dirs(tmp_path):
 
     assert foreign_dir.exists()
     assert tmp_path.exists()
+
+
+def test_stream_reads_small_chunks_so_slow_transfers_report_activity(tmp_path):
+    stream = _response(body=b"x" * 20480)
+    session = _FakeSession(statuses=[_response(_snapshot(finished=True))], stream=stream)
+
+    result, _, _ = _run(tmp_path, session)
+
+    assert result is not None
+    chunk_size = stream.iter_content.call_args.kwargs["chunk_size"]
+    assert 0 < chunk_size <= 4096
