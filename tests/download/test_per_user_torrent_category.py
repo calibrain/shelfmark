@@ -291,9 +291,6 @@ def test_a_user_who_saves_no_tags_is_sent_an_empty_list(saved_overrides):
     assert _send("qbittorrent", user_id=sam, content_type="ebook")["tags"] == []
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a global audiobook category still beats the user's own book category"
-)
 @pytest.mark.parametrize("client_name", ALL_CLIENTS)
 def test_a_users_own_book_category_beats_the_global_audiobook_category(
     per_user_config, client_name

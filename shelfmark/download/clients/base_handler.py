@@ -454,28 +454,38 @@ class ExternalClientHandler(DownloadHandler, ABC):
             "rtorrent": "RTORRENT_AUDIOBOOK_LABEL",
         }
 
-        def _resolve(config_key: str) -> str | None:
+        def _resolve(config_key: str) -> tuple[str | None, bool]:
+            """The category for the task's user, and whether it is their own override."""
             configured = config.get(config_key, "", user_id=task.user_id)
             normalized = normalize_optional_text(configured)
-            if normalized is not None:
-                return normalized
-            if configured is None:
-                return None
-            return str(configured).strip() or None
+            if normalized is None and configured is not None:
+                normalized = str(configured).strip() or None
+            is_users_own = (
+                task.user_id is not None
+                and config.get_user_override(config_key, user_id=task.user_id) is not None
+            )
+            return normalized, is_users_own
 
+        book_key = book_keys.get(client.name)
         if is_audiobook(task.content_type):
             audiobook_key = audiobook_keys.get(client.name)
             if audiobook_key is None:
                 return None
-            resolved = _resolve(audiobook_key)
-            if resolved is not None:
-                return resolved
-            # Fall through to book category if audiobook category is unset
+            audiobook_category, users_own_audiobook = _resolve(audiobook_key)
+            if users_own_audiobook and audiobook_category is not None:
+                return audiobook_category
+            # A user's own book category beats the global audiobook one: it is how they keep
+            # their downloads apart from everyone else's.
+            if book_key is not None:
+                book_category, users_own_book = _resolve(book_key)
+                if users_own_book and book_category is not None:
+                    return book_category
+            if audiobook_category is not None:
+                return audiobook_category
 
-        book_key = book_keys.get(client.name)
         if book_key is None:
             return None
-        return _resolve(book_key)
+        return _resolve(book_key)[0]
 
     def _get_tags_for_task(self, client: DownloadClient, task: DownloadTask) -> object:
         """Get the task user's qBittorrent tags, or None for a client without tags."""
