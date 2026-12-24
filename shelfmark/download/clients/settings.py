@@ -748,7 +748,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="QBITTORRENT_CATEGORY",
             label="Book Category",
-            description="Category to assign to book downloads in qBittorrent",
+            description="Category to assign to book downloads in qBittorrent. An admin can set a different one per user.",
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
@@ -757,7 +757,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="QBITTORRENT_CATEGORY_AUDIOBOOK",
             label="Audiobook Category",
-            description="Category for audiobook downloads. Leave empty to use the book category.",
+            description="Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
@@ -803,7 +803,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TagListField(
             key="QBITTORRENT_TAG",
             label="Tags",
-            description="Tag(s) to assign to qBittorrent downloads. Leave empty for no tags.",
+            description="Tag(s) to assign to qBittorrent downloads. Leave empty for no tags. An admin can set different ones per user.",
             placeholder="",
             default=[],
             normalize_urls=False,
@@ -844,7 +844,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="TRANSMISSION_CATEGORY",
             label="Book Label",
-            description="Label to assign to book downloads in Transmission",
+            description="Label to assign to book downloads in Transmission. An admin can set a different one per user.",
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "transmission"},
@@ -853,7 +853,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="TRANSMISSION_CATEGORY_AUDIOBOOK",
             label="Audiobook Label",
-            description="Label for audiobook downloads. Leave empty to use the book label.",
+            description="Label for audiobook downloads. Leave empty to use the book label. An admin can set a different one per user.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "transmission"},
@@ -930,7 +930,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="DELUGE_CATEGORY",
             label="Book Label",
-            description="Label to assign to book downloads in Deluge",
+            description="Label to assign to book downloads in Deluge. An admin can set a different one per user.",
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "deluge"},
@@ -939,7 +939,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="DELUGE_CATEGORY_AUDIOBOOK",
             label="Audiobook Label",
-            description="Label for audiobook downloads. Leave empty to use the book label.",
+            description="Label for audiobook downloads. Leave empty to use the book label. An admin can set a different one per user.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "deluge"},
@@ -1013,7 +1013,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="RTORRENT_LABEL",
             label="Book Label",
-            description="Label to assign to ebook downloads in rTorrent",
+            description="Label to assign to ebook downloads in rTorrent. An admin can set a different one per user.",
             placeholder="cwabd",
             default="cwabd",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "rtorrent"},
@@ -1022,7 +1022,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="RTORRENT_AUDIOBOOK_LABEL",
             label="Audiobook Label",
-            description="Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set)",
+            description="Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set). An admin can set a different one per user.",
             placeholder="audiobooks",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "rtorrent"},
             user_overridable=True,
@@ -1195,7 +1195,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="NZBGET_CATEGORY",
             label="Book Category",
-            description="Category to assign to book downloads in NZBGet",
+            description="Category to assign to book downloads in NZBGet. An admin can set a different one per user.",
             placeholder="Books",
             default="Books",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
@@ -1204,7 +1204,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="NZBGET_CATEGORY_AUDIOBOOK",
             label="Audiobook Category",
-            description="Category for audiobook downloads. Leave empty to use the book category.",
+            description="Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
@@ -1235,7 +1235,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="SABNZBD_CATEGORY",
             label="Book Category",
-            description="Category to assign to book downloads in SABnzbd",
+            description="Category to assign to book downloads in SABnzbd. An admin can set a different one per user.",
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "sabnzbd"},
@@ -1244,7 +1244,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         TextField(
             key="SABNZBD_CATEGORY_AUDIOBOOK",
             label="Audiobook Category",
-            description="Category for audiobook downloads. Leave empty to use the book category.",
+            description="Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "sabnzbd"},

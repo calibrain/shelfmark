@@ -2384,18 +2384,18 @@ How long to keep cached search results before they expire.
 | `QBITTORRENT_USERNAME` | qBittorrent Web UI username | string | _none_ |
 | `QBITTORRENT_PASSWORD` | qBittorrent Web UI password | string (secret) | _none_ |
 | `QBITTORRENT_API_KEY` | Found in qBittorrent: Options > Web UI > API Key (qBittorrent 5.2.0+). Used instead of the username and password when set. | string (secret) | _none_ |
-| `QBITTORRENT_CATEGORY` | Category to assign to book downloads in qBittorrent | string | `books` |
-| `QBITTORRENT_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. | string | _empty string_ |
+| `QBITTORRENT_CATEGORY` | Category to assign to book downloads in qBittorrent. An admin can set a different one per user. | string | `books` |
+| `QBITTORRENT_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user. | string | _empty string_ |
 | `QBITTORRENT_SEPARATE_DOWNLOAD_DIRS` | Download books and audiobooks to different directories instead of one shared directory. | boolean | `false` |
 | `QBITTORRENT_DOWNLOAD_DIR` | Server-side directory where torrents are downloaded (optional, uses qBittorrent default if not specified) | string | _none_ |
 | `QBITTORRENT_DOWNLOAD_DIR_BOOK` | Server-side directory where book torrents are downloaded (optional, uses qBittorrent default if not specified) | string | _none_ |
 | `QBITTORRENT_DOWNLOAD_DIR_AUDIOBOOK` | Server-side directory where audiobook torrents are downloaded (optional, uses qBittorrent default if not specified) | string | _none_ |
-| `QBITTORRENT_TAG` | Tag(s) to assign to qBittorrent downloads. Leave empty for no tags. | string (comma-separated) | _empty list_ |
+| `QBITTORRENT_TAG` | Tag(s) to assign to qBittorrent downloads. Leave empty for no tags. An admin can set different ones per user. | string (comma-separated) | _empty list_ |
 | `TRANSMISSION_URL` | URL of your Transmission instance (use https:// for TLS). Without a port, https uses 443 and http uses 9091, so add :9091 to an https URL served on 9091 | string | _none_ |
 | `TRANSMISSION_USERNAME` | Transmission RPC username (if authentication enabled) | string | _none_ |
 | `TRANSMISSION_PASSWORD` | Transmission RPC password | string (secret) | _none_ |
-| `TRANSMISSION_CATEGORY` | Label to assign to book downloads in Transmission | string | `books` |
-| `TRANSMISSION_CATEGORY_AUDIOBOOK` | Label for audiobook downloads. Leave empty to use the book label. | string | _empty string_ |
+| `TRANSMISSION_CATEGORY` | Label to assign to book downloads in Transmission. An admin can set a different one per user. | string | `books` |
+| `TRANSMISSION_CATEGORY_AUDIOBOOK` | Label for audiobook downloads. Leave empty to use the book label. An admin can set a different one per user. | string | _empty string_ |
 | `TRANSMISSION_SEPARATE_DOWNLOAD_DIRS` | Download books and audiobooks to different directories instead of one shared directory. | boolean | `false` |
 | `TRANSMISSION_DOWNLOAD_DIR` | Server-side directory where torrents are downloaded (optional, uses Transmission default if not specified) | string | _none_ |
 | `TRANSMISSION_DOWNLOAD_DIR_BOOK` | Server-side directory where book torrents are downloaded (optional, uses Transmission default if not specified) | string | _none_ |
@@ -2403,8 +2403,8 @@ How long to keep cached search results before they expire.
 | `DELUGE_HOST` | Hostname/IP or full URL of your Deluge Web UI (deluge-web) | string | `localhost` |
 | `DELUGE_PORT` | Deluge Web UI port (default: 8112) | string | `8112` |
 | `DELUGE_PASSWORD` | Deluge Web UI password (default: deluge) | string (secret) | _none_ |
-| `DELUGE_CATEGORY` | Label to assign to book downloads in Deluge | string | `books` |
-| `DELUGE_CATEGORY_AUDIOBOOK` | Label for audiobook downloads. Leave empty to use the book label. | string | _empty string_ |
+| `DELUGE_CATEGORY` | Label to assign to book downloads in Deluge. An admin can set a different one per user. | string | `books` |
+| `DELUGE_CATEGORY_AUDIOBOOK` | Label for audiobook downloads. Leave empty to use the book label. An admin can set a different one per user. | string | _empty string_ |
 | `DELUGE_SEPARATE_DOWNLOAD_DIRS` | Download books and audiobooks to different directories instead of one shared directory. | boolean | `false` |
 | `DELUGE_DOWNLOAD_DIR` | Server-side directory where torrents are downloaded (optional, uses Deluge default if not specified) | string | _none_ |
 | `DELUGE_DOWNLOAD_DIR_BOOK` | Server-side directory where book torrents are downloaded (optional, uses Deluge default if not specified) | string | _none_ |
@@ -2412,8 +2412,8 @@ How long to keep cached search results before they expire.
 | `RTORRENT_URL` | XML-RPC URL of your rTorrent instance | string | _none_ |
 | `RTORRENT_USERNAME` | HTTP Basic auth username (if authentication enabled) | string | _none_ |
 | `RTORRENT_PASSWORD` | HTTP Basic auth password | string (secret) | _none_ |
-| `RTORRENT_LABEL` | Label to assign to ebook downloads in rTorrent | string | `cwabd` |
-| `RTORRENT_AUDIOBOOK_LABEL` | Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set) | string | _none_ |
+| `RTORRENT_LABEL` | Label to assign to ebook downloads in rTorrent. An admin can set a different one per user. | string | `cwabd` |
+| `RTORRENT_AUDIOBOOK_LABEL` | Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set). An admin can set a different one per user. | string | _none_ |
 | `RTORRENT_SEPARATE_DOWNLOAD_DIRS` | Download books and audiobooks to different directories instead of one shared directory. | boolean | `false` |
 | `RTORRENT_DOWNLOAD_DIR` | Server-side directory where torrents are downloaded (optional, uses rTorrent default if not specified) | string | _none_ |
 | `RTORRENT_DOWNLOAD_DIR_BOOK` | Server-side directory where book torrents are downloaded (optional, uses rTorrent default if not specified) | string | _none_ |
@@ -2428,12 +2428,12 @@ How long to keep cached search results before they expire.
 | `NZBGET_URL` | URL of your NZBGet instance | string | _none_ |
 | `NZBGET_USERNAME` | NZBGet control username | string | `nzbget` |
 | `NZBGET_PASSWORD` | NZBGet control password | string (secret) | _none_ |
-| `NZBGET_CATEGORY` | Category to assign to book downloads in NZBGet | string | `Books` |
-| `NZBGET_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. | string | _empty string_ |
+| `NZBGET_CATEGORY` | Category to assign to book downloads in NZBGet. An admin can set a different one per user. | string | `Books` |
+| `NZBGET_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user. | string | _empty string_ |
 | `SABNZBD_URL` | URL of your SABnzbd instance | string | _none_ |
 | `SABNZBD_API_KEY` | Found in SABnzbd: Config > General > API Key | string (secret) | _none_ |
-| `SABNZBD_CATEGORY` | Category to assign to book downloads in SABnzbd | string | `books` |
-| `SABNZBD_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. | string | _empty string_ |
+| `SABNZBD_CATEGORY` | Category to assign to book downloads in SABnzbd. An admin can set a different one per user. | string | `books` |
+| `SABNZBD_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user. | string | _empty string_ |
 | `PROWLARR_USENET_ACTION` | Move deletes the job from your usenet client after import; Copy keeps it in the client | string (choice) | `move` |
 
 <details>
@@ -2534,7 +2534,7 @@ Found in qBittorrent: Options > Web UI > API Key (qBittorrent 5.2.0+). Used inst
 
 **Book Category**
 
-Category to assign to book downloads in qBittorrent
+Category to assign to book downloads in qBittorrent. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** `books`
@@ -2543,7 +2543,7 @@ Category to assign to book downloads in qBittorrent
 
 **Audiobook Category**
 
-Category for audiobook downloads. Leave empty to use the book category.
+Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** _empty string_
@@ -2588,7 +2588,7 @@ Server-side directory where audiobook torrents are downloaded (optional, uses qB
 
 **Tags**
 
-Tag(s) to assign to qBittorrent downloads. Leave empty for no tags.
+Tag(s) to assign to qBittorrent downloads. Leave empty for no tags. An admin can set different ones per user.
 
 - **Type:** string (comma-separated)
 - **Default:** _empty list_
@@ -2624,7 +2624,7 @@ Transmission RPC password
 
 **Book Label**
 
-Label to assign to book downloads in Transmission
+Label to assign to book downloads in Transmission. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** `books`
@@ -2633,7 +2633,7 @@ Label to assign to book downloads in Transmission
 
 **Audiobook Label**
 
-Label for audiobook downloads. Leave empty to use the book label.
+Label for audiobook downloads. Leave empty to use the book label. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** _empty string_
@@ -2705,7 +2705,7 @@ Deluge Web UI password (default: deluge)
 
 **Book Label**
 
-Label to assign to book downloads in Deluge
+Label to assign to book downloads in Deluge. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** `books`
@@ -2714,7 +2714,7 @@ Label to assign to book downloads in Deluge
 
 **Audiobook Label**
 
-Label for audiobook downloads. Leave empty to use the book label.
+Label for audiobook downloads. Leave empty to use the book label. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** _empty string_
@@ -2786,7 +2786,7 @@ HTTP Basic auth password
 
 **Book Label**
 
-Label to assign to ebook downloads in rTorrent
+Label to assign to ebook downloads in rTorrent. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** `cwabd`
@@ -2795,7 +2795,7 @@ Label to assign to ebook downloads in rTorrent
 
 **Audiobook Label**
 
-Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set)
+Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set). An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** _none_
@@ -2936,7 +2936,7 @@ NZBGet control password
 
 **Book Category**
 
-Category to assign to book downloads in NZBGet
+Category to assign to book downloads in NZBGet. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** `Books`
@@ -2945,7 +2945,7 @@ Category to assign to book downloads in NZBGet
 
 **Audiobook Category**
 
-Category for audiobook downloads. Leave empty to use the book category.
+Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** _empty string_
@@ -2972,7 +2972,7 @@ Found in SABnzbd: Config > General > API Key
 
 **Book Category**
 
-Category to assign to book downloads in SABnzbd
+Category to assign to book downloads in SABnzbd. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** `books`
@@ -2981,7 +2981,7 @@ Category to assign to book downloads in SABnzbd
 
 **Audiobook Category**
 
-Category for audiobook downloads. Leave empty to use the book category.
+Category for audiobook downloads. Leave empty to use the book category. An admin can set a different one per user.
 
 - **Type:** string
 - **Default:** _empty string_
