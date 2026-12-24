@@ -355,6 +355,17 @@ def test_a_blank_audiobook_override_is_unset(per_user_config, client_name):
     )
 
 
+@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+def test_a_blank_book_override_is_unset(per_user_config, client_name):
+    """Sam saved a blank book category: his ebooks go to the global one, not to no category."""
+    global_values, sam_values = per_user_config
+    book_key, _ = _book_and_audiobook_keys(client_name)
+    sam_values[book_key] = "   "
+    # What the handler sends, not the client's own default, which would hide a missing category.
+    sent = _send(client_name, user_id=SAM, content_type="ebook")
+    assert sent["category"] == global_values[book_key]
+
+
 def test_a_book_override_saved_mid_lookup_is_not_mistaken_for_the_global_one(
     per_user_config, monkeypatch
 ):
