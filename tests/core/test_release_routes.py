@@ -151,6 +151,42 @@ class TestDownloadContentType:
         assert resp.status_code == 200
         assert captured["release_data"] == {**payload, "content_type": "audiobook"}
 
+    def test_an_explicit_type_cannot_override_a_single_capability_source(self, client, main_module):
+        payload = {
+            "source": "audio_only",
+            "source_id": "a",
+            "title": "Some Book",
+            "content_type": "ebook",
+        }
+
+        with patch(
+            "shelfmark.core.release_routes.get_source_content_type_capabilities",
+            return_value={"audio_only": {"audiobook"}},
+        ):
+            resp, captured = _download(client, main_module, payload)
+
+        assert resp.status_code == 200
+        assert captured["release_data"] == {**payload, "content_type": "audiobook"}
+
+    def test_an_explicit_type_inside_extra_cannot_override_a_single_capability_source(
+        self, client, main_module
+    ):
+        payload = {
+            "source": "audio_only",
+            "source_id": "a",
+            "title": "Some Book",
+            "extra": {"content_type": "ebook"},
+        }
+
+        with patch(
+            "shelfmark.core.release_routes.get_source_content_type_capabilities",
+            return_value={"audio_only": {"audiobook"}},
+        ):
+            resp, captured = _download(client, main_module, payload)
+
+        assert resp.status_code == 200
+        assert captured["release_data"]["content_type"] == "audiobook"
+
 
 class TestDownloadPolicyAndFailures:
     def _post_with_policy(self, client, main_module, policy: dict):
@@ -210,6 +246,38 @@ class TestDownloadPolicyAndFailures:
             )
 
         assert resp.status_code == 200
+
+    def test_ebook_policy_does_not_authorize_a_spoofed_single_capability_source(
+        self, client, main_module
+    ):
+        _login_user(client, main_module)
+
+        with (
+            patch.object(main_module, "get_auth_mode", return_value="builtin"),
+            patch.object(
+                main_module,
+                "load_users_request_policy_settings",
+                return_value=_policy(default_ebook="download", default_audiobook="blocked"),
+            ),
+            patch(
+                "shelfmark.core.release_routes.get_source_content_type_capabilities",
+                return_value={"audio_only": {"audiobook"}},
+            ),
+            patch.object(main_module.backend, "queue_release") as queue_release,
+        ):
+            resp = client.post(
+                "/api/releases/download",
+                json={
+                    "source": "audio_only",
+                    "source_id": "a",
+                    "title": "Dune",
+                    "content_type": "ebook",
+                },
+            )
+
+        assert resp.status_code == 403
+        assert resp.get_json()["code"] == "policy_blocked"
+        queue_release.assert_not_called()
 
     def test_a_failed_queue_returns_the_reason_with_500(self, client, main_module):
         with (

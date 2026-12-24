@@ -100,14 +100,14 @@ class TestSabnzbdAddNzbContent:
         assert call["url"] == "http://localhost:8080/api"
         assert call["params"]["mode"] == "addfile"
         assert call["params"]["cat"] == "books"
-        assert call["params"]["nzbname"] == "Andy Weir - Project Hail Mary"
+        assert call["params"]["nzbname"] == "Andy Weir - Project Hail Mary [shelfmark-inline]"
         # The archive password travels in the multipart body, never the URL/query string.
         assert "password" not in call["params"]
         assert call["data"] == {"password": "archivepw"}
         assert call["allow_redirects"] is False
         assert "archivepw" not in call["url"]
         filename, content, content_type = call["files"]["name"]
-        assert filename == "Andy Weir - Project Hail Mary.nzb"
+        assert filename == "Andy Weir - Project Hail Mary [shelfmark-inline].nzb"
         assert content == b"<nzb><file/></nzb>"
         assert content_type == "application/x-nzb"
 

@@ -34,6 +34,9 @@ _ENV_KEYS = (
     "HARDCOVER_API_KEY",
     "GOOGLEBOOKS_API_KEY",
     "PROWLARR_ENABLED",
+    "ABOOKLINK_NNTP_HOST",
+    "ABOOKLINK_NNTP_USER",
+    "ABOOKLINK_NNTP_PASS",
 )
 
 
@@ -201,6 +204,64 @@ def test_download_client_pairs_are_checked_per_client(settings_dir):
     saved_clients = _saved_file("prowlarr_clients")
     assert saved_clients["TRANSMISSION_URL"] == "http://other-transmission.example:9091"
     assert saved_clients["QBITTORRENT_PASSWORD"] == "stored-qbit-password"
+
+
+ABOOKLINK_NNTP_SAVED = {
+    "ABOOKLINK_NNTP_HOST": "news.example.net",
+    "ABOOKLINK_NNTP_USER": "reader",
+    "ABOOKLINK_NNTP_PASS": "stored-nntp-password",
+}
+
+
+@pytest.mark.parametrize(
+    "posted",
+    [
+        {"ABOOKLINK_NNTP_HOST": "news.other.example"},
+        {"ABOOKLINK_NNTP_USER": "other-reader"},
+    ],
+)
+def test_changed_abooklink_nntp_destination_asks_for_password(settings_dir, posted):
+    _store("abooklink_config", ABOOKLINK_NNTP_SAVED)
+
+    result = update_settings("abooklink_config", {**posted, "ABOOKLINK_NNTP_PASS": ""})
+
+    assert result["success"] is False
+    assert "NNTP Password" in result["message"]
+    assert _saved_file("abooklink_config") == ABOOKLINK_NNTP_SAVED
+
+
+def test_changed_abooklink_nntp_destination_with_new_password_saves(settings_dir):
+    _store("abooklink_config", ABOOKLINK_NNTP_SAVED)
+
+    result = update_settings(
+        "abooklink_config",
+        {
+            "ABOOKLINK_NNTP_HOST": "news.other.example",
+            "ABOOKLINK_NNTP_USER": "reader",
+            "ABOOKLINK_NNTP_PASS": "new-nntp-password",
+        },
+    )
+
+    assert result["success"] is True
+    saved = _saved_file("abooklink_config")
+    assert saved["ABOOKLINK_NNTP_HOST"] == "news.other.example"
+    assert saved["ABOOKLINK_NNTP_PASS"] == "new-nntp-password"
+
+
+def test_same_abooklink_nntp_destination_keeps_stored_password(settings_dir):
+    _store("abooklink_config", ABOOKLINK_NNTP_SAVED)
+
+    result = update_settings(
+        "abooklink_config",
+        {
+            "ABOOKLINK_NNTP_HOST": "news.example.net",
+            "ABOOKLINK_NNTP_USER": "reader",
+            "ABOOKLINK_NNTP_PASS": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert _saved_file("abooklink_config")["ABOOKLINK_NNTP_PASS"] == "stored-nntp-password"
 
 
 EMAIL_SAVED = {

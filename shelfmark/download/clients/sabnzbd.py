@@ -41,6 +41,9 @@ _SABNZBD_CLIENT_ERRORS = (
 _SabnzbdRequestParam = str | int | float | bool
 _PUBLIC_SUFFIXES = PublicSuffixList()
 _NZB_FETCH_MAX_REDIRECTS = 5
+# Inline (source-built NZB) jobs carry this marker in both their upload filename
+# and SABnzbd job name so URL-based find_existing() cannot adopt them by name.
+_INLINE_JOB_MARKER = "[shelfmark-inline]"
 
 
 def _origin_is_trusted(
@@ -516,11 +519,14 @@ class SABnzbdClient(DownloadClient):
 
         """
         resolved_category = category or self._category
-        nzb_filename = nzb_filename_from_name(name)
+        inline_name = name
+        if _INLINE_JOB_MARKER.casefold() not in name.casefold():
+            inline_name = f"{name} {_INLINE_JOB_MARKER}".strip()
+        nzb_filename = nzb_filename_from_name(inline_name)
         result = self._api_post_file(
             nzb_content,
             nzb_filename,
-            name,
+            inline_name,
             resolved_category,
             password=password,
         )
@@ -747,6 +753,8 @@ class SABnzbdClient(DownloadClient):
                 if slot.get("cat", "") != search_category:
                     continue
                 slot_name = slot.get("filename", "")
+                if _INLINE_JOB_MARKER.casefold() in str(slot_name).casefold():
+                    continue
                 if filename.lower() in slot_name.lower():
                     nzo_id = slot.get("nzo_id")
                     if nzo_id:
@@ -761,6 +769,8 @@ class SABnzbdClient(DownloadClient):
                 if slot.get("category", "") != search_category:
                     continue
                 slot_name = slot.get("name", "")
+                if _INLINE_JOB_MARKER.casefold() in str(slot_name).casefold():
+                    continue
                 if filename.lower() in slot_name.lower():
                     nzo_id = slot.get("nzo_id")
                     if nzo_id:

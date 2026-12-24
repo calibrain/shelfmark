@@ -67,10 +67,22 @@ def _contains_audiobook_format_hint(value: Any) -> bool:
 
 
 def _resolve_release_content_type(data: dict[str, Any], source: Any) -> tuple[str, bool]:
-    """Resolve release content type for policy checks and queue payload normalization."""
+    """Resolve release content type for policy checks and queue payload normalization.
+
+    A source that only supports one content type is authoritative before any
+    caller-supplied value, so a caller cannot pick a less restrictive policy by
+    labelling an audiobook source as an ebook. Returns ``(content_type, applies)``
+    where ``applies`` means the resolved type must be written onto the queued
+    release payload even when the caller supplied a value.
+    """
     extra = data.get("extra")
     if not isinstance(extra, dict):
         extra = {}
+
+    capabilities = get_source_content_type_capabilities()
+    supported = capabilities.get(normalize_source(source))
+    if supported and len(supported) == 1:
+        return normalize_content_type(next(iter(supported))), True
 
     explicit_content_type = data.get("content_type")
     if explicit_content_type is None:
@@ -103,11 +115,6 @@ def _resolve_release_content_type(data: dict[str, Any], source: Any) -> tuple[st
 
     if any(_contains_audiobook_format_hint(candidate) for candidate in candidates):
         return "audiobook", True
-
-    capabilities = get_source_content_type_capabilities()
-    supported = capabilities.get(normalize_source(source))
-    if supported and len(supported) == 1:
-        return normalize_content_type(next(iter(supported))), True
 
     return "ebook", False
 
@@ -546,9 +553,7 @@ def register_release_routes(
                 return jsonify({"error": "source is required"}), 400
 
             source = data["source"]
-            resolved_content_type, inferred_content_type = _resolve_release_content_type(
-                data, source
-            )
+            resolved_content_type, apply_content_type = _resolve_release_content_type(data, source)
             policy_mode = policy.mode_for_current_user(
                 source=source,
                 content_type=resolved_content_type,
@@ -557,7 +562,7 @@ def register_release_routes(
                 return _policy_block_response(policy_mode)
 
             release_payload = data
-            if inferred_content_type and data.get("content_type") is None:
+            if apply_content_type and data.get("content_type") != resolved_content_type:
                 release_payload = dict(data)
                 release_payload["content_type"] = resolved_content_type
 
