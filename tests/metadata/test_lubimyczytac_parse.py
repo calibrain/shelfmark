@@ -1,3 +1,4 @@
+import pytest
 import requests
 
 from shelfmark.core.cache import get_metadata_cache
@@ -98,12 +99,12 @@ def _provider(session):
     return provider
 
 
-def _search_page(start_id: int, author: str = "Sample Author") -> str:
+def _search_page(start_id: int, author: str = "Sample Author", count: int = 10) -> str:
     cards = "".join(
         f'<article class="book-card book-card--l" data-book-id="{book_id}">'
         f'<a class="book-card__title" href="/ksiazka/{book_id}/book-{book_id}">'
         f'Book {book_id}</a><div class="book-card__author">{author}</div></article>'
-        for book_id in range(start_id, start_id + 10)
+        for book_id in range(start_id, start_id + count)
     )
     return f"<html><body>{cards}</body></html>"
 
@@ -199,6 +200,49 @@ class TestLubimyczytacSearch:
         assert [book.provider_id for book in third_page.books] == [
             f"{book_id}--book-{book_id}" for book_id in range(310010, 310015)
         ]
+
+    def test_search_paginated_reports_exhaustion_after_short_source_page(self):
+        get_metadata_cache().clear()
+        session = _Session(
+            {"szukaj/ksiazki": _search_page(320000)},
+            post_pages={"/searcher/getNextResults/ksiazki": _search_page(320010, count=3)},
+        )
+        provider = _provider(session)
+
+        result = provider.search_paginated(MetadataSearchOptions(query="books", page=3, limit=5))
+
+        assert [book.provider_id for book in result.books] == [
+            f"{book_id}--book-{book_id}" for book_id in range(320010, 320013)
+        ]
+        assert result.has_more is False
+
+    def test_search_paginated_raises_when_a_source_page_fetch_fails(self):
+        get_metadata_cache().clear()
+        mixed_author_page = _search_page(330000, "Andrzej Sapkowski").replace(
+            "Andrzej Sapkowski</div>", "Different Author</div>", 6
+        )
+        provider = _provider(_Session({"szukaj/ksiazki": mixed_author_page}))
+
+        with pytest.raises(RuntimeError, match="search page fetch failed"):
+            provider.search_paginated(
+                MetadataSearchOptions(query="Sapkowski", search_type=SearchType.AUTHOR, limit=5)
+            )
+
+    def test_empty_raw_retry_preserves_primary_pagination(self):
+        get_metadata_cache().clear()
+        session = _Session(
+            {
+                "phrase=Ostatnie+%C5%BCyczenie+Anna+Kowalska": "<html><body></body></html>",
+                "phrase=Ostatnie+%C5%BCyczenie": _search_page(340000, "Different Author"),
+            }
+        )
+
+        result = _provider(session).search_paginated(
+            MetadataSearchOptions(query="Ostatnie życzenie Anna Kowalska", limit=40)
+        )
+
+        assert result.books == []
+        assert result.has_more is True
 
     def test_search_by_title_parses_cards(self):
         get_metadata_cache().clear()
@@ -443,7 +487,8 @@ class TestLubimyczytacSearch:
         provider = _provider(session)
         options = MetadataSearchOptions(query="wiedźmin")
 
-        assert provider.search(options) == []
+        with pytest.raises(RuntimeError, match="search page fetch failed"):
+            provider.search(options)
         assert [book.provider_id for book in provider.search(options)] == [
             "123456--wiedzmin-ostatnie-zyczenie",
             "123457--krew-elfow",

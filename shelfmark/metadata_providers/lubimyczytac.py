@@ -363,15 +363,18 @@ class LubimyczytacProvider(MetadataProvider):
             f"{phrase}:{options.search_type.value}:{options.page}:{options.limit}:{fields_key}"
         )
         cached_page = self._search_cached(cache_key, phrase, author, options.page, options.limit)
-        books, source_count = cached_page or ([], 0)
+        if cached_page is None:
+            raise RuntimeError("LubimyCzytać search page fetch failed")
+        books, source_count = cached_page
         has_more = source_count >= 10
         if not books and inferred_author:
             raw_key = f"{cache_key}:raw:{query}"
             raw_page = self._search_cached(raw_key, query, "", options.page, options.limit)
-            books, source_count = raw_page or ([], 0)
-            has_more = source_count >= 10
-            if books:
-                return books[: options.limit], has_more
+            if raw_page is None:
+                raise RuntimeError("LubimyCzytać raw search page fetch failed")
+            raw_books, raw_source_count = raw_page
+            if raw_books:
+                return raw_books[: options.limit], raw_source_count >= 10
         if (
             not title
             or not author
@@ -389,7 +392,9 @@ class LubimyczytacProvider(MetadataProvider):
             options.page,
             options.limit,
         )
-        extra, alternative_source_count = alternative_page or ([], 0)
+        if alternative_page is None:
+            raise RuntimeError("LubimyCzytać alternative search page fetch failed")
+        extra, alternative_source_count = alternative_page
         has_more = has_more or alternative_source_count >= 10
         merged: list[BookMetadata] = []
         seen: set[str] = set()
