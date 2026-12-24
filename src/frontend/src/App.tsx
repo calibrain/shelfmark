@@ -661,16 +661,25 @@ function App() {
   const isDesktopViewport = useMediaQuery('(min-width: 1024px)');
   const openDownloadsSidebar = useCallback(() => {
     setDownloadsSidebarOpen(true);
+    void refreshActivitySnapshot();
     prefetchActivityHistory();
-  }, [prefetchActivityHistory]);
+    refreshHistoryIfLoaded();
+  }, [prefetchActivityHistory, refreshActivitySnapshot, refreshHistoryIfLoaded]);
   const toggleDownloadsSidebar = useCallback(() => {
     if (downloadsSidebarOpen) {
       setDownloadsSidebarOpen(false);
       return;
     }
     setDownloadsSidebarOpen(true);
+    void refreshActivitySnapshot();
     prefetchActivityHistory();
-  }, [downloadsSidebarOpen, prefetchActivityHistory]);
+    refreshHistoryIfLoaded();
+  }, [
+    downloadsSidebarOpen,
+    prefetchActivityHistory,
+    refreshActivitySnapshot,
+    refreshHistoryIfLoaded,
+  ]);
   const headerRef = useCallback((el: HTMLDivElement | null) => {
     if (headerObserverRef.current) {
       headerObserverRef.current.disconnect();
@@ -1177,7 +1186,7 @@ function App() {
       const requestStartedAtSeconds = Date.now() / 1000;
       try {
         await downloadRelease(payload, onBehalfOfUserId);
-        await fetchStatus();
+        await Promise.all([fetchStatus(), refreshActivitySnapshot()]);
         removeBookFromActiveList(book);
       } catch (error) {
         console.error('Download failed:', error);
@@ -1219,6 +1228,7 @@ function App() {
     [
       fetchStatus,
       openRequestConfirmation,
+      refreshActivitySnapshot,
       refreshRequestPolicy,
       removeBookFromActiveList,
       showToast,
@@ -1275,7 +1285,7 @@ function App() {
             onBehalfOfUserId,
           );
         }
-        await fetchStatus();
+        await Promise.all([fetchStatus(), refreshActivitySnapshot()]);
         removeBookFromActiveList(book);
       } catch (error) {
         console.error('Release download failed:', error);
@@ -1357,6 +1367,7 @@ function App() {
       currentStatus.error,
       fetchStatus,
       openRequestConfirmation,
+      refreshActivitySnapshot,
       refreshRequestPolicy,
       removeBookFromActiveList,
       showToast,
@@ -1559,7 +1570,7 @@ function App() {
   const handleRetry = async (id: string) => {
     try {
       await retryDownload(id);
-      await fetchStatus();
+      await Promise.all([fetchStatus(), refreshActivitySnapshot()]);
     } catch (error) {
       console.error('Retry failed:', error);
       showToast('Failed to retry download', 'error');
