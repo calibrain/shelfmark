@@ -22,6 +22,15 @@ export interface ContentTypePreference {
   source: ContentTypeSource;
 }
 
+/** True while the configured content-type default has not been applied yet. */
+export const isContentTypeDefaultPending = (
+  preference: ContentTypePreference,
+  serverDefault: string | null | undefined,
+): boolean =>
+  preference.source === 'unset' &&
+  (serverDefault === 'ebook' || serverDefault === 'audiobook') &&
+  preference.contentType !== serverDefault;
+
 /**
  * Resolve the tab to open on.
  *

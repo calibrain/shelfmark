@@ -321,9 +321,13 @@ function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
 
   // Content type state (ebook vs audiobook) - defined before useSearch since it's passed to it
-  const { contentType, setContentType, combinedMode, setCombinedMode } = useContentTypePreferences(
-    config?.default_content_type,
-  );
+  const {
+    contentType,
+    setContentType,
+    combinedMode,
+    setCombinedMode,
+    contentTypeDefaultPending,
+  } = useContentTypePreferences(config?.default_content_type);
 
   const {
     policy: requestPolicy,
@@ -982,6 +986,12 @@ function App() {
     if (effectiveSearchMode !== 'universal') {
       return;
     }
+    // Wait for the configured content-type default to land before recording the
+    // provider baseline; otherwise the ebook baseline is replaced by the default
+    // provider on the next render and triggers an unwanted search reset.
+    if (contentTypeDefaultPending) {
+      return;
+    }
     if (!metadataProviderBaselineSetRef.current) {
       metadataProviderBaselineSetRef.current = true;
       previousMetadataProviderRef.current = effectiveMetadataProvider;
@@ -996,7 +1006,12 @@ function App() {
     // active. Switching back would revive it and turn the next title search into a series
     // search with no results, so reset provider-scoped search state on every provider change.
     resetProviderScopedSearchState();
-  }, [effectiveMetadataProvider, effectiveSearchMode, resetProviderScopedSearchState]);
+  }, [
+    contentTypeDefaultPending,
+    effectiveMetadataProvider,
+    effectiveSearchMode,
+    resetProviderScopedSearchState,
+  ]);
   const metadataConfigSessionKey =
     isAuthenticated && effectiveSearchMode === 'universal'
       ? `${effectiveContentType}:${effectiveMetadataProvider ?? ''}`

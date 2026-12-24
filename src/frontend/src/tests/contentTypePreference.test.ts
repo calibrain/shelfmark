@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveContentTypePreference } from '../utils/contentTypePreference';
+import {
+  isContentTypeDefaultPending,
+  resolveContentTypePreference,
+} from '../utils/contentTypePreference';
 
 describe('resolveContentTypePreference', () => {
   it('keeps the tab this browser chose, over any configured default', () => {
@@ -58,5 +61,25 @@ describe('resolveContentTypePreference', () => {
       combinedMode: false,
       source: 'unset',
     });
+  });
+});
+
+describe('isContentTypeDefaultPending', () => {
+  it('is true until the configured default replaces the initial ebook fallback', () => {
+    expect(isContentTypeDefaultPending(resolveContentTypePreference(null, null), 'audiobook')).toBe(
+      true,
+    );
+    expect(
+      isContentTypeDefaultPending(resolveContentTypePreference(null, 'audiobook'), 'audiobook'),
+    ).toBe(false);
+  });
+
+  it('does not wait when there is no configured default or the user chose a tab', () => {
+    expect(isContentTypeDefaultPending(resolveContentTypePreference(null, null), null)).toBe(
+      false,
+    );
+    expect(
+      isContentTypeDefaultPending(resolveContentTypePreference('ebook', 'audiobook'), 'audiobook'),
+    ).toBe(false);
   });
 });

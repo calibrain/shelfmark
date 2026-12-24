@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { ContentType } from '../../types';
 import {
   CONTENT_TYPE_STORAGE_KEY,
+  isContentTypeDefaultPending,
   resolveContentTypePreference,
   type ContentTypePreference,
 } from '../../utils/contentTypePreference';
@@ -25,6 +26,7 @@ export const useContentTypePreferences = (
   setContentType: Dispatch<SetStateAction<ContentType>>;
   combinedMode: boolean;
   setCombinedMode: Dispatch<SetStateAction<boolean>>;
+  contentTypeDefaultPending: boolean;
 } => {
   // Both values live in one state object so each setter can derive the other
   // from a pure updater instead of mirroring it into a ref during render.
@@ -79,5 +81,6 @@ export const useContentTypePreferences = (
     setContentType,
     combinedMode,
     setCombinedMode,
+    contentTypeDefaultPending: isContentTypeDefaultPending(preference, serverDefault),
   };
 };
