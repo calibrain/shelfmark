@@ -24,7 +24,7 @@ from shelfmark.core.settings_registry import (
     SettingsField,
     register_settings,
 )
-from shelfmark.download.network import get_ssl_verify
+from shelfmark.download.network import NetworkSession
 from shelfmark.metadata_providers import (
     BookMetadata,
     DisplayField,
@@ -262,7 +262,7 @@ class LubimyczytacProvider(MetadataProvider):
     )
 
     def __init__(self) -> None:
-        self.session = requests.Session()
+        self.session = NetworkSession()
         self.session.headers.update(REQUEST_HEADERS)
 
     def is_available(self) -> bool:
@@ -271,9 +271,7 @@ class LubimyczytacProvider(MetadataProvider):
     def _fetch(self, url: str, timeout: int = 15) -> str | None:
         _rate_limiter.wait_if_needed()
         try:
-            response = self.session.get(
-                url, timeout=timeout, verify=get_ssl_verify(LUBIMYCZYTAC_BASE_URL)
-            )
+            response = self.session.get(url, timeout=timeout)
             response.raise_for_status()
         except requests.Timeout:
             logger.warning("Lubimyczytać.pl request timed out: %s", url)
@@ -298,7 +296,6 @@ class LubimyczytacProvider(MetadataProvider):
                 },
                 headers={"X-Requested-With": "XMLHttpRequest"},
                 timeout=timeout,
-                verify=get_ssl_verify(LUBIMYCZYTAC_BASE_URL),
             )
             response.raise_for_status()
             return response.json()["data"]["content"]
@@ -836,7 +833,6 @@ def _test_lubimyczytac_connection() -> dict[str, Any]:
         response = provider.session.get(
             LUBIMYCZYTAC_SEARCH_URL + urlencode({"phrase": "test"}),
             timeout=10,
-            verify=get_ssl_verify(LUBIMYCZYTAC_BASE_URL),
         )
         response.raise_for_status()
     except requests.Timeout:
