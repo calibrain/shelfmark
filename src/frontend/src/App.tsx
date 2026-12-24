@@ -823,7 +823,8 @@ function App() {
 
   // Compute visibility states
   const hasResults = books.length > 0;
-  const isInitialState = !hasResults;
+  const hasSearchContinuation = effectiveSearchMode === 'universal' && hasMore;
+  const isInitialState = !hasResults && !hasSearchContinuation;
 
   useStatusChangeNotifications({
     currentStatus,
@@ -2691,7 +2692,7 @@ function App() {
 
           <ResultsSection
             books={books}
-            visible={hasResults}
+            visible={hasResults || hasSearchContinuation}
             onDetails={handleShowDetails}
             onDownload={handleDownload}
             onGetReleases={handleGetReleases}

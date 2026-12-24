@@ -436,6 +436,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           emptyPages < MAX_CONSECUTIVE_EMPTY_PAGES
         ) {
           if (searchGeneration !== searchGenerationRef.current) return;
+          setCurrentPage(nextPage);
           nextPage += 1;
           result = await searchMetadata(
             query,

@@ -244,6 +244,20 @@ class TestLubimyczytacSearch:
         assert result.books == []
         assert result.has_more is True
 
+    def test_alternative_search_failure_preserves_primary_results(self):
+        get_metadata_cache().clear()
+        html = _search_page(350000, "Andrzej Sapkowski", count=1).replace(
+            "Book 350000", "Ostatnie życzenie. Wydanie ilustrowane"
+        )
+        provider = _provider(_Session({"phrase=Ostatnie+%C5%BCyczenie": html}))
+
+        result = provider.search_paginated(
+            MetadataSearchOptions(query="Ostatnie życzenie – Andrzej Sapkowski", limit=40)
+        )
+
+        assert [book.title for book in result.books] == ["Ostatnie życzenie. Wydanie ilustrowane"]
+        assert result.has_more is False
+
     def test_search_by_title_parses_cards(self):
         get_metadata_cache().clear()
         session = _Session({"szukaj/ksiazki": SEARCH_HTML})

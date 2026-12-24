@@ -393,7 +393,7 @@ class LubimyczytacProvider(MetadataProvider):
             options.limit,
         )
         if alternative_page is None:
-            raise RuntimeError("LubimyCzytać alternative search page fetch failed")
+            return books[: options.limit], has_more
         extra, alternative_source_count = alternative_page
         has_more = has_more or alternative_source_count >= 10
         merged: list[BookMetadata] = []
