@@ -19,10 +19,6 @@ from shelfmark.core.config import config
 from shelfmark.core.models import DownloadTask
 from shelfmark.release_sources.audiobookbay.handler import AudiobookBayHandler
 
-NOT_YET_PER_USER = pytest.mark.xfail(
-    strict=True, reason="#903: download client categories, labels and tags are not per-user yet"
-)
-
 GLOBAL_CATEGORIES = {
     "QBITTORRENT_CATEGORY": "books",
     "QBITTORRENT_CATEGORY_AUDIOBOOK": "Shelfmark Audio Books",
@@ -143,7 +139,6 @@ def test_everyone_else_keeps_the_global_qbittorrent_category(user_id, content_ty
     assert _category_used("qbittorrent", user_id=user_id, content_type=content_type) == expected
 
 
-@NOT_YET_PER_USER
 @pytest.mark.usefixtures("per_user_config")
 def test_a_users_own_qbittorrent_tags_reach_the_client():
     assert _qbittorrent_tags_used(user_id=SAM) == ["sam"]

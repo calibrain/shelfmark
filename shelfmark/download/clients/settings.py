@@ -808,6 +808,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             default=[],
             normalize_urls=False,
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
+            user_overridable=True,
         ),
         # --- Transmission Settings ---
         TextField(

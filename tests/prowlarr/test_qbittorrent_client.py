@@ -1053,19 +1053,16 @@ class TestQBittorrentClientAddDownload:
     @pytest.mark.parametrize(
         ("tags", "expected"),
         [
-            pytest.param(
-                ["sam"],
-                "sam",
-                marks=pytest.mark.xfail(
-                    strict=True, reason="#903: tags passed with a download are ignored"
-                ),
-                id="tags-sent-with-the-download",
-            ),
+            pytest.param(["sam"], "sam", id="tags-sent-with-the-download"),
+            pytest.param([], None, id="no-tags-chosen-by-the-user"),
             pytest.param(None, "shelfmark", id="no-tags-sent"),
         ],
     )
     def test_add_download_uses_the_tags_sent_with_it(self, monkeypatch, tags, expected):
-        """Tags sent with a download (a user's own, #903) replace the configured ones."""
+        """Tags sent with a download (a user's own, #903) replace the configured ones.
+
+        An empty list is a user who chose no tags; only None leaves the configured ones.
+        """
         config_values = {
             "QBITTORRENT_URL": "http://localhost:8080",
             "QBITTORRENT_USERNAME": "admin",
@@ -1098,7 +1095,7 @@ class TestQBittorrentClientAddDownload:
             magnet = "magnet:?xt=urn:btih:3b245504cf5f11bbdbe1201cea6a6bf45aee1bc0&dn=test"
             client.add_download(magnet, "Test Download", tags=tags)
 
-            assert mock_client_instance.torrents_add.call_args.kwargs["tags"] == expected
+            assert mock_client_instance.torrents_add.call_args.kwargs.get("tags") == expected
 
     @pytest.mark.parametrize("metadata_state", ["metaDL", "forcedMetaDL"])
     def test_add_waits_for_metadata_and_returns_current_hash(self, monkeypatch, metadata_state):

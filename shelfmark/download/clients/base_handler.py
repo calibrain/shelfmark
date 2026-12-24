@@ -477,6 +477,12 @@ class ExternalClientHandler(DownloadHandler, ABC):
             return None
         return _resolve(book_key)
 
+    def _get_tags_for_task(self, client: DownloadClient, task: DownloadTask) -> object:
+        """Get the task user's qBittorrent tags, or None for a client without tags."""
+        if client.name != "qbittorrent":
+            return None
+        return config.get("QBITTORRENT_TAG", [], user_id=task.user_id)
+
     def post_process_cleanup(self, task: DownloadTask, *, success: bool) -> None:
         """Clean up external-client state after post-processing finishes."""
         if not success:
@@ -1261,6 +1267,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                             url=request.url,
                             name=request.release_name,
                             category=category,
+                            tags=self._get_tags_for_task(client, task),
                             expected_hash=request.expected_hash,
                             seeding_time_limit=request.seeding_time_limit,
                             ratio_limit=request.ratio_limit,
