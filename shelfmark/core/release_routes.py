@@ -30,7 +30,7 @@ from shelfmark.core.request_policy import (
     resolve_policy_mode,
 )
 from shelfmark.core.requests_service import RequestServiceError, retry_request_release
-from shelfmark.core.utils import AUDIOBOOK_FORMATS
+from shelfmark.core.utils import AUDIOBOOK_FORMATS, CONTENT_TYPES
 from shelfmark.download import orchestrator as backend
 from shelfmark.download import warmup
 from shelfmark.release_sources import BrowseRecord, Release, SourceUnavailableError
@@ -122,16 +122,20 @@ def _resolve_release_content_type(data: dict[str, Any], source: Any) -> tuple[st
 def _keeps_explicit_content_type(value: Any, resolved_content_type: str) -> bool:
     """Whether a caller-supplied value is a matching subtype worth preserving.
 
-    Bare aliases such as ``audio`` normalize to ``audiobook`` for policy checks but
-    downstream ``is_audiobook()`` checks the literal text, so they must be replaced
-    with the canonical resolved type. Matching ``book (...)`` subtypes are kept.
+    Book-ish content types have their own routing keys (``book (fiction)``,
+    ``magazine``, ``comic book``, ...) while bare aliases such as ``audio``
+    normalize to ``audiobook`` for policy checks but downstream
+    ``is_audiobook()`` checks the literal text, so only canonical/subtype values
+    are preserved.
     """
     if not isinstance(value, str):
         return False
     normalized = value.strip().lower()
-    return normalized.startswith("book (") and (
-        normalize_content_type(normalized) == resolved_content_type
-    )
+    if normalize_content_type(normalized) != resolved_content_type:
+        return False
+    if resolved_content_type == "ebook":
+        return normalized in CONTENT_TYPES
+    return normalized in {"audiobook", "book (audiobook)"}
 
 
 def _policy_block_response(

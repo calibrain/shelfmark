@@ -187,14 +187,18 @@ class TestDownloadContentType:
         assert resp.status_code == 200
         assert captured["release_data"]["content_type"] == "audiobook"
 
+    @pytest.mark.parametrize(
+        "content_type",
+        ["book (fiction)", "book (non-fiction)", "magazine", "comic book", "standards document"],
+    )
     def test_matching_explicit_subtype_is_preserved_for_a_single_capability_source(
-        self, client, main_module
+        self, client, main_module, content_type
     ):
         payload = {
             "source": "direct_download",
             "source_id": "a",
             "title": "Some Book",
-            "content_type": "book (fiction)",
+            "content_type": content_type,
         }
 
         with patch(
