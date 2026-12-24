@@ -75,7 +75,14 @@ Give a user their own download client category, so their torrents and usenet job
 
 For an audiobook, Shelfmark uses the first of these that is set: the user's audiobook category, the user's book category, the global audiobook category, the global book category. A user who sets only a book category gets their audiobooks there too, not in the shared audiobook category. A value set in the environment beats a user's override of the same key.
 
-A download the client already has, such as one another user started, is joined as it is: it keeps the category and tags it already has, and the log says so.
+What each client does with a user's category:
+
+- **qBittorrent** creates a category it does not have yet.
+- **Transmission** and **rTorrent** take any label; nothing has to exist first.
+- **Deluge** creates a label it does not have yet. Labels need Deluge's Label plugin: with the plugin off, the download goes in with no label.
+- **NZBGet** and **SABnzbd** are sent the category as it is. Add each user's category in the client too if it needs its own folder, and keep that folder at a path Shelfmark can see (see [Configuration](configuration.md)).
+
+A torrent the client already has, such as one another user started, is joined as it is: it keeps the category and tags it already has, and the log says so. SABnzbd only joins a job already in this user's category, so two users with different categories get a job each. NZBGet always adds a new job.
 
 ### Request Policy (admin-only)
 
