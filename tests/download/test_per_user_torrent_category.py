@@ -289,3 +289,20 @@ def test_a_category_set_in_the_environment_beats_a_users_override(saved_override
 def test_a_user_who_saves_no_tags_is_sent_an_empty_list(saved_overrides):
     sam = saved_overrides({"QBITTORRENT_TAG": []})
     assert _send("qbittorrent", user_id=sam, content_type="ebook")["tags"] == []
+
+
+@pytest.mark.xfail(
+    strict=True, reason="a global audiobook category still beats the user's own book category"
+)
+@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+def test_a_users_own_book_category_beats_the_global_audiobook_category(
+    per_user_config, client_name
+):
+    """Sam set only his book category: his audiobooks go there, not to the shared audiobook one."""
+    _, sam_values = per_user_config
+    book_key, audiobook_key = _book_and_audiobook_keys(client_name)
+    sam_values.pop(audiobook_key)
+    assert (
+        _category_used(client_name, user_id=SAM, content_type="audiobook")
+        == (SAM_CATEGORIES[book_key])
+    )
