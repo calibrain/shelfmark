@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from flask import jsonify, request, session
 
 from shelfmark.core import library_rename
+from shelfmark.core.api_errors import exception_response
 from shelfmark.core.logger import setup_logger
 from shelfmark.download.fs import run_blocking_io
 
@@ -105,7 +106,7 @@ def register_rename_routes(
             )
         except OSError as exc:
             logger.error_trace(f"Rename preview failed for {folder}: {exc}")
-            return jsonify({"error": "Could not read that folder", "detail": str(exc)}), 500
+            return exception_response(exc, "Could not read that folder", show_detail=True)
 
         return jsonify(
             {
@@ -134,7 +135,7 @@ def register_rename_routes(
             )
         except OSError as exc:
             logger.error_trace(f"Rename failed for {folder}: {exc}")
-            return jsonify({"error": "Could not rename in that folder", "detail": str(exc)}), 500
+            return exception_response(exc, "Could not rename in that folder", show_detail=True)
 
         return jsonify(
             {

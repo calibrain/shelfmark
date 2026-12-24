@@ -386,5 +386,125 @@ def test_preview_shows_where_the_file_lands(tmp_path: Path) -> None:
     assert shown["source"] == "book.epub"
 
 
+def test_move_does_not_fall_back_to_a_rename_that_could_replace(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Without hard links the file is left alone: a checked rename still leaves a gap."""
+    source = tmp_path / "book.epub"
+    source.write_bytes(b"original")
+    target = tmp_path / "Named.epub"
+
+    def no_hard_links(*args, **kwargs):
+        raise PermissionError(1, "operation not permitted")
+
+    monkeypatch.setattr(library_rename.os, "link", no_hard_links)
+
+    with pytest.raises(OSError, match="no hard link"):
+        library_rename._move_without_replacing(source, target)
+
+    assert source.read_bytes() == b"original"
+    assert not target.exists()
+
+
+def test_apply_reports_the_file_and_leaves_it_when_hard_links_are_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _epub(tmp_path / "book.epub")
+
+    def no_hard_links(*args, **kwargs):
+        raise PermissionError(1, "operation not permitted")
+
+    monkeypatch.setattr(library_rename.os, "link", no_hard_links)
+
+    results = apply_renames(tmp_path, template="{Title}")
+
+    assert [item.status for item in results] == [RenameStatus.CONFLICT]
+    assert "no hard link" in results[0].detail
+    assert (tmp_path / "book.epub").exists()
+    assert not (tmp_path / "The Tombs of Atuan.epub").exists()
+
+
+def _link_dir(target: Path, link: Path) -> None:
+    """A directory symlink, or a skip: Windows refuses links without the privilege."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"this machine cannot create directory symlinks: {exc}")
+
+
+def test_a_symlinked_book_is_reported_and_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    real = _epub(outside / "book.epub")
+    folder = tmp_path / "library"
+    folder.mkdir()
+    try:
+        (folder / "link.epub").symlink_to(real)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"this machine cannot create file symlinks: {exc}")
+
+    plan = plan_renames(folder, template="{Title}")
+
+    assert [(item.source.name, item.status) for item in plan] == [
+        ("link.epub", RenameStatus.UNREADABLE)
+    ]
+    assert plan[0].detail == "a symlink, not followed"
+    assert (outside / "book.epub").exists()
+
+
+def test_plan_refuses_a_destination_that_leads_out_through_a_linked_subfolder(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "library"
+    folder.mkdir()
+    _epub(folder / "book.epub")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    _link_dir(outside, folder / "Ursula K. Le Guin")
+
+    plan = plan_renames(folder, template="{Author}/{Title} ({Year})")
+
+    assert [item.status for item in plan] == [RenameStatus.CONFLICT]
+    assert "outside this folder" in plan[0].detail
+    assert not list(outside.iterdir())
+
+
+def test_apply_checks_the_destination_even_when_the_plan_says_yes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A subfolder swapped for a link after the preview must not be written through."""
+    folder = tmp_path / "library"
+    folder.mkdir()
+    source = folder / "book.epub"
+    source.write_bytes(b"original")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    target = outside / "Named.epub"
+    monkeypatch.setattr(
+        library_rename,
+        "plan_renames",
+        lambda *args, **kwargs: [PlannedRename(source, target, RenameStatus.RENAME)],
+    )
+
+    result = apply_renames(folder, template="{title}")
+
+    assert result[0].status is RenameStatus.CONFLICT
+    assert "outside this folder" in result[0].detail
+    assert source.read_bytes() == b"original"
+    assert not target.exists()
+
+
+def test_outside_the_folder_answers_for_paths_that_do_not_exist_yet(tmp_path: Path) -> None:
+    folder = tmp_path / "library"
+    folder.mkdir()
+
+    inside = library_rename._outside_the_folder(folder, folder / "a" / "b" / "c.epub")
+    outside = library_rename._outside_the_folder(folder, tmp_path / "other" / "c.epub")
+
+    assert inside is None
+    # The nearest folder that exists is what decides where the file would land.
+    assert outside == tmp_path.resolve()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

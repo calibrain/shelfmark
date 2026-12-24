@@ -302,7 +302,11 @@ def resolve_word_separator() -> str:
 
 
 def _candidate_files(folder: Path) -> list[Path]:
-    """Files directly in the folder, in a stable order, skipping dotfiles."""
+    """Files directly in the folder, in a stable order, skipping dotfiles.
+
+    Symlinks are returned as well and sorted out by the caller: ``iterdir`` would follow
+    them, and a link can point at a file anywhere on the disk.
+    """
     try:
         entries = sorted(folder.iterdir())
     except OSError as exc:
@@ -310,7 +314,38 @@ def _candidate_files(folder: Path) -> list[Path]:
         # the truth is that we could not look. The caller answers with an error.
         logger.warning("Could not list %s: %s", folder, exc)
         raise
-    return [entry for entry in entries if entry.is_file() and not entry.name.startswith(".")]
+    candidates: list[Path] = []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir():
+            # Also true for a link to a folder, which is not a book either way.
+            continue
+        if entry.is_symlink() or entry.is_file():
+            candidates.append(entry)
+    return candidates
+
+
+def _outside_the_folder(folder: Path, target: Path) -> Path | None:
+    """Where ``target`` really lands, when that is not ``folder`` or below it.
+
+    ``folder`` is already resolved. The target itself usually does not exist yet -- an
+    organize template creates its subfolders -- so the nearest existing ancestor is the
+    one that is resolved: a subfolder that is a link, or a parent reached through one,
+    would put the file outside the folder the admin picked even though the name rendered
+    inside it.
+    """
+    probe = target.parent
+    while True:
+        try:
+            resolved = probe.resolve(strict=True)
+        except OSError:
+            # Not there yet: the next one up is what will decide where it lands.
+            if probe.parent == probe:
+                return None
+            probe = probe.parent
+            continue
+        return None if (resolved == folder or folder in resolved.parents) else resolved
 
 
 def _ignores_case(folder: Path) -> bool:
@@ -350,6 +385,14 @@ def plan_renames(
     ignores_case = _ignores_case(folder)
 
     for source in _candidate_files(folder):
+        if source.is_symlink():
+            # Renaming a link renames the link, not the book, and reading through it
+            # reads a file that may sit anywhere on the disk.
+            plan.append(
+                PlannedRename(source, None, RenameStatus.UNREADABLE, "a symlink, not followed")
+            )
+            continue
+
         metadata = read_embedded_metadata(source)
         if metadata is None:
             detail = (
@@ -388,6 +431,18 @@ def plan_renames(
         target = folder.joinpath(*parts[:-1], f"{parts[-1]}{source.suffix.lower()}")
         if target == source:
             plan.append(PlannedRename(source, target, RenameStatus.UNCHANGED))
+            continue
+
+        outside = _outside_the_folder(folder, target)
+        if outside is not None:
+            plan.append(
+                PlannedRename(
+                    source,
+                    target,
+                    RenameStatus.CONFLICT,
+                    f"the destination resolves outside this folder, to {outside}",
+                )
+            )
             continue
 
         wanted.setdefault(_target_key(target, ignores_case), []).append(source)
@@ -447,17 +502,20 @@ def _move_without_replacing(source: Path, target: Path) -> None:
     replaces the destination on POSIX, so the arriving file would be gone and the call
     would still report success. ``os.link`` creates the new name atomically and fails
     with ``FileExistsError`` if the name is taken; the source is unlinked only after it
-    worked. On filesystems without hard links the move falls back to a checked rename,
-    which narrows the window but cannot close it.
+    worked.
+
+    Without hard links there is no atomic move left: checking for the target and then
+    renaming still leaves the gap between the two calls open, and the guide promises
+    that nothing on disk is overwritten. Such a file is reported and left alone.
     """
     try:
         os.link(source, target)
     except FileExistsError:
         raise
-    except OSError, NotImplementedError:
-        if target.exists():
-            raise FileExistsError(f"target exists: {target}") from None
-        source.rename(target)
+    except (OSError, NotImplementedError) as exc:
+        raise OSError(
+            f"cannot move {source.name} without replacing: no hard link here ({exc})"
+        ) from exc
     else:
         try:
             source.unlink()
@@ -486,6 +544,7 @@ def apply_renames(
     with -- ``RENAME`` means it moved, ``CONFLICT`` that it was left alone.
     """
     planned = plan_renames(folder, template=template, word_separator=word_separator)
+    root = Path(folder).resolve()
     done: list[PlannedRename] = []
 
     for item in planned:
@@ -495,6 +554,25 @@ def apply_renames(
 
         try:
             item.target.parent.mkdir(parents=True, exist_ok=True)
+            # The plan already refused a destination that leads out of the folder; this
+            # catches a subfolder replaced by a link since the check.
+            outside = _outside_the_folder(root, item.target)
+            if outside is not None:
+                logger.warning(
+                    "Left %s alone: %s resolves outside the folder to %s",
+                    item.source.name,
+                    item.target,
+                    outside,
+                )
+                done.append(
+                    PlannedRename(
+                        item.source,
+                        item.target,
+                        RenameStatus.CONFLICT,
+                        f"the destination resolves outside this folder, to {outside}",
+                    )
+                )
+                continue
             _move_without_replacing(item.source, item.target)
         except FileExistsError:
             # Something landed on the target between the plan and the move. Leaving the

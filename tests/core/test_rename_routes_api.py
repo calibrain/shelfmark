@@ -66,9 +66,7 @@ def rename_template(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(library_rename, "resolve_word_separator", lambda: " ")
 
 
-def test_preview_lists_the_rename_without_touching_the_folder(
-    client, library: Path
-) -> None:
+def test_preview_lists_the_rename_without_touching_the_folder(client, library: Path) -> None:
     sign_in(client, user_id="admin-preview", is_admin=True)
 
     response = client.post("/api/library/rename", json={"folder": str(library)})

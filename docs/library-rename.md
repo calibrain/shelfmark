@@ -41,7 +41,12 @@ the filename, and a wrong name is worse than an unchanged one.
 - **It does not go into subfolders.** Only the files directly in the folder you name are
   read, so point it at the folder that actually holds them.
 - **It never overwrites.** If two books render the same name, or the name is already
-  taken by another file, both are reported as skipped.
+  taken by another file, both are reported as skipped. A folder on a filesystem without
+  hard links cannot be given that guarantee either, so the files there are reported and
+  stay where they are.
+- **It leaves links alone.** A symlink in the folder is reported and not followed, and a
+  destination that would land outside the folder -- through a subfolder that is a link --
+  is skipped instead of being written through.
 - **It re-checks before moving.** The second call plans again from what is on disk, so a
   file added between the check and the rename is accounted for instead of being lost.
 - **It keeps no record.** Shelfmark does not track a library it did not write, so there
