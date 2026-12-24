@@ -327,3 +327,25 @@ def test_a_label_deluge_refuses_is_logged_as_a_warning(monkeypatch):
 
     assert client._try_set_label("abc123", "Sam Books") is False
     assert any("Sam Books" in line and "abc123" in line for line in warnings), warnings
+
+
+def test_a_label_deluge_already_has_is_set_without_a_warning(monkeypatch):
+    """Deluge refuses to create a label twice; the torrent still gets it, and nothing is logged."""
+    from shelfmark.download.clients import deluge
+    from shelfmark.download.clients.deluge import DelugeClient, DelugeRpcError
+    from tests.core.fakes import capture_log
+
+    client = DelugeClient.__new__(DelugeClient)
+    labels_set = []
+
+    def rpc_call(method, *args):
+        if method == "label.add":
+            raise DelugeRpcError("Label already exists")
+        labels_set.append((method, *args))
+
+    monkeypatch.setattr(client, "_rpc_call", rpc_call)
+    warnings = capture_log(monkeypatch, deluge.logger, "warning")
+
+    assert client._try_set_label("abc123", "sam-books") is True
+    assert labels_set == [("label.set_torrent", "abc123", "sam-books")]
+    assert warnings == []
