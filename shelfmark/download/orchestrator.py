@@ -621,6 +621,7 @@ def serialize_task_for_retry(task: DownloadTask) -> dict[str, Any]:
         "request_id": getattr(task, "request_id", None),
         "request_attempt_id": getattr(task, "request_attempt_id", None),
         "staged_path": getattr(task, "staged_path", None),
+        "completion_notice": getattr(task, "completion_notice", None),
         "original_download_path": getattr(task, "original_download_path", None),
         "retry_download_url": getattr(task, "retry_download_url", None),
         "retry_download_protocol": getattr(task, "retry_download_protocol", None),
@@ -686,6 +687,7 @@ def _restore_task_from_retry_payload(payload: object) -> DownloadTask | None:
         request_id=normalize_positive_int(payload.get("request_id")),
         request_attempt_id=normalize_optional_text(payload.get("request_attempt_id")),
         staged_path=normalize_optional_text(payload.get("staged_path")),
+        completion_notice=normalize_optional_text(payload.get("completion_notice")),
         original_download_path=normalize_optional_text(payload.get("original_download_path")),
         retry_download_url=normalize_optional_text(payload.get("retry_download_url")),
         retry_download_protocol=normalize_optional_text(payload.get("retry_download_protocol")),
@@ -895,6 +897,8 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
         # first so the terminal hook captures it for history persistence.
         if status_key in ("complete", "cancelled"):
             if message is not None:
+                if status_key == "complete":
+                    message = _completion_status_message(task, message)
                 book_queue.update_status_message(task_id, message, attempt=cancel_flag)
             return
         update_download_status(task_id, status, message, attempt=cancel_flag)
@@ -1212,6 +1216,11 @@ def _finalize_download_failure(task_id: str, attempt: Event | None = None) -> No
 
     book_queue.update_status_message(task_id, normalized_message, attempt=attempt)
     book_queue.update_status(task_id, QueueStatus.ERROR, attempt=attempt)
+
+
+def _completion_status_message(task: DownloadTask, message: str) -> str:
+    """Append a source's persistent notice to any output mode's completion message."""
+    return f"{message} — {task.completion_notice}" if task.completion_notice else message
 
 
 def _process_single_download(task_id: str, cancel_flag: Event) -> None:

@@ -3,8 +3,10 @@
 Uses NZBGet's JSON-RPC API directly via requests (no external dependency).
 """
 
+import base64
 import json
 from typing import Any, NoReturn
+from urllib.parse import urljoin
 
 import requests
 
@@ -20,6 +22,9 @@ from shelfmark.download.clients._coercion import (
     config_text,
     normalize_http_config_url,
     normalize_http_header_value,
+    nzb_filename_from_name,
+    redirect_target_allowed,
+    url_origin,
 )
 from shelfmark.download.network import get_session
 
@@ -74,22 +79,23 @@ class NZBGetClient(DownloadClient):
             return False, e
         return False, None
 
-    @with_retry()
     def _rpc_call(self, method: str, params: list[object] | None = None) -> Any:
-        """Make a JSON-RPC call to NZBGet.
+        """Make a JSON-RPC call using the existing retry policy."""
+        return self._rpc_call_with_retry(method, params)
 
-        Args:
-            method: RPC method name
-            params: Method parameters
+    def _rpc_call_once(self, method: str, params: list[object] | None = None) -> Any:
+        """Make one non-idempotent RPC call without risking a duplicate job."""
+        return self._rpc_request(method, params)
 
-        Returns:
-            Result from NZBGet.
+    @with_retry()
+    def _rpc_call_with_retry(self, method: str, params: list[object] | None = None) -> Any:
+        """Retrying wrapper for idempotent JSON-RPC methods."""
+        return self._rpc_request(method, params)
 
-        Raises:
-            Exception: If RPC call fails after retries.
-
-        """
+    def _rpc_request(self, method: str, params: list[object] | None = None) -> Any:
+        """Send one JSON-RPC request, allowing only same-origin redirects."""
         rpc_url = f"{self.url}/jsonrpc"
+        configured_origin = url_origin(rpc_url)
 
         payload = json.dumps(
             {
@@ -104,13 +110,37 @@ class NZBGetClient(DownloadClient):
         headers = {"Content-Type": "application/json"}
         if self.user_agent:
             headers["User-Agent"] = self.user_agent
-        response = get_session().post(
-            rpc_url,
-            data=payload,
-            headers=headers,
-            auth=(self.username, self.password),
-            timeout=30,
-        )
+
+        target_url = rpc_url
+        response = None
+        for _ in range(4):
+            response = get_session().post(
+                target_url,
+                data=payload,
+                headers=headers,
+                auth=(self.username, self.password),
+                timeout=30,
+                allow_redirects=False,
+            )
+            status_code = response.status_code
+            if isinstance(status_code, int) and status_code in (307, 308):
+                response_headers = getattr(response, "headers", None) or {}
+                location = response_headers.get("Location") or response_headers.get("location")
+                if location:
+                    next_url = urljoin(target_url, str(location))
+                    if not redirect_target_allowed(target_url, next_url, configured_origin):
+                        msg = "NZBGet RPC redirect refused: cross-origin"
+                        raise RuntimeError(msg)
+                    target_url = next_url
+                    continue
+            break
+        if response is None:
+            msg = "NZBGet RPC failed: no response"
+            raise RuntimeError(msg)
+        status_code = response.status_code
+        if isinstance(status_code, int) and 300 <= status_code < 400:
+            msg = f"NZBGet RPC redirect refused: HTTP {status_code}"
+            raise RuntimeError(msg)
         response.raise_for_status()
 
         result = response.json()
@@ -160,8 +190,6 @@ class NZBGetClient(DownloadClient):
             Exception: If adding fails.
 
         """
-        import base64
-
         # Use configured category if not explicitly provided
         resolved_category = category or self._category
 
@@ -176,40 +204,106 @@ class NZBGetClient(DownloadClient):
             # Ensure filename has .nzb extension
             nzb_filename = name if name.endswith(".nzb") else f"{name}.nzb"
 
-            # NZBGet append method parameters (all 10 required):
-            # NZBFilename, Content, Category, Priority, AddToTop, AddPaused,
-            # DupeKey, DupeScore, DupeMode, PPParameters
-            nzb_id = self._rpc_call(
-                "append",
-                [
-                    nzb_filename,  # NZBFilename
-                    nzb_content,  # Content (base64-encoded NZB)
-                    resolved_category,  # Category
-                    0,  # Priority (0 = normal)
-                    False,  # AddToTop
-                    False,  # AddPaused
-                    "",  # DupeKey
-                    0,  # DupeScore
-                    "SCORE",  # DupeMode
-                    [],  # PPParameters (empty array)
-                ],
-            )
-
-            if isinstance(nzb_id, int) and nzb_id > 0:
-                logger.info("Added NZB to NZBGet: %s", nzb_id)
-                return str(nzb_id)
-
-            if isinstance(nzb_id, str):
-                stripped_nzb_id = nzb_id.strip()
-                if stripped_nzb_id.isdigit() and int(stripped_nzb_id) > 0:
-                    logger.info("Added NZB to NZBGet: %s", stripped_nzb_id)
-                    return stripped_nzb_id
-
-            _raise_runtime_error("NZBGet returned invalid ID")
+            return self._append_nzb(nzb_content, nzb_filename, resolved_category, [])
         except requests.RequestException as e:
             logger.exception("Failed to fetch NZB from URL")
             msg = f"Failed to fetch NZB: {e}"
             raise RuntimeError(msg) from e
+        except _NZBGET_CLIENT_ERRORS:
+            logger.exception("NZBGet add failed")
+            raise
+
+    def _append_nzb(
+        self,
+        nzb_content_b64: str,
+        nzb_filename: str,
+        category: str,
+        pp_parameters: list[str],
+        *,
+        dupe_mode: str = "SCORE",
+        retry: bool = True,
+    ) -> str:
+        """Append a base64-encoded NZB to NZBGet and return its NZBID as a string."""
+        # NZBGet append method parameters (all 10 required):
+        # NZBFilename, Content, Category, Priority, AddToTop, AddPaused,
+        # DupeKey, DupeScore, DupeMode, PPParameters
+        rpc_call = self._rpc_call if retry else self._rpc_call_once
+        nzb_id = rpc_call(
+            "append",
+            [
+                nzb_filename,  # NZBFilename
+                nzb_content_b64,  # Content (base64-encoded NZB)
+                category,  # Category
+                0,  # Priority (0 = normal)
+                False,  # AddToTop
+                False,  # AddPaused
+                "",  # DupeKey
+                0,  # DupeScore
+                # Explicit inline-NZB downloads must queue even when NZBGet has a
+                # history entry for the same name with a non-"move" usenet action;
+                # URL downloads keep NZBGet's normal SCORE duplicate handling.
+                dupe_mode,  # DupeMode
+                pp_parameters,  # PPParameters
+            ],
+        )
+
+        if isinstance(nzb_id, int) and nzb_id > 0:
+            logger.info("Added NZB to NZBGet: %s", nzb_id)
+            return str(nzb_id)
+
+        if isinstance(nzb_id, str):
+            stripped_nzb_id = nzb_id.strip()
+            if stripped_nzb_id.isdigit() and int(stripped_nzb_id) > 0:
+                logger.info("Added NZB to NZBGet: %s", stripped_nzb_id)
+                return stripped_nzb_id
+
+        _raise_runtime_error("NZBGet returned invalid ID")
+
+    def add_nzb_content(
+        self,
+        nzb_content: bytes,
+        name: str,
+        category: str | None = None,
+        *,
+        password: str | None = None,
+    ) -> str:
+        """Add an NZB the source built itself; the archive password goes to unpacking.
+
+        Args:
+            nzb_content: Raw NZB bytes.
+            name: Display name for the download.
+            category: Category for organization (uses configured default if not specified)
+            password: Optional archive password, passed as ``*Unpack:Password``.
+
+        Returns:
+            NZBGet download ID (NZBID).
+
+        """
+        resolved_category = category or self._category
+        nzb_filename = nzb_filename_from_name(name)
+        pp_parameters: list[str] = []
+        if password:
+            # NZBGet's JSON-RPC parser stores PPParameters values without
+            # JSON-unescaping them, so quote/backslash/control/non-ASCII escapes would
+            # reach the unpacker altered. Refuse rather than silently corrupting them.
+            if json.dumps(password)[1:-1] != password:
+                msg = (
+                    "NZBGet's JSON-RPC interface cannot preserve archive passwords containing "
+                    "quotes, backslashes, control characters, or non-ASCII characters"
+                )
+                raise RuntimeError(msg)
+            # NZBGet's XML-RPC/JSON `append` reads PPParameters as flat alternating
+            # name/value strings (XmlRpc.cpp: NextParamAsStr loop).
+            pp_parameters.extend(["*Unpack:Password", password])
+        try:
+            return self._append_nzb(
+                base64.b64encode(nzb_content).decode("ascii"),
+                nzb_filename,
+                resolved_category,
+                pp_parameters,
+                dupe_mode="FORCE",
+                retry=False,
+            )
         except _NZBGET_CLIENT_ERRORS:
             logger.exception("NZBGet add failed")
             raise

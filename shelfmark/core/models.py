@@ -191,6 +191,8 @@ class DownloadTask:
     progress: float = 0.0
     status: QueueStatus = QueueStatus.QUEUED
     status_message: str | None = None
+    # Optional source notice preserved in the final completion status message.
+    completion_notice: str | None = None
     # When the task first reached a terminal status (epoch seconds, like added_time); None
     # while it is running or queued again. Mirrors history's terminal_at for a live entry.
     finished_at: float | None = None
