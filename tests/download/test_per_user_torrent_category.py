@@ -30,6 +30,10 @@ GLOBAL_CATEGORIES = {
     "RTORRENT_LABEL": "cwabd",
     "RTORRENT_AUDIOBOOK_LABEL": "audiobooks",
 }
+OTHER_CLIENTS = ["transmission", "deluge", "nzbget", "sabnzbd"]
+for _name in OTHER_CLIENTS:
+    GLOBAL_CATEGORIES[f"{_name.upper()}_CATEGORY"] = f"{_name}-books"
+    GLOBAL_CATEGORIES[f"{_name.upper()}_CATEGORY_AUDIOBOOK"] = f"{_name}-audiobooks"
 SAM = 2
 SAM_CATEGORIES = {
     "QBITTORRENT_CATEGORY": "sam-books",
@@ -38,6 +42,9 @@ SAM_CATEGORIES = {
     "RTORRENT_LABEL": "sam-books",
     "RTORRENT_AUDIOBOOK_LABEL": "sam-audiobooks",
 }
+for _name in OTHER_CLIENTS:
+    SAM_CATEGORIES[f"{_name.upper()}_CATEGORY"] = f"sam-{_name}-books"
+    SAM_CATEGORIES[f"{_name.upper()}_CATEGORY_AUDIOBOOK"] = f"sam-{_name}-audiobooks"
 
 
 @pytest.fixture
@@ -166,3 +173,25 @@ def test_a_users_own_rtorrent_label_reaches_the_client(content_type, expected):
 @pytest.mark.parametrize("user_id", [1, None], ids=["user-without-override", "no-user"])
 def test_everyone_else_keeps_the_global_rtorrent_label(user_id, content_type, expected):
     assert _category_used("rtorrent", user_id=user_id, content_type=content_type) == expected
+
+
+@NOT_YET_PER_USER
+@pytest.mark.usefixtures("per_user_config")
+@pytest.mark.parametrize("content_type", ["audiobook", "ebook"])
+@pytest.mark.parametrize("client_name", OTHER_CLIENTS)
+def test_a_users_own_category_reaches_the_other_clients(client_name, content_type):
+    kind = "audiobooks" if content_type == "audiobook" else "books"
+    assert _category_used(client_name, user_id=SAM, content_type=content_type) == (
+        f"sam-{client_name}-{kind}"
+    )
+
+
+@pytest.mark.usefixtures("per_user_config")
+@pytest.mark.parametrize("content_type", ["audiobook", "ebook"])
+@pytest.mark.parametrize("user_id", [1, None], ids=["user-without-override", "no-user"])
+@pytest.mark.parametrize("client_name", OTHER_CLIENTS)
+def test_everyone_else_keeps_the_other_clients_global_category(client_name, user_id, content_type):
+    kind = "audiobooks" if content_type == "audiobook" else "books"
+    assert _category_used(client_name, user_id=user_id, content_type=content_type) == (
+        f"{client_name}-{kind}"
+    )
