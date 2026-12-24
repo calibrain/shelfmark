@@ -155,7 +155,6 @@ def test_everyone_else_keeps_the_global_qbittorrent_tags(user_id):
     assert _qbittorrent_tags_used(user_id=user_id) == ["shelfmark"]
 
 
-@NOT_YET_PER_USER
 @pytest.mark.usefixtures("per_user_config")
 @pytest.mark.parametrize(
     ("content_type", "expected"), [("audiobook", "sam-audiobooks"), ("ebook", "sam-books")]
@@ -216,11 +215,7 @@ def no_audiobook_category(monkeypatch, per_user_config, client_name):
 @pytest.mark.usefixtures("no_audiobook_category")
 @pytest.mark.parametrize(
     "client_name",
-    [
-        "qbittorrent",
-        *OTHER_CLIENTS,
-        pytest.param("rtorrent", marks=NOT_YET_PER_USER),
-    ],
+    ALL_CLIENTS,
 )
 def test_with_no_audiobook_category_a_users_audiobook_uses_their_own_book_category(client_name):
     book_key, _ = _book_and_audiobook_keys(client_name)

@@ -442,6 +442,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
             "deluge": "DELUGE_CATEGORY",
             "nzbget": "NZBGET_CATEGORY",
             "sabnzbd": "SABNZBD_CATEGORY",
+            # rTorrent has no categories; its label plays the same part.
+            "rtorrent": "RTORRENT_LABEL",
         }
         audiobook_keys = {
             "qbittorrent": "QBITTORRENT_CATEGORY_AUDIOBOOK",
@@ -449,6 +451,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
             "deluge": "DELUGE_CATEGORY_AUDIOBOOK",
             "nzbget": "NZBGET_CATEGORY_AUDIOBOOK",
             "sabnzbd": "SABNZBD_CATEGORY_AUDIOBOOK",
+            "rtorrent": "RTORRENT_AUDIOBOOK_LABEL",
         }
 
         def _resolve(config_key: str) -> str | None:
@@ -1261,8 +1264,9 @@ class ExternalClientHandler(DownloadHandler, ABC):
                             expected_hash=request.expected_hash,
                             seeding_time_limit=request.seeding_time_limit,
                             ratio_limit=request.ratio_limit,
-                            # rTorrent has no category concept, so its audiobook label
-                            # can only be chosen from the content type (#1235).
+                            # Clients pick their book or audiobook download directory from
+                            # the content type, and rTorrent with no label configured picks its
+                            # label from it too (#1235).
                             content_type=task.content_type,
                         )
                     except Exception as e:

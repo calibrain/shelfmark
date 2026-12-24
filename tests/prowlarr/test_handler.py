@@ -747,7 +747,11 @@ class TestProwlarrHandlerContentType:
     """Regression tests for issue #1235 — content type must reach the client."""
 
     def test_download_passes_content_type_to_client(self):
-        """rTorrent picks its audiobook label from content_type, not category."""
+        """An rTorrent audiobook is sent the audiobook label, and its content type too.
+
+        rTorrent still picks its audiobook label from the content type when it is sent none.
+        """
+        labels = {"RTORRENT_LABEL": "cwabd", "RTORRENT_AUDIOBOOK_LABEL": "audiobooks"}
         mock_client = MagicMock()
         mock_client.name = "rtorrent"
         mock_client.find_existing.return_value = None
@@ -769,7 +773,10 @@ class TestProwlarrHandlerContentType:
             patch(
                 "shelfmark.release_sources.prowlarr.handler.remove_release",
             ),
-            patch("shelfmark.release_sources.prowlarr.handler.config.get", return_value=True),
+            patch(
+                "shelfmark.release_sources.prowlarr.handler.config.get",
+                side_effect=lambda key, default=None, user_id=None: labels.get(key, True),
+            ),
             patch.object(
                 ProwlarrHandler,
                 "_poll_and_complete",
@@ -794,9 +801,8 @@ class TestProwlarrHandlerContentType:
             )
 
             call_kwargs = mock_client.add_download.call_args.kwargs
+            assert call_kwargs["category"] == "audiobooks"
             assert call_kwargs["content_type"] == "audiobook"
-            # rTorrent gets no category, so content_type is its only audiobook signal.
-            assert call_kwargs["category"] is None
 
 
 class TestProwlarrHandlerExistingDownload:

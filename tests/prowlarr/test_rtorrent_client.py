@@ -596,6 +596,37 @@ class TestRTorrentClientAudiobookLabel:
         assert "d.custom1.set=audiobooks" in args[2]
         assert "d.custom1.set=books" not in args[2]
 
+    def test_a_label_sent_with_the_download_beats_the_configured_ones(self, monkeypatch):
+        """#903: the handler sends the requesting user's own label as the category."""
+        config_values = {
+            "RTORRENT_URL": "http://localhost:8080/RPC2",
+            "RTORRENT_LABEL": "books",
+            "RTORRENT_AUDIOBOOK_LABEL": "audiobooks",
+            "RTORRENT_DOWNLOAD_DIR": "/downloads",
+        }
+        mock_rpc, mock_xmlrpc, mock_torrent_info = self._make_client(monkeypatch, config_values)
+
+        with patch.dict("sys.modules", {"xmlrpc.client": mock_xmlrpc}):
+            with patch(
+                "shelfmark.download.clients.torrent_utils.extract_torrent_info",
+                return_value=mock_torrent_info,
+            ):
+                if "shelfmark.download.clients.rtorrent" in sys.modules:
+                    del sys.modules["shelfmark.download.clients.rtorrent"]
+                from shelfmark.download.clients.rtorrent import RTorrentClient
+
+                client = RTorrentClient()
+                client.add_download(
+                    "magnet:?xt=urn:btih:abc123",
+                    "Test Audiobook",
+                    category="sam-audiobooks",
+                    content_type="audiobook",
+                )
+
+        args = mock_rpc.load.start.call_args[0]
+        assert "d.custom1.set=sam-audiobooks" in args[2]
+        assert "d.custom1.set=audiobooks" not in args[2]
+
 
 class TestRTorrentClientGetStatus:
     """Tests for RTorrentClient.get_status()."""

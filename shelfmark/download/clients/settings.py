@@ -1016,6 +1016,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="cwabd",
             default="cwabd",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "rtorrent"},
+            user_overridable=True,
         ),
         TextField(
             key="RTORRENT_AUDIOBOOK_LABEL",
@@ -1023,6 +1024,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             description="Label to assign to audiobook downloads in rTorrent (falls back to Book Label if not set)",
             placeholder="audiobooks",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "rtorrent"},
+            user_overridable=True,
         ),
         CheckboxField(
             key="RTORRENT_SEPARATE_DOWNLOAD_DIRS",
