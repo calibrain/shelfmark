@@ -2306,21 +2306,28 @@ function App() {
       if (provider === effectiveMetadataProvider) {
         return;
       }
-      if (effectiveCombinedMode) {
-        setConfiguredCombinedMetadataProvider(provider);
-      } else if (effectiveContentType === 'audiobook') {
-        setConfiguredAudiobookMetadataProvider(provider);
-      } else {
-        setConfiguredMetadataProvider(provider);
-      }
       let key = 'METADATA_PROVIDER';
       if (effectiveCombinedMode) {
         key = 'METADATA_PROVIDER_COMBINED';
       } else if (effectiveContentType === 'audiobook') {
         key = 'METADATA_PROVIDER_AUDIOBOOK';
       }
+      const applyProvider = () => {
+        if (effectiveCombinedMode) {
+          setConfiguredCombinedMetadataProvider(provider);
+        } else if (effectiveContentType === 'audiobook') {
+          setConfiguredAudiobookMetadataProvider(provider);
+        } else {
+          setConfiguredMetadataProvider(provider);
+        }
+      };
       updateSelfUser({ settings: { [key]: provider } })
-        .then(() => loadConfig('settings-saved'))
+        .then(() => {
+          // Only switch locally (and reset the current search) after the
+          // preference save succeeds; a failed write keeps the current results.
+          applyProvider();
+          return loadConfig('settings-saved');
+        })
         .catch((err) => console.error('Failed to save metadata provider:', err));
     },
     [effectiveCombinedMode, effectiveContentType, effectiveMetadataProvider, loadConfig],

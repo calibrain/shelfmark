@@ -276,7 +276,10 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
             showToast('No results found', 'error');
           }
         } catch (error) {
-          if (requestId === searchRequestIdRef.current) {
+          if (
+            error instanceof AuthenticationError ||
+            requestId === searchRequestIdRef.current
+          ) {
             handleSearchError(error, 'Search failed');
           }
         } finally {
@@ -316,13 +319,11 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setDirectTotalResults(null);
         }
       } catch (error) {
-        if (requestId === searchRequestIdRef.current) {
-          if (error instanceof AuthenticationError) {
-            handleSearchError(error, 'Search failed');
-          } else {
-            console.error('Search failed:', error);
-            showToast(describeSearchFailure(error), 'error');
-          }
+        if (error instanceof AuthenticationError) {
+          handleSearchError(error, 'Search failed');
+        } else if (requestId === searchRequestIdRef.current) {
+          console.error('Search failed:', error);
+          showToast(describeSearchFailure(error), 'error');
         }
       } finally {
         if (requestId === searchRequestIdRef.current) {
@@ -437,7 +438,10 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setHasMore(false);
         }
       } catch (error) {
-        if (requestId === searchRequestIdRef.current) {
+        if (
+          error instanceof AuthenticationError ||
+          requestId === searchRequestIdRef.current
+        ) {
           handleSearchError(error, 'Failed to load more results');
         }
       } finally {

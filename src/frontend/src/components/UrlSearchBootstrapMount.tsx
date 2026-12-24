@@ -86,7 +86,9 @@ export const UrlSearchBootstrapMount = ({
     // requested by a shared link as initialization, not a user provider switch.
     syncMetadataProviderBaseline(nextContentType, nextCombinedMode);
 
-    if (urlContentTypeOverride && urlContentTypeOverride !== contentType) {
+    if (urlContentTypeOverride) {
+      // Mark the shared link's type as an explicit choice even when it matches
+      // the provisional tab, so the configured server default cannot replace it.
       setContentType(urlContentTypeOverride);
     }
 
