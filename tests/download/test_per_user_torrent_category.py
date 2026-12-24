@@ -124,13 +124,11 @@ def _qbittorrent_tags_used(*, user_id: int | None) -> list[str]:
     return sent["tags"] if "tags" in sent else config.get("QBITTORRENT_TAG")
 
 
-@NOT_YET_PER_USER
 @pytest.mark.usefixtures("per_user_config")
 def test_a_users_own_audiobook_category_reaches_qbittorrent():
     assert _category_used("qbittorrent", user_id=SAM, content_type="audiobook") == "sam-audiobooks"
 
 
-@NOT_YET_PER_USER
 @pytest.mark.usefixtures("per_user_config")
 def test_a_users_own_book_category_reaches_qbittorrent():
     assert _category_used("qbittorrent", user_id=SAM, content_type="ebook") == "sam-books"
@@ -175,9 +173,10 @@ def test_everyone_else_keeps_the_global_rtorrent_label(user_id, content_type, ex
     assert _category_used("rtorrent", user_id=user_id, content_type=content_type) == expected
 
 
-@NOT_YET_PER_USER
 @pytest.mark.usefixtures("per_user_config")
-@pytest.mark.parametrize("content_type", ["audiobook", "ebook"])
+@pytest.mark.parametrize(
+    "content_type", [pytest.param("audiobook", marks=NOT_YET_PER_USER), "ebook"]
+)
 @pytest.mark.parametrize("client_name", OTHER_CLIENTS)
 def test_a_users_own_category_reaches_the_other_clients(client_name, content_type):
     kind = "audiobooks" if content_type == "audiobook" else "books"
@@ -216,9 +215,15 @@ def no_audiobook_category(monkeypatch, per_user_config, client_name):
     sam_values.pop(audiobook_key)
 
 
-@NOT_YET_PER_USER
 @pytest.mark.usefixtures("no_audiobook_category")
-@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+@pytest.mark.parametrize(
+    "client_name",
+    [
+        "qbittorrent",
+        *OTHER_CLIENTS,
+        pytest.param("rtorrent", marks=NOT_YET_PER_USER),
+    ],
+)
 def test_with_no_audiobook_category_a_users_audiobook_uses_their_own_book_category(client_name):
     book_key, _ = _book_and_audiobook_keys(client_name)
     assert (

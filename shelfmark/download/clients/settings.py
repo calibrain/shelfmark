@@ -752,6 +752,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
+            user_overridable=True,
         ),
         TextField(
             key="QBITTORRENT_CATEGORY_AUDIOBOOK",
@@ -760,6 +761,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
+            user_overridable=True,
         ),
         CheckboxField(
             key="QBITTORRENT_SEPARATE_DOWNLOAD_DIRS",
@@ -845,6 +847,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "transmission"},
+            user_overridable=True,
         ),
         TextField(
             key="TRANSMISSION_CATEGORY_AUDIOBOOK",
@@ -929,6 +932,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "deluge"},
+            user_overridable=True,
         ),
         TextField(
             key="DELUGE_CATEGORY_AUDIOBOOK",
@@ -1190,6 +1194,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="Books",
             default="Books",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
+            user_overridable=True,
         ),
         TextField(
             key="NZBGET_CATEGORY_AUDIOBOOK",
@@ -1228,6 +1233,7 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             placeholder="books",
             default="books",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "sabnzbd"},
+            user_overridable=True,
         ),
         TextField(
             key="SABNZBD_CATEGORY_AUDIOBOOK",

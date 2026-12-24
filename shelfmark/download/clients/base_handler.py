@@ -435,11 +435,14 @@ class ExternalClientHandler(DownloadHandler, ABC):
         return None
 
     def _get_category_for_task(self, client: DownloadClient, task: DownloadTask) -> str | None:
-        """Get audiobook category if configured and applicable, else None for default."""
-        if not is_audiobook(task.content_type):
-            return None
-
-        # Client-specific audiobook category config keys
+        """Get per-user category for task, falling back to None for client default."""
+        book_keys = {
+            "qbittorrent": "QBITTORRENT_CATEGORY",
+            "transmission": "TRANSMISSION_CATEGORY",
+            "deluge": "DELUGE_CATEGORY",
+            "nzbget": "NZBGET_CATEGORY",
+            "sabnzbd": "SABNZBD_CATEGORY",
+        }
         audiobook_keys = {
             "qbittorrent": "QBITTORRENT_CATEGORY_AUDIOBOOK",
             "transmission": "TRANSMISSION_CATEGORY_AUDIOBOOK",
@@ -447,17 +450,29 @@ class ExternalClientHandler(DownloadHandler, ABC):
             "nzbget": "NZBGET_CATEGORY_AUDIOBOOK",
             "sabnzbd": "SABNZBD_CATEGORY_AUDIOBOOK",
         }
-        audiobook_key = audiobook_keys.get(client.name)
-        if audiobook_key is None:
+
+        def _resolve(config_key: str) -> str | None:
+            configured = config.get(config_key, "", user_id=task.user_id)
+            normalized = normalize_optional_text(configured)
+            if normalized is not None:
+                return normalized
+            if configured is None:
+                return None
+            return str(configured).strip() or None
+
+        if is_audiobook(task.content_type):
+            audiobook_key = audiobook_keys.get(client.name)
+            if audiobook_key is None:
+                return None
+            resolved = _resolve(audiobook_key)
+            if resolved is not None:
+                return resolved
+            # Fall through to book category if audiobook category is unset
+
+        book_key = book_keys.get(client.name)
+        if book_key is None:
             return None
-        configured_category = config.get(audiobook_key, "")
-        normalized_category = normalize_optional_text(configured_category)
-        if normalized_category is not None:
-            return normalized_category
-        if configured_category is None:
-            return None
-        fallback_category = str(configured_category).strip()
-        return fallback_category or None
+        return _resolve(book_key)
 
     def post_process_cleanup(self, task: DownloadTask, *, success: bool) -> None:
         """Clean up external-client state after post-processing finishes."""
