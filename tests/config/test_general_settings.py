@@ -39,3 +39,31 @@ def test_the_audiobookshelf_test_button_checks_the_unsaved_form_values(monkeypat
 
     assert result["success"] is True
     assert seen["call"] == ("audiobookshelf", form)
+
+
+def test_the_opds_library_check_is_off_by_default():
+    fields = _fields()
+
+    assert fields["LIBRARY_CHECK_OPDS_ENABLED"].default is False
+    assert fields["OPDS_URL"].placeholder
+    assert fields["OPDS_FEED_PATHS"].placeholder
+    assert isinstance(fields["OPDS_PASSWORD"], settings_registry.PasswordField)
+    assert fields["test_opds_library"].callback is not None
+
+
+def test_the_opds_test_button_checks_the_unsaved_form_values(monkeypatch):
+    seen = {}
+
+    def _fake_check_connection(current_values):
+        seen["call"] = current_values
+        return {"success": True, "message": "OPDS catalog at calibre-web:8083: indexed 3 book(s)."}
+
+    monkeypatch.setattr(
+        "shelfmark.core.library_providers.opds.check_connection", _fake_check_connection
+    )
+    form = {"OPDS_URL": "http://calibre-web:8083/opds", "OPDS_USERNAME": "reader"}
+
+    result = settings_registry.execute_action("general", "test_opds_library", form)
+
+    assert result["success"] is True
+    assert seen["call"] == form
