@@ -225,6 +225,8 @@ class SABnzbdClient(DownloadClient):
         nzb_name: str,
         category: str,
         password: str | None = None,
+        *,
+        force_priority: bool = False,
     ) -> Any:
         """Upload an NZB file to SABnzbd using addfile.
 
@@ -239,10 +241,12 @@ class SABnzbdClient(DownloadClient):
             "output": "json",
             "nzbname": nzb_name,
             "cat": category,
-            # Force priority bypasses SABnzbd duplicate rejection for intentional
-            # inline re-downloads, matching NZBGet's DupeMode=FORCE behavior.
-            "priority": 2,
         }
+        if force_priority:
+            # Force priority bypasses SABnzbd duplicate rejection for intentional
+            # inline re-downloads, matching NZBGet's DupeMode=FORCE behavior. Do not
+            # apply it to ordinary URL submissions, which keep the client's defaults.
+            request_params["priority"] = 2
         form_data: dict[str, str] = {}
         if password:
             # SABnzbd merges multipart form fields into the API kwargs for addfile
@@ -519,9 +523,9 @@ class SABnzbdClient(DownloadClient):
 
         """
         resolved_category = category or self._category
-        inline_name = name
-        if _INLINE_JOB_MARKER.casefold() not in name.casefold():
-            inline_name = f"{name} {_INLINE_JOB_MARKER}".strip()
+        inline_name = name.strip()
+        if not inline_name.casefold().startswith(_INLINE_JOB_MARKER.casefold()):
+            inline_name = f"{_INLINE_JOB_MARKER} {inline_name}".strip()
         nzb_filename = nzb_filename_from_name(inline_name)
         result = self._api_post_file(
             nzb_content,
@@ -529,6 +533,7 @@ class SABnzbdClient(DownloadClient):
             inline_name,
             resolved_category,
             password=password,
+            force_priority=True,
         )
         nzo_id = self._extract_nzo_id(result)
         logger.info("Added NZB content to SABnzbd: %s", nzo_id)

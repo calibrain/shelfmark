@@ -237,6 +237,9 @@ class NntpConnection:
         op_deadline = time.monotonic() + self._timeout
         while True:
             _abort_check(deadline, cancel_check)
+            if time.monotonic() >= op_deadline:
+                msg = "NNTP read timed out"
+                raise NntpError(msg)
             newline = self._buffer.find(b"\n")
             if newline != -1:
                 raw = self._buffer[: newline + 1]

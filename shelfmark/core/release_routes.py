@@ -562,7 +562,11 @@ def register_release_routes(
                 return _policy_block_response(policy_mode)
 
             release_payload = data
-            if apply_content_type and data.get("content_type") != resolved_content_type:
+            caller_content_type = data.get("content_type")
+            if apply_content_type and (
+                caller_content_type is None
+                or normalize_content_type(caller_content_type) != resolved_content_type
+            ):
                 release_payload = dict(data)
                 release_payload["content_type"] = resolved_content_type
 

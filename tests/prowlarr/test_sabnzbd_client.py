@@ -551,6 +551,7 @@ class TestSABnzbdClientAddDownload:
         assert mock_post.call_args.kwargs["params"]["mode"] == "addfile"
         assert mock_post.call_args.kwargs["params"]["cat"] == "books"
         assert mock_post.call_args.kwargs["params"]["nzbname"] == "Test Book"
+        assert "priority" not in mock_post.call_args.kwargs["params"]
         assert mock_post.call_args.kwargs["files"]["name"][0] == "Test Book.nzb.gz"
 
     def test_add_download_no_nzo_id(self, monkeypatch):

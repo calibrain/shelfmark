@@ -425,7 +425,10 @@ class NZBGetClient(DownloadClient):
             # older NZBGet versions where HistoryFinalDelete may not exist.
             commands = ["GroupFinalDelete", "HistoryFinalDelete", "HistoryDelete"]
         else:
-            commands = ["GroupDelete", "HistoryDelete"]
+            # NZBGet 17+ GroupDelete always deletes downloaded files; GroupParkDelete
+            # keeps them. Never fall back to GroupDelete here — leaving the job in
+            # place on an unsupported server is safer than losing its payload.
+            commands = ["GroupParkDelete", "HistoryDelete"]
 
         last_error: Exception | None = None
         for command in commands:

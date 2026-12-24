@@ -289,6 +289,24 @@ class TestNntpBoundedReads:
         conn.sock = _ChunkSocket()
         assert conn._read_line() == "221 Welcome"
 
+    def test_operation_deadline_bounds_read_without_search_deadline(self, monkeypatch):
+        times = iter([0.0, 999.0])
+        monkeypatch.setattr(nntp.time, "monotonic", lambda: next(times))
+
+        class _EndlessSocket:
+            def settimeout(self, _timeout):
+                return None
+
+            def recv(self, _size):
+                raise AssertionError("recv should not run after the operation deadline")
+
+        conn = object.__new__(nntp.NntpConnection)
+        conn._buffer = b""
+        conn._timeout = 25.0
+        conn.sock = _EndlessSocket()
+        with pytest.raises(nntp.NntpError, match="NNTP read timed out"):
+            conn._read_line()
+
 
 def _header(
     subject: str,

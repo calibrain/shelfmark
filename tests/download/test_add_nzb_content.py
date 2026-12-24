@@ -100,14 +100,14 @@ class TestSabnzbdAddNzbContent:
         assert call["url"] == "http://localhost:8080/api"
         assert call["params"]["mode"] == "addfile"
         assert call["params"]["cat"] == "books"
-        assert call["params"]["nzbname"] == "Andy Weir - Project Hail Mary [shelfmark-inline]"
+        assert call["params"]["nzbname"] == ("[shelfmark-inline] Andy Weir - Project Hail Mary")
         # The archive password travels in the multipart body, never the URL/query string.
         assert "password" not in call["params"]
         assert call["data"] == {"password": "archivepw"}
         assert call["allow_redirects"] is False
         assert "archivepw" not in call["url"]
         filename, content, content_type = call["files"]["name"]
-        assert filename == "Andy Weir - Project Hail Mary [shelfmark-inline].nzb"
+        assert filename == "[shelfmark-inline] Andy Weir - Project Hail Mary.nzb"
         assert content == b"<nzb><file/></nzb>"
         assert content_type == "application/x-nzb"
 
@@ -121,6 +121,13 @@ class TestSabnzbdAddNzbContent:
         client, session = self._client(monkeypatch)
         client.add_nzb_content(b"<nzb/>", "Book")
         assert session.calls[0]["params"]["priority"] == 2
+
+    def test_long_inline_title_keeps_marker_at_the_start(self, monkeypatch):
+        client, session = self._client(monkeypatch)
+        client.add_nzb_content(b"<nzb/>", "Book " + "x" * 400)
+        call = session.calls[0]
+        assert call["params"]["nzbname"].startswith("[shelfmark-inline]")
+        assert call["files"]["name"][0].startswith("[shelfmark-inline]")
 
     def test_explicit_category_overrides_default(self, monkeypatch):
         client, session = self._client(monkeypatch)

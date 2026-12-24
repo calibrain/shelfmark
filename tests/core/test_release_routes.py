@@ -187,6 +187,25 @@ class TestDownloadContentType:
         assert resp.status_code == 200
         assert captured["release_data"]["content_type"] == "audiobook"
 
+    def test_matching_explicit_subtype_is_preserved_for_a_single_capability_source(
+        self, client, main_module
+    ):
+        payload = {
+            "source": "direct_download",
+            "source_id": "a",
+            "title": "Some Book",
+            "content_type": "book (fiction)",
+        }
+
+        with patch(
+            "shelfmark.core.release_routes.get_source_content_type_capabilities",
+            return_value={"direct_download": {"ebook"}},
+        ):
+            resp, captured = _download(client, main_module, payload)
+
+        assert resp.status_code == 200
+        assert captured["release_data"] == payload
+
 
 class TestDownloadPolicyAndFailures:
     def _post_with_policy(self, client, main_module, policy: dict):

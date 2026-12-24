@@ -218,6 +218,7 @@ ABOOKLINK_NNTP_SAVED = {
     [
         {"ABOOKLINK_NNTP_HOST": "news.other.example"},
         {"ABOOKLINK_NNTP_USER": "other-reader"},
+        {"ABOOKLINK_NNTP_USER": "reader/"},
     ],
 )
 def test_changed_abooklink_nntp_destination_asks_for_password(settings_dir, posted):
@@ -256,6 +257,22 @@ def test_same_abooklink_nntp_destination_keeps_stored_password(settings_dir):
         {
             "ABOOKLINK_NNTP_HOST": "news.example.net",
             "ABOOKLINK_NNTP_USER": "reader",
+            "ABOOKLINK_NNTP_PASS": "",
+        },
+    )
+
+    assert result["success"] is True
+    assert _saved_file("abooklink_config")["ABOOKLINK_NNTP_PASS"] == "stored-nntp-password"
+
+
+def test_same_abooklink_nntp_username_with_whitespace_keeps_stored_password(settings_dir):
+    _store("abooklink_config", ABOOKLINK_NNTP_SAVED)
+
+    result = update_settings(
+        "abooklink_config",
+        {
+            "ABOOKLINK_NNTP_HOST": "news.example.net",
+            "ABOOKLINK_NNTP_USER": "  reader  ",
             "ABOOKLINK_NNTP_PASS": "",
         },
     )
