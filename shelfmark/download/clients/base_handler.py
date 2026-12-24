@@ -454,17 +454,23 @@ class ExternalClientHandler(DownloadHandler, ABC):
             "rtorrent": "RTORRENT_AUDIOBOOK_LABEL",
         }
 
-        def _resolve(config_key: str) -> tuple[str | None, bool]:
-            """The category for the task's user, and whether it is their own override."""
-            configured = config.get(config_key, "", user_id=task.user_id)
+        def _text(configured: object) -> str | None:
             normalized = normalize_optional_text(configured)
             if normalized is None and configured is not None:
                 normalized = str(configured).strip() or None
-            is_users_own = (
-                task.user_id is not None
-                and config.get_user_override(config_key, user_id=task.user_id) is not None
-            )
-            return normalized, is_users_own
+            return normalized
+
+        def _resolve(config_key: str) -> tuple[str | None, bool]:
+            """The category for the task's user, and whether it is their own override.
+
+            The override is read once, so one saved meanwhile cannot make the global value
+            count as the user's own. A blank override counts as unset.
+            """
+            if task.user_id is not None:
+                own = _text(config.get_user_override(config_key, user_id=task.user_id))
+                if own is not None:
+                    return own, True
+            return _text(config.get(config_key, "")), False
 
         book_key = book_keys.get(client.name)
         if is_audiobook(task.content_type):

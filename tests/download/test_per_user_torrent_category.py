@@ -342,7 +342,6 @@ def test_a_reused_download_keeps_its_category_and_tags_and_the_log_says_so(
     assert any("keeps the category and tags it already has" in line for line in logged)
 
 
-@pytest.mark.xfail(strict=True, reason="a blank override still hides the global value")
 @pytest.mark.parametrize("client_name", ALL_CLIENTS)
 def test_a_blank_audiobook_override_is_unset(per_user_config, client_name):
     """Sam saved a blank audiobook category and has no book one: the global audiobook one is used."""
@@ -356,7 +355,6 @@ def test_a_blank_audiobook_override_is_unset(per_user_config, client_name):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="the category and whether it is Sam's are read apart")
 def test_a_book_override_saved_mid_lookup_is_not_mistaken_for_the_global_one(
     per_user_config, monkeypatch
 ):
