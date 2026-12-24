@@ -8,7 +8,7 @@ Hardcover Sync pulls books from your [Hardcover](https://hardcover.app) reading 
 
 ### Shelf sync
 
-On a schedule, Shelfmark reads the selected Hardcover shelf (by default **Want to Read**) through the Hardcover metadata provider and creates a **pending** request for each book that is not already known. Requests carry Hardcover's metadata, including the cover. Requests from the token on this tab are owned by the lowest-id admin account; requests from a user's own token are theirs (see [Per-user accounts](#per-user-accounts)).
+On a schedule, Shelfmark reads the selected Hardcover shelves (by default **Want to Read**; with none selected, Want to Read is still synced) through the Hardcover metadata provider and creates a **pending** request for each book that is not already known. A book on more than one selected shelf is requested once. Requests carry Hardcover's metadata, including the cover. Requests from the token on this tab are owned by the lowest-id admin account; requests from a user's own token are theirs (see [Per-user accounts](#per-user-accounts)).
 
 A book is skipped when:
 
@@ -90,7 +90,7 @@ which is what a single-account install keeps doing with no change.
 |-----|-------|---------|-------|
 | `HARDCOVER_SYNC_ENABLED` | Enable scheduled sync | Off | Runs shelf sync on the interval below |
 | `HARDCOVER_SYNC_TOKEN` | Hardcover API Token | — | Leave blank to reuse the Hardcover metadata provider's token. Each user can connect their own account instead, see [Per-user accounts](#per-user-accounts) |
-| `HARDCOVER_SYNC_STATUSES` | Shelves to sync | Want to Read | Hardcover reading status to pull from |
+| `HARDCOVER_SYNC_STATUSES` | Shelves to sync | Want to Read | Hardcover reading shelves to pull from; with none selected, Want to Read. As an environment variable, a comma-separated list of status ids: `HARDCOVER_SYNC_STATUSES=1,2,3` (1 Want to Read, 2 Currently Reading, 3 Read, 5 Did Not Finish) |
 | `HARDCOVER_SYNC_CONTENT_TYPE` | Request as | Audiobooks | `Audiobooks`, `Ebooks`, or `Ebooks and audiobooks` — the last creates one request of each per shelf book, each checked against its own library |
 | `HARDCOVER_SYNC_INTERVAL` | Sync interval | 6 | Combined with the unit below |
 | `HARDCOVER_SYNC_INTERVAL_UNIT` | Interval unit | Hours | Minutes or hours. The effective interval never drops below 60 seconds |

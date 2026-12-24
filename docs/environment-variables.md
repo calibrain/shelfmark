@@ -1151,7 +1151,7 @@ Custom label for the OIDC sign-in button on the login page.
 |----------|-------------|------|---------|
 | `HARDCOVER_SYNC_ENABLED` | Periodically sync the selected Hardcover shelves into requests. | boolean | `false` |
 | `HARDCOVER_SYNC_TOKEN` | Bearer token for your Hardcover account. Leave blank to reuse the token from the Hardcover metadata provider. Each user can connect their own account instead, in which case their shelf syncs to requests they own and this token is the fallback for everyone else. | string (secret) | _none_ |
-| `HARDCOVER_SYNC_STATUSES` | Which Hardcover reading shelf to pull from. | string (choice) | `1` |
+| `HARDCOVER_SYNC_STATUSES` | Which Hardcover reading shelves to pull from. A book on several of them is requested once. With none selected, Want to Read is synced. As an environment variable, a comma-separated list of ids: 1,2,3. | string (comma-separated) | `1` |
 | `HARDCOVER_SYNC_CONTENT_TYPE` | Content type for synced requests. "Ebooks and audiobooks" creates one request of each per shelf book; every request is checked against its own library and downloaded with its own format guard and source priority. | string (choice) | `audiobook` |
 | `HARDCOVER_SYNC_INTERVAL` | How often the scheduled sync runs (minimum 1 minute). | number | `6` |
 | `HARDCOVER_SYNC_INTERVAL_UNIT` | Whether the sync interval is measured in minutes or hours. | string (choice) | `hours` |
@@ -1193,11 +1193,10 @@ Bearer token for your Hardcover account. Leave blank to reuse the token from the
 
 **Shelves to sync**
 
-Which Hardcover reading shelf to pull from.
+Which Hardcover reading shelves to pull from. A book on several of them is requested once. With none selected, Want to Read is synced. As an environment variable, a comma-separated list of ids: 1,2,3.
 
-- **Type:** string (choice)
+- **Type:** string (comma-separated)
 - **Default:** `1`
-- **Options:** `1` (Want to Read), `2` (Currently Reading), `3` (Read), `5` (Did Not Finish)
 
 #### `HARDCOVER_SYNC_CONTENT_TYPE`
 

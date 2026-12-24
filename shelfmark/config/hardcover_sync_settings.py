@@ -129,7 +129,8 @@ def hardcover_sync_settings() -> list[SettingsField]:
             label="Shelves to sync",
             description=(
                 "Which Hardcover reading shelves to pull from. A book on several of them is "
-                "requested once. As an environment variable, a comma-separated list of ids: 1,2,3."
+                "requested once. With none selected, Want to Read is synced. As an environment "
+                "variable, a comma-separated list of ids: 1,2,3."
             ),
             options=_status_options,
             default=["1"],
