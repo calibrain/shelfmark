@@ -195,3 +195,59 @@ def test_everyone_else_keeps_the_other_clients_global_category(client_name, user
     assert _category_used(client_name, user_id=user_id, content_type=content_type) == (
         f"{client_name}-{kind}"
     )
+
+
+ALL_CLIENTS = ["qbittorrent", *OTHER_CLIENTS, "rtorrent"]
+
+
+def _book_and_audiobook_keys(client_name: str) -> tuple[str, str]:
+    if client_name == "rtorrent":
+        return "RTORRENT_LABEL", "RTORRENT_AUDIOBOOK_LABEL"
+    prefix = client_name.upper()
+    return f"{prefix}_CATEGORY", f"{prefix}_CATEGORY_AUDIOBOOK"
+
+
+@pytest.fixture
+def no_audiobook_category(monkeypatch, per_user_config, client_name):
+    """No audiobook category for this client, globally or for Sam: only book ones are set."""
+    _, sam_values = per_user_config
+    _, audiobook_key = _book_and_audiobook_keys(client_name)
+    monkeypatch.setitem(config._cache, audiobook_key, "")
+    sam_values.pop(audiobook_key)
+
+
+@NOT_YET_PER_USER
+@pytest.mark.usefixtures("no_audiobook_category")
+@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+def test_with_no_audiobook_category_a_users_audiobook_uses_their_own_book_category(client_name):
+    book_key, _ = _book_and_audiobook_keys(client_name)
+    assert (
+        _category_used(client_name, user_id=SAM, content_type="audiobook")
+        == (SAM_CATEGORIES[book_key])
+    )
+
+
+@pytest.mark.usefixtures("no_audiobook_category")
+@pytest.mark.parametrize("user_id", [1, None], ids=["user-without-override", "no-user"])
+@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+def test_with_no_audiobook_category_everyone_elses_audiobook_uses_the_global_book_category(
+    client_name, user_id
+):
+    book_key, _ = _book_and_audiobook_keys(client_name)
+    assert (
+        _category_used(client_name, user_id=user_id, content_type="audiobook")
+        == (GLOBAL_CATEGORIES[book_key])
+    )
+
+
+@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+def test_a_user_with_only_an_audiobook_override_keeps_the_global_book_category(
+    per_user_config, client_name
+):
+    _, sam_values = per_user_config
+    book_key, _ = _book_and_audiobook_keys(client_name)
+    sam_values.pop(book_key)
+    assert (
+        _category_used(client_name, user_id=SAM, content_type="ebook")
+        == (GLOBAL_CATEGORIES[book_key])
+    )
