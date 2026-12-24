@@ -244,3 +244,48 @@ def test_a_user_with_only_an_audiobook_override_keeps_the_global_book_category(
         _category_used(client_name, user_id=SAM, content_type="ebook")
         == (GLOBAL_CATEGORIES[book_key])
     )
+
+
+@pytest.fixture
+def saved_overrides(monkeypatch, tmp_path):
+    """The real per-user store: a user DB on disk, read through config's own lookup.
+
+    Returns a function that saves a user's own settings, as the users API does.
+    """
+    from shelfmark.core.user_db import UserDB
+
+    config._ensure_loaded()
+    for key, value in GLOBAL_CATEGORIES.items():
+        monkeypatch.setitem(config._cache, key, value)
+    user_db = UserDB(str(tmp_path / "users.db"))
+    user_db.initialize()
+    monkeypatch.setattr(config, "_user_db", user_db)
+    monkeypatch.setattr(config, "_user_settings_cache", {})
+
+    def save(settings: dict) -> int:
+        user = user_db.create_user(username="sam", role="user")
+        user_db.set_user_settings(user["id"], settings)
+        return user["id"]
+
+    return save
+
+
+def test_an_override_saved_in_the_user_db_reaches_the_client(saved_overrides):
+    sam = saved_overrides({"QBITTORRENT_CATEGORY_AUDIOBOOK": "sam-audiobooks"})
+    assert _category_used("qbittorrent", user_id=sam, content_type="audiobook") == (
+        "sam-audiobooks"
+    )
+
+
+def test_a_category_set_in_the_environment_beats_a_users_override(saved_overrides, monkeypatch):
+    sam = saved_overrides({"QBITTORRENT_CATEGORY_AUDIOBOOK": "sam-audiobooks"})
+    monkeypatch.setenv("QBITTORRENT_CATEGORY_AUDIOBOOK", "env-audiobooks")
+    monkeypatch.setitem(config._cache, "QBITTORRENT_CATEGORY_AUDIOBOOK", "env-audiobooks")
+    assert _category_used("qbittorrent", user_id=sam, content_type="audiobook") == (
+        "env-audiobooks"
+    )
+
+
+def test_a_user_who_saves_no_tags_is_sent_an_empty_list(saved_overrides):
+    sam = saved_overrides({"QBITTORRENT_TAG": []})
+    assert _send("qbittorrent", user_id=sam, content_type="ebook")["tags"] == []
