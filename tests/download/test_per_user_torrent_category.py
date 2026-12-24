@@ -385,10 +385,11 @@ def test_a_blank_book_override_is_unset(per_user_config, client_name):
 def test_a_save_mid_lookup_gives_the_old_or_the_new_category(
     per_user_config, monkeypatch, before, after, allowed
 ):
-    """Sam's settings are saved while his audiobook's category is being picked.
+    """Sam's settings change between two reads while his audiobook's category is being picked.
 
-    Whichever read the save lands after, the answer is what the old settings or the new ones
-    give, never a mix of the two.
+    Whichever read the change lands after, the answer is what the old settings or the new ones
+    give, never a mix of the two. The reads are stubbed: this checks the lookup, not saving or
+    the settings cache.
     """
     for reads_before_the_save in range(1, 7):
         reads = {"count": 0}
