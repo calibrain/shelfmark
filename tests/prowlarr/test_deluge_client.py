@@ -336,16 +336,16 @@ def test_a_label_deluge_already_has_is_set_without_a_warning(monkeypatch):
     from tests.core.fakes import capture_log
 
     client = DelugeClient.__new__(DelugeClient)
-    labels_set = []
+    calls = []
 
     def rpc_call(method, *args):
+        calls.append((method, *args))
         if method == "label.add":
             raise DelugeRpcError("Label already exists")
-        labels_set.append((method, *args))
 
     monkeypatch.setattr(client, "_rpc_call", rpc_call)
     warnings = capture_log(monkeypatch, deluge.logger, "warning")
 
     assert client._try_set_label("abc123", "sam-books") is True
-    assert labels_set == [("label.set_torrent", "abc123", "sam-books")]
+    assert calls == [("label.add", "sam-books"), ("label.set_torrent", "abc123", "sam-books")]
     assert warnings == []
