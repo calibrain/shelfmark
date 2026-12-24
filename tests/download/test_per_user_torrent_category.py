@@ -338,5 +338,47 @@ def test_a_reused_download_keeps_its_category_and_tags_and_the_log_says_so(
             status_callback=lambda _status, _message=None: None,
         )
     client.add_download.assert_not_called()
-    client.change_category.assert_not_called()
+    client.set_category.assert_not_called()
     assert any("keeps the category and tags it already has" in line for line in logged)
+
+
+@pytest.mark.xfail(strict=True, reason="a blank override still hides the global value")
+@pytest.mark.parametrize("client_name", ALL_CLIENTS)
+def test_a_blank_audiobook_override_is_unset(per_user_config, client_name):
+    """Sam saved a blank audiobook category and has no book one: the global audiobook one is used."""
+    global_values, sam_values = per_user_config
+    book_key, audiobook_key = _book_and_audiobook_keys(client_name)
+    sam_values[audiobook_key] = "   "
+    sam_values.pop(book_key)
+    assert (
+        _category_used(client_name, user_id=SAM, content_type="audiobook")
+        == (global_values[audiobook_key])
+    )
+
+
+@pytest.mark.xfail(strict=True, reason="the category and whether it is Sam's are read apart")
+def test_a_book_override_saved_mid_lookup_is_not_mistaken_for_the_global_one(
+    per_user_config, monkeypatch
+):
+    """Sam's book override lands while his audiobook's category is being picked.
+
+    Either answer is fine, Sam's book category or the global audiobook one. The global book
+    category, which neither the old settings nor the new ones choose, is not.
+    """
+    global_values, sam_values = per_user_config
+    book_key, audiobook_key = _book_and_audiobook_keys("qbittorrent")
+    sam_values.pop(audiobook_key)
+    sam_values.pop(book_key)
+    reads = {"count": 0}
+
+    def user_override(user_id, key):
+        if user_id == SAM and key == book_key:
+            reads["count"] += 1
+            return SAM_CATEGORIES[book_key] if reads["count"] > 1 else None
+        return sam_values.get(key) if user_id == SAM else None
+
+    monkeypatch.setattr(config, "_get_user_override", user_override)
+    assert _category_used("qbittorrent", user_id=SAM, content_type="audiobook") in (
+        SAM_CATEGORIES[book_key],
+        global_values[audiobook_key],
+    )
