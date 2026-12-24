@@ -478,9 +478,9 @@ export const useActivity = ({
 
     const refreshFromSocketEvent = () => {
       void refreshActivitySnapshot();
-      if (activityHistoryLoaded) {
+      if (activityHistoryLoadedRef.current) {
         void refreshActivityHistory();
-      } else if (activityHistoryLoading) {
+      } else if (activityHistoryLoadingRef.current) {
         historyRefreshQueuedRef.current = true;
       }
     };
@@ -503,8 +503,6 @@ export const useActivity = ({
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, [
-    activityHistoryLoaded,
-    activityHistoryLoading,
     isAuthenticated,
     refreshActivitySnapshot,
     refreshActivityHistory,
