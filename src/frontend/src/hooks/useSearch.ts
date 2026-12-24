@@ -196,6 +196,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       const effectiveContentType = contentTypeOverride ?? contentType;
       const searchMode = (searchModeOverride ?? config?.search_mode) || 'universal';
       const requestId = ++searchRequestIdRef.current;
+      // A new search supersedes any pending pagination; clear its loading flag
+      // because the stale loadMore finally block will skip cleanup.
+      setIsLoadingMore(false);
 
       // In universal mode, check if we have either a query or field values
       if (searchMode === 'universal') {

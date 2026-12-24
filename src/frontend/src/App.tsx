@@ -949,6 +949,35 @@ function App() {
     effectiveSearchMode === 'universal' ? defaultMetadataProviderForContentType || null : null;
   const previousMetadataProviderRef = useRef<string | null>(null);
   const metadataProviderBaselineSetRef = useRef(false);
+  const syncMetadataProviderBaseline = useCallback(
+    (nextContentType: ContentType, nextCombinedMode: boolean) => {
+      const resolvedContentType = allowedContentTypes.includes(nextContentType)
+        ? nextContentType
+        : (allowedContentTypes[0] ?? nextContentType);
+      const nextEffectiveCombined =
+        combinedModeAllowed && (nextCombinedMode || combinedModeLocked);
+      const nextProvider =
+        nextEffectiveCombined && configuredCombinedMetadataProvider
+          ? configuredCombinedMetadataProvider
+          : getConfiguredMetadataProviderForContentType({
+              contentType: resolvedContentType,
+              configuredMetadataProvider,
+              configuredAudiobookMetadataProvider,
+            });
+      metadataProviderBaselineSetRef.current = true;
+      previousMetadataProviderRef.current =
+        effectiveSearchMode === 'universal' ? nextProvider || null : null;
+    },
+    [
+      allowedContentTypes,
+      combinedModeAllowed,
+      combinedModeLocked,
+      configuredAudiobookMetadataProvider,
+      configuredCombinedMetadataProvider,
+      configuredMetadataProvider,
+      effectiveSearchMode,
+    ],
+  );
   useDependencyEffect(() => {
     if (effectiveSearchMode !== 'universal') {
       return;
@@ -3005,6 +3034,7 @@ function App() {
         resolvedMetadataSortOptions={resolvedMetadataSortOptions}
         setContentType={setContentType}
         setCombinedMode={setCombinedMode}
+        syncMetadataProviderBaseline={syncMetadataProviderBaseline}
         setSearchInput={setSearchInput}
         setAdvancedFilters={setAdvancedFilters}
         setShowAdvanced={setShowAdvanced}

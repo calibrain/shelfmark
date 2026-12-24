@@ -29,6 +29,7 @@ interface UrlSearchBootstrapMountProps {
   resolvedMetadataSortOptions: SortOption[];
   setContentType: (value: ContentType) => void;
   setCombinedMode: (value: boolean) => void;
+  syncMetadataProviderBaseline: (nextContentType: ContentType, nextCombinedMode: boolean) => void;
   setSearchInput: (value: string) => void;
   setAdvancedFilters: Dispatch<SetStateAction<AdvancedFilterState>>;
   setShowAdvanced: (value: boolean) => void;
@@ -56,6 +57,7 @@ export const UrlSearchBootstrapMount = ({
   resolvedMetadataSortOptions,
   setContentType,
   setCombinedMode,
+  syncMetadataProviderBaseline,
   setSearchInput,
   setAdvancedFilters,
   setShowAdvanced,
@@ -72,6 +74,17 @@ export const UrlSearchBootstrapMount = ({
       parsedSearchMode === 'universal' ? parsedParams.contentType : undefined;
     const urlForcesCombined =
       parsedSearchMode === 'universal' && parsedParams.combinedMode === true && combinedModeAllowed;
+
+    const nextContentType = urlContentTypeOverride ?? contentType;
+    let nextCombinedMode = combinedMode;
+    if (urlForcesCombined && !combinedMode) {
+      nextCombinedMode = true;
+    } else if (urlContentTypeOverride && combinedMode) {
+      nextCombinedMode = false;
+    }
+    // The provider-scoped reset effect must treat the content/combined switch
+    // requested by a shared link as initialization, not a user provider switch.
+    syncMetadataProviderBaseline(nextContentType, nextCombinedMode);
 
     if (urlContentTypeOverride && urlContentTypeOverride !== contentType) {
       setContentType(urlContentTypeOverride);
