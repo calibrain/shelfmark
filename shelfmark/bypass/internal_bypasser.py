@@ -835,7 +835,8 @@ _BROWSER_LOG_RETENTION = 10
 def _create_browser_log() -> Path | None:
     """Reserve a private, unique log; diagnostics must never prevent startup."""
     try:
-        log_dir = LOG_DIR.absolute()
+        # Resolved once, so creating and pruning cannot disagree about which directory.
+        log_dir = LOG_DIR.resolve()
         log_dir.mkdir(parents=True, exist_ok=True)
         fd, filename = tempfile.mkstemp(prefix="chrome_browser-", suffix=".log", dir=log_dir)
         os.close(fd)
@@ -848,8 +849,7 @@ def _create_browser_log() -> Path | None:
         # lstat excludes symlinks without following them. Never prune other app logs.
         previous = []
         for candidate in log_dir.glob("chrome_browser-*.log"):
-            # By name: mkstemp normalizes a ".." in the directory, absolute() does not.
-            if candidate.name == path.name:
+            if candidate == path:
                 continue
             info = candidate.lstat()
             if stat.S_ISREG(info.st_mode):
