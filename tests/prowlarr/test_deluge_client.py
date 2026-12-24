@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from shelfmark.download.clients import DownloadStatus
 from shelfmark.download.clients.torrent_utils import TorrentInfo
 
@@ -308,7 +306,6 @@ class TestDelugeClientErrors:
         assert client._connected is False
 
 
-@pytest.mark.xfail(strict=True, reason="a refused label is logged at debug level")
 def test_a_label_deluge_refuses_is_logged_as_a_warning(monkeypatch):
     """Deluge only takes labels in [a-z0-9_.-]: "Sam Books" leaves the torrent unlabeled.
 

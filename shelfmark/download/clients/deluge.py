@@ -243,7 +243,14 @@ class DelugeClient(DownloadClient):
 
             self._rpc_call("label.set_torrent", torrent_id, label)
         except _DELUGE_CLIENT_ERRORS as e:
-            logger.debug("Could not set Deluge label '%s' for %s: %s", label, torrent_id, e)
+            # Deluge takes only [a-z0-9_.-]; anything else leaves the torrent unlabeled.
+            logger.warning(
+                "Could not set Deluge label '%s' for %s: %s. Labels need the Label plugin "
+                "and may use only lowercase letters, digits, '_', '-' and '.'",
+                label,
+                torrent_id,
+                e,
+            )
             return False
         else:
             return True
