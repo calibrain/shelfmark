@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import zipfile
 import zlib
 from pathlib import Path
@@ -289,6 +290,7 @@ def test_move_takes_the_link_back_when_the_source_cannot_be_removed(
             raise PermissionError(13, "denied", str(self))
         return real_unlink(self, missing_ok=missing_ok)
 
+    monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", False)
     monkeypatch.setattr(Path, "unlink", failing_once)
 
     with pytest.raises(PermissionError):
@@ -397,6 +399,7 @@ def test_move_does_not_fall_back_to_a_rename_that_could_replace(
     def no_hard_links(*args, **kwargs):
         raise PermissionError(1, "operation not permitted")
 
+    monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", False)
     monkeypatch.setattr(library_rename.os, "link", no_hard_links)
 
     with pytest.raises(OSError, match="no hard link"):
@@ -414,6 +417,7 @@ def test_apply_reports_the_file_and_leaves_it_when_hard_links_are_unavailable(
     def no_hard_links(*args, **kwargs):
         raise PermissionError(1, "operation not permitted")
 
+    monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", False)
     monkeypatch.setattr(library_rename.os, "link", no_hard_links)
 
     results = apply_renames(tmp_path, template="{Title}")
@@ -422,6 +426,118 @@ def test_apply_reports_the_file_and_leaves_it_when_hard_links_are_unavailable(
     assert "no hard link" in results[0].detail
     assert (tmp_path / "book.epub").exists()
     assert not (tmp_path / "The Tombs of Atuan.epub").exists()
+
+
+def test_rename_is_one_no_replace_step_where_the_platform_has_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Windows renames in one go, so nothing is linked and nothing is unlinked after."""
+    source = tmp_path / "book.epub"
+    source.write_bytes(b"original")
+    target = tmp_path / "Named.epub"
+
+    def no_links(*args, **kwargs):
+        raise AssertionError("a platform with a no-replace rename must not hard link")
+
+    monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", True)
+    monkeypatch.setattr(library_rename.os, "link", no_links)
+
+    library_rename._move_without_replacing(source, target)
+
+    assert not source.exists()
+    assert target.read_bytes() == b"original"
+
+
+def test_a_source_replaced_while_it_was_linked_is_not_unlinked(tmp_path: Path, monkeypatch) -> None:
+    """The link holds our file; unlinked blindly, it would delete the writer's copy."""
+    source = tmp_path / "book.epub"
+    source.write_bytes(b"the book that was read")
+    target = tmp_path / "Named.epub"
+    real_link = os.link
+
+    def link_then_replace(src, dst, *args, **kwargs):
+        real_link(src, dst, *args, **kwargs)
+        replacement = Path(str(src)).with_name("incoming.epub")
+        replacement.write_bytes(b"a download that landed on top")
+        os.replace(replacement, src)
+
+    monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", False)
+    monkeypatch.setattr(library_rename.os, "link", link_then_replace)
+
+    with pytest.raises(library_rename.LeftoverLinkError, match="replaced"):
+        library_rename._move_without_replacing(source, target)
+
+    assert source.read_bytes() == b"a download that landed on top"
+    assert not target.exists()
+
+
+def test_a_link_that_cannot_be_taken_back_is_reported_with_the_name_it_left(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Both unlinks failing leaves the file under two names: say which one was left."""
+    source = tmp_path / "book.epub"
+    source.write_bytes(b"original")
+    target = tmp_path / "Named.epub"
+
+    def never(self, missing_ok: bool = False):
+        raise PermissionError(13, "denied", str(self))
+
+    monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", False)
+    monkeypatch.setattr(Path, "unlink", never)
+
+    with pytest.raises(library_rename.LeftoverLinkError) as caught:
+        library_rename._move_without_replacing(source, target)
+
+    assert str(target) in str(caught.value)
+    assert isinstance(caught.value.__cause__, PermissionError)
+
+
+def test_containment_is_checked_before_any_destination_folder_is_created(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A subfolder that leads out must not get its children created before the refusal."""
+    folder = tmp_path / "library"
+    folder.mkdir()
+    source = folder / "book.epub"
+    source.write_bytes(b"original")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    target = outside / "Author" / "Series" / "Named.epub"
+    monkeypatch.setattr(
+        library_rename,
+        "plan_renames",
+        lambda *args, **kwargs: [PlannedRename(source, target, RenameStatus.RENAME)],
+    )
+
+    result = apply_renames(folder, template="{title}")
+
+    assert result[0].status is RenameStatus.CONFLICT
+    assert not outside.joinpath("Author").exists()
+    assert source.read_bytes() == b"original"
+
+
+def test_epub3_role_refinement_keeps_the_illustrator_out_of_the_name(tmp_path: Path) -> None:
+    """OPF 3 states the role beside the creator; reading only OPF 2 puts the illustrator in."""
+    opf = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">\n'
+        '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "    <dc:title>The Tombs of Atuan</dc:title>\n"
+        '    <dc:creator id="ill1">Pauline Baynes</dc:creator>\n'
+        '    <dc:creator id="aut1">Ursula K. Le Guin</dc:creator>\n'
+        "    <dc:language>en</dc:language>\n"
+        "    <dc:date>1974-04-01</dc:date>\n"
+        '    <meta refines="#ill1" property="role" scheme="marc:relators">ill</meta>\n'
+        '    <meta refines="#aut1" property="role" scheme="marc:relators">aut</meta>\n'
+        "  </metadata>\n"
+        "</package>\n"
+    )
+    source = _write_epub(tmp_path / "book.epub", opf)
+
+    metadata = read_embedded_metadata(source)
+
+    assert metadata is not None
+    assert metadata.authors == ("Ursula K. Le Guin",)
 
 
 def _link_dir(target: Path, link: Path) -> None:

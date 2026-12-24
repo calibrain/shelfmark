@@ -126,17 +126,24 @@ class PlannedRename:
         }
 
 
-def _is_author(node: Element) -> bool:
+def _is_author(node: Element, roles: dict[str, str]) -> bool:
     """Whether a creator is the author, rather than someone who worked on the book.
 
     Illustrators, translators and editors are listed as creators with a role. Naming a
     file after the illustrator is worse than leaving the year out, so a creator whose
     role is set to anything but ``aut`` is skipped. A creator with no role at all is
     taken to be an author, which is what most files do.
+
+    OPF 2 states the role on the ``creator`` itself; OPF 3 states it beside the metadata
+    as a refinement that points back at the creator's id, which is why the roles read
+    from the package are passed in here.
     """
     for key, value in node.attrib.items():
         if key.rsplit("}", 1)[-1] == "role":
             return value.strip().lower() in ("aut", "")
+    refined = roles.get((node.get("id") or "").strip())
+    if refined is not None:
+        return refined in ("aut", "")
     return True
 
 
@@ -188,10 +195,22 @@ def _epub_metadata(path: Path) -> EmbeddedMetadata | None:
     def dc(tag: str) -> Element | None:
         return _first(metadata, tag)
 
+    metas = _children(metadata, "meta")
+    # OPF 3 keeps a creator's role in a refinement beside it: <meta refines="#id"
+    # property="role" scheme="marc:relators">ill</meta>. Readers that only look at the
+    # creator's own attributes (OPF 2) miss it and put the illustrator in {Author}.
+    roles: dict[str, str] = {}
+    for meta in metas:
+        if _clean(meta.get("property")) != "role":
+            continue
+        refines = _clean(meta.get("refines"))
+        if refines.startswith("#"):
+            roles[refines[1:]] = _clean(meta.text).lower()
+
     authors = tuple(
         name
         for node in _children(metadata, "creator")
-        if _is_author(node)
+        if _is_author(node, roles)
         for name in (_text(node),)
         if name
     )
@@ -199,7 +218,7 @@ def _epub_metadata(path: Path) -> EmbeddedMetadata | None:
 
     series = ""
     series_position = ""
-    for meta in _children(metadata, "meta"):
+    for meta in metas:
         name = meta.get("name") or ""
         if name == "calibre:series":
             series = _clean(meta.get("content"))
@@ -494,20 +513,46 @@ def _mark_collisions(
     return resolved
 
 
+class LeftoverLinkError(OSError):
+    """The move left the file under both names, and the file it came from was not removed.
+
+    Raised only when the link was made, the source could not be unlinked, and taking the
+    link back failed too. Both names then point at the same bytes, and whoever retries
+    has to be told which name was left behind instead of reading "rename failed".
+    """
+
+
+# Windows renames through MoveFileEx without REPLACE_EXISTING: one step, refused when the
+# target is taken, and nothing to unlink afterwards. Everywhere else rename() replaces the
+# destination, so the move has to be built from a hard link. Read once, at import, so the
+# link path can be exercised from a test on a machine that would otherwise take the other.
+_NO_REPLACE_RENAME = os.name == "nt"
+
+
 def _move_without_replacing(source: Path, target: Path) -> None:
     """Move ``source`` to ``target``, refusing to overwrite a file that appeared since.
 
     The plan is built from what is on disk, but the move happens later: a download, a
     copy, or a second apply can create the destination in between. ``Path.rename``
     replaces the destination on POSIX, so the arriving file would be gone and the call
-    would still report success. ``os.link`` creates the new name atomically and fails
-    with ``FileExistsError`` if the name is taken; the source is unlinked only after it
-    worked.
+    would still report success.
 
-    Without hard links there is no atomic move left: checking for the target and then
-    renaming still leaves the gap between the two calls open, and the guide promises
+    Where the platform has one, the move is a single no-replace step: Windows renames
+    with ``MoveFileEx`` and refuses an existing target, so there is neither a window at
+    the destination nor a separate unlink that could delete a file which replaced the
+    source. Elsewhere ``os.link`` creates the new name atomically and fails with
+    ``FileExistsError`` if the name is taken; the source is unlinked only after that,
+    and only if it still is the file that was linked.
+
+    A filesystem without hard links has no atomic move left: checking for the target and
+    then renaming still leaves the gap between the two calls open, and the guide promises
     that nothing on disk is overwritten. Such a file is reported and left alone.
     """
+    if _NO_REPLACE_RENAME:
+        source.rename(target)
+        return
+
+    linked = os.lstat(source)
     try:
         os.link(source, target)
     except FileExistsError:
@@ -516,18 +561,38 @@ def _move_without_replacing(source: Path, target: Path) -> None:
         raise OSError(
             f"cannot move {source.name} without replacing: no hard link here ({exc})"
         ) from exc
-    else:
+
+    # The new name is in place and holds the file that was linked. If the old name now
+    # names something else, a writer replaced the file in between and unlinking it would
+    # delete their copy while the destination keeps ours, reported as a success.
+    try:
+        current = os.lstat(source)
+    except OSError:
+        current = None
+    if current is None or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino):
         try:
-            source.unlink()
+            target.unlink()
         except OSError:
-            # The new name is in place but the old one could not be removed -- a writable
-            # subdirectory under a read-only source folder does it. Two names for one
-            # file is worse than the rename not happening, so the link is taken back.
-            try:
-                target.unlink()
-            except OSError:
-                logger.warning("Could not undo the link at %s after a failed rename", target)
-            raise
+            logger.warning("Could not take back the link at %s", target)
+        raise LeftoverLinkError(
+            f"{source.name} was replaced while it was being moved; "
+            f"the copy that was linked is still at {target}"
+        ) from None
+
+    try:
+        source.unlink()
+    except OSError as source_error:
+        # The new name is in place but the old one could not be removed -- a writable
+        # subdirectory under a read-only source folder does it. Two names for one file
+        # is worse than the rename not happening, so the link is taken back.
+        try:
+            target.unlink()
+        except OSError:
+            raise LeftoverLinkError(
+                f"{source.name} and {target} are now the same file and "
+                f"{target} could not be removed"
+            ) from source_error
+        raise
 
 
 def apply_renames(
@@ -553,10 +618,15 @@ def apply_renames(
             continue
 
         try:
-            item.target.parent.mkdir(parents=True, exist_ok=True)
-            # The plan already refused a destination that leads out of the folder; this
-            # catches a subfolder replaced by a link since the check.
+            # Checked before the destination folders are created: if a subfolder has just
+            # become a link, mkdir would build the rest of the path outside the folder and
+            # leave it there even though the move is refused.
             outside = _outside_the_folder(root, item.target)
+            if outside is None:
+                item.target.parent.mkdir(parents=True, exist_ok=True)
+                # And again through the folders that now exist: the first call could not
+                # resolve a path that was not there yet.
+                outside = _outside_the_folder(root, item.target)
             if outside is not None:
                 logger.warning(
                     "Left %s alone: %s resolves outside the folder to %s",
