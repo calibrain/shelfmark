@@ -1036,11 +1036,12 @@ function App() {
     if (metadataBook) {
       try {
         const fullBook = await getMetadataBookInfo(metadataBook.provider, metadataBook.provider_id);
+        const searchHasIsbn = Boolean(metadataBook.isbn_10 || metadataBook.isbn_13);
         setSelectedBook({
           ...metadataBook,
           year: fullBook.year || metadataBook.year,
-          isbn_10: fullBook.isbn_10 || metadataBook.isbn_10,
-          isbn_13: fullBook.isbn_13 || metadataBook.isbn_13,
+          isbn_10: searchHasIsbn ? metadataBook.isbn_10 : fullBook.isbn_10,
+          isbn_13: searchHasIsbn ? metadataBook.isbn_13 : fullBook.isbn_13,
           description: fullBook.description || metadataBook.description,
           display_fields: mergeDisplayFields(metadataBook.display_fields, fullBook.display_fields),
           ...mergeSeriesFields(metadataBook, fullBook),
@@ -1695,11 +1696,12 @@ function App() {
           contentType: normalizedContentType,
         });
         const fullBook = await getMetadataBookInfo(book.provider, book.provider_id);
+        const searchHasIsbn = Boolean(book.isbn_10 || book.isbn_13);
         setReleaseBook({
           ...book,
           year: fullBook.year || book.year,
-          isbn_10: fullBook.isbn_10 || book.isbn_10,
-          isbn_13: fullBook.isbn_13 || book.isbn_13,
+          isbn_10: searchHasIsbn ? book.isbn_10 : fullBook.isbn_10,
+          isbn_13: searchHasIsbn ? book.isbn_13 : fullBook.isbn_13,
           description: fullBook.description || book.description,
           display_fields: mergeDisplayFields(book.display_fields, fullBook.display_fields),
           ...mergeSeriesFields(book, fullBook),

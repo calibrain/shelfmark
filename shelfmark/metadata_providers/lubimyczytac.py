@@ -87,7 +87,7 @@ def _clean_description(value: str | None) -> str:
 
 def _normalize_search_text(value: str | None) -> str:
     """Normalize text for comparing book titles and author names."""
-    text = unicodedata.normalize("NFKD", _clean_text(value).casefold())
+    text = unicodedata.normalize("NFKD", _clean_text(value).casefold().replace("ł", "l"))
     text = "".join(char for char in text if not unicodedata.combining(char))
     return " ".join(re.findall(r"[a-z0-9]+", text))
 
@@ -305,10 +305,32 @@ class LubimyczytacProvider(MetadataProvider):
 
     def search_paginated(self, options: MetadataSearchOptions) -> SearchResult:
         """LubimyCzytać returns at most ten results on each search page."""
-        page_options = replace(options, limit=10)
-        books, has_more = self._search_with_page_info(page_options)
+        limit = min(max(options.limit, 0), 10)
+        if limit < 10:
+            page = max(options.page, 1)
+            start = (page - 1) * limit
+            end = start + limit
+            books: list[BookMetadata] = []
+            seen: set[str] = set()
+            source_page = 1
+            source_has_more = False
+            while len(books) < end:
+                page_options = replace(options, page=source_page, limit=10)
+                source_books, source_has_more = self._search_with_page_info(page_options)
+                for book in source_books:
+                    if book.provider_id not in seen:
+                        seen.add(book.provider_id)
+                        books.append(book)
+                if len(books) >= end or not source_has_more:
+                    break
+                source_page += 1
+            has_more = len(books) > end or source_has_more
+            books = books[start:end]
+        else:
+            page_options = replace(options, limit=10)
+            books, has_more = self._search_with_page_info(page_options)
         return SearchResult(
-            books=books[: options.limit],
+            books=books,
             page=options.page,
             total_found=0,  # The site does not expose an exact result count.
             has_more=has_more,
@@ -632,7 +654,7 @@ class LubimyczytacProvider(MetadataProvider):
             )
         if rating_count is not None:
             display_fields.append(
-                DisplayField(label="Ratings", value=str(rating_count), icon="users")
+                DisplayField(label="Ratings", value=str(rating_count), icon="ratings")
             )
         page_count = self._detail_value(soup, "Liczba stron")
         if page_count:
@@ -640,8 +662,8 @@ class LubimyczytacProvider(MetadataProvider):
             if digits:
                 display_fields.append(DisplayField(label="Pages", value=digits, icon="book"))
         for label, detail_label, icon in (
-            ("Original title", "Tytuł oryginału", "book"),
-            ("Format", "Format", "book"),
+            ("Original title", "Tytuł oryginału", "tag"),
+            ("Format", "Format", "tag"),
             ("Publication date", "Data wydania", "calendar"),
             ("First Polish edition", "Data 1. wyd. pol.", "calendar"),
         ):
@@ -657,7 +679,7 @@ class LubimyczytacProvider(MetadataProvider):
         )
         if tags:
             display_fields.append(DisplayField(label="Tags", value=", ".join(tags), icon="tag"))
-        source_url = _absolute_url(str(data.get("url") or LUBIMYCZYTAC_BOOK_URL + book_id))
+        source_url = _absolute_url(str(data.get("url") or book_url))
         return BookMetadata(
             provider=self.name,
             provider_id=provider_id,

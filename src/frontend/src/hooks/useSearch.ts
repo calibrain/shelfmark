@@ -229,18 +229,32 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
         setDirectTotalResults(null);
 
         try {
-          const result = await searchMetadata(
+          let resultPage = 1;
+          let result = await searchMetadata(
             searchQuery,
             40,
             sortOrder,
             effectiveFieldValues,
-            1,
+            resultPage,
             effectiveContentType,
             providerOverride,
           );
+          while (result.books.length === 0 && result.hasMore) {
+            resultPage += 1;
+            result = await searchMetadata(
+              searchQuery,
+              40,
+              sortOrder,
+              effectiveFieldValues,
+              resultPage,
+              effectiveContentType,
+              providerOverride,
+            );
+          }
           if (result.books.length > 0) {
             setBooks(result.books);
             setHasMore(result.hasMore);
+            setCurrentPage(resultPage);
             setTotalFound(result.totalFound);
             setResultsSourceUrl(result.sourceUrl);
             setResultsSourceTitle(result.sourceTitle);
@@ -368,12 +382,12 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
         providerOverride,
         contentType: searchContentType,
       } = lastSearchParamsRef.current;
-      const nextPage = currentPage + 1;
+      let nextPage = currentPage + 1;
 
       setIsLoadingMore(true);
 
       try {
-        const result = await searchMetadata(
+        let result = await searchMetadata(
           query,
           40,
           sort,
@@ -382,11 +396,24 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           searchContentType,
           providerOverride,
         );
+        while (result.books.length === 0 && result.hasMore) {
+          nextPage += 1;
+          result = await searchMetadata(
+            query,
+            40,
+            sort,
+            fieldValues,
+            nextPage,
+            searchContentType,
+            providerOverride,
+          );
+        }
         if (result.books.length > 0) {
           setBooks((prev) => [...prev, ...result.books]);
           setHasMore(result.hasMore);
           setCurrentPage(nextPage);
         } else {
+          setCurrentPage(nextPage);
           setHasMore(false);
         }
       } catch (error) {

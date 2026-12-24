@@ -98,6 +98,16 @@ def _provider(session):
     return provider
 
 
+def _search_page(start_id: int, author: str = "Sample Author") -> str:
+    cards = "".join(
+        f'<article class="book-card book-card--l" data-book-id="{book_id}">'
+        f'<a class="book-card__title" href="/ksiazka/{book_id}/book-{book_id}">'
+        f'Book {book_id}</a><div class="book-card__author">{author}</div></article>'
+        for book_id in range(start_id, start_id + 10)
+    )
+    return f"<html><body>{cards}</body></html>"
+
+
 class TestLubimyczytacSearch:
     def test_search_paginated_reports_more_for_full_source_page(self, monkeypatch):
         provider = _provider(_Session({}))
@@ -138,6 +148,57 @@ class TestLubimyczytacSearch:
 
         assert [book.title for book in result.books] == ["Ostatnie życzenie", "Krew elfów"]
         assert result.has_more is True
+
+    def test_search_paginated_continues_after_empty_filtered_page(self):
+        get_metadata_cache().clear()
+        session = _Session(
+            {"szukaj/ksiazki": _search_page(300000, "Different Author")},
+            post_pages={"/searcher/getNextResults/ksiazki": SEARCH_HTML},
+        )
+        provider = _provider(session)
+        options = MetadataSearchOptions(query="Sapkowski", search_type=SearchType.AUTHOR, limit=40)
+
+        first_page = provider.search_paginated(options)
+        second_page = provider.search_paginated(
+            MetadataSearchOptions(
+                query="Sapkowski", search_type=SearchType.AUTHOR, page=2, limit=40
+            )
+        )
+
+        assert first_page.books == []
+        assert first_page.has_more is True
+        assert [book.provider_id for book in second_page.books] == [
+            "123456--wiedzmin-ostatnie-zyczenie",
+            "123457--krew-elfow",
+        ]
+
+    def test_search_paginated_preserves_results_when_limit_is_below_source_page_size(self):
+        get_metadata_cache().clear()
+        session = _Session(
+            {"szukaj/ksiazki": _search_page(310000)},
+            post_pages={"/searcher/getNextResults/ksiazki": _search_page(310010)},
+        )
+        provider = _provider(session)
+
+        first_page = provider.search_paginated(
+            MetadataSearchOptions(query="books", page=1, limit=5)
+        )
+        second_page = provider.search_paginated(
+            MetadataSearchOptions(query="books", page=2, limit=5)
+        )
+        third_page = provider.search_paginated(
+            MetadataSearchOptions(query="books", page=3, limit=5)
+        )
+
+        assert [book.provider_id for book in first_page.books] == [
+            f"{book_id}--book-{book_id}" for book_id in range(310000, 310005)
+        ]
+        assert [book.provider_id for book in second_page.books] == [
+            f"{book_id}--book-{book_id}" for book_id in range(310005, 310010)
+        ]
+        assert [book.provider_id for book in third_page.books] == [
+            f"{book_id}--book-{book_id}" for book_id in range(310010, 310015)
+        ]
 
     def test_search_by_title_parses_cards(self):
         get_metadata_cache().clear()
@@ -443,13 +504,17 @@ class TestLubimyczytacSearch:
         assert explicit_separator is True
 
     def test_author_search_matches_without_polish_diacritics(self):
-        get_metadata_cache().clear()
-        html = SEARCH_HTML.replace("Andrzej Sapkowski", "Andrzej Żulczyk")
-        provider = _provider(_Session({"szukaj/ksiazki": html}))
-        books = provider.search(
-            MetadataSearchOptions(query="Andrzej Zulczyk", search_type=SearchType.AUTHOR)
-        )
-        assert len(books) == 2
+        for site_author, query_author in (
+            ("Andrzej Żulczyk", "Andrzej Zulczyk"),
+            ("Stanisław Lem", "Stanislaw Lem"),
+        ):
+            get_metadata_cache().clear()
+            html = SEARCH_HTML.replace("Andrzej Sapkowski", site_author)
+            provider = _provider(_Session({"szukaj/ksiazki": html}))
+            books = provider.search(
+                MetadataSearchOptions(query=query_author, search_type=SearchType.AUTHOR)
+            )
+            assert len(books) == 2
 
 
 class TestLubimyczytacBook:
@@ -556,6 +621,21 @@ class TestLubimyczytacBook:
 
         assert book is not None
         assert book.description == "Opis z Open Graph."
+
+    def test_source_url_falls_back_to_fetched_slug_url_without_json_ld(self):
+        get_metadata_cache().clear()
+        html = (
+            '<html><head><meta property="og:description" content="Opis."></head>'
+            "<body><h1>Ostatnie życzenie</h1></body></html>"
+        )
+        book = _provider(_Session({"/ksiazka/123456/wiedzmin-ostatnie-zyczenie": html})).get_book(
+            "123456--wiedzmin-ostatnie-zyczenie"
+        )
+
+        assert book is not None
+        assert book.source_url == (
+            "https://lubimyczytac.pl/ksiazka/123456/wiedzmin-ostatnie-zyczenie"
+        )
 
     def test_get_book_parses_language_from_dt_dd(self):
         get_metadata_cache().clear()
@@ -706,6 +786,10 @@ class TestLubimyczytacBook:
         assert fields["Ratings"] == "2300"
         assert fields["Original title"] == "The Last Wish"
         assert fields["Format"] == "papier"
+        field_icons = {field.label: field.icon for field in book.display_fields}
+        assert field_icons["Ratings"] == "ratings"
+        assert field_icons["Original title"] != "book"
+        assert field_icons["Format"] != "book"
         assert fields["Publication date"] == "2014-01-01"
         assert fields["First Polish edition"] == "1990-01-01"
         assert not any(field.label == "Translator" for field in book.display_fields)
