@@ -57,10 +57,9 @@ def per_user_config(monkeypatch):
     for key, value in global_values.items():
         monkeypatch.setitem(config._cache, key, value)
 
-    def user_override(user_id, key):
-        return sam_values.get(key) if user_id == SAM else None
-
-    monkeypatch.setattr(config, "_get_user_override", user_override)
+    monkeypatch.setattr(
+        config, "_get_user_settings", lambda user_id: sam_values if user_id == SAM else {}
+    )
     return global_values, sam_values
 
 
@@ -366,28 +365,39 @@ def test_a_blank_book_override_is_unset(per_user_config, client_name):
     assert sent["category"] == global_values[book_key]
 
 
-def test_a_book_override_saved_mid_lookup_is_not_mistaken_for_the_global_one(
-    per_user_config, monkeypatch
+@pytest.mark.parametrize(
+    ("before", "after", "allowed"),
+    [
+        pytest.param(
+            {},
+            {"QBITTORRENT_CATEGORY": "sam-books"},
+            {"Shelfmark Audio Books", "sam-books"},
+            id="adds-a-book-category",
+        ),
+        pytest.param(
+            {"QBITTORRENT_CATEGORY": "sam-books"},
+            {"QBITTORRENT_CATEGORY_AUDIOBOOK": "sam-audiobooks"},
+            {"sam-books", "sam-audiobooks"},
+            id="moves-from-book-to-audiobook",
+            marks=pytest.mark.xfail(strict=True, reason="the two overrides are read apart"),
+        ),
+    ],
+)
+def test_a_save_mid_lookup_gives_the_old_or_the_new_category(
+    per_user_config, monkeypatch, before, after, allowed
 ):
-    """Sam's book override lands while his audiobook's category is being picked.
+    """Sam's settings are saved while his audiobook's category is being picked.
 
-    Either answer is fine, Sam's book category or the global audiobook one. The global book
-    category, which neither the old settings nor the new ones choose, is not.
+    Whichever read the save lands after, the answer is what the old settings or the new ones
+    give, never a mix of the two.
     """
-    global_values, sam_values = per_user_config
-    book_key, audiobook_key = _book_and_audiobook_keys("qbittorrent")
-    sam_values.pop(audiobook_key)
-    sam_values.pop(book_key)
-    reads = {"count": 0}
+    for reads_before_the_save in range(1, 7):
+        reads = {"count": 0}
 
-    def user_override(user_id, key):
-        if user_id == SAM and key == book_key:
+        def user_settings(_user_id, reads=reads, limit=reads_before_the_save):
             reads["count"] += 1
-            return SAM_CATEGORIES[book_key] if reads["count"] > 1 else None
-        return sam_values.get(key) if user_id == SAM else None
+            return before if reads["count"] <= limit else after
 
-    monkeypatch.setattr(config, "_get_user_override", user_override)
-    assert _category_used("qbittorrent", user_id=SAM, content_type="audiobook") in (
-        SAM_CATEGORIES[book_key],
-        global_values[audiobook_key],
-    )
+        monkeypatch.setattr(config, "_get_user_settings", user_settings)
+        used = _category_used("qbittorrent", user_id=SAM, content_type="audiobook")
+        assert used in allowed, f"saved after read {reads_before_the_save}"
