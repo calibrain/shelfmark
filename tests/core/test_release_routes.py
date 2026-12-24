@@ -206,6 +206,25 @@ class TestDownloadContentType:
         assert resp.status_code == 200
         assert captured["release_data"] == payload
 
+    def test_single_capability_source_canonicalizes_a_bare_audiobook_alias(
+        self, client, main_module
+    ):
+        payload = {
+            "source": "audio_only",
+            "source_id": "a",
+            "title": "Some Book",
+            "content_type": "audio",
+        }
+
+        with patch(
+            "shelfmark.core.release_routes.get_source_content_type_capabilities",
+            return_value={"audio_only": {"audiobook"}},
+        ):
+            resp, captured = _download(client, main_module, payload)
+
+        assert resp.status_code == 200
+        assert captured["release_data"] == {**payload, "content_type": "audiobook"}
+
 
 class TestDownloadPolicyAndFailures:
     def _post_with_policy(self, client, main_module, policy: dict):

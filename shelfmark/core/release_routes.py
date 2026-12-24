@@ -119,6 +119,21 @@ def _resolve_release_content_type(data: dict[str, Any], source: Any) -> tuple[st
     return "ebook", False
 
 
+def _keeps_explicit_content_type(value: Any, resolved_content_type: str) -> bool:
+    """Whether a caller-supplied value is a matching subtype worth preserving.
+
+    Bare aliases such as ``audio`` normalize to ``audiobook`` for policy checks but
+    downstream ``is_audiobook()`` checks the literal text, so they must be replaced
+    with the canonical resolved type. Matching ``book (...)`` subtypes are kept.
+    """
+    if not isinstance(value, str):
+        return False
+    normalized = value.strip().lower()
+    return normalized.startswith("book (") and (
+        normalize_content_type(normalized) == resolved_content_type
+    )
+
+
 def _policy_block_response(
     mode: PolicyMode, *, error: str = "Download not allowed by policy"
 ) -> tuple[Response, int]:
@@ -563,9 +578,8 @@ def register_release_routes(
 
             release_payload = data
             caller_content_type = data.get("content_type")
-            if apply_content_type and (
-                caller_content_type is None
-                or normalize_content_type(caller_content_type) != resolved_content_type
+            if apply_content_type and not _keeps_explicit_content_type(
+                caller_content_type, resolved_content_type
             ):
                 release_payload = dict(data)
                 release_payload["content_type"] = resolved_content_type
