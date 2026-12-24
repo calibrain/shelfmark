@@ -6,6 +6,7 @@ import { useHeaderThumbOnScroll } from '../hooks/releaseModal/useHeaderThumbOnSc
 import { useReleaseSearchSession } from '../hooks/releaseModal/useReleaseSearchSession';
 import { useTabIndicator } from '../hooks/ui/useTabIndicator';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { inspectRelease } from '../services/api';
@@ -783,6 +784,7 @@ const ReleaseModalSession = ({
       ? supportedAudiobookFormats
       : supportedFormats;
   const [isRequestingBook, setIsRequestingBook] = useState(false);
+  const { coverPreview, onCoverError } = useCoverPreview(book.preview);
   const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
   // Multi-book packs: `multiBook` is the manual header toggle (heuristic split for
   // releases we can't inspect); `packReview` holds an inspected pack awaiting approval.
@@ -1465,9 +1467,11 @@ const ReleaseModalSession = ({
             {/* Mobile: static thumbnail always visible */}
             {!isRequestMode && (
               <div className="shrink-0 sm:hidden">
-                {book.preview ? (
+                {coverPreview ? (
                   <img
-                    src={book.preview}
+                    key={coverPreview}
+                    src={coverPreview}
+                    onError={onCoverError}
                     alt=""
                     width={book.cover_aspect === 'square' ? 68 : 46}
                     height={68}
@@ -1505,9 +1509,11 @@ const ReleaseModalSession = ({
                   className="transition-opacity duration-300 ease-out"
                   style={{ opacity: showHeaderThumb ? 1 : 0 }}
                 >
-                  {book.preview ? (
+                  {coverPreview ? (
                     <img
-                      src={book.preview}
+                      key={coverPreview}
+                      src={coverPreview}
+                      onError={onCoverError}
                       alt=""
                       width={book.cover_aspect === 'square' ? 68 : 46}
                       height={68}
@@ -1574,9 +1580,11 @@ const ReleaseModalSession = ({
                 ref={bookSummaryRef}
                 className="flex gap-4 border-b border-(--border-muted) px-5 py-4"
               >
-                {book.preview ? (
+                {coverPreview ? (
                   <img
-                    src={book.preview}
+                    key={coverPreview}
+                    src={coverPreview}
+                    onError={onCoverError}
                     alt="Book cover"
                     className={`hidden shrink-0 rounded-lg object-cover shadow-md sm:block ${coverAspectClassName} ${coverSizeClassName}`}
                   />
