@@ -263,7 +263,9 @@ def _is_volume(
     if own is not None and own[1] != number:
         return False
     series_toks = set(significant_tokens(entry.series_name)) - PACKAGING_MARKERS
-    shelf_numbers = {tok for tok in numeral_tokens(entry.title) if tok.isdigit()}
+    # Its own marker was compared above, so "Vol. 3.50" is not read as the numbers 3 and 50.
+    rest = own[0] if own else entry.title
+    shelf_numbers = {tok for tok in numeral_tokens(rest) if tok.isdigit()}
     return (
         bool(series_toks)
         and series_toks <= set(title_toks)

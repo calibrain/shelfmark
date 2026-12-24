@@ -527,6 +527,13 @@ def _volume_entry(title: str, author: str, series: str | None, index: float | No
         ("Jack & Jill: Alex Cross Part Three", "James Patterson", "Jack & Jill", "Alex Cross", 3.0),
         ("Dune: Book One", "Frank Herbert", "Dune", "Dune", 1.0),
         ("Dawnshard: Stormlight, Book 3.5", "B. Sanderson", "Dawnshard", "Stormlight Series", 3.5),
+        (
+            "Dawnshard: Stormlight, Book 3.5",
+            "B. Sanderson",
+            "Dawnshard, Vol. 3.50",
+            "Stormlight Series",
+            3.5,
+        ),
     ],
 )
 def test_a_series_and_volume_after_the_title_do_not_hide_an_owned_book(
