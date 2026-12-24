@@ -152,7 +152,7 @@ def test_log_creation_does_not_follow_symlinks(debug_browser):
     assert target.read_text() == "do not change"
 
 
-def test_symlink_log_directory_is_refused(debug_browser, monkeypatch):
+def test_symlinked_log_directory_is_written_through(debug_browser, monkeypatch):
     target = debug_browser / "target"
     target.mkdir()
     link = debug_browser / "linked"
@@ -161,5 +161,20 @@ def test_symlink_log_directory_is_refused(debug_browser, monkeypatch):
     except OSError:
         pytest.skip("symlink creation is not permitted")
     monkeypatch.setattr(bypass, "LOG_DIR", link)
-    assert not any(arg.startswith("--log-file=") for arg in bypass._get_browser_args())
-    assert list(target.iterdir()) == []
+    path = log_path(bypass._get_browser_args())
+    assert (target / path.name).is_file()
+
+
+def test_log_directory_with_dot_dot_keeps_the_current_log(debug_browser, monkeypatch):
+    (debug_browser / "sub").mkdir()
+    monkeypatch.setattr(bypass, "LOG_DIR", debug_browser / "sub" / "..")
+    future = debug_browser.stat().st_mtime + 86400
+    for index in range(10):
+        path = debug_browser / f"chrome_browser-{index}.log"
+        path.write_text(str(index))
+        os.utime(path, (future + index, future + index))
+
+    current = log_path(bypass._get_browser_args())
+
+    assert current.is_file()
+    assert len(list(debug_browser.glob("chrome_browser-*.log"))) == 10

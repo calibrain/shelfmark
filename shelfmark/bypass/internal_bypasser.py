@@ -834,9 +834,6 @@ _BROWSER_LOG_RETENTION = 10
 
 def _create_browser_log() -> Path | None:
     """Reserve a private, unique log; diagnostics must never prevent startup."""
-    if LOG_DIR.is_symlink():
-        logger.warning("Could not create Chromium debug log; log directory is a symlink")
-        return None
     try:
         log_dir = LOG_DIR.absolute()
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -851,7 +848,8 @@ def _create_browser_log() -> Path | None:
         # lstat excludes symlinks without following them. Never prune other app logs.
         previous = []
         for candidate in log_dir.glob("chrome_browser-*.log"):
-            if candidate == path:
+            # By name: mkstemp normalizes a ".." in the directory, absolute() does not.
+            if candidate.name == path.name:
                 continue
             info = candidate.lstat()
             if stat.S_ISREG(info.st_mode):
