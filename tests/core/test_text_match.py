@@ -7,7 +7,6 @@ from shelfmark.core import text_match
 _TWENTY_WORDS = " ".join(f"word{i:02d}" for i in range(20))
 
 
-
 def test_tokens_lowercases_and_splits_on_non_alphanumerics():
     assert text_match.tokens("Dungeon Crawler Carl: Book 1!") == [
         "dungeon",
@@ -322,5 +321,5 @@ def test_significant_tokens_match_agrees_with_title_tokens_match():
 
 
 def test_volume_suffix_that_is_not_a_number_is_no_marker() -> None:
-    """"\u0130" matches [a-z] ignoring case but lowercases to two code points."""
+    """ "\u0130" matches [a-z] ignoring case but lowercases to two code points."""
     assert text_match.split_volume_suffix("Dune, Book " + chr(0x130)) is None
