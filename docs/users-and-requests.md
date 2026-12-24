@@ -36,7 +36,7 @@ If you're locked out, start the container once with `AUTH_METHOD=none`, create a
 
 Admins can configure per-user settings by editing a user in the user management panel. Non-admin users can also edit their own settings through **My Account** (accessible from the user menu). Admins control which sections are visible in My Account via the **Visible Self-Settings Sections** option.
 
-There are four categories of per-user settings:
+There are five categories of per-user settings:
 
 ### Delivery Preferences
 
@@ -64,6 +64,18 @@ Users can configure personal notification routes, separate from the global notif
 Route URLs can use `{User}` and `{Email}` in their path or query, filled in from each user's account when a notification is sent. A route is skipped for users without the value it needs, or whose value contains spaces or any of `, ; / \ "` (or is only dots, such as `..`), since those would split it into several targets or change the URL path. The default routes an admin sets under **Settings > Notifications > Default Routes for Users** apply to every user who hasn't set routes of their own and can use any service, so one default such as `mailtos://user:pass@smtp.example.com?to={Email}` reaches each user at their own address. The service a default points to then receives each user's email address, so only use one you trust with it. Routes a user sets themselves stay limited to the personal-route services, e.g. `ntfys://ntfy.sh/shelfmark-{User}`. They only reach public addresses and don't follow redirects, so a server that redirects `http` to `https` needs `ntfys://` or `gotifys://` in the route.
 
 The global notification routes on the Notifications tab have no user to fill these in for, so a global route that contains `{User}` or `{Email}` is skipped, and the log says so. Put per-user addresses in **Default Routes for Users**, just below them on the same tab.
+
+### Download Client Categories (admin API only)
+
+Give a user their own download client category, so their torrents and usenet jobs stay apart from everyone else's. There is no UI for these yet: an admin sets them with `PUT /api/admin/users/<id>`, for example `{"settings": {"QBITTORRENT_CATEGORY": "sam-books"}}`. The keys are the ones in [Environment Variables](environment-variables.md):
+
+- **Book and audiobook category** — `<CLIENT>_CATEGORY` and `<CLIENT>_CATEGORY_AUDIOBOOK` for qBittorrent, Transmission, Deluge, NZBGet and SABnzbd
+- **rTorrent labels** — `RTORRENT_LABEL` and `RTORRENT_AUDIOBOOK_LABEL`
+- **qBittorrent tags** — `QBITTORRENT_TAG`, a list; an empty list sends the download with no tags
+
+For an audiobook, Shelfmark uses the first of these that is set: the user's audiobook category, the user's book category, the global audiobook category, the global book category. A user who sets only a book category gets their audiobooks there too, not in the shared audiobook category. A value set in the environment beats a user's override of the same key.
+
+A download the client already has, such as one another user started, is joined as it is: it keeps the category and tags it already has, and the log says so.
 
 ### Request Policy (admin-only)
 
