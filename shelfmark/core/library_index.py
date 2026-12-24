@@ -266,8 +266,11 @@ def _is_volume(
     # Its own marker was compared above, so "Vol. 3.50" is not read as the numbers 3 and 50.
     rest = own[0] if own else entry.title
     shelf_numbers = {tok for tok in numeral_tokens(rest) if tok.isdigit()}
+    # The title rule lets a two-letter word pass, and "Ex" is a spin-off of its own.
+    short_words = {tok for tok in significant_tokens(rest) if len(tok) == 2 and not tok.isdigit()}
     return (
         bool(series_toks)
+        and short_words - set(entry.context_tokens) <= set(title_toks)
         and series_toks <= set(title_toks)
         and significant_tokens_match(title_toks, entry.tokens, 1.0)
         and shelf_numbers <= set(numeral_tokens(query.title))

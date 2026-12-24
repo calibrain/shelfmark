@@ -567,6 +567,12 @@ def test_a_series_and_volume_after_the_title_do_not_hide_an_owned_book(
         ("One Piece, Vol. 2", "One Piece Omnibus", "One Piece", 2.0),
         # A spin-off or an omnibus whose long title is one word away from the main series.
         (
+            "Re:ZERO -Starting Life in Another World-, Vol. 1",
+            "Re:ZERO -Starting Life in Another World- Ex",
+            "Re:ZERO -Starting Life in Another World-",
+            1.0,
+        ),
+        (
             "Re:ZERO -Starting Life in Another World- Ex, Vol. 1",
             "Re:ZERO -Starting Life in Another World-",
             "Re:ZERO -Starting Life in Another World-",
