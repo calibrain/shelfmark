@@ -1050,6 +1050,56 @@ class TestQBittorrentClientAddDownload:
             assert result == "3b245504cf5f11bbdbe1201cea6a6bf45aee1bc0"
             assert mock_client_instance._session.get.call_count >= 1
 
+    @pytest.mark.parametrize(
+        ("tags", "expected"),
+        [
+            pytest.param(
+                ["sam"],
+                "sam",
+                marks=pytest.mark.xfail(
+                    strict=True, reason="#903: tags passed with a download are ignored"
+                ),
+                id="tags-sent-with-the-download",
+            ),
+            pytest.param(None, "shelfmark", id="no-tags-sent"),
+        ],
+    )
+    def test_add_download_uses_the_tags_sent_with_it(self, monkeypatch, tags, expected):
+        """Tags sent with a download (a user's own, #903) replace the configured ones."""
+        config_values = {
+            "QBITTORRENT_URL": "http://localhost:8080",
+            "QBITTORRENT_USERNAME": "admin",
+            "QBITTORRENT_PASSWORD": "password",
+            "QBITTORRENT_CATEGORY": "test",
+            "QBITTORRENT_TAG": ["shelfmark"],
+        }
+        monkeypatch.setattr(
+            "shelfmark.download.clients.qbittorrent.config.get",
+            lambda key, default="": config_values.get(key, default),
+        )
+
+        mock_torrent = MockTorrent(hash_val="3b245504cf5f11bbdbe1201cea6a6bf45aee1bc0")
+        mock_client_instance = MagicMock()
+        mock_client_instance.torrents_add.return_value = "Ok."
+        mock_client_instance.torrents_info.return_value = [mock_torrent]
+        mock_client_instance._session.get.return_value = create_mock_session_response(
+            [mock_torrent], status_code=200
+        )
+        mock_client_class = MagicMock(return_value=mock_client_instance)
+
+        with patch.dict("sys.modules", {"qbittorrentapi": MagicMock(Client=mock_client_class)}):
+            import importlib
+
+            import shelfmark.download.clients.qbittorrent as qb_module
+
+            importlib.reload(qb_module)
+
+            client = qb_module.QBittorrentClient()
+            magnet = "magnet:?xt=urn:btih:3b245504cf5f11bbdbe1201cea6a6bf45aee1bc0&dn=test"
+            client.add_download(magnet, "Test Download", tags=tags)
+
+            assert mock_client_instance.torrents_add.call_args.kwargs["tags"] == expected
+
     @pytest.mark.parametrize("metadata_state", ["metaDL", "forcedMetaDL"])
     def test_add_waits_for_metadata_and_returns_current_hash(self, monkeypatch, metadata_state):
         """Return qBittorrent's current hash after hybrid metadata resolves."""
