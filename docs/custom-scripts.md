@@ -1,7 +1,6 @@
 # Custom Scripts
 
-Shelfmark can run an executable you provide after a download task completes successfully. The script runs after the selected output has finished (for example: transfer to the folder destination, upload to Grimmory, or send by email).
-
+Shelfmark can run an executable you provide after a download task completes successfully. The script runs after the selected output has finished (for example: transfer to the folder destination, upload to Grimmory, or send by email). For folder output it can also run before delivery, to [check the files and block them](#run-before-folder-delivery).
 
 ## Quick Start (Recommended)
 
@@ -41,13 +40,14 @@ services:
       - CUSTOM_SCRIPT=/scripts/post_process.sh
       - CUSTOM_SCRIPT_PATH_MODE=absolute
       - CUSTOM_SCRIPT_JSON_PAYLOAD=true
+      - CUSTOM_SCRIPT_PRE_DELIVERY=false
 ```
 
 </details>
 
 ## Script Behaviour
 
-When enabled, Shelfmark runs your script once per successful task:
+When enabled, Shelfmark runs your script once per successful task (and once more if you turn on [Run Before Folder Delivery](#run-before-folder-delivery)):
 
 ```bash
 <custom_script_path> "<target_path>"
@@ -60,6 +60,78 @@ When enabled, Shelfmark runs your script once per successful task:
 - Exit code: `0` = success; anything else = the task is marked as **Error**
 - Concurrency: downloads can run in parallel, so your script may be invoked concurrently for different tasks.
 - Runtime: the script runs inside the Shelfmark container (if you use Docker) under the same user as Shelfmark.
+
+## Run Before Folder Delivery
+
+Configure in: Settings -> Advanced -> Also Run Before Folder Delivery (off by default)
+
+Turn this on to check a download before it reaches your library, for example to compare an audiobook's embedded title with the one you requested. It applies to folder output only.
+
+The same script then runs twice per download. `phase` in the JSON payload tells the runs apart:
+
+1. `pre_transfer`: before anything is copied, moved or hardlinked into the destination.
+1. `post_transfer`: after delivery, as described above.
+
+**A script that does not check `phase` does its work twice**, the first time on files that are not in your library yet. Update it before turning this on.
+
+In the `pre_transfer` run:
+
+- Exit code `0` delivers the files. Anything else, including a timeout or a script that cannot be started, blocks the delivery.
+- A blocked download is marked as **Error**, with the first 100 characters of the script's stderr as the reason. Nothing is written to the destination and the download is kept. **Retry** runs the script again on the kept files.
+- The timeout is 60 seconds.
+- The JSON payload is always sent, even if **Custom Script JSON Payload** is disabled.
+- `$1` and `paths.target` are the downloaded file, or the folder holding the files when there are several. The path is always absolute, whatever the Custom Script Path Mode.
+- `paths.source_paths` lists the files about to be delivered. It replaces `paths.final_paths`, and there is no `transfer` section.
+
+Good to know:
+
+- **Do not change, move or delete the files.** They can be the ones your torrent client is seeding.
+- A download with several books gets one run, so blocking it blocks all of them.
+- Archives are extracted first, except when hardlinking is enabled for torrents. The script then gets the archive itself.
+- There is no way to deliver a blocked download as it is. Change the script or turn the option off, then retry.
+- Direct downloads are kept in Shelfmark's temporary folder, so recreating the container can lose them.
+- If you use automatic downloads, a blocked one counts as a failed download, so another release may be tried later.
+- The Shelfmark image has no tool for reading audio tags. Mount one that your script can use, such as a static `ffprobe` build.
+
+Example (Python), comparing the embedded title using an `ffprobe` you mounted at `/scripts/ffprobe`:
+
+```python
+#!/usr/bin/env python3
+import json
+import subprocess
+import sys
+
+
+def embedded_titles(path):
+    result = subprocess.run(
+        ["/scripts/ffprobe", "-v", "error", "-show_entries", "format_tags=title,album", "-of", "json", path],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    tags = json.loads(result.stdout).get("format", {}).get("tags", {})
+    return [value for key, value in tags.items() if key.lower() in ("title", "album")]
+
+
+def simplify(text):
+    return "".join(c for c in text.lower() if c.isalnum())
+
+
+raw = sys.stdin.read()
+payload = json.loads(raw) if raw.strip() else {}
+
+if payload.get("phase") == "pre_transfer":
+    if "audiobook" in (payload["task"]["content_type"] or "").lower():
+        wanted = payload["task"]["title"]
+        found = embedded_titles(payload["paths"]["source_paths"][0])
+        if found and not any(simplify(wanted) in simplify(title) for title in found):
+            sys.exit(f'expected "{wanted}", found "{found[0]}"')
+    sys.exit(0)
+
+# Anything you want to do after delivery goes here.
+```
+
+This is a loose check: "Dune" also matches "Dune Messiah". Files without tags are let through.
 
 ## Proxy Settings
 
@@ -97,10 +169,10 @@ When enabled, Shelfmark sends a versioned JSON payload to your script via stdin 
 - The JSON payload always includes absolute paths in `paths.*`, even if you set Custom Script Path Mode to `relative` for `$1`.
 - `output.mode` tells you which output ran.
 - `output.details` is output-specific. For Grimmory output (the mode value is still `booklore`), `output.details.booklore` includes connection details such as `base_url`, `library_id`, and `path_id`. For email output, `output.details.email` has `to`, `label`, `host`, `port`, and `security`.
-- `phase` indicates when the script is running. Current values: `post_transfer` (folder output), `post_upload` (Grimmory output), `post_email` (email output).
+- `phase` indicates when the script is running. Current values: `pre_transfer` (folder output, [before delivery](#run-before-folder-delivery)), `post_transfer` (folder output), `post_upload` (Grimmory output), `post_email` (email output).
 - `transfer` is only included for outputs that do a local transfer (for example the folder output).
 
-If JSON payload is disabled, stdin is empty (EOF). Don't `cat` stdin unless you've enabled the payload.
+If JSON payload is disabled, stdin is empty (EOF), except in the `pre_transfer` run. Don't `cat` stdin unless you've enabled the payload.
 
 Example payload shape:
 

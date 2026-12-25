@@ -82,7 +82,9 @@ class TestSelfNotificationPreferencesTestAction:
 
         assert resp.status_code == 200
         assert resp.json["success"] is True
-        mock_send.assert_called_once_with(["ntfys://ntfy.sh/alice", "ntfys://ntfy.sh/alice-errors"])
+        mock_send.assert_called_once_with(
+            ["ntfys://ntfy.sh/alice", "ntfys://ntfy.sh/alice-errors"], personal=True
+        )
 
     def test_users_me_notification_test_requires_user_context(self, app):
         client = app.test_client()

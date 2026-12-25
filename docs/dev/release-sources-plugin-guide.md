@@ -224,6 +224,7 @@ Optional hooks, all with working defaults:
 | `author` | Author string to search with |
 | `title_variants`, `grouped_title_variants` | Title queries, best first. `plan.primary_query` is the first one |
 | `manual_query` | Text the user typed into the search box, when they did |
+| `keep_categories` | True when an expanded search should stay in the content-type categories (automatic downloads). A source with categories asks `plan.drops_categories(expand_search=expand_search)`; others can ignore it |
 | `indexers` | Indexer names for indexer-based sources |
 | `source_filters` | Filters from the source's own search form |
 

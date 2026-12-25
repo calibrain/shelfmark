@@ -20,6 +20,7 @@ from shelfmark.core.settings_registry import (
 )
 from shelfmark.core.utils import get_hardened_xmlrpc_client, normalize_http_url
 from shelfmark.download.activity import STALL_TIMEOUT_SECONDS
+from shelfmark.download.clients._coercion import normalize_http_header_value
 from shelfmark.download.network import NetworkSession, get_session, get_ssl_verify
 
 try:
@@ -390,9 +391,9 @@ def _test_deluge_connection(current_values: dict[str, Any] | None = None) -> dic
 def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Test the rTorrent connection using current form values."""
     import ssl
-    from urllib.parse import quote, urlparse
 
     from shelfmark.core.config import config
+    from shelfmark.download.clients.rtorrent import split_rtorrent_login
 
     current_values = current_values or {}
 
@@ -413,15 +414,7 @@ def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> d
         return {"success": False, "message": f"Connection failed: {e!s}"}
 
     try:
-        # Add HTTP auth to URL if credentials provided. The userinfo is
-        # percent-encoded: a raw "/" or "#" in either value would move the host
-        # or end the authority, and the XML-RPC transport decodes it again
-        # before building the Authorization header.
-        if username and password:
-            parsed = urlparse(url)
-            userinfo = f"{quote(username, safe='')}:{quote(password, safe='')}"
-            url = f"{parsed.scheme}://{userinfo}@{parsed.netloc}{parsed.path}"
-
+        url, headers = split_rtorrent_login(url, username, password)
         rpc_url = url.rstrip("/")
         verify = get_ssl_verify(rpc_url)
         if rpc_url.startswith("https://") and not verify:
@@ -430,10 +423,10 @@ def _test_rtorrent_connection(current_values: dict[str, Any] | None = None) -> d
             ssl_context.verify_mode = ssl.CERT_NONE
             rpc = xmlrpc_client.ServerProxy(
                 rpc_url,
-                transport=xmlrpc_client.SafeTransport(context=ssl_context),
+                transport=xmlrpc_client.SafeTransport(context=ssl_context, headers=headers),
             )
         else:
-            rpc = xmlrpc_client.ServerProxy(rpc_url)
+            rpc = xmlrpc_client.ServerProxy(rpc_url, headers=headers)
 
         version = rpc.system.client_version()
     except (xmlrpc_client.Error, RuntimeError, OSError, ValueError, TypeError) as e:
@@ -459,6 +452,12 @@ def _test_nzbget_connection(current_values: dict[str, Any] | None = None) -> dic
         default="nzbget",
     )
     password = _resolve_string_setting(current_values, config.get, "NZBGET_PASSWORD")
+    # An explicitly blank form value previews clearing the saved override.
+    user_agent = normalize_http_header_value(
+        current_values["NZBGET_USER_AGENT"]
+        if "NZBGET_USER_AGENT" in current_values
+        else config.get("NZBGET_USER_AGENT", "")
+    )
 
     if not raw_url:
         return {"success": False, "message": "NZBGet URL is required"}
@@ -473,6 +472,7 @@ def _test_nzbget_connection(current_values: dict[str, Any] | None = None) -> dic
         response = get_session().post(
             rpc_url,
             json=payload,
+            headers={"User-Agent": user_agent} if user_agent else None,
             auth=(username, password),
             timeout=30,
         )
@@ -1203,6 +1203,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
             key="NZBGET_CATEGORY_AUDIOBOOK",
             label="Audiobook Category",
             description="Category for audiobook downloads. Leave empty to use the book category.",
+            placeholder="",
+            default="",
+            show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
+        ),
+        TextField(
+            key="NZBGET_USER_AGENT",
+            label="Custom User-Agent",
+            description="Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default.",
             placeholder="",
             default="",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},

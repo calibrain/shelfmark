@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 from shelfmark.release_sources.direct_download import annas_archive
 from tests.libgen import sample_html as html
 

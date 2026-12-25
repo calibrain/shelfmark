@@ -993,10 +993,12 @@ How long to keep completed/failed downloads in the queue display.
 | `OIDC_DISCOVERY_URL` | OpenID Connect discovery endpoint URL. Usually ends with /.well-known/openid-configuration. | string | _none_ |
 | `OIDC_CLIENT_ID` | OAuth2 client ID from your identity provider. | string | _none_ |
 | `OIDC_CLIENT_SECRET` | OAuth2 client secret from your identity provider. | string (secret) | _none_ |
-| `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization. | string (comma-separated) | `openid,email,profile` |
+| `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled. | string (comma-separated) | `openid,email,profile` |
 | `OIDC_GROUP_CLAIM` | The name of the claim in the ID token that contains user groups. | string | `groups` |
+| `OIDC_DISPLAY_NAME_CLAIM` | The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing. | string | `name` |
 | `OIDC_ADMIN_GROUP` | Users in this group will be given admin access (if enabled below). Leave empty to use database roles only. | string | _empty string_ |
 | `OIDC_USE_ADMIN_GROUP` | When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles. | boolean | `true` |
+| `OIDC_REQUEST_GROUP_SCOPE` | Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is already listed in Scopes, remove it there too. | boolean | `true` |
 | `OIDC_AUTO_PROVISION` | Automatically create a user account on first OIDC login. When disabled, users must be pre-created by an admin. | boolean | `true` |
 | `OIDC_BUTTON_LABEL` | Custom label for the OIDC sign-in button on the login page. | string | _empty string_ |
 
@@ -1093,7 +1095,7 @@ OAuth2 client secret from your identity provider.
 
 **Scopes**
 
-OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization.
+OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled.
 
 - **Type:** string (comma-separated)
 - **Default:** `openid,email,profile`
@@ -1106,6 +1108,15 @@ The name of the claim in the ID token that contains user groups.
 
 - **Type:** string
 - **Default:** `groups`
+
+#### `OIDC_DISPLAY_NAME_CLAIM`
+
+**Display Name Claim**
+
+The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing.
+
+- **Type:** string
+- **Default:** `name`
 
 #### `OIDC_ADMIN_GROUP`
 
@@ -1121,6 +1132,15 @@ Users in this group will be given admin access (if enabled below). Leave empty t
 **Use Admin Group for Authorization**
 
 When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles.
+
+- **Type:** boolean
+- **Default:** `true`
+
+#### `OIDC_REQUEST_GROUP_SCOPE`
+
+**Request Group Claim as Scope**
+
+Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is already listed in Scopes, remove it there too.
 
 - **Type:** boolean
 - **Default:** `true`
@@ -1458,6 +1478,7 @@ Local and private addresses (LAN IPs, Docker service names, .local/.lan hosts) a
 | `MAIN_LOOP_SLEEP_TIME` | How often the download queue is checked for new items. | number | `5` |
 | `DOWNLOAD_PROGRESS_UPDATE_INTERVAL` | How often download progress is broadcast to the UI. | number | `1` |
 | `CUSTOM_SCRIPT` | Path to a script to run after each successful download. Must be executable. | string | _none_ |
+| `CUSTOM_SCRIPT_PRE_DELIVERY` | Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives. | boolean | `false` |
 | `CUSTOM_SCRIPT_PATH_MODE` | Pass the path to the custom script as an absolute path or relative to the destination folder. | string (choice) | `absolute` |
 | `CUSTOM_SCRIPT_JSON_PAYLOAD` | Send a JSON payload to the script via stdin. Useful for multi-file imports (audiobooks) or richer metadata without relying on path parsing. | boolean | `false` |
 | `DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT` | How long to wait after a torrent or usenet client reports completion for the completed file path to become visible to Shelfmark. Increase this for seedbox or remote-sync workflows. | number | `60` |
@@ -1532,6 +1553,15 @@ Path to a script to run after each successful download. Must be executable.
 
 - **Type:** string
 - **Default:** _none_
+
+#### `CUSTOM_SCRIPT_PRE_DELIVERY`
+
+**Also Run Before Folder Delivery**
+
+Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `CUSTOM_SCRIPT_PATH_MODE`
 
@@ -2253,6 +2283,7 @@ Maximum number of files to request per search (1-200). Results are then filtered
 | `IRC_CHANNEL` | Channel name without the # prefix. Used for all searches unless a separate audiobook channel is configured below. | string | _none_ |
 | `IRC_NICK` | Your IRC nickname (required). Must be unique on the IRC network. | string | _none_ |
 | `IRC_SEARCH_BOT` | The search bot to address queries to (required). Searches are sent as "@<bot> <query>". | string | _none_ |
+| `IRC_JOIN_DELAY` | How long to wait after joining the channel before sending a search or download request. Search bots ignore requests from a nick that has only just joined, so a shorter wait makes the first search on a new connection come back empty. A connection already in the channel does not wait. | number | `8` |
 | `IRC_AUDIOBOOK_CHANNEL` | Optional. Channel name (without the # prefix) for networks that index audiobooks separately, such as Undernet's bookz. Leave blank (the usual setting) to search the main channel above for audiobooks too. | string | _none_ |
 | `IRC_AUDIOBOOK_SEARCH_BOT` | Optional. Search bot for the audiobook channel. Leave blank to reuse the main search bot above. Only used when an audiobook channel is set. | string | _none_ |
 | `IRC_CACHE_TTL` | How long to keep cached search results before they expire. | string (choice) | `2592000` |
@@ -2317,6 +2348,16 @@ The search bot to address queries to (required). Searches are sent as "@<bot> <q
 - **Type:** string
 - **Default:** _none_
 - **Required:** Yes
+
+#### `IRC_JOIN_DELAY`
+
+**Wait after joining (seconds)**
+
+How long to wait after joining the channel before sending a search or download request. Search bots ignore requests from a nick that has only just joined, so a shorter wait makes the first search on a new connection come back empty. A connection already in the channel does not wait.
+
+- **Type:** number
+- **Default:** `8`
+- **Constraints:** min: 0, max: 60
 
 #### `IRC_AUDIOBOOK_CHANNEL`
 
@@ -2408,6 +2449,7 @@ How long to keep cached search results before they expire.
 | `NZBGET_PASSWORD` | NZBGet control password | string (secret) | _none_ |
 | `NZBGET_CATEGORY` | Category to assign to book downloads in NZBGet | string | `Books` |
 | `NZBGET_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. | string | _empty string_ |
+| `NZBGET_USER_AGENT` | Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default. | string | _empty string_ |
 | `SABNZBD_URL` | URL of your SABnzbd instance | string | _none_ |
 | `SABNZBD_API_KEY` | Found in SABnzbd: Config > General > API Key | string (secret) | _none_ |
 | `SABNZBD_CATEGORY` | Category to assign to book downloads in SABnzbd | string | `books` |
@@ -2928,6 +2970,15 @@ Category for audiobook downloads. Leave empty to use the book category.
 - **Type:** string
 - **Default:** _empty string_
 
+#### `NZBGET_USER_AGENT`
+
+**Custom User-Agent**
+
+Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default.
+
+- **Type:** string
+- **Default:** _empty string_
+
 #### `SABNZBD_URL`
 
 **SABnzbd URL**
@@ -3169,6 +3220,7 @@ Enable Databáze knih as a metadata provider for book searches
 |----------|-------------|------|---------|
 | `DNB_ENABLED` | Enable DNB as a metadata provider for book searches | boolean | `false` |
 | `DNB_DEFAULT_SORT` | Default sort order for DNB search results. | string (choice) | `relevance` |
+| `DNB_OPENLIBRARY_COVERS` | Look up missing covers by ISBN in Open Library for DNB results (Open Library covers API limit: 100 requests per 5 minutes per IP). | boolean | `false` |
 | `DNB_USE_BOOK_LANGUAGES` | Filter DNB results by Default Book Languages: each user's own setting, else the system default. DNB also catalogs translations into many other languages. | boolean | `true` |
 
 <details>
@@ -3192,6 +3244,15 @@ Default sort order for DNB search results.
 - **Type:** string (choice)
 - **Default:** `relevance`
 - **Options:** `relevance` (Most relevant), `newest` (Newest), `oldest` (Oldest)
+
+#### `DNB_OPENLIBRARY_COVERS`
+
+**Use Open Library covers**
+
+Look up missing covers by ISBN in Open Library for DNB results (Open Library covers API limit: 100 requests per 5 minutes per IP).
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `DNB_USE_BOOK_LANGUAGES`
 

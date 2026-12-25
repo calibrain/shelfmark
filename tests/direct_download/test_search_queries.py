@@ -4,6 +4,7 @@ import pytest
 
 from shelfmark.core.config import config
 from shelfmark.core.models import SearchFilters
+from shelfmark.core.release_search import search_source_releases
 from shelfmark.core.search_plan import build_release_search_plan
 from shelfmark.metadata_providers import BookMetadata
 from shelfmark.release_sources import BrowseRecord
@@ -64,6 +65,34 @@ class TestDirectDownloadSearchQueries:
         assert "The Final Empire Brandon Sanderson" in captured
         assert "A végső birodalom Brandon Sanderson" in captured
         assert "Mistborn: The Final Empire Brandon Sanderson" not in captured
+
+    def test_keeping_categories_still_searches_title_and_author(self, monkeypatch):
+        """Auto-download keeps the indexer categories and must not fall back to ISBN first here."""
+        captured: list[str] = []
+
+        def fake_search_books(query: str, filters):
+            captured.append(query)
+            return ([_browse_record("hit", "The Hobbit")], None)
+
+        _enable_direct_download(monkeypatch)
+        monkeypatch.setattr(aa, "search_books", fake_search_books)
+        source = DirectDownloadSource()
+        monkeypatch.setattr("shelfmark.release_sources.get_source", lambda _name: source)
+        book = BookMetadata(
+            provider="hardcover",
+            provider_id="123",
+            title="The Hobbit",
+            authors=["J.R.R. Tolkien"],
+            isbn_13="9780547928227",
+        )
+
+        _source, releases, error = search_source_releases(
+            "direct_download", book, languages=["en"], expand_search=True, keep_categories=True
+        )
+
+        assert error is None
+        assert [release.source_id for release in releases] == ["hit"]
+        assert captured == ["The Hobbit J.R.R. Tolkien"]
 
     def test_deduplicates_results_across_localized_queries(self, monkeypatch):
         captured: list[tuple[str, list[str] | None]] = []

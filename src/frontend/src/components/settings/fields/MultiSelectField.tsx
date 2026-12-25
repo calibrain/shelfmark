@@ -288,12 +288,9 @@ const MultiSelectPillsField = ({
       <div className="relative">
         <div
           ref={containerRef}
-          className={`flex flex-wrap gap-2 transition-[max-height] duration-300 ease-in-out ${
-            isCollapsed ? 'overflow-hidden' : ''
-          }`}
-          style={{
-            maxHeight: isCollapsed ? `${COLLAPSED_HEIGHT}px` : '2000px',
-          }}
+          className={`flex flex-wrap gap-2 ${isCollapsed ? 'overflow-hidden' : ''}`}
+          // No cap when expanded: a long list would spill over the fields below it
+          style={{ maxHeight: isCollapsed ? COLLAPSED_HEIGHT : undefined }}
         >
           {sortedOptions.map((opt) => {
             const isSelected = selected.includes(opt.value);

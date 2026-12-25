@@ -1598,7 +1598,9 @@ class TestAdminNotificationPreferencesTestAction:
 
         assert resp.status_code == 200
         assert resp.json["success"] is True
-        mock_send.assert_called_once_with(["ntfys://ntfy.sh/alice", "ntfys://ntfy.sh/alice-errors"])
+        mock_send.assert_called_once_with(
+            ["ntfys://ntfy.sh/alice", "ntfys://ntfy.sh/alice-errors"], personal=True
+        )
 
     def test_uses_effective_routes_when_payload_missing(self, admin_client, user_db):
         user = user_db.create_user(username="alice")
@@ -1613,7 +1615,7 @@ class TestAdminNotificationPreferencesTestAction:
 
         assert resp.status_code == 200
         assert resp.json["success"] is True
-        mock_send.assert_called_once_with(["ntfys://ntfy.sh/default-user"])
+        mock_send.assert_called_once_with(["ntfys://ntfy.sh/default-user"], personal=False)
 
     def test_rejects_invalid_urls(self, admin_client, user_db):
         user = user_db.create_user(username="alice")

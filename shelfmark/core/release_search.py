@@ -9,6 +9,7 @@ its inner per-source search to :func:`search_source_releases`.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from shelfmark.core.logger import setup_logger
@@ -34,6 +35,7 @@ def search_source_releases(
     manual_query: str | None = None,
     indexers: list[str] | None = None,
     expand_search: bool = False,
+    keep_categories: bool = False,
     content_type: str = "ebook",
     source_filters: SearchFilters | None = None,
     user_id: int | None = None,
@@ -44,6 +46,8 @@ def search_source_releases(
     Returns ``(source, releases, error_message)``. On failure ``source`` is ``None``
     and ``error_message`` describes the problem. ``user_id`` lets the search plan
     pick up that user's default languages when no explicit filter is given.
+    ``keep_categories`` holds an expanded search to the content-type categories on the
+    sources that have them, and leaves what ``expand_search`` means elsewhere alone.
     ``include_error_detail=False`` keeps the text of an unexpected error out of the returned
     message, for callers that hand it to a non-admin. It is still logged in full. The message
     of a ``SourceUnavailableError`` is written for the user and is always kept.
@@ -63,7 +67,10 @@ def search_source_releases(
             indexers=indexers,
             source_filters=source_filters,
             user_id=user_id,
+            content_type=content_type,
         )
+        if keep_categories:
+            plan = replace(plan, keep_categories=True)
 
         if plan.source_filters is not None:
             planned_query = plan.manual_query or plan.primary_query
