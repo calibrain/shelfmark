@@ -814,7 +814,10 @@ function App() {
 
   // Load config function
   const loadConfig = useCallback(
-    async (mode: 'initial' | 'settings-saved' = 'initial') => {
+    async (
+      mode: 'initial' | 'settings-saved' = 'initial',
+      options?: { modeRequestSeq?: number },
+    ) => {
       const loadSeq = ++configLoadSeqRef.current;
       try {
         const [cfg, metadataProviderState] = await Promise.all([
@@ -822,6 +825,14 @@ function App() {
           getMetadataProviders(),
         ]);
         if (loadSeq !== configLoadSeqRef.current) {
+          return;
+        }
+        // A search-mode reload belongs to one click; drop it if a newer click superseded it
+        // so its stale payload cannot flash the UI back to the previous mode.
+        if (
+          options?.modeRequestSeq !== undefined &&
+          options.modeRequestSeq !== searchModeSeqRef.current
+        ) {
           return;
         }
         const nextCombinedModeAllowed =
@@ -857,6 +868,19 @@ function App() {
           if (loadSeq !== configLoadSeqRef.current) {
             return;
           }
+          if (
+            options?.modeRequestSeq !== undefined &&
+            options.modeRequestSeq !== searchModeSeqRef.current
+          ) {
+            return;
+          }
+        }
+
+        // While a mode save is still in flight its optimistic choice wins over the fetched
+        // value, so any concurrent config reload cannot revert the toggle for a moment.
+        const pendingSearchMode = latestSearchModeRef.current;
+        if (pendingSearchMode) {
+          cfg.search_mode = pendingSearchMode;
         }
 
         const resolvedMetadataDefaultSort = getEffectiveMetadataSort({
@@ -2243,7 +2267,7 @@ function App() {
           if (requestSeq !== searchModeSeqRef.current) return;
           await updateSelfUser({ settings: { SEARCH_MODE: nextMode } });
           if (requestSeq !== searchModeSeqRef.current) return;
-          await loadConfig('settings-saved');
+          await loadConfig('settings-saved', { modeRequestSeq: requestSeq });
           if (requestSeq === searchModeSeqRef.current) {
             latestSearchModeRef.current = null;
           }
@@ -2251,11 +2275,15 @@ function App() {
         .catch((err) => {
           if (requestSeq === searchModeSeqRef.current) {
             latestSearchModeRef.current = null;
+            showToast('Failed to save search mode', 'error');
+            // Resync from the server so the optimistic toggle cannot stay stuck on a mode
+            // that was never saved.
+            void loadConfig('settings-saved');
           }
           console.error('Failed to save search mode:', err);
         });
     },
-    [effectiveSearchMode, loadConfig, resetSearchResultsState, setCombinedMode],
+    [effectiveSearchMode, loadConfig, resetSearchResultsState, setCombinedMode, showToast],
   );
 
   const handleMetadataProviderChange = useCallback(
