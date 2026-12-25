@@ -245,12 +245,14 @@ class DelugeClient(DownloadClient):
         except _DELUGE_CLIENT_ERRORS as e:
             # Deluge takes only [a-z0-9_.-]. A refused label changes nothing: a new torrent
             # stays unlabeled, one that had a label keeps it.
+            hint = (
+                ". Labels need the Label plugin and may use only lowercase letters, digits, "
+                "'_', '-' and '.'"
+                if isinstance(e, DelugeRpcError)
+                else ""
+            )
             logger.warning(
-                "Could not set Deluge label '%s' for %s: %s. Labels need the Label plugin "
-                "and may use only lowercase letters, digits, '_', '-' and '.'",
-                label,
-                torrent_id,
-                e,
+                "Could not set Deluge label '%s' for %s: %s%s", label, torrent_id, e, hint
             )
             return False
         else:
