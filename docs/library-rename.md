@@ -51,7 +51,8 @@ the filename, and a wrong name is worse than an unchanged one.
 - **It re-checks before moving.** The second call plans again from what is on disk, so a
   file added between the check and the rename is accounted for instead of being lost.
 - **It does not lock the folder.** A name that is taken is refused and the folder is checked
-  again before each move, but another program replacing a book in the very moment the move
-  runs can slip past those checks. Point it at a folder nothing else is writing to.
+  again before each move, but another program replacing a book, or swapping one of the
+  destination folders for a link, in the very moment the move runs can slip past those checks.
+  Point it at a folder nothing else is writing to.
 - **It keeps no record.** Shelfmark does not track a library it did not write, so there
   is no undo here. Take a copy of the folder if you are unsure.

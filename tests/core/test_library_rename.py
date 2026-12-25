@@ -347,6 +347,23 @@ def test_creator_without_a_role_is_still_an_author(tmp_path: Path) -> None:
     assert metadata.authors == ("Ursula K. Le Guin",)
 
 
+def _epub_with_a_broken_lzma_entry(path: Path) -> Path:
+    """An EPUB whose ``content.opf`` is LZMA-compressed, with its payload corrupted."""
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("META-INF/container.xml", CONTAINER_XML, compress_type=zipfile.ZIP_STORED)
+        archive.writestr("OEBPS/content.opf", _opf(title="LZMA"), compress_type=zipfile.ZIP_LZMA)
+
+    raw = bytearray(path.read_bytes())
+    header = raw.rindex(b"PK\x03\x04")
+    name_length = int.from_bytes(raw[header + 26 : header + 28], "little")
+    extra_length = int.from_bytes(raw[header + 28 : header + 30], "little")
+    payload = header + 30 + name_length + extra_length
+    for offset in range(payload + 8, payload + 20):
+        raw[offset] ^= 0xFF
+    path.write_bytes(bytes(raw))
+    return path
+
+
 def test_a_damaged_archive_is_reported_rather_than_raising(tmp_path: Path, monkeypatch) -> None:
     source = _epub(tmp_path / "book.epub")
 
@@ -356,6 +373,44 @@ def test_a_damaged_archive_is_reported_rather_than_raising(tmp_path: Path, monke
     monkeypatch.setattr(library_rename, "_epub_metadata", broken)
 
     assert read_embedded_metadata(source) is None
+
+
+def test_a_damaged_lzma_entry_is_reported_rather_than_raising(tmp_path: Path) -> None:
+    source = _epub_with_a_broken_lzma_entry(tmp_path / "book.epub")
+
+    assert read_embedded_metadata(source) is None
+
+
+def test_an_fb2_with_an_unknown_encoding_is_reported_rather_than_raising(tmp_path: Path) -> None:
+    source = tmp_path / "book.fb2"
+    source.write_bytes(
+        b'<?xml version="1.0" encoding="x-unknown-charset"?>\n'
+        b"<FictionBook><description><title-info>"
+        b"<book-title>The Farthest Shore</book-title>"
+        b"</title-info></description></FictionBook>"
+    )
+
+    assert read_embedded_metadata(source) is None
+
+
+def test_the_files_it_cannot_read_do_not_stop_the_rest_of_the_folder(tmp_path: Path) -> None:
+    _epub(tmp_path / "good.epub")
+    _epub_with_a_broken_lzma_entry(tmp_path / "broken-lzma.epub")
+    (tmp_path / "unknown-encoding.fb2").write_bytes(
+        b'<?xml version="1.0" encoding="x-unknown-charset"?>\n'
+        b"<FictionBook><description><title-info>"
+        b"<book-title>Somewhere</book-title>"
+        b"</title-info></description></FictionBook>"
+    )
+
+    plan = plan_renames(tmp_path, template="{Title}")
+
+    statuses = {item.source.name: item.status for item in plan}
+    assert statuses == {
+        "broken-lzma.epub": RenameStatus.UNREADABLE,
+        "good.epub": RenameStatus.RENAME,
+        "unknown-encoding.fb2": RenameStatus.UNREADABLE,
+    }
 
 
 def test_a_folder_that_cannot_be_listed_is_an_error(tmp_path: Path, monkeypatch) -> None:
@@ -464,9 +519,10 @@ def test_a_source_replaced_while_it_was_linked_is_not_unlinked(tmp_path: Path, m
     monkeypatch.setattr(library_rename, "_NO_REPLACE_RENAME", False)
     monkeypatch.setattr(library_rename.os, "link", link_then_replace)
 
-    with pytest.raises(library_rename.LeftoverLinkError, match="replaced"):
+    with pytest.raises(library_rename.LeftoverLinkError, match="replaced") as caught:
         library_rename._move_without_replacing(source, target)
 
+    assert "taken back" in str(caught.value)
     assert source.read_bytes() == b"a download that landed on top"
     assert not target.exists()
 

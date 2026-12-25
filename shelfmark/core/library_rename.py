@@ -18,6 +18,7 @@ The template is the one the user already configured for downloads (see
 
 from __future__ import annotations
 
+import lzma
 import os
 import re
 import zipfile
@@ -280,17 +281,19 @@ def read_embedded_metadata(path: Path) -> EmbeddedMetadata | None:
         metadata = reader(path)
     except (
         ElementTree.ParseError,
-        KeyError,
+        LookupError,
         NotImplementedError,
         OSError,
         RuntimeError,
         ValueError,
+        lzma.LZMAError,
         zipfile.BadZipFile,
         zlib.error,
     ) as exc:
-        # zipfile lets a damaged entry surface as zlib.error, RuntimeError or
-        # NotImplementedError depending on where it breaks; all of them mean the same
-        # thing here -- this file cannot be read.
+        # zipfile lets a damaged entry surface as zlib.error, lzma.LZMAError, RuntimeError
+        # or NotImplementedError depending on where it breaks; all of them mean the same
+        # thing here -- this file cannot be read. LookupError is what expat raises for an
+        # FB2 whose header names an encoding it does not know (and covers KeyError).
         logger.warning("Could not read metadata from %s: %s", path, exc)
         return None
 
@@ -574,9 +577,13 @@ def _move_without_replacing(source: Path, target: Path) -> None:
             target.unlink()
         except OSError:
             logger.warning("Could not take back the link at %s", target)
+            raise LeftoverLinkError(
+                f"{source.name} was replaced while it was being moved; "
+                f"the copy that was linked is still at {target}"
+            ) from None
         raise LeftoverLinkError(
             f"{source.name} was replaced while it was being moved; "
-            f"the copy that was linked is still at {target}"
+            f"the copy that was linked was taken back from {target}"
         ) from None
 
     try:

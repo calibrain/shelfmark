@@ -636,19 +636,27 @@ export interface LibraryRenameResponse {
  * the renaming. Nothing is moved by this call.
  */
 export const previewLibraryRename = async (folder: string): Promise<LibraryRenameResponse> => {
-  return fetchJSON<LibraryRenameResponse>(API.libraryRename, {
-    method: 'POST',
-    body: JSON.stringify({ folder }),
-    // A folder of books is read file by file; the default 30s is the wrong budget for it.
-  }, 120000);
+  return fetchJSON<LibraryRenameResponse>(
+    API.libraryRename,
+    {
+      method: 'POST',
+      body: JSON.stringify({ folder }),
+      // A folder of books is read file by file; the default 30s is the wrong budget for it.
+    },
+    120000,
+  );
 };
 
 /** Renames the files the preview allowed. The server plans again before moving anything. */
 export const applyLibraryRename = async (folder: string): Promise<LibraryRenameResponse> => {
-  return fetchJSON<LibraryRenameResponse>(API.libraryRenameApply, {
-    method: 'POST',
-    body: JSON.stringify({ folder }),
-  }, 120000);
+  return fetchJSON<LibraryRenameResponse>(
+    API.libraryRenameApply,
+    {
+      method: 'POST',
+      body: JSON.stringify({ folder }),
+    },
+    120000,
+  );
 };
 
 export const listActivityHistory = async (

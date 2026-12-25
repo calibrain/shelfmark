@@ -226,9 +226,7 @@ export function RenameLibraryModal({ onClose }: RenameLibraryModalProps) {
         </div>
 
         <footer className="flex items-center justify-between gap-3 border-t border-(--border-muted) px-6 py-4">
-          <span className="text-sm text-slate-500 dark:text-slate-400">
-            {summaryLine()}
-          </span>
+          <span className="text-sm text-slate-500 dark:text-slate-400">{summaryLine()}</span>
           <div className="flex gap-2">
             <button
               type="button"
