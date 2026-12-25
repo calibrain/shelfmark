@@ -360,28 +360,38 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       };
     }, [isPopover, isOptionsOpen]);
 
-    // Keep the expanded settings visible at the bottom of the scrolling menu body, no
-    // matter how the groups above it change: whenever the body content resizes while the
-    // settings are open, pin the scroll to the bottom.
+    // Keep the expanded settings visible in the scrolling menu body when the groups above
+    // them change height (e.g. switching content type while Advanced is open). The
+    // Advanced row itself must not move, so we never scroll the body on expand — only
+    // re-pin if the user had already scrolled the body to the bottom.
     useLayoutEffect(() => {
       const body =
         isPopover && isOptionsOpen && isSearchSettingsExpanded ? optionsBodyRef.current : null;
       if (!body) {
         return undefined;
       }
-      const stickToBottom = () => {
-        body.scrollTop = body.scrollHeight;
+      let wasAtBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 2;
+      const onScroll = () => {
+        wasAtBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 2;
       };
-      stickToBottom();
+      body.addEventListener('scroll', onScroll, { passive: true });
+      const pinIfAtBottom = () => {
+        if (wasAtBottom) {
+          body.scrollTop = body.scrollHeight;
+        }
+      };
       if (typeof ResizeObserver === 'undefined') {
-        return undefined;
+        return () => body.removeEventListener('scroll', onScroll);
       }
-      const observer = new ResizeObserver(stickToBottom);
+      const observer = new ResizeObserver(pinIfAtBottom);
       const content = body.firstElementChild;
       if (content) {
         observer.observe(content);
       }
-      return () => observer.disconnect();
+      return () => {
+        observer.disconnect();
+        body.removeEventListener('scroll', onScroll);
+      };
     }, [isPopover, isOptionsOpen, isSearchSettingsExpanded]);
 
     const dynamicEndpoint =
@@ -1017,17 +1027,16 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                       {contentTypeGroup}
                       {searchByGroup}
                       {filtersGroup}
-                      {searchSettingsSections}
+                      {showSearchSettingsSection && (
+                        <>
+                          {/* Disclosure pattern: the Advanced row stays in place and the
+                              settings expand below it, so it stays under the finger. */}
+                          <div className="py-1">{searchSettingsRow}</div>
+                          {searchSettingsSections}
+                        </>
+                      )}
                     </div>
                   </div>
-                  {searchSettingsRow && (
-                    <div
-                      className="shrink-0 border-t p-2"
-                      style={{ borderColor: 'var(--border-muted)' }}
-                    >
-                      {searchSettingsRow}
-                    </div>
-                  )}
                 </div>
               )}
             </div>
