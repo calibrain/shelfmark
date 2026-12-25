@@ -11,7 +11,11 @@ from urllib.parse import quote
 
 from shelfmark.core.auth_modes import AUTH_SOURCE_CWA, normalize_auth_source
 from shelfmark.core.config import config as app_config
-from shelfmark.core.external_user_linking import find_external_user_match, upsert_external_user
+from shelfmark.core.external_user_linking import (
+    find_existing_alias_user,
+    find_external_user_match,
+    upsert_external_user,
+)
 from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
@@ -258,6 +262,13 @@ def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) ->
         or normalize_auth_source(user.get("auth_source"), user.get("oidc_subject"))
         != AUTH_SOURCE_CWA
     ):
+        # A local user holds the name, so the account may be stored under an alias.
+        user = find_existing_alias_user(
+            user_db,
+            auth_source=AUTH_SOURCE_CWA,
+            alias_base=f"{username}{_CWA_ALIAS_SUFFIX}",
+        )
+    if user is None:
         return None
     user_id = int(user["id"])
     if user.get("role") != "user":

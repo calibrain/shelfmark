@@ -190,12 +190,13 @@ def _next_suffix_username(
     return candidate
 
 
-def _find_existing_alias_user(
+def find_existing_alias_user(
     user_db: UserDB,
     *,
     auth_source: str,
     alias_base: str,
 ) -> dict[str, Any] | None:
+    """Return the oldest user of this auth source stored under a collision alias."""
     pattern = re.compile(rf"^{re.escape(alias_base)}(?:_\d+)?$")
     candidates = [
         user
@@ -231,7 +232,7 @@ def _resolve_create_username(
         )
 
     alias_base = f"{requested_username}{alias_suffix}"
-    alias_existing = _find_existing_alias_user(
+    alias_existing = find_existing_alias_user(
         user_db,
         auth_source=auth_source,
         alias_base=alias_base,

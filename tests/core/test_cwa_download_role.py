@@ -266,3 +266,17 @@ class TestSync:
         sync_cwa_users_from_rows(user_db, self.ROWS)
         after = user_db.get_user(user_id=local["id"])
         assert (after["auth_source"], after["role"]) == ("builtin", "admin")
+
+
+@pytest.mark.parametrize("email", ["shared@example.invalid", "new@example.invalid", ""])
+def test_sync_keeps_a_refused_user_stored_under_an_alias(user_db, role_required, email):
+    """A local user holds the name and the email no longer points at one user."""
+    user_db.create_user(username="opds", auth_source="builtin", email="shared@example.invalid")
+    alias = user_db.create_user(
+        username="opds__cwa", auth_source="cwa", email="shared@example.invalid"
+    )
+
+    summary = sync_cwa_users_from_rows(user_db, [("opds", 0, email)])
+
+    assert summary["deleted"] == 0
+    assert user_db.get_user(user_id=alias["id"]) is not None
