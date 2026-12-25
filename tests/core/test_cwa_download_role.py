@@ -303,3 +303,22 @@ def test_logout_works_while_app_db_is_unreadable(app, main_module, cwa_db):
     assert response.status_code == 200
     with client.session_transaction() as sess:
         assert "user_id" not in sess
+
+
+def test_sync_keeps_a_refused_user_after_a_rename_then_an_email_change(user_db, role_required):
+    user = user_db.create_user(username="opds", auth_source="cwa", email="old@example.invalid")
+
+    sync_cwa_users_from_rows(user_db, [("opds2", 0, "old@example.invalid")])
+    summary = sync_cwa_users_from_rows(user_db, [("opds2", 0, "new@example.invalid")])
+
+    assert summary["deleted"] == 0
+    assert user_db.get_user(user_id=user["id"])["username"] == "opds2"
+
+
+def test_sync_leaves_an_aliased_refused_user_under_its_alias(user_db, role_required):
+    user_db.create_user(username="opds", auth_source="builtin")
+    alias = user_db.create_user(username="opds__cwa", auth_source="cwa")
+
+    sync_cwa_users_from_rows(user_db, [("opds", 0, "")])
+
+    assert user_db.get_user(user_id=alias["id"])["username"] == "opds__cwa"

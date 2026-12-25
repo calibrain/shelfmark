@@ -242,7 +242,7 @@ def _resolve_create_username(
     return _next_suffix_username(user_db, alias_base), None, "username_collision_alias"
 
 
-def _resolve_update_username(
+def resolve_update_username(
     user_db: UserDB,
     *,
     current_user: dict[str, Any],
@@ -250,6 +250,7 @@ def _resolve_update_username(
     strategy: CollisionStrategy,
     alias_suffix: str,
 ) -> str:
+    """Return the username a matched user takes when its external name is requested."""
     current_user_id = int(current_user["id"])
     existing = user_db.get_user(username=requested_username)
     if existing is None or int(existing.get("id") or 0) == current_user_id:
@@ -328,7 +329,7 @@ def upsert_external_user(
         and normalize_auth_source(matched.get("auth_source"), matched.get("oidc_subject"))
         == auth_source
     ):
-        update_username = _resolve_update_username(
+        update_username = resolve_update_username(
             user_db,
             current_user=matched,
             requested_username=normalized_username,

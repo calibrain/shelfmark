@@ -14,6 +14,7 @@ from shelfmark.core.config import config as app_config
 from shelfmark.core.external_user_linking import (
     find_existing_alias_user,
     find_external_user_match,
+    resolve_update_username,
     upsert_external_user,
 )
 from shelfmark.core.logger import setup_logger
@@ -248,7 +249,8 @@ def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) ->
     """Return the id of the Shelfmark user a refused CWA account already has, if any.
 
     The user keeps its settings and requests in case the account gets the role back, but not
-    an admin role. Its email follows the account, so a later rename can still be matched. A user of another auth source with the same email is not linked.
+    an admin role. Its username and email follow the account, as for any other, so it can
+    still be matched after later changes. A user of another auth source with the same email is not linked.
     """
     user, _ = find_external_user_match(
         user_db,
@@ -272,6 +274,15 @@ def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) ->
         return None
     user_id = int(user["id"])
     updates: dict[str, Any] = {}
+    followed_name = resolve_update_username(
+        user_db,
+        current_user=user,
+        requested_username=username,
+        strategy="alias",
+        alias_suffix=_CWA_ALIAS_SUFFIX,
+    )
+    if followed_name != user.get("username"):
+        updates["username"] = followed_name
     if user.get("role") != "user":
         updates["role"] = "user"
     if email and user.get("email") != email:
