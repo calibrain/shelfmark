@@ -745,6 +745,14 @@ function App() {
   });
 
   const prevSearchModeRef = useRef<string | undefined>(undefined);
+  // Apply only the newest config load: an older in-flight reload must never overwrite
+  // newer state (e.g. rapid Search mode toggles flashing the UI back).
+  const configLoadSeqRef = useRef(0);
+  // Serialize rapid Search mode toggles: only the last click writes and reloads, so a
+  // stale save can neither land after a newer one nor flash the UI back before settling.
+  const searchModeSeqRef = useRef(0);
+  const latestSearchModeRef = useRef<SearchMode | null>(null);
+  const searchModeSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
   // Calculate status counts for header badges (memoized)
   const statusCounts = useMemo(() => {
@@ -807,11 +815,15 @@ function App() {
   // Load config function
   const loadConfig = useCallback(
     async (mode: 'initial' | 'settings-saved' = 'initial') => {
+      const loadSeq = ++configLoadSeqRef.current;
       try {
         const [cfg, metadataProviderState] = await Promise.all([
           getConfig(),
           getMetadataProviders(),
         ]);
+        if (loadSeq !== configLoadSeqRef.current) {
+          return;
+        }
         const nextCombinedModeAllowed =
           cfg.search_mode === 'universal' &&
           (cfg.show_combined_selector ?? true) &&
@@ -841,6 +853,9 @@ function App() {
               'Failed to load metadata search config during config sync:',
               metadataConfigError,
             );
+          }
+          if (loadSeq !== configLoadSeqRef.current) {
+            return;
           }
         }
 
@@ -2209,18 +2224,36 @@ function App() {
 
   const handleSearchModeChange = useCallback(
     (nextMode: SearchMode) => {
-      // Re-selecting the active mode must not clear the results.
-      if (nextMode === effectiveSearchMode) {
+      // Re-selecting the active mode (or one already queued) must not clear the results.
+      if (nextMode === (latestSearchModeRef.current ?? effectiveSearchMode)) {
         return;
       }
+      const requestSeq = ++searchModeSeqRef.current;
+      latestSearchModeRef.current = nextMode;
       resetSearchResultsState();
       setConfig((prev) => (prev ? { ...prev, search_mode: nextMode } : prev));
       if (nextMode !== 'universal') {
         setCombinedMode(false);
       }
-      updateSelfUser({ settings: { SEARCH_MODE: nextMode } })
-        .then(() => loadConfig('settings-saved'))
-        .catch((err) => console.error('Failed to save search mode:', err));
+      // Queue behind any in-flight save so the server ends on the last click, and skip the
+      // config reload for superseded clicks so the UI cannot flash back to an older mode.
+      searchModeSaveChainRef.current = searchModeSaveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (requestSeq !== searchModeSeqRef.current) return;
+          await updateSelfUser({ settings: { SEARCH_MODE: nextMode } });
+          if (requestSeq !== searchModeSeqRef.current) return;
+          await loadConfig('settings-saved');
+          if (requestSeq === searchModeSeqRef.current) {
+            latestSearchModeRef.current = null;
+          }
+        })
+        .catch((err) => {
+          if (requestSeq === searchModeSeqRef.current) {
+            latestSearchModeRef.current = null;
+          }
+          console.error('Failed to save search mode:', err);
+        });
     },
     [effectiveSearchMode, loadConfig, resetSearchResultsState, setCombinedMode],
   );
