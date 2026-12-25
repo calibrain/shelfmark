@@ -6,6 +6,7 @@ import { useDismiss } from '../hooks/useDismiss';
 
 const FIXED_DROPDOWN_Z_INDEX = 1050;
 const DROPDOWN_GAP_PX = 8;
+const PANEL_BORDER_PX = 2;
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -190,27 +191,36 @@ export const Dropdown = ({
       panelElement.style.removeProperty('width');
     }
 
-    const panelHeight = panelElement.offsetHeight || panelElement.scrollHeight;
+    const bodyElement = scrollBodyRef.current;
+    const clampBody = positionStrategy === 'fixed' && !noScrollLimit && bodyElement !== null;
+    // Measure the unclamped content height so a previous body clamp can never feed
+    // back into the open-direction decision (that would oscillate between sides).
+    const naturalPanelHeight = clampBody
+      ? bodyElement.scrollHeight + PANEL_BORDER_PX
+      : panelElement.offsetHeight || panelElement.scrollHeight;
     const panelWidth = panelElement.offsetWidth || panelElement.scrollWidth;
     const boundaryTop = boundaryRect?.top ?? 0;
     const boundaryRight = boundaryRect?.right ?? window.innerWidth;
     const boundaryBottom = boundaryRect?.bottom ?? window.innerHeight;
     const boundaryLeft = boundaryRect?.left ?? 0;
 
-    // Direction: flip up if not enough space below but enough above
+    // Direction: flip up if it does not fit below and above has room (or more room).
     const spaceBelow = boundaryBottom - rect.bottom - DROPDOWN_GAP_PX;
     const spaceAbove = rect.top - boundaryTop - DROPDOWN_GAP_PX;
-    const shouldOpenUp = spaceBelow < panelHeight && spaceAbove >= panelHeight;
+    const shouldOpenUp =
+      spaceBelow < naturalPanelHeight &&
+      (spaceAbove >= naturalPanelHeight || spaceAbove > spaceBelow);
     const nextDirection = shouldOpenUp ? 'up' : 'down';
     setPanelDirection((current) => (current === nextDirection ? current : nextDirection));
 
     // Fixed panels can open where a short viewport has less room than the 256px body cap;
-    // clamp the scrolling body to the space on the chosen side so options stay reachable.
-    if (positionStrategy === 'fixed' && !noScrollLimit && scrollBodyRef.current) {
-      const availableHeight = Math.max(0, shouldOpenUp ? spaceAbove : spaceBelow);
-      scrollBodyRef.current.style.maxHeight = `${Math.min(256, availableHeight)}px`;
+    // clamp the scrolling body to the chosen side's space (minus the panel border).
+    if (clampBody) {
+      const chosenSpace = shouldOpenUp ? spaceAbove : spaceBelow;
+      const availableHeight = Math.max(0, Math.min(256, chosenSpace - PANEL_BORDER_PX));
+      bodyElement.style.maxHeight = `${availableHeight}px`;
     }
-    const renderedPanelHeight = panelElement.offsetHeight || panelHeight;
+    const renderedPanelHeight = panelElement.offsetHeight || naturalPanelHeight;
 
     let nextAlign: 'left' | 'right';
     if (align === 'auto') {
