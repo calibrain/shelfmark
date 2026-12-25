@@ -91,6 +91,20 @@ class TestOIDCFieldsPresent:
         assert field is not None
         assert field.default == "groups"
 
+    def test_display_name_claim_field_exists(self):
+        fields = _reload_security_module()
+        field = _get_field(fields, "OIDC_DISPLAY_NAME_CLAIM")
+        assert field is not None
+        assert isinstance(field, TextField)
+        assert field.default == "name"
+
+    def test_request_group_scope_field_exists(self):
+        fields = _reload_security_module()
+        field = _get_field(fields, "OIDC_REQUEST_GROUP_SCOPE")
+        assert field is not None
+        assert isinstance(field, CheckboxField)
+        assert field.default is True
+
     def test_admin_group_field_exists(self):
         fields = _reload_security_module()
         field = _get_field(fields, "OIDC_ADMIN_GROUP")
@@ -120,8 +134,10 @@ class TestOIDCFieldShowWhen:
             "OIDC_CLIENT_SECRET",
             "OIDC_SCOPES",
             "OIDC_USE_ADMIN_GROUP",
+            "OIDC_REQUEST_GROUP_SCOPE",
             "OIDC_AUTO_PROVISION",
             "OIDC_GROUP_CLAIM",
+            "OIDC_DISPLAY_NAME_CLAIM",
             "OIDC_ADMIN_GROUP",
         ]
         for key in oidc_keys:
@@ -151,7 +167,9 @@ class TestOIDCFieldsEnvSupport:
             "OIDC_CLIENT_SECRET",
             "OIDC_SCOPES",
             "OIDC_USE_ADMIN_GROUP",
+            "OIDC_REQUEST_GROUP_SCOPE",
             "OIDC_GROUP_CLAIM",
+            "OIDC_DISPLAY_NAME_CLAIM",
             "OIDC_ADMIN_GROUP",
             "OIDC_AUTO_PROVISION",
         ]

@@ -530,3 +530,18 @@ def test_an_entry_outside_any_series_has_no_series_fields() -> None:
     entry = audiobookshelf._item_to_entry(_item("The Martian", "Andy Weir"))
 
     assert (entry.series_name, entry.series_index, entry.author) == (None, None, "Andy Weir")
+
+
+def test_a_series_and_volume_match_when_only_the_series_field_names_the_series() -> None:
+    """A flat library: neither the title nor the folder says which series it is."""
+    entry = audiobookshelf._item_to_entry(
+        _item(
+            "This Inevitable Ruin",
+            "Matt Dinniman",
+            rel_path="This Inevitable Ruin",
+            seriesName="Dungeon Crawler Carl #7",
+        )
+    )
+    searching = _searching("This Inevitable Ruin: Dungeon Crawler Carl, Book 7", "Matt Dinniman")
+
+    assert library_index.match_entries(searching, [entry]) == "owned"

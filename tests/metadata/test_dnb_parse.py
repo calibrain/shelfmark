@@ -271,6 +271,31 @@ def _queries(**options):
 
 
 class TestDnbSearch:
+    def test_openlibrary_covers_are_optional_for_cached_searches(self, monkeypatch):
+        session = _DnbSession(_sru(HARRY_POTTER, _record(idn="55")))
+        provider = _provider(session)
+        options = MetadataSearchOptions(query="Harry Potter")
+        assert all(book.cover_url is None for book in provider.search(options))
+        original_queries = session.queries.copy()
+
+        original_get = dnb.app_config.get
+        monkeypatch.setattr(
+            dnb.app_config,
+            "get",
+            lambda key, *args, **kwargs: (
+                True if key == "DNB_OPENLIBRARY_COVERS" else original_get(key, *args, **kwargs)
+            ),
+        )
+        books = provider.search(options)
+
+        assert session.queries == original_queries
+        assert (
+            books[0].cover_url
+            == "https://covers.openlibrary.org/b/isbn/9783551323507-M.jpg?default=false"
+        )
+        assert books[0].provider == "dnb"
+        assert books[1].cover_url is None
+
     def test_search_parses_results(self):
         session = _DnbSession(_sru(HARRY_POTTER, RAD_DER_ZEIT, VIDEO, NO_PERSONS, total=10))
         provider = _provider(session)

@@ -132,6 +132,7 @@ def test_plan_receives_filters_and_user_id(monkeypatch: pytest.MonkeyPatch) -> N
         manual_query="dcc",
         indexers=["idx"],
         user_id=42,
+        content_type="audiobook",
     )
 
     assert captured == {
@@ -140,4 +141,5 @@ def test_plan_receives_filters_and_user_id(monkeypatch: pytest.MonkeyPatch) -> N
         "indexers": ["idx"],
         "source_filters": None,
         "user_id": 42,
+        "content_type": "audiobook",
     }

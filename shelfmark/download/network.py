@@ -2,6 +2,7 @@
 
 import contextlib
 import fnmatch
+import functools
 import http.cookiejar
 import ipaddress
 import os
@@ -22,6 +23,15 @@ import requests
 import socksio
 from dns.exception import DNSException
 from publicsuffixlist import PublicSuffixList
+from requests.adapters import HTTPAdapter
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    LocationParseError,
+    NameResolutionError,
+    NewConnectionError,
+)
+from urllib3.util.connection import allowed_gai_family
 
 from shelfmark.config import env
 from shelfmark.core.config import config as app_config
@@ -31,7 +41,7 @@ from shelfmark.core.utils import normalize_http_url
 from shelfmark.download.socks_timeout import bound_socks_handshake
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
 
 def _get_no_proxy_patterns() -> list[str]:
@@ -182,6 +192,17 @@ def _direct_if_bypassed(url: str) -> dict[str, None] | dict[str, str]:
     return {}
 
 
+def proxy_for(url: str) -> str | None:
+    """The proxy a request to ``url`` goes through, from Settings or the environment.
+
+    The choice ``NetworkSession`` makes, for a client that has to be told.
+    """
+    proxies: Any = (
+        get_proxies(url) or _direct_if_bypassed(url) or requests.utils.get_environ_proxies(url)
+    )
+    return requests.utils.select_proxy(url, proxies)
+
+
 # Whether the request in this context was given explicit proxies and an explicit verify, as
 # (proxies, verify). Redirects are followed in the context that made the request, so
 # rebuild_proxies() and send() can read it. A ContextVar keeps one value per thread and per
@@ -313,6 +334,135 @@ class _NoCookies(http.cookiejar.DefaultCookiePolicy):
 
 
 _shared_session: NetworkSession | None = None
+
+
+class UnsafeDestinationError(requests.exceptions.InvalidURL):
+    """A request target resolves to a loopback, private or otherwise non-public address."""
+
+
+class UnsafeConnectionError(UnsafeDestinationError, requests.exceptions.ConnectionError):
+    """An ``UnsafeDestinationError`` met while connecting.
+
+    Also a ``ConnectionError``, so a mirror whose name is answered with a private address is
+    rotated away from like one that does not answer at all.
+    """
+
+
+class _NonPublicAddressError(NewConnectionError):
+    """Carries an ``UnsafeDestinationError`` out through urllib3's own error handling."""
+
+
+class _PublicAddressMixin:
+    """Connect only to a public address, judged on the address that is dialled.
+
+    The name is resolved once and the connection goes to an address from that answer, so a
+    name that answers differently the second time it is asked gains nothing.
+    """
+
+    mirrors_allowed = True
+
+    def _new_conn(self) -> socket.socket:
+        conn = cast("Any", self)
+        host = conn._dns_host
+        try:
+            addresses = resolve_destination(
+                host.strip("[]"), conn.port, allow_mirrors=self.mirrors_allowed
+            )
+        except socket.gaierror as e:
+            raise NameResolutionError(conn.host, conn, e) from e
+        except UnicodeError as e:
+            msg = f"'{host}', label empty or too long"
+            raise LocationParseError(msg) from e
+        except UnsafeDestinationError as e:
+            raise _NonPublicAddressError(conn, str(e)) from e
+        failure: Exception | None = None
+        for address in addresses:
+            # What urllib3 dials. ``host``, which TLS checks the certificate against, is
+            # derived from it, so the name goes back before the handshake.
+            conn._dns_host = address
+            try:
+                return super()._new_conn()  # type: ignore[misc]
+            except (ConnectTimeoutError, NewConnectionError) as e:
+                failure = e
+            finally:
+                conn._dns_host = host
+        raise failure or NewConnectionError(conn, f"{host} has no address")
+
+
+@functools.cache
+def _public_pool_class(pool_class: Any, *, allow_mirrors: bool) -> Any:
+    """``pool_class`` with connections that go through ``_PublicAddressMixin``."""
+
+    class Connection(_PublicAddressMixin, pool_class.ConnectionCls):
+        mirrors_allowed = allow_mirrors
+
+    class Pool(pool_class):
+        ConnectionCls = Connection
+
+    return Pool
+
+
+class _PublicAddressAdapter(HTTPAdapter):
+    """Refuse non-public destinations on every hop, redirects included.
+
+    A direct request is checked where it connects. Behind a proxy the proxy does the
+    connecting, so there the name is checked before the request is handed over, which
+    holds only as far as the proxy's DNS agrees with ours.
+    """
+
+    def __init__(self, *, allow_mirrors: bool) -> None:
+        self._allow_mirrors = allow_mirrors
+        super().__init__()
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        # Proxied requests use managers of their own, which must reach a proxy on the LAN.
+        self.poolmanager.pool_classes_by_scheme = {
+            scheme: _public_pool_class(pool_class, allow_mirrors=self._allow_mirrors)
+            for scheme, pool_class in (("http", HTTPConnectionPool), ("https", HTTPSConnectionPool))
+        }
+
+    def send(
+        self, request: requests.PreparedRequest, *args: Any, **kwargs: Any
+    ) -> requests.Response:
+        """Send one hop, raising ``UnsafeDestinationError`` for a non-public target."""
+        proxies = kwargs.get("proxies")
+        if proxies and requests.utils.select_proxy(str(request.url), proxies):
+            ensure_public_destination(str(request.url), allow_mirrors=self._allow_mirrors)
+        try:
+            return super().send(request, *args, **kwargs)
+        except requests.exceptions.ConnectionError as e:
+            reason = getattr(e.args[0], "reason", None) if e.args else None
+            if isinstance(reason, _NonPublicAddressError):
+                raise UnsafeConnectionError(str(reason.__cause__), request=request) from e
+            raise
+
+
+class PublicNetworkSession(NetworkSession):
+    """A ``NetworkSession`` for URLs a remote site or an API caller had a hand in.
+
+    It reaches public addresses only, and unless ``allow_mirrors`` is off, the operator's
+    configured mirrors. Requests to a service the operator configured, which commonly lives
+    on the LAN, use ``NetworkSession``.
+    """
+
+    def __init__(self, *, allow_mirrors: bool = True) -> None:
+        super().__init__()
+        self.mount("http://", _PublicAddressAdapter(allow_mirrors=allow_mirrors))
+        self.mount("https://", _PublicAddressAdapter(allow_mirrors=allow_mirrors))
+
+
+_shared_public_session: PublicNetworkSession | None = None
+
+
+def get_public_session() -> PublicNetworkSession:
+    """``get_session()`` for URLs that may only lead to a public address."""
+    global _shared_public_session
+    if _shared_public_session is None:
+        session = PublicNetworkSession()
+        session.cookies.set_policy(_NoCookies())
+        _shared_public_session = session
+    return _shared_public_session
 
 
 def get_session() -> NetworkSession:
@@ -781,9 +931,12 @@ _INTERNAL_TLDS = (".local", ".internal", ".lan", ".home", ".docker", ".localdoma
 
 # The local-address rule as standard NO_PROXY entries, for code that reads the environment
 # instead of calling get_proxies(). Single-label names (Docker services) have no NO_PROXY
-# form, so this covers them only through No Proxy.
+# form, so this covers them only through No Proxy. 127.0.0.1 is listed besides its range
+# because urllib and websockets do not read CIDR entries, and SeleniumBase uses both to
+# reach the browser it starts on that address.
 _LOCAL_NO_PROXY = (
     "localhost",
+    "127.0.0.1",
     "127.0.0.0/8",
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -1030,15 +1183,36 @@ def _is_local_address(host_str: str) -> bool:
     return any(host_lower.endswith(tld) for tld in _INTERNAL_TLDS)
 
 
-class UnsafeDestinationError(requests.exceptions.InvalidURL):
-    """A request target resolves to a loopback, private or otherwise non-public address."""
+# The only IPv6 range public addresses are handed out from. ``is_global`` also accepts forms
+# outside it that end at an IPv4 address, such as ``::10.0.0.1``.
+_PUBLIC_IPV6 = ipaddress.IPv6Network("2000::/3")
+# Outside that range but usable: IPv4-mapped, and NAT64, which is how an IPv6-only host
+# reaches IPv4 servers. Both are judged on the IPv4 address in their last 32 bits.
+_IPV4_IN_IPV6 = (ipaddress.IPv6Network("::ffff:0:0/96"), ipaddress.IPv6Network("64:ff9b::/96"))
 
 
-def _address_is_public(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global
+def is_public_address(address: str) -> bool:
+    """Whether ``address`` is an IP address on the public internet."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        if any(ip in network for network in _IPV4_IN_IPV6):
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip not in _PUBLIC_IPV6:
+            return False
+    return ip.is_global and not ip.is_multicast
+
+
+def _answered_addresses(resolved: Iterable[Any]) -> list[str]:
+    """The distinct IP addresses in what ``getaddrinfo`` returned.
+
+    The custom DNS wrapper answers with the name itself when nothing could resolve it. That
+    is not an address, and a socket given it would look the name up again, unchecked.
+    """
+    answers = dict.fromkeys(str(sockaddr[0]) for *_, sockaddr in resolved)
+    return [answer for answer in answers if _is_ip_address(answer)]
 
 
 def _system_getaddrinfo(hostname: str, port: None) -> list[Any]:
@@ -1055,66 +1229,127 @@ def hostname_resolves_publicly(
     resolver unless ``use_custom_dns`` is set: a failed lookup through the patched
     resolver switches the DNS provider, and a pre-flight check must not do that.
     """
+    hostname = hostname.strip("[]")
+    if _is_ip_address(hostname):
+        return is_public_address(hostname)
     resolver = socket.getaddrinfo if use_custom_dns else _system_getaddrinfo
     try:
-        return _address_is_public(hostname)
-    except ValueError:
-        pass  # not an IP literal, resolve it
-    try:
-        resolved = resolver(hostname, None)
-        return all(_address_is_public(str(sockaddr[0])) for *_, sockaddr in resolved)
-    except socket.gaierror:
+        addresses = _answered_addresses(resolver(hostname, None))
+    except OSError:
         return allow_unresolved
     except ValueError:
         return False
+    if not addresses:
+        return allow_unresolved
+    return all(is_public_address(address) for address in addresses)
 
 
-def _configured_mirror_hosts() -> set[str]:
-    """Hostnames of every mirror the operator configured, which are trusted as given."""
+_STANDARD_PORTS = {"http": 80, "https": 443}
+
+# Configured mirrors that have answered with a public address in this process.
+_public_mirror_hosts: set[str] = set()
+
+
+def get_public_mirror_hosts() -> list[str]:
+    """Mirrors known to be public, to share with the bypass helper process."""
+    return sorted(_public_mirror_hosts)
+
+
+def add_public_mirror_hosts(hosts: Iterable[str]) -> None:
+    """Take over what ``get_public_mirror_hosts`` returned in another process."""
+    _public_mirror_hosts.update(hosts)
+
+
+def _is_configured_mirror(hostname: str, port: int) -> bool:
+    """Whether the operator configured a mirror at this host and port.
+
+    A mirror on a standard port counts for both, as one may redirect from http to https.
+    Any other port of its host belongs to some other service.
+    """
     from shelfmark.core import mirrors
 
     pinned_aa_url = mirrors.get_pinned_aa_base_url()
-    urls = [
+    standard = _STANDARD_PORTS.values()
+    for url in (
         *mirrors.get_aa_mirrors(),
         *([pinned_aa_url] if pinned_aa_url else []),
         *mirrors.get_libgen_mirrors(),
         *mirrors.get_zlib_mirrors(),
         *mirrors.get_welib_mirrors(),
         *mirrors.get_oceanofpdf_mirrors(),
-    ]
-    return {(urllib.parse.urlparse(url).hostname or "").lower() for url in urls}
+    ):
+        try:
+            parsed = urllib.parse.urlparse(url)
+            mirror_port = parsed.port or _STANDARD_PORTS.get(parsed.scheme)
+        except ValueError:
+            continue
+        if (parsed.hostname or "").lower().rstrip(".") != hostname:
+            continue
+        if port == mirror_port or (port in standard and mirror_port in standard):
+            return True
+    return False
 
 
-def ensure_public_destination(url: str) -> None:
-    """Refuse a URL whose host resolves to a non-public address.
+def resolve_destination(
+    hostname: str, port: int, *, use_custom_dns: bool = True, allow_mirrors: bool = True
+) -> list[str]:
+    """The public addresses a connection to ``hostname`` may be made to.
+
+    Raises ``UnsafeDestinationError`` when there are only others, and ``socket.gaierror``
+    when the name does not resolve. Connect to an address returned here and not to the
+    name, which can resolve to something else the next time.
+
+    A mirror the operator configured may be on the LAN, so its private address is allowed,
+    but only while it has never had a public one. Most mirrors are public sites, and one of
+    those answering with a private address is its own DNS aiming us at the network.
+    ``allow_mirrors`` off leaves mirrors no exception, for a URL that a user wrote.
+    """
+    resolver = socket.getaddrinfo if use_custom_dns else original_getaddrinfo
+    # Positional: the custom DNS wrappers name the type parameter socket_type.
+    resolved = resolver(hostname, port, allowed_gai_family(), socket.SOCK_STREAM)
+    addresses = _answered_addresses(resolved)
+    if not addresses:
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    public = [address for address in addresses if is_public_address(address)]
+    name = hostname.lower().rstrip(".")
+    is_mirror = _is_configured_mirror(name, port)
+    if public:
+        if is_mirror:
+            _public_mirror_hosts.add(name)
+        return public
+    if not (is_mirror and allow_mirrors) or name in _public_mirror_hosts:
+        msg = f"Refusing to connect to {hostname!r}: it resolves to a non-public address"
+        raise UnsafeDestinationError(msg)
+    return addresses
+
+
+def ensure_public_destination(url: str, *, allow_mirrors: bool = True) -> None:
+    """Refuse a URL whose host resolves to a non-public address, before requesting it.
 
     Direct-download pages and file links come from remote sites or from API callers, so a
     hostile value could otherwise aim the server at loopback, the LAN or a sibling
-    container. A host the operator configured as a mirror is allowed as written, and so is
-    a name that does not resolve (the request fails on it normally).
+    container. A mirror the operator configured is allowed as written, unless
+    ``allow_mirrors`` is off.
+
+    This is the early answer, and the only one for a request that something else connects
+    for: a proxy or an external bypasser. ``PublicNetworkSession`` is what enforces the
+    rule on direct connections. A name that does not resolve passes here, because the
+    system resolver asked may be one that custom DNS or a proxy is there to get around.
     """
     parsed = urllib.parse.urlparse(url)
     hostname = (parsed.hostname or "").lower().rstrip(".")
-    if parsed.scheme not in ("http", "https") or not hostname:
+    try:
+        port = parsed.port or _STANDARD_PORTS.get(parsed.scheme)
+    except ValueError:
+        port = None
+    if parsed.scheme not in _STANDARD_PORTS or not hostname or port is None:
         msg = f"Refusing to request {url!r}: not an http(s) URL with a host"
         raise UnsafeDestinationError(msg)
-    if hostname in _configured_mirror_hosts():
+    if allow_mirrors and _is_configured_mirror(hostname, port):
         return
     if not hostname_resolves_publicly(hostname, allow_unresolved=True):
         msg = f"Refusing to request {hostname!r}: it resolves to a non-public address"
         raise UnsafeDestinationError(msg)
-
-
-def _guard_redirect_hop(response: requests.Response, *_args: object, **_kwargs: object) -> None:
-    """Response hook: check where a redirect points before requests follows it."""
-    if response.is_redirect:
-        location = response.headers.get("Location", "")
-        if location:
-            ensure_public_destination(urllib.parse.urljoin(response.url, location))
-
-
-# Pass as ``hooks=`` so every redirect hop of a request is checked, not just its first URL.
-REDIRECT_GUARD_HOOKS: dict[str, Any] = {"response": [_guard_redirect_hop]}
 
 
 def _is_ip_address(host_str: str) -> bool:
@@ -2047,7 +2282,7 @@ def _initialize_aa_state() -> None:
             logger.debug("AA_BASE_URL: auto, checking available urls %s", candidates)
             for url in candidates:
                 try:
-                    response = get_session().get(url, timeout=3)
+                    response = get_public_session().get(url, timeout=3)
                     if response.status_code == HTTPStatus.OK:
                         _current_aa_url_index = _aa_urls.index(url)
                         _aa_base_url = url

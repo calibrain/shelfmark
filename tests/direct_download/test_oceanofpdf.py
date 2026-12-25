@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 
 from shelfmark.core import mirrors
 from shelfmark.core.models import SearchFilters
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_public_session as _shared_session
 from shelfmark.release_sources import BrowseRecord
 from shelfmark.release_sources.direct_download import oceanofpdf as op
 from shelfmark.release_sources.direct_download import registry

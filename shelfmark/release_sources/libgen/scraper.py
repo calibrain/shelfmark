@@ -85,7 +85,7 @@ def fetch_page(url: str, timeout: tuple[int, int] = (5, 15)) -> str | None:
     parts = urlsplit(url)
     headers = {**downloader.DOWNLOAD_HEADERS, "Referer": f"{parts.scheme}://{parts.netloc}/"}
     try:
-        response = network.get_session().get(
+        response = network.get_public_session().get(
             url,
             headers=headers,
             timeout=timeout,

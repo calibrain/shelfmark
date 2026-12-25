@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { useCoverPreview } from '../../hooks/useCoverPreview';
 import type { RequestRecord } from '../../types';
 import { withBasePath } from '../../utils/basePath';
 import { Tooltip } from '../shared/Tooltip';
@@ -554,6 +555,7 @@ export const ActivityCard = ({
   isSelected = false,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
+  const { coverPreview, onCoverError } = useCoverPreview(item.preview);
   const noteLine = model.noteLine;
   const formatPill = item.formatPill;
   const badgeRefs = useRef<Record<string, HTMLSpanElement | null>>({});
@@ -790,11 +792,12 @@ export const ActivityCard = ({
       <div className="flex items-start gap-3">
         {/* Artwork */}
         <div className="h-18 w-12 shrink-0 overflow-hidden rounded-sm bg-gray-200 dark:bg-gray-700">
-          {item.preview ? (
+          {coverPreview ? (
             <img
-              src={item.preview}
+              src={coverPreview}
               alt={`${item.title} cover`}
               className="h-full w-full object-cover object-top"
+              onError={onCoverError}
             />
           ) : (
             <BookFallback />
