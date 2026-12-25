@@ -911,13 +911,18 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
         </>
       ) : null;
 
-    // Inline menu: Content + Search by + (direct-mode) Filters sit in the horizontal row on
-    // wide screens; the settings block is forced onto its own full-width row below them
-    // (`sm:basis-full`) so it always drops below the search context, never beside it.
+    // Inline menu: Content + Search by share one context row on wide screens; Search by
+    // takes the remaining width and wraps its own chips, so changing provider (which
+    // changes the number of targets) never makes the group jump to another row. The
+    // filters and settings blocks always take their own full-width rows below.
     const inlineOptionsPanel = (
       <div id={optionsPanelId} ref={optionsPanelRef} className={layoutClasses.panel}>
-        {contentTypeGroup}
-        {searchByGroup}
+        {(contentTypeGroup || searchByGroup) && (
+          <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:gap-8">
+            {contentTypeGroup}
+            {searchByGroup && <div className="min-w-0 flex-1">{searchByGroup}</div>}
+          </div>
+        )}
         {filtersGroup && <div className="w-full min-w-0 sm:basis-full">{filtersGroup}</div>}
         {showSearchSettingsSection && (
           <div className="flex w-full min-w-0 flex-col gap-2 sm:basis-full">
