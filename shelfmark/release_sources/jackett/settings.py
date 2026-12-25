@@ -106,6 +106,7 @@ def jackett_config_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="JACKETT_API_KEY",
+            bound_to=("JACKETT_URL",),
             label="API Key",
             description="Shown at the top right of the Jackett dashboard",
             required=True,
@@ -113,6 +114,7 @@ def jackett_config_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_jackett",
+            sends=("JACKETT_API_KEY",),
             label="Test Connection",
             description="Verify your Jackett configuration",
             style="primary",

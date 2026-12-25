@@ -1,12 +1,13 @@
-"""Which settings secrets a Test action may send, and to which address fields.
+"""Keeping a stored secret from following a changed address.
 
 A Test action receives the form's current, unsaved values and falls back to the
 stored value for any key the form did not send. A password field arrives empty
 because the API never returns it, so a request that changes the destination and
-leaves the secret blank would hand the stored secret to the new address. The
-pairing below lets ``execute_action`` refuse that request in one place, before
+leaves the secret blank would hand the stored secret to the new address. Each
+secret names its address fields (``PasswordField.bound_to``) and each action the
+secrets it sends (``ActionButton.sends``), which lets ``execute_action`` refuse that request in one place, before
 any callback runs, instead of repeating a guard in every action. Saving a tab
-uses the same pairing, so a new address is not saved with a stored secret the
+uses the same declaration, so a new address is not saved with a stored secret the
 request left blank.
 """
 
@@ -17,107 +18,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from shelfmark.core.settings_registry import FieldBase
-
-# (tab_name, action_key) -> (secret keys, destination keys).
-#
-# A destination counts as changed when the request carries it and its normalized
-# value differs from the stored one. A checkbox destination is compared as a
-# boolean instead, because the callback reads it with bool(); a number field (the
-# SMTP port) is compared as the whole number int() reads from it, and a choice
-# field without regard to case. Download clients share one tab, so the pairing is
-# per action: editing the Transmission URL must not block the qBittorrent test.
-ACTION_SECRET_DESTINATIONS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
-    ("general", "test_audiobookshelf_library"): (
-        ("AUDIOBOOKSHELF_TOKEN",),
-        ("AUDIOBOOKSHELF_URL",),
-    ),
-    ("general", "preview_cross_format_tags"): (
-        ("AUDIOBOOKSHELF_TOKEN",),
-        ("AUDIOBOOKSHELF_URL",),
-    ),
-    ("downloads", "test_booklore"): (
-        ("BOOKLORE_PASSWORD",),
-        ("BOOKLORE_HOST",),
-    ),
-    ("downloads", "test_email"): (
-        ("EMAIL_SMTP_PASSWORD",),
-        (
-            "EMAIL_SMTP_HOST",
-            "EMAIL_SMTP_PORT",
-            "EMAIL_SMTP_SECURITY",
-            "EMAIL_ALLOW_UNVERIFIED_TLS",
-        ),
-    ),
-    ("prowlarr_clients", "test_qbittorrent"): (
-        ("QBITTORRENT_PASSWORD", "QBITTORRENT_API_KEY"),
-        ("QBITTORRENT_URL",),
-    ),
-    ("prowlarr_clients", "test_transmission"): (
-        ("TRANSMISSION_PASSWORD",),
-        ("TRANSMISSION_URL",),
-    ),
-    ("prowlarr_clients", "test_deluge"): (
-        ("DELUGE_PASSWORD",),
-        ("DELUGE_HOST", "DELUGE_PORT"),
-    ),
-    ("prowlarr_clients", "test_rtorrent"): (
-        ("RTORRENT_PASSWORD",),
-        ("RTORRENT_URL",),
-    ),
-    ("prowlarr_clients", "test_nzbget"): (
-        ("NZBGET_PASSWORD",),
-        ("NZBGET_URL",),
-    ),
-    ("prowlarr_clients", "test_sabnzbd"): (
-        ("SABNZBD_API_KEY",),
-        ("SABNZBD_URL",),
-    ),
-    ("prowlarr_config", "test_prowlarr"): (
-        ("PROWLARR_API_KEY",),
-        ("PROWLARR_URL",),
-    ),
-    ("jackett_config", "test_jackett"): (
-        ("JACKETT_API_KEY",),
-        ("JACKETT_URL",),
-    ),
-    ("newznab_config", "test_newznab"): (
-        ("NEWZNAB_API_KEY",),
-        ("NEWZNAB_URL",),
-    ),
-    ("slskd_config", "test_slskd"): (
-        ("SLSKD_API_KEY",),
-        ("SLSKD_URL",),
-    ),
-}
-
-# Password fields whose Test action sends them only to a host fixed in code, so
-# no form value can point them at another address.
-FIXED_DESTINATION_SECRETS: frozenset[str] = frozenset(
-    {
-        "ALLDEBRID_API_KEY",
-        "DEBRIDLINK_API_KEY",
-        "REALDEBRID_API_KEY",
-        "TORBOX_API_KEY",
-        "GOOGLEBOOKS_API_KEY",
-        "HARDCOVER_API_KEY",
-        "PROWLARR_MAM_ID",
-        "WEBSHARE_PASSWORD",
-    }
-)
-
-# Password fields on a tab whose action never sends them anywhere: the action
-# reads only saved settings, or does not use the secret at all.
-NOT_SENT_BY_ACTIONS: frozenset[str] = frozenset(
-    {
-        # Test Connection fetches the discovery document and JWKS, not the client secret.
-        "OIDC_CLIENT_SECRET",
-        # Sync now runs from saved settings; the token never travels with the request.
-        "HARDCOVER_SYNC_TOKEN",
-        # The download sources tab has no action that tests the donator key.
-        "AA_DONATOR_KEY",
-    }
-)
+    from shelfmark.core.settings_registry import ActionButton, FieldBase
 
 _ADDRESS_CHANGED_MESSAGE = (
     "The address changed, so the saved {labels} is not sent there. "
@@ -214,34 +115,53 @@ def _labels(keys: list[str], field_map: Mapping[str, FieldBase]) -> str:
     return " and ".join(field_map[key].label if key in field_map else key for key in keys)
 
 
+def _bound_secrets_left_behind(
+    secret_keys: tuple[str, ...],
+    values: Mapping[str, object],
+    field_map: Mapping[str, FieldBase],
+    stored_value: Callable[[str], object],
+) -> list[str]:
+    """Return the stored secrets whose bound address ``values`` changes."""
+    from shelfmark.core.settings_registry import PasswordField
+
+    left_behind: list[str] = []
+    for key in secret_keys:
+        field = field_map.get(key)
+        if isinstance(field, PasswordField) and field.bound_to:
+            left_behind += _stored_secrets_left_behind(
+                (key,), field.bound_to, values, field_map, stored_value
+            )
+    return left_behind
+
+
 def stored_secret_block_message(
-    tab_name: str,
-    action_key: str,
+    action: ActionButton,
     values: Mapping[str, object],
     field_map: Mapping[str, FieldBase],
 ) -> str | None:
     """Return why a Test action must not run, or None when it may.
 
+    Only the secrets this action sends are checked: download clients share one
+    tab, and editing the Transmission URL must not block the qBittorrent test.
+
     Args:
-        tab_name: The settings tab the action belongs to.
-        action_key: The action key being executed.
+        action: The action being executed.
         values: The values about to be passed to the callback, with empty
             password values of this tab already dropped.
-        field_map: Key -> field map of the tab, used for the field labels.
+        field_map: Key -> field map of the tab.
 
     Returns:
-        A message for the UI when a mapped destination changed while its stored
+        A message for the UI when a bound address changed while its stored
         secret would be reused, otherwise None.
 
     """
-    destinations = ACTION_SECRET_DESTINATIONS.get((tab_name, action_key))
-    if destinations is None:
+    if not action.sends:
         return None
 
     from shelfmark.core.config import config
 
     # The callback falls back to the settings cache, so that is what it would send.
-    missing = _stored_secrets_left_behind(*destinations, values, field_map, config.get)
+    missing = _bound_secrets_left_behind(action.sends, values, field_map, config.get)
     if not missing:
         return None
 
@@ -252,7 +172,7 @@ def stored_secret_save_block_message(tab_name: str, values: Mapping[str, object]
     """Return why saving ``values`` must be refused, or None when it may go ahead.
 
     Saving a new address with the secret box left blank would keep the stored
-    secret and send it to the new address on the next use. Every pairing of the
+    secret and send it to the new address on the next use. Every bound secret of the
     tab is checked, so a new Transmission URL asks for the Transmission password
     only. The values are compared with the saved settings files, not with the
     settings cache, which can lag behind them. Fields set through an environment
@@ -265,7 +185,7 @@ def stored_secret_save_block_message(tab_name: str, values: Mapping[str, object]
             already dropped.
 
     Returns:
-        A message for the UI when a mapped destination changed while its stored
+        A message for the UI when a bound address changed while its stored
         secret would be kept, otherwise None.
 
     """
@@ -288,14 +208,9 @@ def stored_secret_save_block_message(tab_name: str, values: Mapping[str, object]
 
     saved_values = {key: value for key, value in values.items() if not _from_env(key)}
 
-    missing: list[str] = []
     with config_files_read_once():
-        for (entry_tab, _action), destinations in ACTION_SECRET_DESTINATIONS.items():
-            if entry_tab != tab_name:
-                continue
-            for key in _stored_secrets_left_behind(*destinations, saved_values, field_map, _saved):
-                if not _from_env(key) and key not in missing:
-                    missing.append(key)
+        left_behind = _bound_secrets_left_behind(tuple(field_map), saved_values, field_map, _saved)
+    missing = [key for key in left_behind if not _from_env(key)]
 
     if not missing:
         return None

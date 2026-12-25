@@ -10,17 +10,11 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from shelfmark.core.action_secrets import (
-    ACTION_SECRET_DESTINATIONS,
-    FIXED_DESTINATION_SECRETS,
-    NOT_SENT_BY_ACTIONS,
-)
 from shelfmark.core.settings_registry import (
     ActionButton,
     PasswordField,
     execute_action,
     get_all_settings_tabs,
-    get_settings_tab,
     iter_value_fields,
 )
 
@@ -556,109 +550,76 @@ def _action_accepts_current_values(field):
         return False
 
 
-def test_every_password_field_is_covered_by_a_map_entry():
-    """A new password field must be classified before it ships."""
-    secrets_by_tab: dict[str, set[str]] = {}
-    for (tab_name, _action_key), (secret_keys, _destinations) in ACTION_SECRET_DESTINATIONS.items():
-        secrets_by_tab.setdefault(tab_name, set()).update(secret_keys)
-
-    classified = FIXED_DESTINATION_SECRETS | NOT_SENT_BY_ACTIONS
-    uncovered: list[str] = []
+def _all_fields(kind):
+    found = {}
     for tab in get_all_settings_tabs():
-        if not any(_action_accepts_current_values(field) for field in tab.fields):
-            continue
-        for field in iter_value_fields(tab):
-            if not isinstance(field, PasswordField):
-                continue
-            if field.key in secrets_by_tab.get(tab.name, set()):
-                continue
-            if field.key in classified:
-                continue
-            uncovered.append(f"{tab.name}:{field.key}")
-
-    assert uncovered == []
+        for field in [*iter_value_fields(tab), *tab.fields]:
+            if isinstance(field, kind):
+                found[tab.name, field.key] = (tab, field)
+    return list(found.values())
 
 
-def test_action_secret_map_matches_registered_fields():
-    """Every map entry points at a real action, password field and destination field."""
-    for (tab_name, action_key), (
-        secret_keys,
-        destination_keys,
-    ) in ACTION_SECRET_DESTINATIONS.items():
-        tab = get_settings_tab(tab_name)
-        assert tab is not None, tab_name
-        actions = {field.key: field for field in tab.fields if isinstance(field, ActionButton)}
-        assert action_key in actions, (tab_name, action_key)
-        assert actions[action_key].callback is not None
+def test_every_password_field_declares_what_it_is_bound_to():
+    """A new password field must say which address fields it is bound to, or none."""
+    undeclared = [
+        f"{tab.name}:{field.key}"
+        for tab, field in _all_fields(PasswordField)
+        if field.bound_to is None
+    ]
 
-        fields = {field.key: field for field in iter_value_fields(tab)}
-        for key in secret_keys:
-            assert isinstance(fields.get(key), PasswordField), (tab_name, key)
-        for key in destination_keys:
-            assert key in fields, (tab_name, key)
-            assert not isinstance(fields[key], PasswordField), (tab_name, key)
+    assert undeclared == []
 
 
-def test_fixed_destination_secrets_are_password_fields():
-    """The fixed-host set names secrets that really are password fields."""
-    fields = {field.key for tab in get_all_settings_tabs() for field in iter_value_fields(tab)}
-    assert FIXED_DESTINATION_SECRETS <= fields
-    assert NOT_SENT_BY_ACTIONS <= fields
+def test_bound_addresses_are_fields_of_the_same_tab():
+    for tab, field in _all_fields(PasswordField):
+        fields = {value.key: value for value in iter_value_fields(tab)}
+        for key in field.bound_to:
+            assert key in fields, (tab.name, field.key, key)
+            assert not isinstance(fields[key], PasswordField), (tab.name, field.key, key)
 
 
-# (tab_name, action_key) -> why the action takes the form values but is not in
-# ACTION_SECRET_DESTINATIONS: it sends no secret, or only to a host fixed in code.
-ACTIONS_WITHOUT_SECRETS: dict[tuple[str, str], str] = {
-    ("general", "test_calibre_library"): (
-        "reads the Calibre database path; the tab's token belongs to the Audiobookshelf test"
-    ),
-    ("general", "apply_cross_format_tags"): (
-        "writes the tags with the saved Audiobookshelf settings and ignores the form values"
-    ),
-    ("downloads", "test_destination"): "checks that the books folder is writable; sends no secret",
-    ("downloads", "test_destination_audiobook"): (
-        "checks that the audiobook folder is writable; sends no secret"
-    ),
-    ("security", "test_oidc"): (
-        "fetches the discovery document and JWKS; the OIDC client secret is never sent"
-    ),
-    ("hardcover_sync", "sync_now"): "starts a sync from saved settings; sends no secret",
-    ("hardcover_sync", "sync_now_admin"): "starts a sync from saved settings; sends no secret",
-    ("prowlarr_config", "test_prowlarr_mam"): (
-        "the MAM session goes to the fixed MyAnonamouse host"
-    ),
-    ("webshare_config", "test_webshare"): "logs in to the fixed Webshare host",
-    ("hardcover", "test_connection"): "sends the key to the fixed Hardcover API host",
-    ("googlebooks", "test_connection"): "sends the key to the fixed Google Books API host",
-    ("prowlarr_clients", "test_alldebrid"): "sends the key to the fixed AllDebrid API host",
-    ("prowlarr_clients", "test_debridlink"): "sends the key to the fixed Debrid-Link API host",
-    ("prowlarr_clients", "test_realdebrid"): "sends the key to the fixed Real-Debrid API host",
-    ("prowlarr_clients", "test_torbox"): "sends the key to the fixed TorBox API host",
-}
-
-
-def test_every_action_taking_form_values_on_a_secret_tab_is_classified():
-    """A new action on a tab with a password field must be mapped or exempted."""
-    unclassified: list[str] = []
+def test_every_action_taking_form_values_declares_what_it_sends():
+    """A new action on a tab with a password field must say which ones it sends."""
+    undeclared: list[str] = []
     for tab in get_all_settings_tabs():
         if not any(isinstance(field, PasswordField) for field in iter_value_fields(tab)):
             continue
         for field in tab.fields:
-            if not _action_accepts_current_values(field):
-                continue
-            entry = (tab.name, field.key)
-            if entry in ACTION_SECRET_DESTINATIONS or entry in ACTIONS_WITHOUT_SECRETS:
-                continue
-            unclassified.append(f"{tab.name}:{field.key}")
+            if _action_accepts_current_values(field) and field.sends is None:
+                undeclared.append(f"{tab.name}:{field.key}")
 
-    assert unclassified == []
+    assert undeclared == []
 
 
-def test_exempted_actions_really_take_form_values():
-    """An exemption must name a real action that accepts the current form values."""
-    for tab_name, action_key in ACTIONS_WITHOUT_SECRETS:
-        assert (tab_name, action_key) not in ACTION_SECRET_DESTINATIONS
-        tab = get_settings_tab(tab_name)
-        assert tab is not None, tab_name
-        actions = {field.key: field for field in tab.fields if isinstance(field, ActionButton)}
-        assert _action_accepts_current_values(actions.get(action_key)), (tab_name, action_key)
+def test_sent_secrets_are_password_fields_of_the_same_tab():
+    for tab, action in _all_fields(ActionButton):
+        fields = {value.key: value for value in iter_value_fields(tab)}
+        for key in action.sends or ():
+            assert isinstance(fields.get(key), PasswordField), (tab.name, action.key, key)
+
+
+def test_the_bound_secrets_and_their_addresses():
+    """Losing a binding would let a stored secret follow a new address."""
+    bound = {field.key: field.bound_to for _, field in _all_fields(PasswordField) if field.bound_to}
+
+    assert bound == {
+        "AUDIOBOOKSHELF_TOKEN": ("AUDIOBOOKSHELF_URL",),
+        "BOOKLORE_PASSWORD": ("BOOKLORE_HOST",),
+        "EMAIL_SMTP_PASSWORD": (
+            "EMAIL_SMTP_HOST",
+            "EMAIL_SMTP_PORT",
+            "EMAIL_SMTP_SECURITY",
+            "EMAIL_ALLOW_UNVERIFIED_TLS",
+        ),
+        "QBITTORRENT_PASSWORD": ("QBITTORRENT_URL",),
+        "QBITTORRENT_API_KEY": ("QBITTORRENT_URL",),
+        "TRANSMISSION_PASSWORD": ("TRANSMISSION_URL",),
+        "DELUGE_PASSWORD": ("DELUGE_HOST", "DELUGE_PORT"),
+        "RTORRENT_PASSWORD": ("RTORRENT_URL",),
+        "NZBGET_PASSWORD": ("NZBGET_URL",),
+        "SABNZBD_API_KEY": ("SABNZBD_URL",),
+        "PROWLARR_API_KEY": ("PROWLARR_URL",),
+        "JACKETT_API_KEY": ("JACKETT_URL",),
+        "NEWZNAB_API_KEY": ("NEWZNAB_URL",),
+        "SLSKD_API_KEY": ("SLSKD_URL",),
+    }

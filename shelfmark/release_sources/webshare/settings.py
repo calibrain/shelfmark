@@ -74,6 +74,8 @@ def webshare_config_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="WEBSHARE_PASSWORD",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="Password",
             description="Your Webshare.cz password.",
             required=True,
@@ -81,6 +83,7 @@ def webshare_config_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_webshare",
+            sends=("WEBSHARE_PASSWORD",),
             label="Test Login",
             description="Log in to Webshare.cz and show the account's VIP status.",
             style="primary",

@@ -191,6 +191,7 @@ def prowlarr_config_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="PROWLARR_API_KEY",
+            bound_to=("PROWLARR_URL",),
             label="API Key",
             description="Found in Prowlarr: Settings > General > API Key",
             required=True,
@@ -198,6 +199,7 @@ def prowlarr_config_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_prowlarr",
+            sends=("PROWLARR_API_KEY",),
             label="Test Connection",
             description="Verify your Prowlarr configuration",
             style="primary",
@@ -294,6 +296,8 @@ def prowlarr_config_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="PROWLARR_MAM_ID",
+            # Sent only to the fixed MyAnonamouse host.
+            bound_to=(),
             label="MAM Session ID",
             description=(
                 "The mam_id value MyAnonamouse shows when you create a session. MAM locks "
@@ -307,6 +311,7 @@ def prowlarr_config_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_prowlarr_mam",
+            sends=("PROWLARR_MAM_ID",),
             label="Test MAM Session",
             description=(
                 "Check that MyAnonamouse accepts the session ID. A passing test also resumes "

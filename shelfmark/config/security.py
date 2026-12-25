@@ -228,6 +228,8 @@ def security_settings() -> list[SettingsField]:
                 "label": "Client Secret",
                 "description": "OAuth2 client secret from your identity provider.",
                 "required": True,
+                # Test Connection does not send the client secret.
+                "bound_to": (),
             },
         ),
         (
@@ -292,6 +294,8 @@ def security_settings() -> list[SettingsField]:
     fields.append(
         ActionButton(
             key="test_oidc",
+            # Fetches the discovery document and JWKS, not the client secret.
+            sends=(),
             label="Test Connection",
             description="Fetch the OIDC discovery document and validate configuration.",
             style="primary",

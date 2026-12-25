@@ -653,12 +653,15 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         # --- AllDebrid Settings ---
         PasswordField(
             key="ALLDEBRID_API_KEY",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="API Key",
             description="AllDebrid API Key (apiv4) from your AllDebrid account settings",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "alldebrid"},
         ),
         ActionButton(
             key="test_alldebrid",
+            sends=("ALLDEBRID_API_KEY",),
             label="Test Connection",
             description="Verify your AllDebrid configuration",
             style="primary",
@@ -668,12 +671,15 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         # --- Debrid-Link Settings ---
         PasswordField(
             key="DEBRIDLINK_API_KEY",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="API Key",
             description="Debrid-Link API Key from your Debrid-Link account settings",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "debridlink"},
         ),
         ActionButton(
             key="test_debridlink",
+            sends=("DEBRIDLINK_API_KEY",),
             label="Test Connection",
             description="Verify your Debrid-Link configuration",
             style="primary",
@@ -683,12 +689,15 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         # --- Real-Debrid Settings ---
         PasswordField(
             key="REALDEBRID_API_KEY",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="API Key",
             description="Real-Debrid API Key (Secret Token) from your Real-Debrid account settings",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "realdebrid"},
         ),
         ActionButton(
             key="test_realdebrid",
+            sends=("REALDEBRID_API_KEY",),
             label="Test Connection",
             description="Verify your Real-Debrid configuration",
             style="primary",
@@ -698,12 +707,15 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         # --- TorBox Settings ---
         PasswordField(
             key="TORBOX_API_KEY",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="API Key",
             description="TorBox API Key from your TorBox account settings",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "torbox"},
         ),
         ActionButton(
             key="test_torbox",
+            sends=("TORBOX_API_KEY",),
             label="Test Connection",
             description="Verify your TorBox configuration",
             style="primary",
@@ -727,18 +739,24 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="QBITTORRENT_PASSWORD",
+            bound_to=("QBITTORRENT_URL",),
             label="Password",
             description="qBittorrent Web UI password",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
         ),
         PasswordField(
             key="QBITTORRENT_API_KEY",
+            bound_to=("QBITTORRENT_URL",),
             label="API Key",
             description="Found in qBittorrent: Options > Web UI > API Key (qBittorrent 5.2.0+). Used instead of the username and password when set.",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "qbittorrent"},
         ),
         ActionButton(
             key="test_qbittorrent",
+            sends=(
+                "QBITTORRENT_PASSWORD",
+                "QBITTORRENT_API_KEY",
+            ),
             label="Test Connection",
             description="Verify your qBittorrent configuration",
             style="primary",
@@ -826,12 +844,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="TRANSMISSION_PASSWORD",
+            bound_to=("TRANSMISSION_URL",),
             label="Password",
             description="Transmission RPC password",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "transmission"},
         ),
         ActionButton(
             key="test_transmission",
+            sends=("TRANSMISSION_PASSWORD",),
             label="Test Connection",
             description="Verify your Transmission configuration",
             style="primary",
@@ -910,12 +930,17 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="DELUGE_PASSWORD",
+            bound_to=(
+                "DELUGE_HOST",
+                "DELUGE_PORT",
+            ),
             label="Password",
             description="Deluge Web UI password (default: deluge)",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "deluge"},
         ),
         ActionButton(
             key="test_deluge",
+            sends=("DELUGE_PASSWORD",),
             label="Test Connection",
             description="Verify your Deluge configuration",
             style="primary",
@@ -991,12 +1016,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="RTORRENT_PASSWORD",
+            bound_to=("RTORRENT_URL",),
             label="Password",
             description="HTTP Basic auth password",
             show_when={"field": "PROWLARR_TORRENT_CLIENT", "value": "rtorrent"},
         ),
         ActionButton(
             key="test_rtorrent",
+            sends=("RTORRENT_PASSWORD",),
             label="Test Connection",
             description="Verify your rTorrent configuration",
             style="primary",
@@ -1171,12 +1198,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="NZBGET_PASSWORD",
+            bound_to=("NZBGET_URL",),
             label="Password",
             description="NZBGet control password",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "nzbget"},
         ),
         ActionButton(
             key="test_nzbget",
+            sends=("NZBGET_PASSWORD",),
             label="Test Connection",
             description="Verify your NZBGet configuration",
             style="primary",
@@ -1209,12 +1238,14 @@ def prowlarr_clients_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="SABNZBD_API_KEY",
+            bound_to=("SABNZBD_URL",),
             label="API Key",
             description="Found in SABnzbd: Config > General > API Key",
             show_when={"field": "PROWLARR_USENET_CLIENT", "value": "sabnzbd"},
         ),
         ActionButton(
             key="test_sabnzbd",
+            sends=("SABNZBD_API_KEY",),
             label="Test Connection",
             description="Verify your SABnzbd configuration",
             style="primary",
