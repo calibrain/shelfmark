@@ -89,6 +89,9 @@ def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
 
     context_tok = set(tokens(author))
     series_name, series_index = _parse_series_name(meta.get("seriesName"))
+    # As in the Calibre provider, so a searched title that names the series still matches
+    # a library whose folders don't.
+    context_tok |= set(tokens(series_name or ""))
     # A book in a series is often titled "Alex Cross 02: Kiss the Girls" so players that
     # ignore the series number still show the order. Those leading words name the series,
     # not another work, so they go with the author as context.

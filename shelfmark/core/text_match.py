@@ -205,6 +205,35 @@ def strip_part_suffix(title: str) -> str:
     return match.group("main")
 
 
+# ", Book 7", " - Volume 3", " Vol. IV", "(Alex Cross, Book 25)" at the end of a title.
+# "Book" counts only after a separator or at the end of a bracket, "(Alex Cross Book 25)":
+# "The Jungle Book 2" is a title, not a volume.
+_VOLUME_SUFFIX = re.compile(
+    r"^(?P<main>.+?)"
+    r"(?:(?:\s*[,:;(\[]|\s[-\u2013\u2014])\s*(?:book|part|pt\.?|volume|vol\.?)"
+    r"|\s+(?:part|pt\.?|volume|vol\.?|book(?=[^)\]]+[)\]]\s*$)))"
+    r"\s+(?P<number>\d+(?:\.\d+)?|[a-z]+)\s*[)\]]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def split_volume_suffix(title: str) -> tuple[str, float] | None:
+    """A title without the volume marker it ends in, and the volume's number.
+
+    "Cross Kill: Alex Cross, Book 25" gives ("Cross Kill: Alex Cross", 25.0); None when
+    the title does not end in a numbered marker.
+    """
+    match = _VOLUME_SUFFIX.match(title or "")
+    if not match:
+        return None
+    number = canonical_numeral(match.group("number").lower())
+    try:
+        return match.group("main"), float(number)
+    except ValueError:
+        # A word that is not a number ("Book Club"), letters outside a-z included.
+        return None
+
+
 # "The Hobbit, or There and Back Again", "Moby-Dick; or, The Whale": a main title, a
 # comma or semicolon, "or", and the alternate title. "Dead or Alive" has no separator
 # before the "or" and is left alone.

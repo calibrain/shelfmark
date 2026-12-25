@@ -235,7 +235,11 @@ def security_settings() -> list[SettingsField]:
             {
                 "key": "OIDC_SCOPES",
                 "label": "Scopes",
-                "description": "OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization.",
+                "description": (
+                    "OAuth2 scopes to request from the identity provider. Essential scopes are "
+                    "always included, and the group claim is added automatically when admin group "
+                    "authorization and Request Group Claim as Scope are enabled."
+                ),
                 "default": ["openid", "email", "profile"],
             },
         ),
@@ -247,6 +251,19 @@ def security_settings() -> list[SettingsField]:
                 "description": "The name of the claim in the ID token that contains user groups.",
                 "placeholder": "groups",
                 "default": "groups",
+            },
+        ),
+        (
+            TextField,
+            {
+                "key": "OIDC_DISPLAY_NAME_CLAIM",
+                "label": "Display Name Claim",
+                "description": (
+                    "The name of the claim in the ID token or userinfo response to use for the "
+                    "user's display name. Falls back to the standard 'name' claim if missing."
+                ),
+                "placeholder": "name",
+                "default": "name",
             },
         ),
         (
@@ -265,6 +282,20 @@ def security_settings() -> list[SettingsField]:
                 "key": "OIDC_USE_ADMIN_GROUP",
                 "label": "Use Admin Group for Authorization",
                 "description": "When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles.",
+                "default": True,
+            },
+        ),
+        (
+            CheckboxField,
+            {
+                "key": "OIDC_REQUEST_GROUP_SCOPE",
+                "label": "Request Group Claim as Scope",
+                "description": (
+                    "Automatically request the Group Claim Name as an OAuth2 scope when admin "
+                    "group authorization is enabled. Disable if your provider returns the group "
+                    "claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is "
+                    "already listed in Scopes, remove it there too."
+                ),
                 "default": True,
             },
         ),

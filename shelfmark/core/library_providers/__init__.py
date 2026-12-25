@@ -32,9 +32,9 @@ class LibraryEntry:
     # Cross Kill"), so the matcher must not read them as naming a different work.
     context_tokens: frozenset[str] = frozenset()
     # The item's id in its own library (a Calibre book id, an Audiobookshelf item id)
-    # and the title as the library shows it. The ownership check never reads these;
-    # the cross-format markers use them to name each copy of a work held in both
-    # libraries and to address the write back.
+    # and the title as the library shows it. The cross-format markers use them to name
+    # each copy of a work held in both libraries and to address the write back. The
+    # ownership check reads only the title, for the volume numbers and set words in it.
     item_id: str = ""
     title: str = ""
     # The first author as the library shows it, None when it shows none. The
@@ -45,7 +45,8 @@ class LibraryEntry:
     # cross-format markers read them to tell their own tag from everyone else's.
     tags: frozenset[str] = frozenset()
     # The library's own series name and position, as entered there, for the series-gap
-    # report. None when the item is not filed under a series or has no position.
+    # report and for matching a searched title that ends in "Series, Book N". None when
+    # the item is not filed under a series or has no position.
     series_name: str | None = None
     series_index: float | None = None
 
