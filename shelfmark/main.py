@@ -418,6 +418,7 @@ register_auth_middleware(
     app,
     resolve_auth_mode=lambda: get_auth_mode(),  # noqa: PLW0108
     get_user_db=lambda: user_db,
+    get_cwa_db_path=lambda: CWA_DB_PATH,
 )
 
 
@@ -664,7 +665,12 @@ register_onboarding_routes(app, login_required)
 
 def _revalidate_socket_session() -> bool:
     """Check the session of a Socket.IO event against users.db (no before_request runs there)."""
-    return revalidate_session(session, user_db=user_db, auth_mode=get_auth_mode())
+    return revalidate_session(
+        session,
+        user_db=user_db,
+        auth_mode=get_auth_mode(),
+        cwa_db_path=CWA_DB_PATH,
+    )
 
 
 register_socket_handlers(

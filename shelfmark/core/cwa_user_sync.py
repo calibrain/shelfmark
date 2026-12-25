@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from shelfmark.core.auth_modes import AUTH_SOURCE_CWA, normalize_auth_source
-from shelfmark.core.external_user_linking import upsert_external_user
+from shelfmark.core.config import config as app_config
+from shelfmark.core.external_user_linking import find_external_user_match, upsert_external_user
 from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
@@ -22,6 +24,17 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 _CWA_ALIAS_SUFFIX = "__cwa"
+
+# Bits of Calibre-Web's user.role (cps/constants.py).
+_CWA_ROLE_ADMIN = 1 << 0
+_CWA_ROLE_DOWNLOAD = 1 << 1
+
+# Every request of a signed-in user asks whether the account may still sign in, so a yes
+# is remembered for a few seconds. A no is not: it signs the session out, and the account
+# may be given the role and sign in again right away.
+_MAY_SIGN_IN_TTL_SECONDS = 5.0
+_MAY_SIGN_IN_MAX_ENTRIES = 256
+_may_sign_in_until: dict[tuple[str, str], float] = {}
 
 # Logins and user syncs open app.db every time, so the warning about a stale
 # read is logged once per process and at debug level after that.
@@ -111,6 +124,60 @@ def connect_cwa_db(db_path: str | os.PathLike[str] | Path) -> sqlite3.Connection
     return conn
 
 
+def cwa_role_is_admin(role_flags: int | None) -> bool:
+    """Return True when Calibre-Web role flags include the admin role."""
+    return bool(int(role_flags or 0) & _CWA_ROLE_ADMIN)
+
+
+def cwa_download_role_required() -> bool:
+    """Return True when only accounts with Calibre-Web's Download role may sign in."""
+    return bool(app_config.get("CWA_REQUIRE_DOWNLOAD_ROLE", False))
+
+
+def cwa_role_may_sign_in(role_flags: int | None) -> bool:
+    """Return True when an account with these role flags may sign in to Shelfmark.
+
+    Any account may, unless the Download role is required. Admins are let in either way,
+    so turning the setting on cannot lock every admin out.
+    """
+    if not cwa_download_role_required():
+        return True
+    return cwa_role_is_admin(role_flags) or bool(int(role_flags or 0) & _CWA_ROLE_DOWNLOAD)
+
+
+def cwa_session_may_continue(db_path: Path | None, cwa_username: str) -> bool:
+    """Return True when a session signed in as this Calibre-Web account may go on.
+
+    Reads app.db only while the Download role is required, so an account that lost the role
+    (or was signed in before the setting was turned on) is refused without a user sync.
+    Raises when app.db is missing or unreadable, since the role is then unknown.
+    """
+    if not cwa_download_role_required():
+        return True
+    if db_path is None:
+        msg = "Calibre-Web database is not available"
+        raise FileNotFoundError(msg)
+
+    key = (str(db_path), cwa_username)
+    now = time.monotonic()
+    if _may_sign_in_until.get(key, 0.0) > now:
+        return True
+
+    conn = connect_cwa_db(db_path)
+    try:
+        row = conn.execute("SELECT role FROM user WHERE name = ?", (cwa_username,)).fetchone()
+    finally:
+        conn.close()
+
+    if row is None or not cwa_role_may_sign_in(row[0]):
+        _may_sign_in_until.pop(key, None)
+        return False
+    if len(_may_sign_in_until) >= _MAY_SIGN_IN_MAX_ENTRIES:
+        _may_sign_in_until.clear()
+    _may_sign_in_until[key] = now + _MAY_SIGN_IN_TTL_SECONDS
+    return True
+
+
 def _normalize_email(value: object) -> str | None:
     if value is None:
         return None
@@ -173,20 +240,57 @@ def upsert_cwa_user(
     return user, action
 
 
+def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) -> int | None:
+    """Return the id of the Shelfmark user a refused CWA account already has, if any.
+
+    The user keeps its settings and requests in case the account gets the role back, but not
+    an admin role. A user of another auth source with the same email is not linked.
+    """
+    user, _ = find_external_user_match(
+        user_db,
+        auth_source=AUTH_SOURCE_CWA,
+        username=username,
+        email=email,
+        allow_email_link=True,
+    )
+    if (
+        user is None
+        or normalize_auth_source(user.get("auth_source"), user.get("oidc_subject"))
+        != AUTH_SOURCE_CWA
+    ):
+        return None
+    user_id = int(user["id"])
+    if user.get("role") != "user":
+        user_db.update_user(user_id, role="user")
+    return user_id
+
+
 def sync_cwa_users_from_rows(
     user_db: UserDB,
     rows: Iterable[tuple[Any, Any, Any]],
 ) -> dict[str, int]:
-    """Sync CWA users from raw `(name, role_flags, email)` rows."""
+    """Sync CWA users from raw `(name, role_flags, email)` rows.
+
+    Accounts that may not sign in are counted as skipped: no user is created for them, and
+    one they already have is kept. Users whose CWA account is gone are deleted.
+    """
     created = 0
     updated = 0
+    skipped = 0
     active_cwa_user_ids: set[int] = set()
     for username, role_flags, email in rows:
         normalized_username = str(username or "").strip()
         if not normalized_username:
             continue
 
-        role = "admin" if (int(role_flags or 0) & 1) == 1 else "user"
+        if not cwa_role_may_sign_in(role_flags):
+            skipped += 1
+            kept_id = _keep_refused_cwa_user(user_db, normalized_username, _normalize_email(email))
+            if kept_id is not None:
+                active_cwa_user_ids.add(kept_id)
+            continue
+
+        role = "admin" if cwa_role_is_admin(role_flags) else "user"
         user, action = upsert_cwa_user(
             user_db,
             cwa_username=normalized_username,
@@ -222,5 +326,6 @@ def sync_cwa_users_from_rows(
         "created": created,
         "updated": updated,
         "deleted": deleted,
+        "skipped": skipped,
         "total": created + updated,
     }

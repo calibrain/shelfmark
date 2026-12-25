@@ -995,6 +995,7 @@ How long to keep completed/failed downloads in the queue display.
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
 | `AUTH_METHOD` | Select the authentication method for accessing Shelfmark. Restart container after changing Calibre-Web passwords. | string (choice) | `none` |
+| `CWA_REQUIRE_DOWNLOAD_ROLE` | Only let Calibre-Web accounts with the Download role sign in. Calibre-Web admins can always sign in. Accounts without the role are signed out, and syncing users no longer adds them. | boolean | `false` |
 | `PROXY_AUTH_USER_HEADER` | The HTTP header your proxy uses to pass the authenticated username. | string | `X-Auth-User` |
 | `PROXY_AUTH_LOGOUT_URL` | The URL to redirect users to for logging out. Leave empty to disable logout functionality. | string | _empty string_ |
 | `PROXY_AUTH_ADMIN_GROUP_HEADER` | Optional: header your proxy uses to pass user groups/roles. | string | `X-Auth-Groups` |
@@ -1025,6 +1026,15 @@ Select the authentication method for accessing Shelfmark. Restart container afte
 - **Type:** string (choice)
 - **Default:** `none`
 - **Options:** `none` (No Authentication), `builtin` (Local), `proxy` (Proxy Authentication), `oidc` (OIDC (OpenID Connect)), `cwa` (Calibre-Web Database)
+
+#### `CWA_REQUIRE_DOWNLOAD_ROLE`
+
+**Require the Download Role**
+
+Only let Calibre-Web accounts with the Download role sign in. Calibre-Web admins can always sign in. Accounts without the role are signed out, and syncing users no longer adds them.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `PROXY_AUTH_USER_HEADER`
 

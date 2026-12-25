@@ -350,6 +350,14 @@ class TestSecuritySettings:
             option_values = [opt["value"] for opt in auth_method_field.options]
             assert "cwa" in option_values
 
+    def test_download_role_field_is_off_and_only_shown_for_cwa(self):
+        """The Download role is opt-in, and only means something for Calibre-Web sign-in."""
+        from shelfmark.config.security import security_settings
+
+        field = next(f for f in security_settings() if f.key == "CWA_REQUIRE_DOWNLOAD_ROLE")
+        assert field.default is False
+        assert field.show_when == {"field": "AUTH_METHOD", "value": "cwa"}
+
     def test_builtin_credential_fields_hidden(self):
         """Builtin username/password fields should be removed from settings UI."""
         from shelfmark.config.security import security_settings

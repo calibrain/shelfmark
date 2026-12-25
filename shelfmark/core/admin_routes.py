@@ -499,6 +499,8 @@ def register_admin_routes(
             f"({summary['created']} created, {summary['updated']} updated, "
             f"{summary.get('deleted', 0)} deleted)."
         )
+        if summary["skipped"]:
+            message += f" Skipped {summary['skipped']} without the Download role."
         logger.info(message)
         return jsonify(
             {
