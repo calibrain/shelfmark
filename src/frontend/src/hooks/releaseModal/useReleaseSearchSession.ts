@@ -346,7 +346,11 @@ export function useReleaseSearchSession(
             };
           });
         } else {
-          setCachedReleases(cacheBook, tabName, contentType, response);
+          // The cache is read as the book's default results, so a typed search for a tab
+          // that was not opened is not stored: reopening the book would show it there.
+          if (!background || !currentManualQuery || activeTabRef.current === tabName) {
+            setCachedReleases(cacheBook, tabName, contentType, response);
+          }
           setReleasesBySource((prev) => ({ ...prev, [tabName]: response }));
         }
 
