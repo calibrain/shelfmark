@@ -133,7 +133,7 @@ class TestAudiobookBayHandlerDownload:
         self, mock_config_get, mock_get_client, mock_extract_magnet
     ):
         """Test hostile detail URLs are rejected before page fetch."""
-        mock_config_get.side_effect = lambda key, default="": (
+        mock_config_get.side_effect = lambda key, default="", user_id=None: (
             "audiobookbay.lu" if key == "ABB_HOSTNAME" else default
         )
 
@@ -168,7 +168,7 @@ class TestAudiobookBayHandlerDownload:
         self, mock_config_get, mock_get_client, mock_extract_magnet
     ):
         """Test configured ABB host remains allowed for queued release URLs."""
-        mock_config_get.side_effect = lambda key, default="": (
+        mock_config_get.side_effect = lambda key, default="", user_id=None: (
             "https://audiobookbay.lu/" if key == "ABB_HOSTNAME" else default
         )
         mock_extract_magnet.return_value = "magnet:?xt=urn:btih:abc123"
@@ -570,7 +570,7 @@ class TestAudiobookBayHandlerCategory:
         """Test audiobook category selection for qBittorrent."""
         mock_extract_magnet.return_value = "magnet:?xt=urn:btih:abc123"
 
-        def config_get(key, default=""):
+        def config_get(key, default="", user_id=None):
             if key == "QBITTORRENT_CATEGORY_AUDIOBOOK":
                 return "audiobooks"
             return default
@@ -611,10 +611,10 @@ class TestAudiobookBayHandlerCategory:
     def test_category_selection_transmission_general(
         self, mock_config_get, mock_get_client, mock_extract_magnet
     ):
-        """Test Transmission audiobook category does not fall back to general category."""
+        """With no Transmission audiobook category, an audiobook uses the book category."""
         mock_extract_magnet.return_value = "magnet:?xt=urn:btih:abc123"
 
-        def config_get(key, default=""):
+        def config_get(key, default="", user_id=None):
             if key == "TRANSMISSION_CATEGORY":
                 return "books"
             return default
@@ -645,9 +645,8 @@ class TestAudiobookBayHandlerCategory:
                 status_callback=recorder.status_callback,
             )
 
-        # Transmission audiobook downloads use only the audiobook category key.
         call_kwargs = mock_client.add_download.call_args.kwargs
-        assert call_kwargs["category"] is None
+        assert call_kwargs["category"] == "books"
 
     @patch("shelfmark.release_sources.audiobookbay.handler.scraper.extract_magnet_link")
     @patch("shelfmark.release_sources.audiobookbay.handler.get_client")

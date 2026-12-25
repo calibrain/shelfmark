@@ -552,7 +552,9 @@ class QBittorrentClient(DownloadClient):
         try:
             # Use configured category if not explicitly provided
             category = category or self._category
-            tags = self._tags
+            # Tags sent with a download are the requesting user's own; an empty list is no tags.
+            sent_tags = kwargs.get("tags")
+            tags = self._tags if sent_tags is None else _normalize_tags(sent_tags)
             seeding_time_limit: int | None = None
             ratio_limit: float | None = None
 

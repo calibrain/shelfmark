@@ -435,29 +435,55 @@ class ExternalClientHandler(DownloadHandler, ABC):
         return None
 
     def _get_category_for_task(self, client: DownloadClient, task: DownloadTask) -> str | None:
-        """Get audiobook category if configured and applicable, else None for default."""
-        if not is_audiobook(task.content_type):
-            return None
-
-        # Client-specific audiobook category config keys
+        """Get per-user category for task, falling back to None for client default."""
+        book_keys = {
+            "qbittorrent": "QBITTORRENT_CATEGORY",
+            "transmission": "TRANSMISSION_CATEGORY",
+            "deluge": "DELUGE_CATEGORY",
+            "nzbget": "NZBGET_CATEGORY",
+            "sabnzbd": "SABNZBD_CATEGORY",
+            # rTorrent has no categories; its label plays the same part.
+            "rtorrent": "RTORRENT_LABEL",
+        }
         audiobook_keys = {
             "qbittorrent": "QBITTORRENT_CATEGORY_AUDIOBOOK",
             "transmission": "TRANSMISSION_CATEGORY_AUDIOBOOK",
             "deluge": "DELUGE_CATEGORY_AUDIOBOOK",
             "nzbget": "NZBGET_CATEGORY_AUDIOBOOK",
             "sabnzbd": "SABNZBD_CATEGORY_AUDIOBOOK",
+            "rtorrent": "RTORRENT_AUDIOBOOK_LABEL",
         }
-        audiobook_key = audiobook_keys.get(client.name)
-        if audiobook_key is None:
+
+        def _text(configured: object) -> str | None:
+            normalized = normalize_optional_text(configured)
+            if normalized is None and configured is not None:
+                normalized = str(configured).strip() or None
+            return normalized
+
+        # An audiobook with no audiobook category falls back to the book category.
+        key_maps = (audiobook_keys, book_keys) if is_audiobook(task.content_type) else (book_keys,)
+        keys = [key_map[client.name] for key_map in key_maps if client.name in key_map]
+
+        # Every value of the user's own beats the global ones: it is how they keep their
+        # downloads apart from everyone else's. A blank one counts as unset.
+        own = (
+            config.get_user_overrides(keys, user_id=task.user_id)
+            if task.user_id is not None
+            else {}
+        )
+        for key in keys:
+            if (category := _text(own.get(key))) is not None:
+                return category
+        for key in keys:
+            if (category := _text(config.get(key, ""))) is not None:
+                return category
+        return None
+
+    def _get_tags_for_task(self, client: DownloadClient, task: DownloadTask) -> object:
+        """Get the task user's qBittorrent tags, or None for a client without tags."""
+        if client.name != "qbittorrent":
             return None
-        configured_category = config.get(audiobook_key, "")
-        normalized_category = normalize_optional_text(configured_category)
-        if normalized_category is not None:
-            return normalized_category
-        if configured_category is None:
-            return None
-        fallback_category = str(configured_category).strip()
-        return fallback_category or None
+        return config.get("QBITTORRENT_TAG", [], user_id=task.user_id)
 
     def post_process_cleanup(self, task: DownloadTask, *, success: bool) -> None:
         """Clean up external-client state after post-processing finishes."""
@@ -1183,7 +1209,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
 
             if existing:
                 download_id, existing_status = existing
-                logger.info("Found existing download in %s: %s", client.name, download_id)
+                # Joined as it is: changing another user's torrent could move or stop it.
+                logger.info(
+                    "Found existing download in %s: %s. It keeps the category and tags it "
+                    "already has, whatever this user has set",
+                    client.name,
+                    download_id,
+                )
 
                 # If already complete, skip straight to file handling
                 if existing_status.complete:
@@ -1243,11 +1275,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
                             url=request.url,
                             name=request.release_name,
                             category=category,
+                            tags=self._get_tags_for_task(client, task),
                             expected_hash=request.expected_hash,
                             seeding_time_limit=request.seeding_time_limit,
                             ratio_limit=request.ratio_limit,
-                            # rTorrent has no category concept, so its audiobook label
-                            # can only be chosen from the content type (#1235).
+                            # Clients pick their book or audiobook download directory from
+                            # the content type, and rTorrent with no label configured picks its
+                            # label from it too (#1235).
                             content_type=task.content_type,
                         )
                     except Exception as e:

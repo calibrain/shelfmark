@@ -9,6 +9,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Self
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from types import ModuleType
 
     from shelfmark.core.user_db import UserDB
@@ -269,17 +270,30 @@ class Config:
         environment, which is what :meth:`get` would honour anyway.
         """
         self._ensure_loaded()
+        return self._get_user_override(user_id, key) if self._honours_override(key) else None
 
+    def get_user_overrides(self, keys: Iterable[str], *, user_id: int) -> dict[str, object]:
+        """Return the values this user set for several keys, leaving out those they did not.
+
+        Like :meth:`get_user_override`, but all from a single read of the user's settings, so
+        a save in between cannot mix old values with new ones.
+        """
+        self._ensure_loaded()
+        settings = self._get_user_settings(user_id)
+        return {
+            key: settings[key]
+            for key in keys
+            if settings.get(key) is not None and self._honours_override(key)
+        }
+
+    def _honours_override(self, key: str) -> bool:
+        """Whether a user's own value for this key counts: overridable, and not set by ENV."""
         if key not in self._field_map:
-            return None
-
+            return False
         field, _ = self._field_map[key]
         if not getattr(field, "user_overridable", False):
-            return None
-        if field.env_supported and _get_registry().is_value_from_env(field):
-            return None
-
-        return self._get_user_override(user_id, key)
+            return False
+        return not (field.env_supported and _get_registry().is_value_from_env(field))
 
     def get(self, key: str, default: object = None, user_id: int | None = None) -> object:
         """Get a setting value by key.
