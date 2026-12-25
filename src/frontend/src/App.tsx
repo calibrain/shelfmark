@@ -822,6 +822,7 @@ function App() {
   }, [activitySidebarStatus, dismissedActivityKeys, requestItems]);
 
   // Compute visibility states
+  const effectiveSearchMode: SearchMode = config?.search_mode ?? 'direct';
   const hasResults = books.length > 0;
   const hasSearchContinuation = effectiveSearchMode === 'universal' && hasMore;
   const isInitialState = !hasResults && !hasSearchContinuation;
@@ -942,8 +943,6 @@ function App() {
       setAdvancedFilters,
     ],
   );
-
-  const effectiveSearchMode: SearchMode = config?.search_mode ?? 'direct';
 
   // Combined mode requires universal mode, config enabled, and both content types accessible
   const combinedModeAllowed = useMemo(() => {

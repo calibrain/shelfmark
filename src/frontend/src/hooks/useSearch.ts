@@ -10,6 +10,57 @@ import { describeSearchFailure } from '../utils/searchFailureMessage';
 const DEFAULT_FORMAT_SELECTION = DEFAULT_SUPPORTED_FORMATS;
 const MAX_CONSECUTIVE_EMPTY_PAGES = 3;
 
+type MetadataSearchPage = Awaited<ReturnType<typeof searchMetadata>>;
+
+async function searchMetadataSkippingEmptyPages(options: {
+  query: string;
+  sort: string;
+  fieldValues: Record<string, string | number | boolean>;
+  page: number;
+  contentType: ContentType;
+  providerOverride?: string;
+  emptyPagesSkipped?: number;
+  isCurrent: () => boolean;
+  onPageSkipped?: (page: number) => void;
+}): Promise<{ result: MetadataSearchPage; page: number }> {
+  const {
+    query,
+    sort,
+    fieldValues,
+    page,
+    contentType,
+    providerOverride,
+    emptyPagesSkipped = 0,
+    isCurrent,
+    onPageSkipped,
+  } = options;
+  const result = await searchMetadata(
+    query,
+    40,
+    sort,
+    fieldValues,
+    page,
+    contentType,
+    providerOverride,
+  );
+
+  if (
+    !isCurrent() ||
+    result.books.length > 0 ||
+    !result.hasMore ||
+    emptyPagesSkipped >= MAX_CONSECUTIVE_EMPTY_PAGES
+  ) {
+    return { result, page };
+  }
+
+  onPageSkipped?.(page);
+  return searchMetadataSkippingEmptyPages({
+    ...options,
+    page: page + 1,
+    emptyPagesSkipped: emptyPagesSkipped + 1,
+  });
+}
+
 interface UseSearchOptions {
   showToast: (message: string, type: 'info' | 'success' | 'error') => void;
   setIsAuthenticated: (value: boolean) => void;
@@ -237,35 +288,15 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
         setResultsSourceTitle(undefined);
 
         try {
-          let resultPage = 1;
-          let result = await searchMetadata(
-            searchQuery,
-            40,
-            sortOrder,
-            effectiveFieldValues,
-            resultPage,
-            effectiveContentType,
+          const { result, page: resultPage } = await searchMetadataSkippingEmptyPages({
+            query: searchQuery,
+            sort: sortOrder,
+            fieldValues: effectiveFieldValues,
+            page: 1,
+            contentType: effectiveContentType,
             providerOverride,
-          );
-          let emptyPages = 0;
-          while (
-            result.books.length === 0 &&
-            result.hasMore &&
-            emptyPages < MAX_CONSECUTIVE_EMPTY_PAGES
-          ) {
-            if (searchGeneration !== searchGenerationRef.current) return;
-            resultPage += 1;
-            result = await searchMetadata(
-              searchQuery,
-              40,
-              sortOrder,
-              effectiveFieldValues,
-              resultPage,
-              effectiveContentType,
-              providerOverride,
-            );
-            emptyPages += 1;
-          }
+            isCurrent: () => searchGeneration === searchGenerationRef.current,
+          });
           if (searchGeneration !== searchGenerationRef.current) return;
           if (result.books.length > 0) {
             setBooks(result.books);
@@ -420,42 +451,23 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       setIsLoadingMore(true);
 
       try {
-        let result = await searchMetadata(
+        const { result, page: resultPage } = await searchMetadataSkippingEmptyPages({
           query,
-          40,
           sort,
           fieldValues,
-          nextPage,
-          searchContentType,
+          page: nextPage,
+          contentType: searchContentType,
           providerOverride,
-        );
-        let emptyPages = 0;
-        while (
-          result.books.length === 0 &&
-          result.hasMore &&
-          emptyPages < MAX_CONSECUTIVE_EMPTY_PAGES
-        ) {
-          if (searchGeneration !== searchGenerationRef.current) return;
-          setCurrentPage(nextPage);
-          nextPage += 1;
-          result = await searchMetadata(
-            query,
-            40,
-            sort,
-            fieldValues,
-            nextPage,
-            searchContentType,
-            providerOverride,
-          );
-          emptyPages += 1;
-        }
+          isCurrent: () => searchGeneration === searchGenerationRef.current,
+          onPageSkipped: setCurrentPage,
+        });
         if (searchGeneration !== searchGenerationRef.current) return;
         if (result.books.length > 0) {
           setBooks((prev) => [...prev, ...result.books]);
           setHasMore(result.hasMore);
-          setCurrentPage(nextPage);
+          setCurrentPage(resultPage);
         } else {
-          setCurrentPage(nextPage);
+          setCurrentPage(resultPage);
           setHasMore(result.hasMore);
         }
       } catch (error) {
