@@ -204,12 +204,15 @@ export const Dropdown = ({
     const boundaryBottom = boundaryRect?.bottom ?? window.innerHeight;
     const boundaryLeft = boundaryRect?.left ?? 0;
 
-    // Direction: flip up if it does not fit below and above has room (or more room).
+    // Direction: flip up if it does not fit below and above has room. When neither side
+    // fits the full list, only clamped (fixed) panels fall back to the roomier side —
+    // absolute panels must keep the plain rule so they never open above their
+    // scroll container's origin.
     const spaceBelow = boundaryBottom - rect.bottom - DROPDOWN_GAP_PX;
     const spaceAbove = rect.top - boundaryTop - DROPDOWN_GAP_PX;
-    const shouldOpenUp =
-      spaceBelow < naturalPanelHeight &&
-      (spaceAbove >= naturalPanelHeight || spaceAbove > spaceBelow);
+    const fitsAbove = spaceAbove >= naturalPanelHeight;
+    const roomierAbove = clampBody && spaceAbove > spaceBelow;
+    const shouldOpenUp = spaceBelow < naturalPanelHeight && (fitsAbove || roomierAbove);
     const nextDirection = shouldOpenUp ? 'up' : 'down';
     setPanelDirection((current) => (current === nextDirection ? current : nextDirection));
 
@@ -350,19 +353,25 @@ export const Dropdown = ({
           {label}
         </label>
       )}
-      <div ref={triggerRef} className="relative">
+      <div
+        ref={triggerRef}
+        className="relative"
+        onClickCapture={(event) => {
+          // Keyboard activation (Enter/Space on a button produces a click with detail 0)
+          // is detected here so both the default trigger and renderTrigger controls start
+          // the keyboard focus session for portalled panels.
+          const keyboard = event.detail === 0 && positionStrategy === 'fixed';
+          setKeyboardOpen(keyboard);
+          setKeyboardTrigger(keyboard ? getTriggerElement() : null);
+        }}
+      >
         {renderTrigger ? (
           renderTrigger({ isOpen, toggle: toggleOpen })
         ) : (
           <button
             id={dropdownId}
             type="button"
-            onClick={(event) => {
-              const keyboard = event.detail === 0 && positionStrategy === 'fixed';
-              setKeyboardOpen(keyboard);
-              setKeyboardTrigger(keyboard ? getTriggerElement() : null);
-              toggleOpen();
-            }}
+            onClick={toggleOpen}
             disabled={disabled}
             className={`flex w-full items-center justify-between gap-2 border px-3 py-2 text-left text-sm focus:outline-hidden focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-hidden ${triggerChrome !== 'minimal' ? 'dropdown-trigger' : ''} ${buttonClassName}`}
             style={{
