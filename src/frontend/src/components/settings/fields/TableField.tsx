@@ -17,6 +17,9 @@ interface TableFieldProps {
   disabled?: boolean;
 }
 
+// Set by the server on a row whose secret cell is saved but was not sent.
+const SAVED_SECRET_FLAG = '_hasSavedSecret';
+
 function toPrimitiveString(value: unknown): string {
   if (typeof value === 'string') {
     return value;
@@ -351,6 +354,14 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
               }
 
               // text/password/path
+              // A null cell removes the saved secret on the next save.
+              const isPendingRemoval = cellValue === null;
+              const canRemove =
+                col.type === 'password' &&
+                !isDisabled &&
+                row[SAVED_SECRET_FLAG] === true &&
+                (isPendingRemoval || cellValue === '');
+
               return (
                 <div key={col.key} className="flex min-w-0 flex-col gap-1">
                   {mobileLabel}
@@ -358,11 +369,20 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                     type={col.type === 'password' ? 'password' : 'text'}
                     value={toPrimitiveString(cellValue)}
                     onChange={(e) => updateCell(rowIndex, col.key, e.target.value)}
-                    placeholder={col.placeholder}
+                    placeholder={isPendingRemoval ? 'Removed when you save.' : col.placeholder}
                     aria-label={`${col.label || col.key} row ${rowIndex + 1}`}
                     disabled={isDisabled}
                     className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
                   />
+                  {canRemove && (
+                    <button
+                      type="button"
+                      onClick={() => updateCell(rowIndex, col.key, isPendingRemoval ? '' : null)}
+                      className="self-start text-xs underline opacity-70 transition-opacity hover:opacity-100"
+                    >
+                      {isPendingRemoval ? 'Keep the saved value' : 'Remove saved value'}
+                    </button>
+                  )}
                 </div>
               );
             })}

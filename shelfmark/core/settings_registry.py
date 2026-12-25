@@ -15,6 +15,7 @@ from werkzeug.utils import secure_filename
 
 from shelfmark.config.env import normalize_log_level
 from shelfmark.core.action_secrets import (
+    removed_secret_block_message,
     stored_secret_block_message,
     stored_secret_save_block_message,
 )
@@ -1499,6 +1500,11 @@ def execute_action(
                     sig = inspect.signature(settings_field.callback)
                     if "current_values" in sig.parameters:
                         values_to_pass = dict(current_values or {})
+                        removal_message = removed_secret_block_message(
+                            settings_field, values_to_pass, field_map
+                        )
+                        if removal_message is not None:
+                            return {"success": False, "message": removal_message}
                         # Never hand an empty password value of this tab to
                         # an action callback: let it fall back to the stored
                         # secret exactly as when the key is absent.

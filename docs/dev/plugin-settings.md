@@ -76,7 +76,7 @@ TextField(
 
 ### PasswordField
 
-Masked input for sensitive values (API keys, passwords). Values are never echoed back to the frontend; it only learns that one is saved. Saving an empty value keeps the saved one, and saving `null` removes it.
+Masked input for sensitive values (API keys, passwords). Values are never echoed back to the frontend; it only learns that one is saved. Saving an empty value keeps the saved one, and saving `null` removes it. A Test that sends a value marked for removal is refused until the removal is saved.
 
 ```python
 PasswordField(
@@ -209,7 +209,7 @@ TableField(
 )
 ```
 
-A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the table has to declare it with `secret_cells`, naming the column and the column the row is matched by (usually the address the secret belongs to). The declaration is on the field, not in `columns`, because the columns are sent to the frontend. A row is matched on that address, and its other cells decide between saved rows that share one; position decides only when every row keeps its address and other cells, in the same order:
+A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the table has to declare it with `secret_cells`, naming the column and the column the row is matched by (usually the address the secret belongs to). The declaration is on the field, not in `columns`, because the columns are sent to the frontend. A `null` cell removes the saved value; a row that has one is flagged `_hasSavedSecret` in the response, and the flag is never stored. A row is matched on that address, and its other cells decide between saved rows that share one; position decides only when every row keeps its address and other cells, in the same order:
 
 ```python
 from shelfmark.core.table_secrets import SecretColumn

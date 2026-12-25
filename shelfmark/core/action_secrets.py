@@ -25,6 +25,8 @@ _ADDRESS_CHANGED_MESSAGE = (
     "Enter it again to test the new address."
 )
 
+_PENDING_REMOVAL_MESSAGE = "The saved {labels} is marked for removal. Save before testing."
+
 _SAVE_ADDRESS_CHANGED_MESSAGE = (
     "The address changed, so the saved {labels} is not kept for it. "
     "Enter it again to save the new address."
@@ -132,6 +134,41 @@ def _bound_secrets_left_behind(
                 (key,), field.bound_to, values, field_map, stored_value
             )
     return left_behind
+
+
+def removed_secret_block_message(
+    action: ActionButton,
+    values: Mapping[str, object],
+    field_map: Mapping[str, FieldBase],
+) -> str | None:
+    """Return why a Test must wait for a save, or None when it may run.
+
+    A callback reads a blank secret as "use the saved one", so a Test run while a
+    removal is pending would still send the value being removed.
+
+    Args:
+        action: The action being executed.
+        values: The form values as sent, where null marks a removal.
+        field_map: Key -> field map of the tab.
+
+    Returns:
+        A message for the UI when a secret this action sends is marked for
+        removal, otherwise None.
+
+    """
+    from shelfmark.core.settings_registry import is_value_from_env
+
+    pending = [
+        key
+        for key in action.sends or ()
+        if key in values
+        and values[key] is None
+        and not (key in field_map and is_value_from_env(field_map[key]))
+    ]
+    if not pending:
+        return None
+
+    return _PENDING_REMOVAL_MESSAGE.format(labels=_labels(pending, field_map))
 
 
 def stored_secret_block_message(

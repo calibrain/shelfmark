@@ -590,3 +590,21 @@ def test_the_api_says_only_whether_a_password_is_saved(settings_dir):
     update_settings("prowlarr_config", {"PROWLARR_API_KEY": None})
 
     assert _key_field()["hasValue"] is False
+
+
+def test_a_test_waits_while_a_removal_is_not_saved(monkeypatch, settings_dir):
+    """The callback reads a blank secret as the saved one, so it must not run yet."""
+    tab = settings_registry.get_settings_tab("prowlarr_config")
+    button = next(field for field in tab.fields if field.key == "test_prowlarr")
+    calls: list[object] = []
+    monkeypatch.setattr(
+        button, "callback", lambda current_values=None: calls.append(current_values)
+    )
+
+    result = settings_registry.execute_action(
+        "prowlarr_config", "test_prowlarr", {"PROWLARR_API_KEY": None}
+    )
+
+    assert result["success"] is False
+    assert "Save before testing" in result["message"]
+    assert calls == []
