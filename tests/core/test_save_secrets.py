@@ -536,3 +536,28 @@ def test_table_restore_and_plain_secret_check_share_one_read(monkeypatch, settin
     stored = json.loads(settings_registry._get_config_file_path("newznab_config").read_text())
     assert stored["NEWZNAB_API_KEY"] == "plain-secret"
     assert stored["NEWZNAB_INDEXERS"][0]["api_key"] == "row-secret"
+
+
+def test_new_discovery_url_with_blank_client_secret_is_not_saved(settings_dir):
+    """The client secret belongs to the provider it was entered for."""
+    import shelfmark.config.security  # noqa: F401 - registers the tab
+
+    stored = {
+        "OIDC_DISCOVERY_URL": "https://id.example/.well-known/openid-configuration",
+        "OIDC_CLIENT_SECRET": "stored-secret",
+    }
+    _store("security", stored)
+    new_url = "https://other.example/.well-known/openid-configuration"
+
+    result = update_settings("security", {"OIDC_DISCOVERY_URL": new_url, "OIDC_CLIENT_SECRET": ""})
+
+    assert result["success"] is False
+    assert "Client Secret" in result["message"]
+    assert _saved_file("security")["OIDC_DISCOVERY_URL"] == stored["OIDC_DISCOVERY_URL"]
+
+    result = update_settings(
+        "security", {"OIDC_DISCOVERY_URL": new_url, "OIDC_CLIENT_SECRET": "new-secret"}
+    )
+
+    assert result["success"] is True
+    assert _saved_file("security")["OIDC_CLIENT_SECRET"] == "new-secret"

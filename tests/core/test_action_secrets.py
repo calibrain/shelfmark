@@ -604,6 +604,7 @@ def test_the_bound_secrets_and_their_addresses():
 
     assert bound == {
         "AUDIOBOOKSHELF_TOKEN": ("AUDIOBOOKSHELF_URL",),
+        "OIDC_CLIENT_SECRET": ("OIDC_DISCOVERY_URL",),
         "BOOKLORE_PASSWORD": ("BOOKLORE_HOST",),
         "EMAIL_SMTP_PASSWORD": (
             "EMAIL_SMTP_HOST",

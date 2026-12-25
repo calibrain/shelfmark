@@ -228,8 +228,8 @@ def security_settings() -> list[SettingsField]:
                 "label": "Client Secret",
                 "description": "OAuth2 client secret from your identity provider.",
                 "required": True,
-                # Test Connection does not send the client secret.
-                "bound_to": (),
+                # Sign-in sends it to the token endpoint the discovery document names.
+                "bound_to": ("OIDC_DISCOVERY_URL",),
             },
         ),
         (
