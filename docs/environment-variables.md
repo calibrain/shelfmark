@@ -31,6 +31,7 @@ This document lists all configuration options that can be set via environment va
   - [Moly.hu](#metadata-providers-molyhu)
   - [Databáze knih](#metadata-providers-databáze-knih)
   - [DNB](#metadata-providers-dnb)
+  - [Lubimyczytać.pl](#metadata-providers-lubimyczytaćpl)
 - [Direct Download](#direct-download)
   - [Download Sources](#direct-download-download-sources)
   - [Cloudflare Bypass](#direct-download-cloudflare-bypass)
@@ -3272,6 +3273,26 @@ Filter DNB results by Default Book Languages: each user's own setting, else the 
 
 - **Type:** boolean
 - **Default:** `true`
+
+</details>
+
+### Metadata Providers: Lubimyczytać.pl
+
+| Variable | Description | Type | Default |
+|----------|-------------|------|---------|
+| `LUBIMYCZYTAC_ENABLED` | Enable Lubimyczytać.pl as a metadata provider for book searches | boolean | `false` |
+
+<details>
+<summary>Detailed descriptions</summary>
+
+#### `LUBIMYCZYTAC_ENABLED`
+
+**Enable Lubimyczytać.pl**
+
+Enable Lubimyczytać.pl as a metadata provider for book searches
+
+- **Type:** boolean
+- **Default:** `false`
 
 </details>
 
