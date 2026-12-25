@@ -120,6 +120,7 @@ export const primeSettingsCache = async (): Promise<void> => {
   }
 };
 
+/** Loads the settings tabs, tracks unsaved edits and saves or tests them. */
 export function useSettings(): UseSettingsReturn {
   const initialState =
     cachedSettingsResponse !== null ? hydrateSettingsResponse(cachedSettingsResponse) : null;

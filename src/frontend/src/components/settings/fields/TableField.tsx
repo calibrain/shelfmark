@@ -157,6 +157,7 @@ function getFilteredSelectOptions(
   return options.filter((opt) => !opt.childOf || opt.childOf === filterValue);
 }
 
+/** Edits a list of rows, one input per declared column. */
 export const TableField = ({ field, value, onChange, disabled }: TableFieldProps) => {
   const isDisabled = disabled ?? false;
   const [rowIds, setRowIds] = useState(() => (value ?? []).map((_, index) => `row-${index}`));

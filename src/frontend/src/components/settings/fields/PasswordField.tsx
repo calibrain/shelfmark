@@ -141,20 +141,22 @@ export const PasswordField = ({
     </div>
   );
 
-  if (!removal || isDisabled || (!removal.pending && value !== '')) {
-    return input;
-  }
+  const showRemoval = removal && !isDisabled && (removal.pending || value === '');
 
+  // The wrapper is always rendered: adding or dropping it would remount the input,
+  // which loses focus on the first typed character.
   return (
     <div className="space-y-1">
       {input}
-      <button
-        type="button"
-        onClick={removal.pending ? removal.onUndo : removal.onRemove}
-        className="text-xs underline opacity-70 transition-opacity hover:opacity-100"
-      >
-        {removal.pending ? 'Keep the saved value' : 'Remove saved value'}
-      </button>
+      {showRemoval && (
+        <button
+          type="button"
+          onClick={removal.pending ? removal.onUndo : removal.onRemove}
+          className="text-xs underline opacity-70 transition-opacity hover:opacity-100"
+        >
+          {removal.pending ? 'Keep the saved value' : 'Remove saved value'}
+        </button>
+      )}
     </div>
   );
 };

@@ -582,6 +582,7 @@ def test_a_removed_key_does_not_hold_back_a_new_address(settings_dir):
 
 def test_the_api_says_only_whether_a_password_is_saved(settings_dir):
     def _key_field():
+        """The serialized Prowlarr key field, as the browser receives it."""
         tab = settings_registry.serialize_tab(settings_registry.get_settings_tab("prowlarr_config"))
         return next(field for field in tab["fields"] if field["key"] == "PROWLARR_API_KEY")
 
