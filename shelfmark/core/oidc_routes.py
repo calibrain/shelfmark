@@ -17,12 +17,15 @@ from flask import Flask, jsonify, redirect, request, session
 from joserfc.errors import InvalidClaimError
 
 from shelfmark.core.config import config as app_config
+from shelfmark.core.external_user_linking import UNSET
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.oidc_auth import (
     extract_user_info,
+    parse_avatar_url,
     parse_group_claims,
     provision_oidc_user,
 )
+from shelfmark.core.request_helpers import normalize_optional_text
 from shelfmark.core.session_auth import stamp_session_nonce
 from shelfmark.download.network import NetworkRules
 
@@ -40,6 +43,7 @@ class _OidcSession(NetworkRules, OAuth2Session):
 
 
 _RETURN_TO_SESSION_KEY = "oidc_return_to"
+_DEFAULT_AVATAR_CLAIM = "picture"
 _OIDC_CLIENT_ERRORS = (OAuthError, OSError, RuntimeError, TypeError, ValueError)
 _EMPTY_JWKS_MESSAGE = (
     "Authentication failed: the identity provider returned no token signing keys "
@@ -83,17 +87,6 @@ def _has_claim_value(claims: dict[str, Any], key: str) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _is_custom_claim_missing(claims: dict[str, Any], key: str, *, default: str) -> bool:
-    """Return True when an admin-chosen (non-default) claim is absent or blank."""
-    return key != default and not _has_claim_value(claims, key)
-
-
-def _get_claim_name(key: str, *, default: str) -> str:
-    """Read a claim-name setting, using the default when it is blank."""
-    value = app_config.get(key, default)
-    return value.strip() if isinstance(value, str) and value.strip() else default
-
-
 def _has_username_or_email(claims: dict[str, Any]) -> bool:
     """Return True when claims include a usable username or email."""
     return any(_has_claim_value(claims, key) for key in ("preferred_username", "email"))
@@ -118,6 +111,41 @@ def _merge_userinfo_claims(
     if fetched_claims.get("email") not in (None, claims.get("email")):
         claims = {key: value for key, value in claims.items() if key != "email_verified"}
     return {**claims, **fetched_claims}
+
+
+def _fetch_userinfo(client: Any, token: Any) -> dict[str, Any]:
+    """Request the userinfo claims, or return an empty dict when that fails."""
+    try:
+        try:
+            return _normalize_claims(client.userinfo(token=token))
+        except TypeError:
+            return _normalize_claims(client.userinfo())
+    except Exception:
+        logger.exception("Failed to fetch OIDC userinfo")
+        return {}
+
+
+def _get_avatar_url(
+    client: Any,
+    token: Any,
+    claims: dict[str, Any],
+    fetched_claims: dict[str, Any] | None,
+    avatar_claim: str,
+) -> str | None | object:
+    """Return the avatar URL, None when the user has none, or UNSET when that is unknown.
+
+    A custom claim may only be served by the userinfo endpoint. A response requested here is
+    read for the avatar alone, so it cannot change the account or role the login gets.
+    """
+    if _has_claim_value(claims, avatar_claim):
+        return parse_avatar_url(claims[avatar_claim])
+    if fetched_claims is None:
+        if avatar_claim == _DEFAULT_AVATAR_CLAIM:
+            return None
+        fetched_claims = _fetch_userinfo(client, token)
+    if fetched_claims.get("sub") != claims.get("sub"):
+        return UNSET
+    return parse_avatar_url(fetched_claims.get(avatar_claim))
 
 
 def _is_email_verified(claims: dict[str, Any]) -> bool:
@@ -242,8 +270,15 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
     ):
         scopes.append(group_claim)
 
-    display_name_claim = _get_claim_name("OIDC_DISPLAY_NAME_CLAIM", default="name")
-    avatar_claim = _get_claim_name("OIDC_AVATAR_CLAIM", default="picture")
+    display_name_claim_value = app_config.get("OIDC_DISPLAY_NAME_CLAIM", "name")
+    display_name_claim = (
+        display_name_claim_value.strip()
+        if isinstance(display_name_claim_value, str) and display_name_claim_value.strip()
+        else "name"
+    )
+
+    avatar_claim_value = app_config.get("OIDC_AVATAR_CLAIM", _DEFAULT_AVATAR_CLAIM)
+    avatar_claim = normalize_optional_text(avatar_claim_value) or _DEFAULT_AVATAR_CLAIM
 
     oauth._clients.pop("shelfmark_idp", None)
     oauth.register(
@@ -356,23 +391,19 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                 raise
             claims = _normalize_claims(token.get("userinfo"))
             display_name_claim = str(config.get("OIDC_DISPLAY_NAME_CLAIM", "name") or "name")
-            avatar_claim = str(config.get("OIDC_AVATAR_CLAIM", "picture") or "picture")
 
+            fetched_claims: dict[str, Any] | None = None
             # If userinfo is missing or claims are too sparse, request it explicitly.
-            # A custom display-name or avatar claim may only be served by the userinfo endpoint.
+            # A custom display-name claim may only be served by the userinfo endpoint.
             if (
                 not claims
                 or not _has_username_or_email(claims)
-                or _is_custom_claim_missing(claims, display_name_claim, default="name")
-                or _is_custom_claim_missing(claims, avatar_claim, default="picture")
+                or (
+                    display_name_claim != "name"
+                    and not _has_claim_value(claims, display_name_claim)
+                )
             ):
-                fetched_claims: dict[str, Any] = {}
-                try:
-                    fetched_claims = _normalize_claims(client.userinfo(token=token))
-                except TypeError:
-                    fetched_claims = _normalize_claims(client.userinfo())
-                except Exception:
-                    logger.exception("Failed to fetch OIDC userinfo")
+                fetched_claims = _fetch_userinfo(client, token)
                 if fetched_claims:
                     claims = _merge_userinfo_claims(claims, fetched_claims)
 
@@ -386,9 +417,11 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
             use_admin_group = config.get("OIDC_USE_ADMIN_GROUP", True)
             auto_provision = config.get("OIDC_AUTO_PROVISION", True)
 
-            user_info = extract_user_info(
-                claims, display_name_claim=display_name_claim, avatar_claim=avatar_claim
-            )
+            user_info = extract_user_info(claims, display_name_claim=display_name_claim)
+            avatar_claim = str(config.get("OIDC_AVATAR_CLAIM") or _DEFAULT_AVATAR_CLAIM)
+            avatar_url = _get_avatar_url(client, token, claims, fetched_claims, avatar_claim)
+            if avatar_url is not UNSET:
+                user_info["avatar_url"] = avatar_url
             groups = parse_group_claims(claims, group_claim)
 
             is_admin = None

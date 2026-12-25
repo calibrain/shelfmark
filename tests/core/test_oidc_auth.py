@@ -206,21 +206,23 @@ class TestExtractUserInfo:
         info = extract_user_info(id_token, display_name_claim="display_name")
         assert info["display_name"] == "Real Name"
 
-    def test_extract_reads_avatar_from_picture_by_default(self):
-        from shelfmark.core.oidc_auth import extract_user_info
 
-        info = extract_user_info({"sub": "u", "picture": " https://img.example.com/a.png "})
-        assert info["avatar_url"] == "https://img.example.com/a.png"
+class TestParseAvatarUrl:
+    """Tests for accepting or refusing an avatar claim's value."""
 
-    def test_extract_custom_avatar_claim_does_not_fall_back_to_picture(self):
-        from shelfmark.core.oidc_auth import extract_user_info
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://img.example.com/a.png",
+            "http://img.example.com:8080/a.png?s=64",
+            "https://[2001:db8::1]:443/a.png",
+            "https://img.example.com/\u00e9.png",
+        ],
+    )
+    def test_accepts_http_urls(self, url):
+        from shelfmark.core.oidc_auth import parse_avatar_url
 
-        claims = {"sub": "u", "picture": "https://img.example.com/standard.png"}
-        assert extract_user_info(claims, avatar_claim="avatar")["avatar_url"] is None
-
-        claims["avatar"] = "https://img.example.com/custom.png"
-        info = extract_user_info(claims, avatar_claim="avatar")
-        assert info["avatar_url"] == "https://img.example.com/custom.png"
+        assert parse_avatar_url(f" {url} ") == url
 
     @pytest.mark.parametrize(
         "value",
@@ -234,16 +236,20 @@ class TestExtractUserInfo:
             "//img.example.com/a.png",
             "https://",
             "https://[broken/a.png",
+            "https://img.example.com:invalid/a.png",
+            "https://img example.com/a.png",
+            "https://img.example.com/a\n.png",
+            "https://img.example.com/\ud800.png",
             "javascript:alert(1)",
             "data:image/svg+xml;base64,PHN2Zy8+",
             "file:///etc/passwd",
             "https://img.example.com/" + "a" * 2048,
         ],
     )
-    def test_extract_rejects_avatar_values_that_are_not_http_urls(self, value):
-        from shelfmark.core.oidc_auth import extract_user_info
+    def test_refuses_anything_else(self, value):
+        from shelfmark.core.oidc_auth import parse_avatar_url
 
-        assert extract_user_info({"sub": "u", "picture": value})["avatar_url"] is None
+        assert parse_avatar_url(value) is None
 
 
 class TestProvisionOIDCUser:

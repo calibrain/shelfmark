@@ -1132,3 +1132,80 @@ class TestOIDCCallbackEndpoint:
 
         fake_client.userinfo.assert_called_once_with(token=token)
         assert user_db.get_user(username="avuser")["avatar_url"] == "https://img.example.com/av.png"
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_does_not_fall_back_from_a_custom_avatar_claim_to_picture(
+        self, mock_get_client, client, user_db
+    ):
+        claims = {
+            "sub": "nofb-sub",
+            "preferred_username": "nofb",
+            "picture": "https://img.example.com/p.png",
+        }
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {"userinfo": claims}
+        fake_client.userinfo.return_value = claims
+        config = {**MOCK_OIDC_CONFIG, "OIDC_AVATAR_CLAIM": "avatar"}
+        mock_get_client.return_value = (fake_client, config)
+
+        client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
+
+        assert user_db.get_user(username="nofb")["avatar_url"] is None
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_avatar_lookup_cannot_change_the_account_or_role(
+        self, mock_get_client, client, user_db
+    ):
+        user_db.create_user(username="victim", oidc_subject="victim-sub", auth_source="oidc")
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {"sub": "me-sub", "preferred_username": "me", "groups": []}
+        }
+        fake_client.userinfo.return_value = {
+            "sub": "me-sub",
+            "preferred_username": "victim",
+            "groups": ["shelfmark-admins"],
+            "avatar": "https://img.example.com/me.png",
+        }
+        config = {**MOCK_OIDC_CONFIG, "OIDC_AVATAR_CLAIM": "avatar"}
+        mock_get_client.return_value = (fake_client, config)
+
+        client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
+
+        with client.session_transaction() as sess:
+            assert sess["user_id"] == "me"
+            assert sess["is_admin"] is False
+        assert user_db.get_user(username="me")["avatar_url"] == "https://img.example.com/me.png"
+        assert user_db.get_user(username="victim")["oidc_subject"] == "victim-sub"
+
+    @pytest.mark.parametrize(
+        "userinfo",
+        [
+            {"side_effect": OSError("userinfo is down")},
+            {"return_value": {"sub": "other-sub", "avatar": "https://img.example.com/x.png"}},
+        ],
+    )
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_keeps_the_saved_avatar_when_the_lookup_fails(
+        self, mock_get_client, client, user_db, userinfo
+    ):
+        user = user_db.create_user(
+            username="keep",
+            oidc_subject="keep-sub",
+            auth_source="oidc",
+            avatar_url="https://img.example.com/old.png",
+        )
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {"sub": "keep-sub", "preferred_username": "keep"}
+        }
+        fake_client.userinfo = Mock(**userinfo)
+        config = {**MOCK_OIDC_CONFIG, "OIDC_AVATAR_CLAIM": "avatar"}
+        mock_get_client.return_value = (fake_client, config)
+
+        client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
+
+        with client.session_transaction() as sess:
+            assert sess["user_id"] == "keep"
+        saved = user_db.get_user(user_id=user["id"])["avatar_url"]
+        assert saved == "https://img.example.com/old.png"

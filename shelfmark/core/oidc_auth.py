@@ -7,7 +7,7 @@ Flask route handlers are registered separately in main.py.
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from shelfmark.core.external_user_linking import upsert_external_user
+from shelfmark.core.external_user_linking import UNSET, upsert_external_user
 
 if TYPE_CHECKING:
     from shelfmark.core.user_db import UserDB
@@ -37,11 +37,13 @@ def parse_avatar_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     url = value.strip()
-    if not url or len(url) > MAX_AVATAR_URL_LENGTH:
+    # Not printable covers control characters and lone surrogates, which SQLite cannot store.
+    if len(url) > MAX_AVATAR_URL_LENGTH or " " in url or not url.isprintable():
         return None
     try:
         parsed = urlsplit(url)
-        hostname = parsed.hostname
+        # Reading the port raises ValueError when it is not a valid one.
+        hostname, _ = parsed.hostname, parsed.port
     except ValueError:
         return None
     return url if parsed.scheme in {"http", "https"} and hostname else None
@@ -51,13 +53,11 @@ def extract_user_info(
     id_token: dict[str, Any],
     *,
     display_name_claim: str = "name",
-    avatar_claim: str = "picture",
 ) -> dict[str, Any]:
     """Extract user info from OIDC ID token claims.
 
-    Returns a dict with keys: oidc_subject, username, email, display_name, avatar_url.
+    Returns a dict with keys: oidc_subject, username, email, display_name.
     Reads display_name from `display_name_claim`, falling back to `name`.
-    Reads avatar_url from `avatar_claim`, with no fallback claim.
     Falls back through preferred_username -> email -> sub for username.
     """
     sub = id_token.get("sub", "")
@@ -82,7 +82,6 @@ def extract_user_info(
         "username": username,
         "email": email,
         "display_name": display_name,
-        "avatar_url": parse_avatar_url(id_token.get(avatar_claim)),
     }
 
 
@@ -111,7 +110,7 @@ def provision_oidc_user(
         role="admin" if is_admin else "user",
         email=user_info.get("email"),
         display_name=user_info.get("display_name"),
-        avatar_url=user_info.get("avatar_url"),
+        avatar_url=user_info.get("avatar_url", UNSET),
         subject_field="oidc_subject",
         subject=oidc_subject,
         allow_email_link=allow_email_link,
