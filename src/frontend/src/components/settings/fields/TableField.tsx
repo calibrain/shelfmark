@@ -7,6 +7,7 @@ import type {
   TableFieldConfig,
   TableFieldColumn,
 } from '../../../types/settings';
+import { SAVED_SECRET_FLAG } from '../../../utils/settingsValues';
 import { DropdownList } from '../../DropdownList';
 import { MultiSelectField } from './MultiSelectField';
 
@@ -16,9 +17,6 @@ interface TableFieldProps {
   onChange: (value: Record<string, unknown>[]) => void;
   disabled?: boolean;
 }
-
-// Set by the server on a row whose secret cell is saved but was not sent.
-const SAVED_SECRET_FLAG = '_hasSavedSecret';
 
 function toPrimitiveString(value: unknown): string {
   if (typeof value === 'string') {

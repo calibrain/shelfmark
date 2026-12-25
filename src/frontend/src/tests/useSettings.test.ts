@@ -134,6 +134,36 @@ describe('settings save verification helpers', () => {
   });
 });
 
+const tabWithField = (field: SettingsTab['fields'][number]): SettingsTab[] => [
+  { name: 'source', displayName: 'Source', order: 1, fields: [field] },
+];
+
+describe('settingsTabMatchesSavedValues after a removal', () => {
+  const password = (hasValue: boolean) =>
+    tabWithField({ key: 'API_KEY', label: 'API Key', type: 'PasswordField', value: '', hasValue });
+  const table = (row: Record<string, unknown>) =>
+    tabWithField({ key: 'ROWS', label: 'Rows', type: 'TableField', value: [row], columns: [] });
+  const submitted = { ROWS: [{ url: 'https://a.example', api_key: null, _hasSavedSecret: true }] };
+
+  it('confirms a password removal only once nothing is saved', () => {
+    expect(settingsTabMatchesSavedValues('source', password(false), { API_KEY: null })).toBe(true);
+    expect(settingsTabMatchesSavedValues('source', password(true), { API_KEY: null })).toBe(false);
+  });
+
+  it('confirms a row removal only once the row has no saved secret', () => {
+    const removed = { url: 'https://a.example', api_key: '' };
+
+    expect(settingsTabMatchesSavedValues('source', table(removed), submitted)).toBe(true);
+    expect(
+      settingsTabMatchesSavedValues(
+        'source',
+        table({ ...removed, _hasSavedSecret: true }),
+        submitted,
+      ),
+    ).toBe(false);
+  });
+});
+
 describe('normalizeDependentSelectValues', () => {
   it('clears an invalid child select when its parent changes', () => {
     const fields: SettingsTab['fields'] = [
