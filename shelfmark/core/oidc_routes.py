@@ -44,6 +44,7 @@ class _OidcSession(NetworkRules, OAuth2Session):
 
 _RETURN_TO_SESSION_KEY = "oidc_return_to"
 _DEFAULT_AVATAR_CLAIM = "picture"
+_AVATAR_LOOKUP_TIMEOUT_SECONDS = 10
 _OIDC_CLIENT_ERRORS = (OAuthError, OSError, RuntimeError, TypeError, ValueError)
 _EMPTY_JWKS_MESSAGE = (
     "Authentication failed: the identity provider returned no token signing keys "
@@ -113,13 +114,13 @@ def _merge_userinfo_claims(
     return {**claims, **fetched_claims}
 
 
-def _fetch_userinfo(client: Any, token: Any) -> dict[str, Any]:
+def _fetch_userinfo(client: Any, token: Any, **kwargs: Any) -> dict[str, Any]:
     """Request the userinfo claims, or return an empty dict when that fails."""
     try:
         try:
-            return _normalize_claims(client.userinfo(token=token))
+            return _normalize_claims(client.userinfo(token=token, **kwargs))
         except TypeError:
-            return _normalize_claims(client.userinfo())
+            return _normalize_claims(client.userinfo(**kwargs))
     except Exception:
         logger.exception("Failed to fetch OIDC userinfo")
         return {}
@@ -142,7 +143,7 @@ def _get_avatar_url(
     if fetched_claims is None:
         if avatar_claim == _DEFAULT_AVATAR_CLAIM:
             return None
-        fetched_claims = _fetch_userinfo(client, token)
+        fetched_claims = _fetch_userinfo(client, token, timeout=_AVATAR_LOOKUP_TIMEOUT_SECONDS)
     if fetched_claims.get("sub") != claims.get("sub"):
         return UNSET
     return parse_avatar_url(fetched_claims.get(avatar_claim))

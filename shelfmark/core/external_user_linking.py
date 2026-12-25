@@ -131,6 +131,14 @@ def _build_updates(
     return updates
 
 
+def _clear_previous_avatar(updates: dict[str, Any], user: dict[str, Any]) -> None:
+    """Drop a saved avatar when a different identity takes over the account without its own."""
+    current_source = normalize_auth_source(user.get("auth_source"), user.get("oidc_subject"))
+    subject = user.get("oidc_subject")
+    if updates["auth_source"] != current_source or updates.get("oidc_subject", subject) != subject:
+        updates.setdefault("avatar_url", None)
+
+
 def _next_suffix_username(
     user_db: UserDB,
     base_username: str,
@@ -303,6 +311,7 @@ def upsert_external_user(
         subject=subject,
     )
     if matched is not None:
+        _clear_previous_avatar(updates, matched)
         user_db.update_user(matched["id"], **updates)
         mapped = user_db.get_user(user_id=matched["id"]) or matched
         logger.info(
@@ -333,6 +342,7 @@ def upsert_external_user(
         alias_suffix=resolved_alias_suffix,
     )
     if takeover_target is not None:
+        _clear_previous_avatar(updates, takeover_target)
         user_db.update_user(takeover_target["id"], **updates)
         mapped = user_db.get_user(user_id=takeover_target["id"]) or takeover_target
         logger.info(

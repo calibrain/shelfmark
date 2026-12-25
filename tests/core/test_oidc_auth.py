@@ -419,3 +419,46 @@ class TestProvisionOIDCUser:
 
         original = user_db.get_user(username="localuser")
         assert original["oidc_subject"] is None
+
+
+class TestAvatarFollowsTheIdentity:
+    """A saved avatar belongs to the identity that sent it, not to the Shelfmark account."""
+
+    AVATAR = "https://img.example.com/old.png"
+
+    @pytest.fixture
+    def user(self, user_db):
+        return user_db.create_user(
+            username="alice",
+            email="alice@example.com",
+            oidc_subject="old-sub",
+            auth_source="oidc",
+            avatar_url=self.AVATAR,
+        )
+
+    def _login(self, user_db, subject, **info):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"oidc_subject": subject, "username": "alice", "email": "alice@example.com"}
+        return provision_oidc_user(user_db, {**claims, **info}, allow_email_link=True)
+
+    def test_kept_for_the_same_identity_when_the_avatar_is_unknown(self, user_db, user):
+        assert self._login(user_db, "old-sub")["avatar_url"] == self.AVATAR
+
+    def test_cleared_when_another_subject_takes_the_account(self, user_db, user):
+        linked = self._login(user_db, "new-sub")
+        assert (linked["id"], linked["oidc_subject"]) == (user["id"], "new-sub")
+        assert linked["avatar_url"] is None
+
+    def test_replaced_when_the_new_subject_sends_one(self, user_db, user):
+        new = "https://img.example.com/new.png"
+        assert self._login(user_db, "new-sub", avatar_url=new)["avatar_url"] == new
+
+    def test_cleared_when_a_proxy_login_takes_the_account(self, user_db, user):
+        from shelfmark.core.external_user_linking import upsert_external_user
+
+        linked, _ = upsert_external_user(
+            user_db, auth_source="proxy", username="alice", role="user"
+        )
+        assert linked["id"] == user["id"]
+        assert linked["avatar_url"] is None

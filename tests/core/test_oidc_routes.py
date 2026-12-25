@@ -1130,7 +1130,8 @@ class TestOIDCCallbackEndpoint:
 
         client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
 
-        fake_client.userinfo.assert_called_once_with(token=token)
+        # Bounded, so a provider that hangs cannot hold up the login over an avatar.
+        fake_client.userinfo.assert_called_once_with(token=token, timeout=10)
         assert user_db.get_user(username="avuser")["avatar_url"] == "https://img.example.com/av.png"
 
     @patch("shelfmark.core.oidc_routes._get_oidc_client")
