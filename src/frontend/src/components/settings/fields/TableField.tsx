@@ -369,7 +369,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                     type={col.type === 'password' ? 'password' : 'text'}
                     value={toPrimitiveString(cellValue)}
                     onChange={(e) => updateCell(rowIndex, col.key, e.target.value)}
-                    placeholder={isPendingRemoval ? 'Removed when you save.' : col.placeholder}
+                    placeholder={isPendingRemoval ? 'Removed on save' : col.placeholder}
                     aria-label={`${col.label || col.key} row ${rowIndex + 1}`}
                     disabled={isDisabled}
                     className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
