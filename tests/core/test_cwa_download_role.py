@@ -290,3 +290,16 @@ def test_sync_keeps_a_refused_user_after_an_email_change_then_a_rename(user_db, 
 
     assert summary["deleted"] == 0
     assert user_db.get_user(user_id=user["id"]) is not None
+
+
+def test_logout_works_while_app_db_is_unreadable(app, main_module, cwa_db):
+    """The role cannot be read, which must not keep anyone signed in."""
+    client = app.test_client()
+    assert _login(client, ALLOWED[0]).status_code == 200
+    cwa_db.unlink()
+
+    response = client.post("/api/auth/logout")
+
+    assert response.status_code == 200
+    with client.session_transaction() as sess:
+        assert "user_id" not in sess

@@ -281,7 +281,8 @@ def register_auth_middleware(
         copied into the cookie; this keeps them true to the user's current row, so a
         demotion, deletion or password change ends what the old cookie could do.
         """
-        if g.get("api_key_auth"):
+        # Logout only clears the session, so it must not depend on reading app.db.
+        if g.get("api_key_auth") or request.path == "/api/auth/logout":
             return None
         try:
             revalidate_session(
