@@ -136,6 +136,12 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
       if (!target || isDisabledPressTarget(target)) {
         return;
       }
+      // Another finger still holding its control keeps ownership of the feedback;
+      // a new press may start once that pointer has released (even while the
+      // minimum-hold timer is still pending).
+      if (pressed && activePointerId !== null) {
+        return;
+      }
       clear();
       target.classList.add(PRESS_CLASS);
       pressed = target;
@@ -156,6 +162,7 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
       if (!isTrackedPointer(event.pointerId, activePointerId)) {
         return;
       }
+      activePointerId = null;
       const holdMs = getPressHoldMs(now() - pressStartedAt);
       if (holdMs === null) {
         clear();

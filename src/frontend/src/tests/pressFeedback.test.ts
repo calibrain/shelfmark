@@ -238,6 +238,50 @@ describe('initPressFeedback listener sequencing', () => {
     expect(classes.has('is-pressed')).toBe(false);
   });
 
+  it('keeps the held press when a second finger presses another control', () => {
+    const harness = createPressHarness();
+    const first = createPressableControl();
+    const second = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, first.control));
+    harness.dispatch('pointerdown', makePointerEvent('touch', 2, second.control));
+
+    expect(first.classes.has('is-pressed')).toBe(true);
+    expect(second.classes.has('is-pressed')).toBe(false);
+
+    harness.dispatch('pointerup', makePointerEvent('touch', 2, second.control));
+    expect(first.classes.has('is-pressed')).toBe(true);
+
+    harness.advance(MIN_PRESS_MS + 10);
+    harness.dispatch('pointerup', makePointerEvent('touch', 1, first.control));
+    expect(first.classes.has('is-pressed')).toBe(false);
+  });
+
+  it('allows a new press after the held pointer releases, even while the hold timer runs', () => {
+    const harness = createPressHarness();
+    const first = createPressableControl();
+    const second = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, first.control));
+    harness.advance(10);
+    harness.dispatch('pointerup', makePointerEvent('touch', 1, first.control));
+    expect(first.classes.has('is-pressed')).toBe(true);
+    expect(harness.timers.size).toBe(1);
+
+    harness.advance(10);
+    harness.dispatch('pointerdown', makePointerEvent('touch', 2, second.control));
+    expect(first.classes.has('is-pressed')).toBe(false);
+    expect(second.classes.has('is-pressed')).toBe(true);
+    expect(harness.timers.size).toBe(0);
+
+    // The cancelled first hold timer must not clear the new press.
+    harness.advance(MIN_PRESS_MS);
+    expect(second.classes.has('is-pressed')).toBe(true);
+
+    harness.dispatch('pointercancel', makePointerEvent('touch', 2, second.control));
+    expect(second.classes.has('is-pressed')).toBe(false);
+  });
+
   it('clears on scroll and ignores mouse presses', () => {
     const harness = createPressHarness();
     const { control, classes } = createPressableControl();

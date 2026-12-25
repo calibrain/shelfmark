@@ -304,7 +304,17 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const hasMultipleContentTypes = !allowedContentTypes || allowedContentTypes.length !== 1;
     const showContentTypeSelector =
       searchMode !== 'direct' && !!onContentTypeChange && hasMultipleContentTypes;
-    const showQueryTargetSelector = showContentTypeSelector || queryTargets.length > 1;
+    // Keep the selector reachable whenever the menu holds something to offer: the
+    // admin settings row and (direct mode) filters must not depend on having a content
+    // or query-target choice, otherwise a single-content-type server would hide the
+    // only route to Search mode / provider settings.
+    const showSearchSettingsSection = isAdmin && Boolean(onSearchModeChange);
+    const hasDirectFilters = searchMode === 'direct' && Boolean(filtersContent);
+    const showQueryTargetSelector =
+      showContentTypeSelector ||
+      queryTargets.length > 1 ||
+      showSearchSettingsSection ||
+      hasDirectFilters;
     const inputPaddingClass = showQueryTargetSelector ? 'pl-3 rounded-r-full' : 'pl-4 rounded-full';
     const searchInputClass = [
       'w-full min-w-0 py-3 border-0 outline-hidden search-input bg-transparent',
@@ -349,7 +359,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
           return;
         }
         const available = window.innerHeight - anchor.getBoundingClientRect().bottom - 16;
-        setPopoverMaxHeight(Math.max(160, Math.min(608, Math.floor(available))));
+        setPopoverMaxHeight(Math.max(0, Math.min(608, Math.floor(available))));
       };
       updateMaxHeight();
       window.addEventListener('resize', updateMaxHeight);
@@ -737,8 +747,6 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     } else if (contentType === 'audiobook') {
       metadataProviderLabel = 'Audiobook Metadata Provider';
     }
-
-    const showSearchSettingsSection = isAdmin && Boolean(onSearchModeChange);
 
     const activeProviderOption = providerOptions.find(
       (provider) => provider.value === (activeMetadataProvider ?? ''),

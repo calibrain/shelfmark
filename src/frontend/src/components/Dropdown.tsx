@@ -68,6 +68,7 @@ export const Dropdown = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
   // Keyboard sessions for portalled panels: focus moves into the option list, Tab stops
   // at its ends, and focus returns to the trigger when the panel closes.
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -203,6 +204,14 @@ export const Dropdown = ({
     const nextDirection = shouldOpenUp ? 'up' : 'down';
     setPanelDirection((current) => (current === nextDirection ? current : nextDirection));
 
+    // Fixed panels can open where a short viewport has less room than the 256px body cap;
+    // clamp the scrolling body to the space on the chosen side so options stay reachable.
+    if (positionStrategy === 'fixed' && !noScrollLimit && scrollBodyRef.current) {
+      const availableHeight = Math.max(0, shouldOpenUp ? spaceAbove : spaceBelow);
+      scrollBodyRef.current.style.maxHeight = `${Math.min(256, availableHeight)}px`;
+    }
+    const renderedPanelHeight = panelElement.offsetHeight || panelHeight;
+
     let nextAlign: 'left' | 'right';
     if (align === 'auto') {
       const overflowsRight = rect.left + panelWidth > boundaryRight - DROPDOWN_GAP_PX;
@@ -222,7 +231,9 @@ export const Dropdown = ({
     // Fixed-position panels need explicit viewport coordinates.
     let top: number;
     if (shouldOpenUp) {
-      top = renderTrigger ? rect.top - panelHeight - DROPDOWN_GAP_PX : rect.top - panelHeight + 1;
+      top = renderTrigger
+        ? rect.top - renderedPanelHeight - DROPDOWN_GAP_PX
+        : rect.top - renderedPanelHeight + 1;
     } else {
       top = renderTrigger ? rect.bottom + DROPDOWN_GAP_PX : rect.bottom - 1;
     }
@@ -236,7 +247,7 @@ export const Dropdown = ({
 
     panelElement.style.top = `${top}px`;
     panelElement.style.left = `${left}px`;
-  }, [align, panelClassName, positionStrategy, renderTrigger]);
+  }, [align, noScrollLimit, panelClassName, positionStrategy, renderTrigger]);
 
   useLayoutEffect(() => {
     if (!isOpen) {
@@ -276,7 +287,7 @@ export const Dropdown = ({
 
   const panelChromeClassName = `border ${panelDirection === 'down' ? 'shadow-lg' : ''}`;
   const panelContent = (
-    <div className={noScrollLimit ? '' : 'max-h-64 overflow-auto'}>
+    <div ref={scrollBodyRef} className={noScrollLimit ? '' : 'max-h-64 overflow-auto'}>
       {children({ close: childClose })}
     </div>
   );
