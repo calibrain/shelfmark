@@ -483,6 +483,8 @@ def googlebooks_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="GOOGLEBOOKS_API_KEY",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="API Key",
             description=(
                 "Get your API key from Google Cloud Console (APIs & Services > Credentials)"
@@ -491,6 +493,7 @@ def googlebooks_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_connection",
+            sends=("GOOGLEBOOKS_API_KEY",),
             label="Test Connection",
             description="Verify your API key works",
             style="primary",

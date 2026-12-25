@@ -3506,12 +3506,15 @@ def hardcover_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="HARDCOVER_API_KEY",
+            # Sent only to a host fixed in code.
+            bound_to=(),
             label="API Key",
             description="Get your API key from hardcover.app/account/api (starts with hc_pat_)",
             required=True,
         ),
         ActionButton(
             key="test_connection",
+            sends=("HARDCOVER_API_KEY",),
             label="Test Connection",
             description=test_button_description,
             style="primary",

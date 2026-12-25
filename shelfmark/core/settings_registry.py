@@ -22,8 +22,8 @@ from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_bool, normalize_optional_text
 from shelfmark.core.table_secrets import (
     MASK,
-    TABLE_CREDENTIAL_URL_COLUMNS,
-    TABLE_SECRET_COLUMNS,
+    CredentialUrlColumn,
+    SecretColumn,
     mask_table_value,
     restore_table_value,
     secret_forms,
@@ -89,6 +89,10 @@ class PasswordField(FieldBase):
     """Password input (masked in UI, not returned in API responses)."""
 
     placeholder: str = ""
+    # The address fields this secret is bound to. Changing one without entering the
+    # secret again refuses the Test or the save. () means it is bound to none; None
+    # means undeclared, which the tests reject.
+    bound_to: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -161,6 +165,9 @@ class TableField(FieldBase):
 
     add_label: str = "Add"
     empty_message: str = ""
+    # The column holding a secret. It is named here rather than in ``columns``,
+    # which is sent to the frontend.
+    secret_cells: SecretColumn | CredentialUrlColumn | None = None
 
 
 @dataclass
@@ -210,6 +217,9 @@ class ActionButton:
         None  # Conditional disable: {"field": "key", "value": "expected", "reason": "..."}
     )
     universal_only: bool = False  # Only show in Universal search mode (hide in Direct mode)
+    # The password fields of the tab this action sends somewhere. () means none;
+    # None means undeclared.
+    sends: tuple[str, ...] | None = None
 
     def get_field_type(self) -> str:
         """Return the serialized field type for this action button."""
@@ -1340,11 +1350,9 @@ def serialize_field(
         if isinstance(field, PasswordField):
             # Passwords are masked in the UI and never echoed back to the API.
             value = ""
-        elif isinstance(field, TableField) and (
-            field.key in TABLE_SECRET_COLUMNS or field.key in TABLE_CREDENTIAL_URL_COLUMNS
-        ):
+        elif isinstance(field, TableField) and field.secret_cells is not None:
             # A table can hold a secret in a password-type cell or inside a URL.
-            value = mask_table_value(field.key, value)
+            value = mask_table_value(field.secret_cells, value)
 
         result["value"] = value if value is not None else ""
         result["fromEnv"] = is_value_from_env(field)
@@ -1473,15 +1481,16 @@ def execute_action(
                         for key, (field, _) in get_settings_field_map(tab_name=tab_name).items()
                     }
                     stored_tables: dict[str, object] = {}
-                    for key in (*TABLE_SECRET_COLUMNS, *TABLE_CREDENTIAL_URL_COLUMNS):
-                        field = field_map.get(key)
-                        if not isinstance(field, TableField):
+                    cells: dict[str, SecretColumn | CredentialUrlColumn] = {}
+                    for key, table in field_map.items():
+                        if not isinstance(table, TableField) or table.secret_cells is None:
                             continue
-                        stored_tables[key] = get_setting_value(field, tab_name)
+                        cells[key] = table.secret_cells
+                        stored_tables[key] = get_setting_value(table, tab_name)
                     table_secrets = [
                         secret
                         for key, stored_value in stored_tables.items()
-                        for secret in stored_table_secrets(key, stored_value)
+                        for secret in stored_table_secrets(cells[key], stored_value)
                     ]
 
                     # Check if callback accepts current_values parameter
@@ -1500,15 +1509,10 @@ def execute_action(
                         # mask); the other cells only decide between rows that
                         # share it.
                         for key in list(values_to_pass):
-                            if (
-                                key not in TABLE_SECRET_COLUMNS
-                                and key not in TABLE_CREDENTIAL_URL_COLUMNS
-                            ):
-                                continue
                             if key not in stored_tables:
                                 continue
                             restored, restore_error = restore_table_value(
-                                key, values_to_pass[key], stored_tables[key]
+                                cells[key], values_to_pass[key], stored_tables[key]
                             )
                             if restore_error is not None:
                                 return {"success": False, "message": restore_error}
@@ -1523,7 +1527,7 @@ def execute_action(
                         # A changed destination must not receive a stored secret
                         # the request left blank; the user has to enter it again.
                         blocked_message = stored_secret_block_message(
-                            tab_name, action_key, values_to_pass, field_map
+                            settings_field, values_to_pass, field_map
                         )
                         if blocked_message is not None:
                             return {"success": False, "message": blocked_message}
@@ -1613,11 +1617,11 @@ def _restore_table_secrets(
     secret. On success the restored rows replace the submitted ones in place.
     """
     for key in list(values_to_save):
-        if key not in TABLE_SECRET_COLUMNS and key not in TABLE_CREDENTIAL_URL_COLUMNS:
-            continue
         field = field_map[key]
+        if not isinstance(field, TableField) or field.secret_cells is None:
+            continue
         restored, error = restore_table_value(
-            key, values_to_save[key], get_setting_value(field, tab_name)
+            field.secret_cells, values_to_save[key], get_setting_value(field, tab_name)
         )
         if error is not None:
             return error

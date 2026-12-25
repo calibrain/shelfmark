@@ -113,6 +113,8 @@ def hardcover_sync_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="HARDCOVER_SYNC_TOKEN",
+            # Sync now runs from saved settings; the token never travels with the request.
+            bound_to=(),
             label="Hardcover API Token",
             description=(
                 "Bearer token for your Hardcover account. Leave blank to reuse the "
@@ -321,6 +323,7 @@ def hardcover_sync_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="sync_now_admin",
+            sends=(),
             label="Sync (admin)",
             description=(
                 "Sync the admins' Hardcover accounts (and the token above) now, then "
@@ -331,6 +334,7 @@ def hardcover_sync_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="sync_now",
+            sends=(),
             label="Sync (all)",
             description=(
                 "Sync every connected account now, admins' and users', then run "

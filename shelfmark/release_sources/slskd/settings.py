@@ -85,6 +85,7 @@ def slskd_config_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="SLSKD_API_KEY",
+            bound_to=("SLSKD_URL",),
             label="API Key",
             description=(
                 "An API key from slskd's configuration (web.authentication.api_keys) with "
@@ -95,6 +96,7 @@ def slskd_config_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_slskd",
+            sends=("SLSKD_API_KEY",),
             label="Test Connection",
             description="Verify the URL and API key, and that slskd is logged in to Soulseek",
             style="primary",
