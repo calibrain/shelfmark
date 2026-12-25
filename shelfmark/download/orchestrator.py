@@ -924,8 +924,10 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
             return None
 
         if is_replaced(cancel_flag):
-            # A newer attempt owns the task now, so nothing is recorded on it. The file is left
-            # alone: a newer attempt at the same release stages to the same path.
+            # A newer attempt owns the task now, so nothing is recorded on it. Handlers that
+            # stage to a shared path leave the file for the replacement; handlers with
+            # attempt-private staging clean up their own discarded workspace here.
+            handler.discard_staged_download(task, temp_path)
             logger.info("Task %s: discarding the download of a replaced attempt", task_id)
             return None
 
@@ -955,6 +957,7 @@ def _download_task(task_id: str, cancel_flag: Event) -> str | None:
         logger.info("Task %s: cancelled before post-processing", task_id)
         if not is_torrent_source(temp_file, task):
             safe_cleanup_path(temp_file, task)
+            handler.discard_staged_download(task, str(temp_file))
         return None
 
     logger.info("Task %s: download finished; starting post-processing", task_id)
