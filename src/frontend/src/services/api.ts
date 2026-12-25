@@ -61,6 +61,8 @@ const API = {
   activityDismiss: `${API_BASE}/activity/dismiss`,
   activityDismissMany: `${API_BASE}/activity/dismiss-many`,
   activityHistory: `${API_BASE}/activity/history`,
+  libraryRename: `${API_BASE}/library/rename`,
+  libraryRenameApply: `${API_BASE}/library/rename/apply`,
 };
 
 // Custom error class for authentication failures
@@ -618,6 +620,50 @@ export const dismissManyActivityItems = async (items: ActivityDismissPayload[]):
     method: 'POST',
     body: JSON.stringify({ items }),
   });
+};
+
+export interface LibraryRenameItem {
+  source: string;
+  target: string;
+  status: 'rename' | 'unchanged' | 'conflict' | 'unreadable';
+  detail: string;
+}
+
+export interface LibraryRenameResponse {
+  folder: string;
+  template: string; // The template both calls applied, as the server resolved it
+  items: LibraryRenameItem[];
+  counts: Record<LibraryRenameItem['status'], number>;
+}
+
+/**
+ * What the naming template would rename in a folder that is already on disk.
+ *
+ * Reads the metadata inside the files, so the answer is what an apply would do, minus
+ * the renaming. Nothing is moved by this call.
+ */
+export const previewLibraryRename = async (folder: string): Promise<LibraryRenameResponse> => {
+  return fetchJSON<LibraryRenameResponse>(
+    API.libraryRename,
+    {
+      method: 'POST',
+      body: JSON.stringify({ folder }),
+      // A folder of books is read file by file; the default 30s is the wrong budget for it.
+    },
+    120000,
+  );
+};
+
+/** Renames the files the preview allowed. The server plans again before moving anything. */
+export const applyLibraryRename = async (folder: string): Promise<LibraryRenameResponse> => {
+  return fetchJSON<LibraryRenameResponse>(
+    API.libraryRenameApply,
+    {
+      method: 'POST',
+      body: JSON.stringify({ folder }),
+    },
+    120000,
+  );
 };
 
 export const listActivityHistory = async (

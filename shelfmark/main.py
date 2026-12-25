@@ -67,6 +67,7 @@ from shelfmark.core.onboarding_routes import register_onboarding_routes
 from shelfmark.core.prefix_middleware import PrefixMiddleware
 from shelfmark.core.queue_routes import register_queue_routes
 from shelfmark.core.release_routes import register_release_routes
+from shelfmark.core.rename_routes import register_rename_routes
 from shelfmark.core.request_helpers import (
     emit_ws_event,
     get_session_db_user_id,
@@ -652,6 +653,8 @@ register_release_routes(
 
 
 register_settings_routes(app, login_required)
+
+register_rename_routes(app, login_required, resolve_auth_mode=_resolve_auth_mode_for_routes)
 
 
 register_onboarding_routes(app, login_required)
