@@ -1086,3 +1086,49 @@ class TestOIDCCallbackEndpoint:
         assert client.get("/api/auth/oidc/callback?code=abc123&state=test-state").status_code == 302
         with client.session_transaction() as sess:
             assert sess["is_admin"] is True
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_saves_avatar_and_follows_changes_at_each_login(
+        self, mock_get_client, client, user_db
+    ):
+        claims = {"sub": "pic-sub", "email": "pic@example.com", "preferred_username": "picuser"}
+        fake_client = Mock()
+        fake_client.authorize_access_token.side_effect = [
+            {"userinfo": {**claims, "picture": "https://img.example.com/1.png"}},
+            {"userinfo": {**claims, "picture": "https://img.example.com/2.png"}},
+            {"userinfo": claims},
+        ]
+        mock_get_client.return_value = (fake_client, MOCK_OIDC_CONFIG)
+
+        saved = []
+        for _ in range(3):
+            client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
+            saved.append(user_db.get_user(username="picuser")["avatar_url"])
+
+        assert saved == ["https://img.example.com/1.png", "https://img.example.com/2.png", None]
+        fake_client.userinfo.assert_not_called()
+
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_fetches_userinfo_for_custom_avatar_claim(
+        self, mock_get_client, client, user_db
+    ):
+        token = {
+            "userinfo": {
+                "sub": "av-sub",
+                "email": "av@example.com",
+                "preferred_username": "avuser",
+            }
+        }
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = token
+        fake_client.userinfo.return_value = {
+            "sub": "av-sub",
+            "avatar": "https://img.example.com/av.png",
+        }
+        config = {**MOCK_OIDC_CONFIG, "OIDC_AVATAR_CLAIM": "avatar"}
+        mock_get_client.return_value = (fake_client, config)
+
+        client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
+
+        fake_client.userinfo.assert_called_once_with(token=token)
+        assert user_db.get_user(username="avuser")["avatar_url"] == "https://img.example.com/av.png"

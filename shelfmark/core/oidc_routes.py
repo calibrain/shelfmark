@@ -83,6 +83,17 @@ def _has_claim_value(claims: dict[str, Any], key: str) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _is_custom_claim_missing(claims: dict[str, Any], key: str, *, default: str) -> bool:
+    """Return True when an admin-chosen (non-default) claim is absent or blank."""
+    return key != default and not _has_claim_value(claims, key)
+
+
+def _get_claim_name(key: str, *, default: str) -> str:
+    """Read a claim-name setting, using the default when it is blank."""
+    value = app_config.get(key, default)
+    return value.strip() if isinstance(value, str) and value.strip() else default
+
+
 def _has_username_or_email(claims: dict[str, Any]) -> bool:
     """Return True when claims include a usable username or email."""
     return any(_has_claim_value(claims, key) for key in ("preferred_username", "email"))
@@ -231,12 +242,8 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
     ):
         scopes.append(group_claim)
 
-    display_name_claim_value = app_config.get("OIDC_DISPLAY_NAME_CLAIM", "name")
-    display_name_claim = (
-        display_name_claim_value.strip()
-        if isinstance(display_name_claim_value, str) and display_name_claim_value.strip()
-        else "name"
-    )
+    display_name_claim = _get_claim_name("OIDC_DISPLAY_NAME_CLAIM", default="name")
+    avatar_claim = _get_claim_name("OIDC_AVATAR_CLAIM", default="picture")
 
     oauth._clients.pop("shelfmark_idp", None)
     oauth.register(
@@ -264,6 +271,7 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
         "OIDC_DISCOVERY_URL": discovery_url,
         "OIDC_GROUP_CLAIM": group_claim,
         "OIDC_DISPLAY_NAME_CLAIM": display_name_claim,
+        "OIDC_AVATAR_CLAIM": avatar_claim,
         "OIDC_ADMIN_GROUP": admin_group,
         "OIDC_AUTO_PROVISION": app_config.get("OIDC_AUTO_PROVISION", True),
         "OIDC_USE_ADMIN_GROUP": use_admin_group,
@@ -348,16 +356,15 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                 raise
             claims = _normalize_claims(token.get("userinfo"))
             display_name_claim = str(config.get("OIDC_DISPLAY_NAME_CLAIM", "name") or "name")
+            avatar_claim = str(config.get("OIDC_AVATAR_CLAIM", "picture") or "picture")
 
             # If userinfo is missing or claims are too sparse, request it explicitly.
-            # A custom display-name claim may only be served by the userinfo endpoint.
+            # A custom display-name or avatar claim may only be served by the userinfo endpoint.
             if (
                 not claims
                 or not _has_username_or_email(claims)
-                or (
-                    display_name_claim != "name"
-                    and not _has_claim_value(claims, display_name_claim)
-                )
+                or _is_custom_claim_missing(claims, display_name_claim, default="name")
+                or _is_custom_claim_missing(claims, avatar_claim, default="picture")
             ):
                 fetched_claims: dict[str, Any] = {}
                 try:
@@ -379,7 +386,9 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
             use_admin_group = config.get("OIDC_USE_ADMIN_GROUP", True)
             auto_provision = config.get("OIDC_AUTO_PROVISION", True)
 
-            user_info = extract_user_info(claims, display_name_claim=display_name_claim)
+            user_info = extract_user_info(
+                claims, display_name_claim=display_name_claim, avatar_claim=avatar_claim
+            )
             groups = parse_group_claims(claims, group_claim)
 
             is_admin = None

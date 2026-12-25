@@ -206,6 +206,45 @@ class TestExtractUserInfo:
         info = extract_user_info(id_token, display_name_claim="display_name")
         assert info["display_name"] == "Real Name"
 
+    def test_extract_reads_avatar_from_picture_by_default(self):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        info = extract_user_info({"sub": "u", "picture": " https://img.example.com/a.png "})
+        assert info["avatar_url"] == "https://img.example.com/a.png"
+
+    def test_extract_custom_avatar_claim_does_not_fall_back_to_picture(self):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        claims = {"sub": "u", "picture": "https://img.example.com/standard.png"}
+        assert extract_user_info(claims, avatar_claim="avatar")["avatar_url"] is None
+
+        claims["avatar"] = "https://img.example.com/custom.png"
+        info = extract_user_info(claims, avatar_claim="avatar")
+        assert info["avatar_url"] == "https://img.example.com/custom.png"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            42,
+            ["https://img.example.com/a.png"],
+            "",
+            "   ",
+            "/media/a.png",
+            "//img.example.com/a.png",
+            "https://",
+            "https://[broken/a.png",
+            "javascript:alert(1)",
+            "data:image/svg+xml;base64,PHN2Zy8+",
+            "file:///etc/passwd",
+            "https://img.example.com/" + "a" * 2048,
+        ],
+    )
+    def test_extract_rejects_avatar_values_that_are_not_http_urls(self, value):
+        from shelfmark.core.oidc_auth import extract_user_info
+
+        assert extract_user_info({"sub": "u", "picture": value})["avatar_url"] is None
+
 
 class TestProvisionOIDCUser:
     """Tests for creating/updating users from OIDC claims."""

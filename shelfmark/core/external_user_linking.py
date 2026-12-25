@@ -111,6 +111,7 @@ def _build_updates(
     username: str | object,
     email: str | None | object,
     display_name: str | None | object,
+    avatar_url: str | None | object,
     subject_field: str | None,
     subject: str | None,
 ) -> dict[str, Any]:
@@ -123,6 +124,8 @@ def _build_updates(
         updates["email"] = _normalize_email(email)
     if display_name is not UNSET:
         updates["display_name"] = _normalize_display_name(display_name)
+    if avatar_url is not UNSET:
+        updates["avatar_url"] = avatar_url
     if subject_field == "oidc_subject" and subject:
         updates["oidc_subject"] = subject
     return updates
@@ -235,6 +238,7 @@ def upsert_external_user(
     role: str,
     email: str | None | object = UNSET,
     display_name: str | None | object = UNSET,
+    avatar_url: str | None | object = UNSET,
     subject_field: str | None = None,
     subject: str | None = None,
     allow_email_link: bool = False,
@@ -294,6 +298,7 @@ def upsert_external_user(
         username=update_username,
         email=normalized_email if email is not UNSET else UNSET,
         display_name=normalized_display_name if display_name is not UNSET else UNSET,
+        avatar_url=avatar_url,
         subject_field=subject_field,
         subject=subject,
     )
@@ -350,6 +355,8 @@ def upsert_external_user(
         create_kwargs["email"] = normalized_email
     if display_name is not UNSET:
         create_kwargs["display_name"] = normalized_display_name
+    if avatar_url is not UNSET:
+        create_kwargs["avatar_url"] = avatar_url
     if subject_field == "oidc_subject" and subject:
         create_kwargs["oidc_subject"] = subject
 
