@@ -517,6 +517,47 @@ class TestAdminUserUpdateEndpoint:
         settings = user_db.get_user_settings(user["id"])
         assert settings["BOOKLORE_LIBRARY_ID"] == 3
 
+    @pytest.mark.parametrize("key", ["DELUGE_CATEGORY", "DELUGE_CATEGORY_AUDIOBOOK"])
+    @pytest.mark.parametrize("label", ["Sam Books", "Sam-Books", "sam/books", "s\u00e4m", 42])
+    def test_update_user_settings_refuses_a_label_deluge_would(
+        self, admin_client, user_db, key, label
+    ):
+        """Deluge creates "Sam-Books" as "sam-books", then finds no "Sam-Books" to set."""
+        user = user_db.create_user(username="alice")
+        user_db.set_user_settings(user["id"], {key: "old-label"})
+
+        resp = admin_client.put(f"/api/admin/users/{user['id']}", json={"settings": {key: label}})
+
+        assert resp.status_code == 400
+        assert len(resp.json["details"]) == 1
+        assert key in resp.json["details"][0]
+        assert "lowercase letters" in resp.json["details"][0]
+        assert user_db.get_user_settings(user["id"])[key] == "old-label"
+
+    @pytest.mark.parametrize("key", ["DELUGE_CATEGORY", "DELUGE_CATEGORY_AUDIOBOOK"])
+    @pytest.mark.parametrize("label", ["sam-books", "sam_books.2", " sam-books ", "", "  "])
+    def test_update_user_settings_accepts_a_deluge_label_or_blank(
+        self, admin_client, user_db, key, label
+    ):
+        """Spaces at the ends are trimmed when a download is sent, and blank counts as unset."""
+        user = user_db.create_user(username="alice")
+
+        resp = admin_client.put(f"/api/admin/users/{user['id']}", json={"settings": {key: label}})
+
+        assert resp.status_code == 200
+        assert user_db.get_user_settings(user["id"])[key] == label
+
+    def test_update_user_settings_holds_only_deluge_to_its_label_rule(self, admin_client, user_db):
+        user = user_db.create_user(username="alice")
+
+        resp = admin_client.put(
+            f"/api/admin/users/{user['id']}",
+            json={"settings": {"QBITTORRENT_CATEGORY": "Sam Books"}},
+        )
+
+        assert resp.status_code == 200
+        assert user_db.get_user_settings(user["id"])["QBITTORRENT_CATEGORY"] == "Sam Books"
+
     def test_update_user_settings_accepts_audiobook_destination(self, admin_client, user_db):
         user = user_db.create_user(username="alice")
 

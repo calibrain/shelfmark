@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from flask import Flask, jsonify, request
@@ -50,6 +51,10 @@ if TYPE_CHECKING:
 
 _USER_DESTINATION_KEYS = {"DESTINATION", "DESTINATION_AUDIOBOOK"}
 _BOOKLORE_ID_KEYS = {"BOOKLORE_LIBRARY_ID", "BOOKLORE_PATH_ID"}
+_DELUGE_LABEL_KEYS = {"DELUGE_CATEGORY", "DELUGE_CATEGORY_AUDIOBOOK"}
+# The Label plugin's own rule. It would create "Sam" as "sam", but then finds no "Sam" to set
+# on the torrent, so uppercase is refused too. Blank means unset.
+_DELUGE_LABEL_PATTERN = re.compile(r"[a-z0-9_.-]*")
 
 
 def _validate_self_service_value(
@@ -165,6 +170,15 @@ def validate_user_settings(
                 and parse_policy_mode(value) is None
             ):
                 errors.append(f"Invalid policy mode for {key}: {value}")
+                continue
+
+            if key in _DELUGE_LABEL_KEYS and not (
+                isinstance(value, str) and _DELUGE_LABEL_PATTERN.fullmatch(value.strip())
+            ):
+                errors.append(
+                    f"Invalid value for {key}: a Deluge label may use only lowercase letters, "
+                    "digits, '_', '-' and '.'"
+                )
                 continue
 
             if key == "REQUEST_POLICY_RULES":
