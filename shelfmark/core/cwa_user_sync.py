@@ -248,7 +248,7 @@ def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) ->
     """Return the id of the Shelfmark user a refused CWA account already has, if any.
 
     The user keeps its settings and requests in case the account gets the role back, but not
-    an admin role. A user of another auth source with the same email is not linked.
+    an admin role. Its email follows the account, so a later rename can still be matched. A user of another auth source with the same email is not linked.
     """
     user, _ = find_external_user_match(
         user_db,
@@ -271,8 +271,13 @@ def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) ->
     if user is None:
         return None
     user_id = int(user["id"])
+    updates: dict[str, Any] = {}
     if user.get("role") != "user":
-        user_db.update_user(user_id, role="user")
+        updates["role"] = "user"
+    if email and user.get("email") != email:
+        updates["email"] = email
+    if updates:
+        user_db.update_user(user_id, **updates)
     return user_id
 
 

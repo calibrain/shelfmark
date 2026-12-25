@@ -280,3 +280,13 @@ def test_sync_keeps_a_refused_user_stored_under_an_alias(user_db, role_required,
 
     assert summary["deleted"] == 0
     assert user_db.get_user(user_id=alias["id"]) is not None
+
+
+def test_sync_keeps_a_refused_user_after_an_email_change_then_a_rename(user_db, role_required):
+    user = user_db.create_user(username="opds", auth_source="cwa", email="old@example.invalid")
+
+    sync_cwa_users_from_rows(user_db, [("opds", 0, "new@example.invalid")])
+    summary = sync_cwa_users_from_rows(user_db, [("opds2", 0, "new@example.invalid")])
+
+    assert summary["deleted"] == 0
+    assert user_db.get_user(user_id=user["id"]) is not None
