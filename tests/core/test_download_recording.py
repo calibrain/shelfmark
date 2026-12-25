@@ -10,8 +10,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from shelfmark.core import download_recording
-from shelfmark.core.models import QueueStatus
+from shelfmark.core.models import DownloadTask, QueueStatus
 from shelfmark.core.notifications import NotificationEvent
+from shelfmark.core.queue import BookQueue
 from shelfmark.download import orchestrator as backend
 
 
@@ -93,6 +94,35 @@ class TestHookRegistration:
 
 
 class TestQueuedRecord:
+    def test_replacement_waits_for_its_queue_history_write(self, main_module, services):
+        queue = BookQueue()
+        task_id = "completed"
+        original = DownloadTask(task_id=task_id, source="direct_download", title="Original")
+        assert queue.add(original)
+        assert queue.get_next() is not None
+        queue.update_status(task_id, QueueStatus.COMPLETE)
+
+        queue.set_queue_hook(_queued_hook())
+        services.history.record_download.side_effect = [
+            sqlite3.OperationalError("locked"),
+            sqlite3.OperationalError("locked"),
+            None,
+        ]
+        replacement = DownloadTask(task_id=task_id, source="direct_download", title="Replacement")
+        assert queue.add(replacement, replace_completed=True)
+
+        assert queue.get_next() is None
+        assert services.history.record_download.call_count == 2
+        assert queue.cancel_download(task_id) is False
+        assert queue.enqueue_existing(task_id) is False
+
+        # The next poll writes the history; the replacement is available after it.
+        assert queue.get_next() is None
+        assert services.history.record_download.call_count == 3
+        next_item = queue.get_next()
+        assert next_item is not None and next_item[0] == task_id
+        assert queue.cancel_download(task_id) is True
+
     def test_direct_task_is_recorded_with_all_fields(self, main_module, services):
         _queued_hook()("t1", _task())
 
@@ -481,3 +511,15 @@ def test_history_gets_the_identity_recorded_for_the_delivered_path():
     assert _delivered_identity(task) == "1:2:3"
     assert _delivered_identity(SimpleNamespace(download_path=None, download_identities={})) is None
     assert _delivered_identity(SimpleNamespace(download_path="/books/c.epub")) is None
+
+
+def test_terminal_hook_returns_false_when_history_finalization_fails_operationally(
+    main_module, services
+):
+    """Swallowed operational finalization errors signal the queue to keep _completing."""
+    services.history.finalize_download.side_effect = sqlite3.OperationalError("locked")
+    with (
+        patch.object(_recording(), "notify_admin"),
+        patch.object(_recording(), "notify_user"),
+    ):
+        assert _terminal_hook()("t-op", QueueStatus.COMPLETE, _task()) is False

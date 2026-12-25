@@ -231,6 +231,129 @@ def test_no_identity_is_kept_when_the_file_list_changes_while_it_is_taken(tmp_pa
     assert recorded.download_identities == {}
 
 
+def test_transient_false_terminal_hook_stays_blocked_while_failing_then_recovers():
+    """Repeated operational failure keeps blocking replacement until retry returns True."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+
+    results = [False, False, True]
+    queue.set_terminal_status_hook(lambda *_args: results.pop(0))
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    # Second attempt still fails finalization -> replacement remains blocked.
+    assert queue.add(_make_task("task-1"), replace_completed=True) is False
+    assert queue.get_task_status("task-1") == QueueStatus.COMPLETE
+    # Third attempt succeeds -> marker clears and replacement proceeds.
+    assert queue.add(_make_task("task-1"), replace_completed=True) is True
+    assert queue.get_task_status("task-1") == QueueStatus.QUEUED
+
+
+def test_completion_retry_retains_delivered_path_after_queue_refresh(tmp_path):
+    queue = BookQueue()
+    task = _make_task()
+    assert queue.add(task)
+    assert queue.get_next() is not None
+
+    book = tmp_path / "book.epub"
+    book.write_bytes(b"book")
+    recorded = []
+
+    def record_terminal(_task_id, _status, finished_task):
+        recorded.append((finished_task.download_path, finished_task.download_identities.copy()))
+        return len(recorded) == 2
+
+    queue.set_terminal_status_hook(record_terminal)
+    queue.update_download_path(task.task_id, str(book), complete=True)
+    assert recorded[0][0] == str(book)
+    assert str(book) in recorded[0][1]
+
+    book.unlink()
+    assert queue.get_status()[QueueStatus.COMPLETE][task.task_id].download_path is None
+    assert queue.add(_make_task(), replace_completed=True)
+
+    assert recorded == [recorded[0], recorded[0]]
+
+
+def test_exception_in_terminal_hook_keeps_task_blocked_until_retry_succeeds():
+    """Unhandled terminal hook exceptions retain _completing and retry before allowing reuse."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+
+    should_raise = True
+
+    def hook(*_args):
+        if should_raise:
+            raise KeyError("boom")
+        return True
+
+    queue.set_terminal_status_hook(hook)
+    with pytest.raises(KeyError):
+        queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    with pytest.raises(KeyError):
+        queue.add(_make_task("task-1"), replace_completed=True)
+
+    should_raise = False
+    assert queue.add(_make_task("task-1"), replace_completed=True) is True
+
+
+def test_worker_passes_over_replacement_until_queue_hook_finishes():
+    """get_next skips a queued task while its queue-time recording hook is running."""
+    queue = BookQueue()
+    queue.add(_make_task("task-1"))
+    assert queue.get_next() is not None
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    seen_during_hook = []
+    queue.set_queue_hook(lambda _id, _task: seen_during_hook.append(queue.get_next()))
+
+    assert queue.add(_make_task("task-1"), replace_completed=True) is True
+    assert seen_during_hook == [None]
+    next_item = queue.get_next()
+    assert next_item is not None and next_item[0] == "task-1"
+
+
+def test_failed_replacement_history_write_does_not_block_other_tasks():
+    queue = BookQueue()
+    assert queue.add(_make_task())
+    assert queue.get_next() is not None
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+    queue.set_queue_hook(lambda task_id, _task: task_id != "task-1")
+    assert queue.add(_make_task(), replace_completed=True)
+    assert queue.add(_make_task("other"))
+
+    next_item = queue.get_next()
+    assert next_item is not None and next_item[0] == "other"
+    assert queue.get_next() is None
+
+
+def test_retry_during_replacement_recording_does_not_restore_old_queue_item():
+    queue = BookQueue()
+    assert queue.add(_make_task())
+    assert queue.get_next() is not None
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+
+    queue.set_queue_hook(lambda *_: False)
+    assert queue.add(_make_task(), replace_completed=True)
+    queue.set_queue_hook(lambda *_: True)
+    record = queue._record_queued_task
+
+    def record_then_retry(task_id, task, hook):
+        # Another request can cancel and retry between successful recording and
+        # the polling worker restoring its temporarily held item.
+        record(task_id, task, lambda *_: True)
+        assert queue.cancel_download(task_id)
+        assert queue.enqueue_existing(task_id)
+
+    with patch.object(queue, "_record_queued_task", side_effect=record_then_retry):
+        assert queue.get_next()[0] == "task-1"
+
+    queue.update_status("task-1", QueueStatus.COMPLETE)
+    assert queue.get_next() is None
+
+
 def test_a_cancel_reaches_a_worker_that_has_not_reported_yet():
     """get_next leaves a task "queued" until its worker's first status update; cancelling it
     then must still set the worker's flag, or a worker that never reports never stops."""
