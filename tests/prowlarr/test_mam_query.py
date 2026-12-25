@@ -198,7 +198,7 @@ class TestMamQuery:
     def test_mam_drops_series_words_other_indexers_do_not(self, search):
         client = _Client(hits={(MAM, "Time Streams")})
         assert len(search(client, TIME_STREAMS)) == 1
-        assert client.calls == [
+        assert sorted(client.calls) == [
             (MAM, "Time Streams"),
             (OTHER, "Magic: The Gathering: Time Streams"),
         ]
@@ -245,7 +245,7 @@ class TestMamQuery:
     def test_manual_query_is_sent_verbatim_without_fallback(self, search):
         client = _Client()
         search(client, TIME_STREAMS, manual_query="Magic: The Gathering: Time Streams")
-        assert client.calls == [
+        assert sorted(client.calls) == [
             (MAM, "Magic: The Gathering: Time Streams"),
             (OTHER, "Magic: The Gathering: Time Streams"),
         ]
@@ -288,7 +288,9 @@ class TestMamQuery:
 
         client = _Client(hits={(MAM, "War of the Spark")}, on_call=nearly_out_of_budget)
         assert len(search(client, WAR_OF_THE_SPARK)) == 1
-        assert list(zip(client.calls, client.read_timeouts, strict=True)) == [
+        requests = list(zip(client.calls, client.read_timeouts, strict=True))
+        # The first pass asks both indexers at once, in either order.
+        assert [*sorted(requests[:2]), *requests[2:]] == [
             ((MAM, "Magic"), None),
             ((OTHER, "Magic"), None),
             ((MAM, "War of the Spark"), 5),
@@ -344,7 +346,8 @@ class TestMamQuery:
         )
         client = _Client(hits={(MAM, "Arrakis"), (OTHER, "Dune")})
         assert len(search(client, book)) == 2
-        assert client.calls == [
+        # The first pass asks both indexers at once, in either order.
+        assert [*sorted(client.calls[:2]), *client.calls[2:]] == [
             (MAM, "Dune"),
             (OTHER, "Dune"),
             (MAM, "Arrakis"),
