@@ -32,6 +32,10 @@ if TYPE_CHECKING:
 # The token ``shelfmark.core.redaction`` already uses for removed credentials.
 MASK = "(removed)"
 
+# Set on a row read by the browser whose secret cell is saved, so it can offer to
+# remove it. Never stored.
+SAVED_FLAG = "_hasSavedSecret"
+
 # Query parameter name prefixes Apprise gives a special meaning: ``+Name=value``
 # is a request header, ``-name=value`` a GET argument and ``:name=value`` a
 # payload field. Its privacy URL prints all three verbatim, so their values are
@@ -45,7 +49,7 @@ class SecretColumn:
 
     On read the column is blanked. On save and on a Test a blank cell is filled
     from the stored row with the same address and the same other cells, never
-    from a row at another address. ``endpoint`` is how the table's client reads
+    from a row at another address. A null cell removes the secret. ``endpoint`` is how the table's client reads
     an address, for clients that treat two spellings as one.
     """
 
@@ -242,13 +246,29 @@ def _rows(value: object) -> list[dict[str, Any]]:
     return [row if isinstance(row, dict) else {} for row in value]
 
 
+def _without_saved_flag(row: dict[str, Any]) -> dict[str, Any]:
+    """Return a row without the browser-only saved-secret flag."""
+    return {key: value for key, value in row.items() if key != SAVED_FLAG}
+
+
+def _masked_secret_row(row: object, column: str) -> object:
+    """Blank one row's secret cell, flagging that there was one."""
+    if not isinstance(row, dict):
+        return row
+    masked = {**row, column: ""}
+    masked.pop(SAVED_FLAG, None)
+    if _cell(row, column):
+        masked[SAVED_FLAG] = True
+    return masked
+
+
 def mask_table_value(cells: SecretColumn | CredentialUrlColumn | None, rows: object) -> object:
     """Return new rows with the secret cells of a mapped table hidden."""
     if not isinstance(rows, list):
         return rows
 
     if isinstance(cells, SecretColumn):
-        return [{**row, cells.column: ""} if isinstance(row, dict) else row for row in rows]
+        return [_masked_secret_row(row, cells.column) for row in rows]
 
     if cells is None:
         return rows
@@ -366,13 +386,16 @@ def _restore_secret_cells(
 ) -> tuple[object, str | None]:
     """Fill blank secret cells from the stored row with the same content.
 
+    A null cell is a removal: it is stored blank and takes nothing from a saved row.
+
     The row identity is the endpoint the client requests plus the canonical other
     cells, so a renamed or reordered row is matched on what identifies it rather
     than on where it sits. Position decides only when the whole identity sequence
     is unchanged, which is what an untouched save sends.
     """
+    incoming = [_without_saved_flag(row) if isinstance(row, dict) else row for row in incoming]
     incoming_rows = _rows(incoming)
-    stored_rows = _rows(stored)
+    stored_rows = [_without_saved_flag(row) for row in _rows(stored)]
     other_columns = _other_columns(
         frozenset({secret_column, address_column}), incoming_rows, stored_rows
     )
@@ -388,6 +411,9 @@ def _restore_secret_cells(
     claims: dict[tuple[object, ...], int] = {}
     for index, row in enumerate(incoming_rows):
         if not isinstance(incoming[index], dict):
+            continue
+        if secret_column in row and row[secret_column] is None:
+            restored[index] = {**row, secret_column: ""}
             continue
         if _cell(row, secret_column).strip():
             continue  # a typed secret wins over the stored one

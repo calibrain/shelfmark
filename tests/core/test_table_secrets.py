@@ -214,7 +214,14 @@ def test_mask_table_value_returns_new_rows():
 
     masked = mask_table_value(_cells("NEWZNAB_INDEXERS"), rows)
 
-    assert masked == [{"name": "Geek", "url": "https://api.nzbgeek.info", "api_key": ""}]
+    assert masked == [
+        {
+            "name": "Geek",
+            "url": "https://api.nzbgeek.info",
+            "api_key": "",
+            "_hasSavedSecret": True,
+        }
+    ]
     assert rows[0]["api_key"] == "stored-key"
     assert masked is not rows and masked[0] is not rows[0]
 
@@ -237,7 +244,12 @@ def test_serialize_newznab_table_blanks_the_api_key(monkeypatch):
     serialized = serialize_field(_field("NEWZNAB_INDEXERS"), "newznab_config", include_value=True)
 
     assert serialized["value"] == [
-        {"name": "NZBGeek", "url": "https://api.nzbgeek.info", "api_key": ""}
+        {
+            "name": "NZBGeek",
+            "url": "https://api.nzbgeek.info",
+            "api_key": "",
+            "_hasSavedSecret": True,
+        }
     ]
     assert stored[0]["api_key"] == "stored-key"
 
@@ -1949,3 +1961,38 @@ def test_an_empty_indexer_table_is_left_as_sent(monkeypatch):
 
     assert recorder.built == []
     assert "kSnap" not in str(result)
+
+
+def test_mask_table_value_flags_only_rows_with_a_saved_secret():
+    rows = [{"url": "https://a.example", "api_key": ""}]
+
+    assert mask_table_value(_cells("NEWZNAB_INDEXERS"), rows) == rows
+
+
+@pytest.mark.parametrize("flag", [{}, {"_hasSavedSecret": True}])
+def test_a_null_secret_cell_removes_the_saved_one_and_drops_the_flag(flag):
+    """Holds for an untouched table, where rows are otherwise matched by position."""
+    row = {"name": "Geek", "url": "https://api.nzbgeek.info"}
+    stored = [{**row, "api_key": "stored-key"}]
+
+    restored, error = restore_table_value(
+        _cells("NEWZNAB_INDEXERS"), [{**row, "api_key": None, **flag}], stored
+    )
+
+    assert error is None
+    assert restored == [{**row, "api_key": ""}]
+
+
+def test_removing_one_row_secret_keeps_the_others_in_a_reordered_table():
+    first = {"name": "A", "url": "https://a.example"}
+    second = {"name": "B", "url": "https://b.example"}
+    stored = [{**first, "api_key": "key-a"}, {**second, "api_key": "key-b"}]
+    incoming = [
+        {**second, "api_key": "", "_hasSavedSecret": True},
+        {**first, "api_key": None, "_hasSavedSecret": True},
+    ]
+
+    restored, error = restore_table_value(_cells("NEWZNAB_INDEXERS"), incoming, stored)
+
+    assert error is None
+    assert restored == [{**second, "api_key": "key-b"}, {**first, "api_key": ""}]
