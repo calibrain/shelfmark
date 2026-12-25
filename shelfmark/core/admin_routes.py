@@ -94,6 +94,7 @@ def _sanitize_user(user: dict) -> dict:
     sanitized = dict(user)
     sanitized.pop("password_hash", None)
     sanitized.pop(SESSION_NONCE_KEY, None)
+    sanitized.pop("avatar_url", None)
     return sanitized
 
 

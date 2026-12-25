@@ -111,6 +111,7 @@ def _build_updates(
     username: str | object,
     email: str | None | object,
     display_name: str | None | object,
+    avatar_url: str | None | object,
     subject_field: str | None,
     subject: str | None,
 ) -> dict[str, Any]:
@@ -123,9 +124,19 @@ def _build_updates(
         updates["email"] = _normalize_email(email)
     if display_name is not UNSET:
         updates["display_name"] = _normalize_display_name(display_name)
+    if avatar_url is not UNSET:
+        updates["avatar_url"] = avatar_url
     if subject_field == "oidc_subject" and subject:
         updates["oidc_subject"] = subject
     return updates
+
+
+def _clear_previous_avatar(updates: dict[str, Any], user: dict[str, Any]) -> None:
+    """Drop a saved avatar when a different identity takes over the account without its own."""
+    current_source = normalize_auth_source(user.get("auth_source"), user.get("oidc_subject"))
+    subject = user.get("oidc_subject")
+    if updates["auth_source"] != current_source or updates.get("oidc_subject", subject) != subject:
+        updates.setdefault("avatar_url", None)
 
 
 def _next_suffix_username(
@@ -235,6 +246,7 @@ def upsert_external_user(
     role: str,
     email: str | None | object = UNSET,
     display_name: str | None | object = UNSET,
+    avatar_url: str | None | object = UNSET,
     subject_field: str | None = None,
     subject: str | None = None,
     allow_email_link: bool = False,
@@ -294,10 +306,12 @@ def upsert_external_user(
         username=update_username,
         email=normalized_email if email is not UNSET else UNSET,
         display_name=normalized_display_name if display_name is not UNSET else UNSET,
+        avatar_url=avatar_url,
         subject_field=subject_field,
         subject=subject,
     )
     if matched is not None:
+        _clear_previous_avatar(updates, matched)
         user_db.update_user(matched["id"], **updates)
         mapped = user_db.get_user(user_id=matched["id"]) or matched
         logger.info(
@@ -328,6 +342,7 @@ def upsert_external_user(
         alias_suffix=resolved_alias_suffix,
     )
     if takeover_target is not None:
+        _clear_previous_avatar(updates, takeover_target)
         user_db.update_user(takeover_target["id"], **updates)
         mapped = user_db.get_user(user_id=takeover_target["id"]) or takeover_target
         logger.info(
@@ -350,6 +365,8 @@ def upsert_external_user(
         create_kwargs["email"] = normalized_email
     if display_name is not UNSET:
         create_kwargs["display_name"] = normalized_display_name
+    if avatar_url is not UNSET:
+        create_kwargs["avatar_url"] = avatar_url
     if subject_field == "oidc_subject" and subject:
         create_kwargs["oidc_subject"] = subject
 

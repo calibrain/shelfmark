@@ -98,6 +98,13 @@ class TestOIDCFieldsPresent:
         assert isinstance(field, TextField)
         assert field.default == "name"
 
+    def test_avatar_claim_field_exists(self):
+        fields = _reload_security_module()
+        field = _get_field(fields, "OIDC_AVATAR_CLAIM")
+        assert field is not None
+        assert isinstance(field, TextField)
+        assert field.default == "picture"
+
     def test_request_group_scope_field_exists(self):
         fields = _reload_security_module()
         field = _get_field(fields, "OIDC_REQUEST_GROUP_SCOPE")
@@ -138,6 +145,7 @@ class TestOIDCFieldShowWhen:
             "OIDC_AUTO_PROVISION",
             "OIDC_GROUP_CLAIM",
             "OIDC_DISPLAY_NAME_CLAIM",
+            "OIDC_AVATAR_CLAIM",
             "OIDC_ADMIN_GROUP",
         ]
         for key in oidc_keys:
@@ -170,6 +178,7 @@ class TestOIDCFieldsEnvSupport:
             "OIDC_REQUEST_GROUP_SCOPE",
             "OIDC_GROUP_CLAIM",
             "OIDC_DISPLAY_NAME_CLAIM",
+            "OIDC_AVATAR_CLAIM",
             "OIDC_ADMIN_GROUP",
             "OIDC_AUTO_PROVISION",
         ]

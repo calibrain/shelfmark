@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS users (
     auth_source   TEXT NOT NULL DEFAULT 'builtin',
     role          TEXT NOT NULL DEFAULT 'user',
     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    session_nonce TEXT
+    session_nonce TEXT,
+    avatar_url    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS user_settings (
@@ -280,6 +281,7 @@ class UserDB:
                 conn.executescript(_CREATE_TABLES_SQL)
                 self._migrate_auth_source_column(conn)
                 self._migrate_session_nonce_column(conn)
+                self._migrate_avatar_url_column(conn)
                 self._migrate_request_delivery_columns(conn)
                 self._migrate_download_history_queued_at(conn)
                 self._migrate_download_history_retry_payload(conn)
@@ -320,6 +322,12 @@ class UserDB:
             "UPDATE users SET session_nonce = lower(hex(randomblob(16))) "
             "WHERE session_nonce IS NULL OR session_nonce = ''"
         )
+
+    def _migrate_avatar_url_column(self, conn: sqlite3.Connection) -> None:
+        """Ensure users.avatar_url exists. Rows stay NULL until the user next signs in."""
+        columns = conn.execute("PRAGMA table_info(users)").fetchall()
+        if "avatar_url" not in {str(col["name"]) for col in columns}:
+            conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
 
     def _migrate_request_delivery_columns(self, conn: sqlite3.Connection) -> None:
         """Ensure request delivery-state columns exist and backfill historical rows."""
@@ -392,6 +400,7 @@ class UserDB:
         oidc_subject: str | None = None,
         auth_source: str = "builtin",
         role: str = "user",
+        avatar_url: str | None = None,
     ) -> dict[str, Any]:
         """Create a new user. Raises ValueError if username or oidc_subject already exists."""
         if auth_source not in self._VALID_AUTH_SOURCES:
@@ -403,9 +412,9 @@ class UserDB:
                 cursor = conn.execute(
                     """INSERT INTO users (
                            username, email, display_name, password_hash, oidc_subject, auth_source,
-                           role, session_nonce
+                           role, session_nonce, avatar_url
                        )
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         username,
                         email,
@@ -415,6 +424,7 @@ class UserDB:
                         auth_source,
                         role,
                         new_session_nonce(),
+                        avatar_url,
                     ),
                 )
                 conn.commit()
@@ -497,6 +507,7 @@ class UserDB:
             "oidc_subject",
             "auth_source",
             "role",
+            "avatar_url",
         }
     )
     _USER_UPDATE_STATEMENTS: ClassVar[dict[str, str]] = {
@@ -507,6 +518,7 @@ class UserDB:
         "oidc_subject": "UPDATE users SET oidc_subject = ? WHERE id = ?",
         "auth_source": "UPDATE users SET auth_source = ? WHERE id = ?",
         "role": "UPDATE users SET role = ? WHERE id = ?",
+        "avatar_url": "UPDATE users SET avatar_url = ? WHERE id = ?",
     }
 
     def update_user(self, user_id: int, **kwargs: object) -> None:

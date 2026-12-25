@@ -5,11 +5,14 @@ Flask route handlers are registered separately in main.py.
 """
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
-from shelfmark.core.external_user_linking import upsert_external_user
+from shelfmark.core.external_user_linking import UNSET, upsert_external_user
 
 if TYPE_CHECKING:
     from shelfmark.core.user_db import UserDB
+
+MAX_AVATAR_URL_LENGTH = 2048
 
 
 def parse_group_claims(id_token: dict[str, Any], group_claim: str) -> list[str]:
@@ -27,6 +30,25 @@ def parse_group_claims(id_token: dict[str, Any], group_claim: str) -> list[str]:
         delimiter = "," if "," in raw else "|"
         return [g.strip() for g in raw.split(delimiter) if g.strip()]
     return []
+
+
+def parse_avatar_url(value: object) -> str | None:
+    """Return the claim value as an absolute http(s) URL, or None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    # Not printable covers control characters and lone surrogates, which SQLite cannot store.
+    if len(url) > MAX_AVATAR_URL_LENGTH or not url.isprintable() or any(c in url for c in " \\"):
+        return None
+    try:
+        parsed = urlsplit(url)
+        # Reading the port raises ValueError when it is not a valid one.
+        hostname, _ = parsed.hostname, parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not hostname or "@" in parsed.netloc:
+        return None
+    return url
 
 
 def extract_user_info(
@@ -90,6 +112,7 @@ def provision_oidc_user(
         role="admin" if is_admin else "user",
         email=user_info.get("email"),
         display_name=user_info.get("display_name"),
+        avatar_url=user_info.get("avatar_url", UNSET),
         subject_field="oidc_subject",
         subject=oidc_subject,
         allow_email_link=allow_email_link,

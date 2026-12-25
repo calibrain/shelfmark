@@ -271,6 +271,20 @@ def security_settings() -> list[SettingsField]:
         (
             TextField,
             {
+                "key": "OIDC_AVATAR_CLAIM",
+                "label": "Avatar Claim",
+                "description": (
+                    "The name of the claim that holds the URL of the user's avatar image. Only "
+                    "http and https URLs are used. A custom claim missing from the ID token is "
+                    "looked up in the userinfo response; the default, 'picture', is not."
+                ),
+                "placeholder": "picture",
+                "default": "picture",
+            },
+        ),
+        (
+            TextField,
+            {
                 "key": "OIDC_ADMIN_GROUP",
                 "label": "Admin Group Name",
                 "description": "Users in this group will be given admin access (if enabled below). Leave empty to use database roles only.",

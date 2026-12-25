@@ -149,6 +149,25 @@ class TestUserDBInitialization:
         db.initialize()  # Should not raise
         assert os.path.exists(db_path)
 
+    def test_initialize_adds_avatar_url_and_keeps_existing_users(self, db_path):
+        from shelfmark.core.user_db import UserDB
+
+        db = UserDB(db_path)
+        db.initialize()
+        db.create_user(username="old", display_name="Old User")
+        conn = sqlite3.connect(db_path)
+        conn.execute("ALTER TABLE users DROP COLUMN avatar_url")
+        conn.commit()
+        conn.close()
+
+        db = UserDB(db_path)
+        db.initialize()
+        db.initialize()
+
+        user = db.get_user(username="old")
+        assert user["display_name"] == "Old User"
+        assert user["avatar_url"] is None
+
     def test_initialize_migrates_auth_source_column_and_backfills(self, db_path):
         """Existing DBs without auth_source should be migrated in place."""
         conn = sqlite3.connect(db_path)
