@@ -13,6 +13,12 @@ interface PasswordFieldProps {
    * calls it the first time a masked field is shown; without it the mask stays.
    */
   onReveal?: () => Promise<string>;
+  /** Offers to remove a saved value that the browser was never sent. */
+  removal?: {
+    pending: boolean;
+    onRemove: () => void;
+    onUndo: () => void;
+  };
 }
 
 const MASKED_PLACEHOLDER_TEXT = 'Saved. Show it with the eye, or type a new value.';
@@ -23,6 +29,7 @@ export const PasswordField = ({
   onChange,
   disabled,
   onReveal,
+  removal,
 }: PasswordFieldProps) => {
   const [showPassword, setShowPassword] = useState(false);
   const [revealedValue, setRevealedValue] = useState<string | null>(null);
@@ -36,6 +43,13 @@ export const PasswordField = ({
   const isRevealed = isMasked && revealedValue !== null;
   const inputValue = isMasked ? (revealedValue ?? '') : value;
   const isShowing = showPassword && (!isMasked || isRevealed);
+
+  let placeholder = field.placeholder;
+  if (removal?.pending) {
+    placeholder = 'Removed when you save.';
+  } else if (isMasked && !isRevealed) {
+    placeholder = MASKED_PLACEHOLDER_TEXT;
+  }
 
   const handleChange = (nextValue: string) => {
     setRevealedValue(null);
@@ -66,13 +80,13 @@ export const PasswordField = ({
     setShowPassword(true);
   };
 
-  return (
+  const input = (
     <div className="relative">
       <input
         type={isShowing ? 'text' : 'password'}
         value={inputValue}
         onChange={(e) => handleChange(e.target.value)}
-        placeholder={isMasked && !isRevealed ? MASKED_PLACEHOLDER_TEXT : field.placeholder}
+        placeholder={placeholder}
         aria-label={field.label || field.placeholder || 'Password field'}
         disabled={isDisabled}
         className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 pr-10 text-sm transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
@@ -123,6 +137,23 @@ export const PasswordField = ({
             />
           </svg>
         )}
+      </button>
+    </div>
+  );
+
+  if (!removal || isDisabled || (!removal.pending && value !== '')) {
+    return input;
+  }
+
+  return (
+    <div className="space-y-1">
+      {input}
+      <button
+        type="button"
+        onClick={removal.pending ? removal.onUndo : removal.onRemove}
+        className="text-xs underline opacity-70 transition-opacity hover:opacity-100"
+      >
+        {removal.pending ? 'Keep the saved value' : 'Remove saved value'}
       </button>
     </div>
   );

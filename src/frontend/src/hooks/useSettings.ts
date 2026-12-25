@@ -274,8 +274,8 @@ export function useSettings(): UseSettingsReturn {
             const value = tabValues[field.key];
             const originalValue = originalTabValues[field.key];
 
-            // Skip empty password fields
-            if (field.type === 'PasswordField' && (!value || value === '')) {
+            // An empty password keeps the saved one; null removes it
+            if (field.type === 'PasswordField' && value !== null && !value) {
               continue;
             }
 

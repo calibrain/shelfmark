@@ -76,7 +76,7 @@ TextField(
 
 ### PasswordField
 
-Masked input for sensitive values (API keys, passwords). Values are never echoed back to the frontend.
+Masked input for sensitive values (API keys, passwords). Values are never echoed back to the frontend; it only learns that one is saved. Saving an empty value keeps the saved one, and saving `null` removes it.
 
 ```python
 PasswordField(

@@ -182,7 +182,7 @@ def stored_secret_save_block_message(tab_name: str, values: Mapping[str, object]
     Args:
         tab_name: The settings tab being saved.
         values: The values about to be written, with empty password values
-            already dropped.
+            already dropped. An empty password here is one being removed.
 
     Returns:
         A message for the UI when a bound address changed while its stored
@@ -210,7 +210,8 @@ def stored_secret_save_block_message(tab_name: str, values: Mapping[str, object]
 
     with config_files_read_once():
         left_behind = _bound_secrets_left_behind(tuple(field_map), saved_values, field_map, _saved)
-    missing = [key for key in left_behind if not _from_env(key)]
+    # A secret the save removes (an empty string by now) is not kept for anything.
+    missing = [key for key in left_behind if not _from_env(key) and values.get(key) != ""]
 
     if not missing:
         return None

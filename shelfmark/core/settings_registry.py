@@ -1348,7 +1348,9 @@ def serialize_field(
             value = []
 
         if isinstance(field, PasswordField):
-            # Passwords are masked in the UI and never echoed back to the API.
+            # Passwords are masked in the UI and never echoed back to the API. The UI
+            # only learns that one is saved, so it can offer to remove it.
+            result["hasValue"] = value not in (None, "")
             value = ""
         elif isinstance(field, TableField) and field.secret_cells is not None:
             # A table can hold a secret in a password-type cell or inside a URL.
@@ -1712,11 +1714,11 @@ def update_settings(tab_name: str, values: dict[str, Any]) -> dict[str, Any]:
             skipped_env.append(key)
             continue
 
-        # Handle password fields - only update if a new value is provided
-        if isinstance(field, PasswordField) and not value:
+        # An empty password means "keep the saved one"; null removes it.
+        if isinstance(field, PasswordField) and not value and value is not None:
             continue
 
-        values_to_save[key] = value
+        values_to_save[key] = "" if isinstance(field, PasswordField) and value is None else value
 
         # Track if this field requires restart
         if getattr(field, "requires_restart", False):
