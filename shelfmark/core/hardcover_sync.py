@@ -75,7 +75,7 @@ def _configured_statuses() -> list[int]:
     raw = app_config.get("HARDCOVER_SYNC_STATUSES", list(DEFAULT_SYNC_STATUSES))
     values: list[object]
     if isinstance(raw, str):
-        values = [raw]
+        values = list(raw.split(","))
     elif isinstance(raw, (list, tuple)):
         values = list(raw)
     else:
