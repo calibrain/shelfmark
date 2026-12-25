@@ -332,15 +332,28 @@ def test_cache_is_kept_per_provider(providers: list[_Provider]) -> None:
 # --------------------------------------------------------------------------- #
 # Settings test button
 # --------------------------------------------------------------------------- #
-def test_connection_reports_the_count_and_primes_the_cache(providers: list[_Provider]) -> None:
+def test_connection_reports_the_count_without_caching_it(providers: list[_Provider]) -> None:
     provider = _Provider("ebook", {"ebook"}, [_DCC_ENTRY, _entry("other")])
     providers.append(provider)
 
     result = library_index.test_connection("ebook", None)
 
     assert result == {"success": True, "message": "Ebook (test): indexed 2 item(s)."}
-    assert library_index.is_in_library(_book(), "ebook") is True
-    assert provider.fetches == 1
+    assert library_index._cache == {}
+
+
+def test_a_test_result_is_never_the_stale_fallback(providers: list[_Provider]) -> None:
+    # The form may hold unsaved values, so what a test read must not stand in for the
+    # saved library when that one cannot be read.
+    provider = _Provider("ebook", {"ebook"}, [_DCC_ENTRY])
+    providers.append(provider)
+    library_index.test_connection("ebook", {"UNSAVED": "value"})
+
+    provider.error = OSError("down")
+
+    assert library_index.is_in_library(_book(), "ebook") is False
+    with pytest.raises(library_index.LibraryUnavailableError):
+        library_index.entries_for_provider(provider, strict=True)
 
 
 def test_connection_reports_provider_errors(providers: list[_Provider]) -> None:
