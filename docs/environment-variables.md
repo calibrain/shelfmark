@@ -458,6 +458,7 @@ Audiobook formats to include in search results. ZIP/RAR archives are extracted a
 | `METADATA_PROVIDER_COMBINED` | Metadata provider for combined mode searches. Uses the book provider if not set. | string (choice) | _empty string_ |
 | `DEFAULT_RELEASE_SOURCE` | The release source tab to open by default in the release modal for books. Leave unset to use the first available source. | string (choice) | _empty string_ |
 | `DEFAULT_RELEASE_SOURCE_AUDIOBOOK` | The release source tab to open by default in the release modal for audiobooks. Uses the book release source if not set. | string (choice) | _empty string_ |
+| `SEARCH_ALL_RELEASE_SOURCES` | Start searching every release source when the release modal opens, instead of when its tab is opened. Tabs are ready sooner, but every enabled source is searched for each book you open. | boolean | `false` |
 | `SHOW_SERIES_COLUMN` | Series name and number, for books and audiobooks. Filled in for MyAnonamouse results from Prowlarr when a MAM session ID is set in the Prowlarr settings. | boolean | `true` |
 | `SHOW_NARRATOR_COLUMN` | Audiobooks only. Filled in for MyAnonamouse results from Prowlarr when a MAM session ID is set in the Prowlarr settings. | boolean | `true` |
 | `SHOW_BITRATE_COLUMN` | Audiobooks only. AudiobookBay lists it for most releases. In Prowlarr results it needs a MAM session ID and is read from the MyAnonamouse uploader's tags, so some releases won't have one. Other Prowlarr indexers fill it only if they report a bitrate attribute, which most don't. | boolean | `true` |
@@ -580,6 +581,15 @@ The release source tab to open by default in the release modal for audiobooks. U
 - **Type:** string (choice)
 - **Default:** _empty string_
 - **Options:** `""` (Use book release source)
+
+#### `SEARCH_ALL_RELEASE_SOURCES`
+
+**Search All Release Sources at Once**
+
+Start searching every release source when the release modal opens, instead of when its tab is opened. Tabs are ready sooner, but every enabled source is searched for each book you open.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `SHOW_SERIES_COLUMN`
 

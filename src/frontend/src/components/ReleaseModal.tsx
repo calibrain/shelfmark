@@ -170,6 +170,7 @@ interface ReleaseModalProps {
   currentStatus: StatusData;
   defaultReleaseSource?: string; // Default book tab to show (e.g., 'direct_download')
   defaultAudiobookReleaseSource?: string; // Default audiobook tab to show
+  searchAllSources?: boolean; // Search every tab when the modal opens, not only the open one
   onSearchSeries?: (seriesName: string, seriesId?: string) => void; // Callback to search for series
   defaultShowManualQuery?: boolean;
   isRequestMode?: boolean;
@@ -769,6 +770,7 @@ const ReleaseModalSession = ({
   currentStatus,
   defaultReleaseSource,
   defaultAudiobookReleaseSource,
+  searchAllSources = false,
   onSearchSeries,
   defaultShowManualQuery = false,
   isRequestMode = false,
@@ -852,6 +854,7 @@ const ReleaseModalSession = ({
     contentType,
     defaultReleaseSource,
     defaultAudiobookReleaseSource,
+    searchAllSources,
     defaultShowManualQuery,
     bookLanguages,
     defaultLanguages,

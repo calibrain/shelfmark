@@ -208,6 +208,7 @@ def register_system_routes(
                 "metadata_search_fields": get_provider_search_fields(metadata_ui_provider),
                 "default_release_source": default_release_source,
                 "default_release_source_audiobook": default_release_source_audiobook,
+                "search_all_release_sources": app_config.get("SEARCH_ALL_RELEASE_SOURCES", False),
                 "show_release_source_links": app_config.get("SHOW_RELEASE_SOURCE_LINKS", True),
                 "show_combined_selector": app_config.get(
                     "SHOW_COMBINED_SELECTOR", True, user_id=db_user_id
