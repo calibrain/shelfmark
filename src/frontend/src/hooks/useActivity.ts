@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 
 import type { ActivityDismissTarget, ActivityItem } from '../components/activity';
 import { downloadToActivityItem, requestToActivityItem } from '../components/activity';
-import { dedupeHistoryItems } from '../components/activity/activityHistory.js';
+import { appendUniqueHistoryRows, collectHistoryWindow, dedupeHistoryItems } from '../components/activity/activityHistory.js';
 import type { ActivityHistoryItem, ActivityDismissPayload } from '../services/api';
 import {
   clearActivityHistory,
@@ -17,6 +17,7 @@ import { isRecord } from '../utils/objectHelpers';
 import { getActivityErrorMessage } from './useActivity.helpers.js';
 
 const HISTORY_PAGE_SIZE = 50;
+const HISTORY_FETCH_LIMIT = 5000;
 
 const parseTimestamp = (value: string | null | undefined, fallback: number = 0): number => {
   if (!value) {
@@ -305,18 +306,34 @@ export const useActivity = ({
   const [activityHistoryHasMore, setActivityHistoryHasMore] = useState(false);
   const [activityHistoryLoading, setActivityHistoryLoading] = useState(false);
   const [activityHistoryLoaded, setActivityHistoryLoaded] = useState(false);
+  const snapshotRequestIdRef = useRef(0);
+  const historyRequestIdRef = useRef(0);
+  const historyWindowSizeRef = useRef(0);
+  const pendingLoadMoreRef = useRef(false);
+  const historyRefreshQueuedRef = useRef(false);
+  const activityHistoryLoadedRef = useRef(false);
+  const activityHistoryLoadingRef = useRef(false);
 
   const resetActivityHistory = useCallback(() => {
+    historyRequestIdRef.current += 1;
+    historyWindowSizeRef.current = 0;
+    pendingLoadMoreRef.current = false;
+    historyRefreshQueuedRef.current = false;
+    activityHistoryLoadedRef.current = false;
+    activityHistoryLoadingRef.current = false;
     setActivityHistoryRows([]);
     setActivityHistoryOffset(0);
     setActivityHistoryHasMore(false);
+    setActivityHistoryLoading(false);
     setActivityHistoryLoaded(false);
   }, []);
 
   const resetActivity = useCallback(() => {
+    snapshotRequestIdRef.current += 1;
     setActivityStatus({});
     setActivityRequests([]);
     setDismissedActivityKeys([]);
+    setIsActivitySnapshotLoading(false);
     resetActivityHistory();
   }, [resetActivityHistory]);
 
@@ -326,9 +343,13 @@ export const useActivity = ({
       return;
     }
 
+    const requestId = ++snapshotRequestIdRef.current;
     setIsActivitySnapshotLoading(true);
     try {
       const snapshot = await getActivitySnapshot();
+      if (requestId !== snapshotRequestIdRef.current) {
+        return;
+      }
       setActivityStatus(snapshot.status || {});
       setActivityRequests(Array.isArray(snapshot.requests) ? snapshot.requests : []);
       const keys = Array.isArray(snapshot.dismissed)
@@ -338,9 +359,13 @@ export const useActivity = ({
         : [];
       setDismissedActivityKeys(Array.from(new Set(keys)));
     } catch (error) {
-      console.warn('Failed to refresh activity snapshot:', error);
+      if (requestId === snapshotRequestIdRef.current) {
+        console.warn('Failed to refresh activity snapshot:', error);
+      }
     } finally {
-      setIsActivitySnapshotLoading(false);
+      if (requestId === snapshotRequestIdRef.current) {
+        setIsActivitySnapshotLoading(false);
+      }
     }
   }, [isAuthenticated, resetActivity]);
 
@@ -350,18 +375,41 @@ export const useActivity = ({
       return;
     }
 
+    const requestId = ++historyRequestIdRef.current;
+    const pendingLoadMore = pendingLoadMoreRef.current;
+    const loadedWindowSize = Math.max(
+      HISTORY_PAGE_SIZE,
+      historyWindowSizeRef.current + (pendingLoadMore ? HISTORY_PAGE_SIZE : 0),
+    );
     setActivityHistoryLoading(true);
+    activityHistoryLoadingRef.current = true;
     try {
-      const rows = await listActivityHistory(HISTORY_PAGE_SIZE, 0);
-      const normalizedRows = Array.isArray(rows) ? rows : [];
-      setActivityHistoryRows(normalizedRows);
-      setActivityHistoryOffset(normalizedRows.length);
-      setActivityHistoryHasMore(normalizedRows.length === HISTORY_PAGE_SIZE);
+      const historyWindow = await collectHistoryWindow(
+        loadedWindowSize,
+        listActivityHistory,
+        () => requestId !== historyRequestIdRef.current,
+        HISTORY_FETCH_LIMIT,
+      );
+      if (!historyWindow || requestId !== historyRequestIdRef.current) {
+        return;
+      }
+      pendingLoadMoreRef.current = false;
+      historyWindowSizeRef.current = historyWindow.rows.length;
+      activityHistoryLoadedRef.current = true;
+      setActivityHistoryRows(historyWindow.rows);
+      setActivityHistoryOffset(historyWindow.offset);
+      setActivityHistoryHasMore(historyWindow.hasMore);
       setActivityHistoryLoaded(true);
     } catch (error) {
-      console.warn('Failed to refresh activity history:', error);
+      if (requestId === historyRequestIdRef.current) {
+        historyRefreshQueuedRef.current = false;
+        console.warn('Failed to refresh activity history:', error);
+      }
     } finally {
-      setActivityHistoryLoading(false);
+      if (requestId === historyRequestIdRef.current) {
+        activityHistoryLoadingRef.current = false;
+        setActivityHistoryLoading(false);
+      }
     }
   }, [isAuthenticated, resetActivityHistory]);
 
@@ -387,25 +435,41 @@ export const useActivity = ({
       return;
     }
 
+    const requestId = ++historyRequestIdRef.current;
+    pendingLoadMoreRef.current = true;
     setActivityHistoryLoading(true);
+    activityHistoryLoadingRef.current = true;
     void listActivityHistory(HISTORY_PAGE_SIZE, activityHistoryOffset)
       .then((rows) => {
+        if (requestId !== historyRequestIdRef.current) {
+          return;
+        }
         const normalizedRows = Array.isArray(rows) ? rows : [];
-        setActivityHistoryRows((current) => {
-          const existingIds = new Set(current.map((row) => row.id));
-          const nextRows = normalizedRows.filter((row) => !existingIds.has(row.id));
-          return [...current, ...nextRows];
-        });
-        setActivityHistoryOffset((current) => current + normalizedRows.length);
+        const nextRows = appendUniqueHistoryRows(activityHistoryRows, normalizedRows);
+        historyWindowSizeRef.current = nextRows.length;
+        setActivityHistoryRows(nextRows);
+        setActivityHistoryOffset((offset) => offset + normalizedRows.length);
         setActivityHistoryHasMore(normalizedRows.length === HISTORY_PAGE_SIZE);
       })
       .catch((error) => {
-        console.warn('Failed to load more activity history:', error);
+        if (requestId === historyRequestIdRef.current) {
+          console.warn('Failed to load more activity history:', error);
+        }
       })
       .finally(() => {
-        setActivityHistoryLoading(false);
+        if (requestId === historyRequestIdRef.current) {
+          pendingLoadMoreRef.current = false;
+          activityHistoryLoadingRef.current = false;
+          setActivityHistoryLoading(false);
+        }
       });
-  }, [activityHistoryHasMore, activityHistoryLoading, activityHistoryOffset, isAuthenticated]);
+  }, [
+    activityHistoryHasMore,
+    activityHistoryLoading,
+    activityHistoryOffset,
+    activityHistoryRows,
+    isAuthenticated,
+  ]);
 
   useEffect(() => {
     if (!socket || !isAuthenticated) {
@@ -414,26 +478,44 @@ export const useActivity = ({
 
     const refreshFromSocketEvent = () => {
       void refreshActivitySnapshot();
-      if (activityHistoryLoaded) {
+      if (activityHistoryLoadedRef.current) {
         void refreshActivityHistory();
+      } else if (activityHistoryLoadingRef.current) {
+        historyRefreshQueuedRef.current = true;
+      }
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshFromSocketEvent();
       }
     };
 
     socket.on('activity_update', refreshFromSocketEvent);
     socket.on('request_update', refreshFromSocketEvent);
     socket.on('new_request', refreshFromSocketEvent);
+    socket.on('connect', refreshFromSocketEvent);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       socket.off('activity_update', refreshFromSocketEvent);
       socket.off('request_update', refreshFromSocketEvent);
       socket.off('new_request', refreshFromSocketEvent);
+      socket.off('connect', refreshFromSocketEvent);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, [
-    activityHistoryLoaded,
     isAuthenticated,
     refreshActivitySnapshot,
     refreshActivityHistory,
     socket,
   ]);
+
+  useEffect(() => {
+    if (!activityHistoryLoaded || activityHistoryLoading || !historyRefreshQueuedRef.current) {
+      return;
+    }
+    historyRefreshQueuedRef.current = false;
+    void refreshActivityHistory();
+  }, [activityHistoryLoaded, activityHistoryLoading, refreshActivityHistory]);
 
   const requestItems = useMemo(
     () =>
@@ -457,11 +539,14 @@ export const useActivity = ({
   );
 
   const refreshHistoryIfLoaded = useCallback(() => {
-    if (!activityHistoryLoaded) {
+    if (!activityHistoryLoadedRef.current) {
+      if (activityHistoryLoadingRef.current) {
+        historyRefreshQueuedRef.current = true;
+      }
       return;
     }
     void refreshActivityHistory();
-  }, [activityHistoryLoaded, refreshActivityHistory]);
+  }, [refreshActivityHistory]);
 
   const dismissItems = useCallback(
     (items: ActivityDismissPayload[], optimisticKeys: string[], errorMessage: string) => {
