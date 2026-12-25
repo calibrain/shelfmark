@@ -1,13 +1,12 @@
+import type { ReactNode } from 'react';
+
 import type {
-  AdvancedFilterState,
-  Language,
-  MetadataSearchField,
   ContentType,
+  MetadataProviderSummary,
+  MetadataSearchField,
   QueryTargetOption,
   SearchMode,
-  MetadataProviderSummary,
 } from '../types';
-import { AdvancedFilters } from './AdvancedFilters';
 import { SearchBar } from './SearchBar';
 
 interface SearchSectionProps {
@@ -15,8 +14,6 @@ interface SearchSectionProps {
   isLoading: boolean;
   isInitialState: boolean;
   searchPageTitle: string;
-  bookLanguages: Language[];
-  defaultLanguage: string[];
   logoUrl: string;
   queryValue: string | number | boolean;
   queryValueLabel?: string;
@@ -24,10 +21,11 @@ interface SearchSectionProps {
   queryTargets: QueryTargetOption[];
   activeQueryTarget: string;
   onQueryTargetChange: (key: string) => void;
-  showAdvanced: boolean;
-  onAdvancedToggle?: () => void;
-  advancedFilters: AdvancedFilterState;
-  onAdvancedFiltersChange: (updates: Partial<AdvancedFilterState>) => void;
+  onSearchModeChange?: (mode: SearchMode) => void;
+  metadataProviders?: MetadataProviderSummary[];
+  activeMetadataProvider?: string | null;
+  onMetadataProviderChange?: (provider: string) => void;
+  filtersContent?: ReactNode;
   contentType?: ContentType;
   onContentTypeChange?: (type: ContentType) => void;
   allowedContentTypes?: ContentType[];
@@ -35,11 +33,6 @@ interface SearchSectionProps {
   combinedModeLocked?: boolean;
   onCombinedModeChange?: (enabled: boolean) => void;
   activeQueryField?: MetadataSearchField | null;
-  searchMode: SearchMode;
-  onSearchModeChange: (mode: SearchMode) => void;
-  metadataProviders?: MetadataProviderSummary[];
-  activeMetadataProvider?: string | null;
-  onMetadataProviderChange?: (provider: string) => void;
   isAdmin?: boolean;
 }
 
@@ -48,8 +41,6 @@ export const SearchSection = ({
   isLoading,
   isInitialState,
   searchPageTitle,
-  bookLanguages,
-  defaultLanguage,
   logoUrl,
   queryValue,
   queryValueLabel,
@@ -57,10 +48,11 @@ export const SearchSection = ({
   queryTargets,
   activeQueryTarget,
   onQueryTargetChange,
-  showAdvanced,
-  onAdvancedToggle,
-  advancedFilters,
-  onAdvancedFiltersChange,
+  onSearchModeChange,
+  metadataProviders,
+  activeMetadataProvider,
+  onMetadataProviderChange,
+  filtersContent,
   contentType = 'ebook',
   onContentTypeChange,
   allowedContentTypes,
@@ -68,19 +60,12 @@ export const SearchSection = ({
   combinedModeLocked,
   onCombinedModeChange,
   activeQueryField,
-  searchMode,
-  onSearchModeChange,
-  metadataProviders,
-  activeMetadataProvider,
-  onMetadataProviderChange,
   isAdmin = false,
 }: SearchSectionProps) => {
   return (
     <section
       id="search-section"
-      className={`${
-        isInitialState ? 'search-initial-state mb-6' : 'mb-3 sm:mb-4'
-      } ${showAdvanced ? 'search-advanced-visible' : ''}`}
+      className={isInitialState ? 'search-initial-state mb-6' : 'mb-3 sm:mb-4'}
     >
       <div
         className={`flex items-center justify-center gap-3 transition-all duration-300 ${
@@ -101,8 +86,12 @@ export const SearchSection = ({
           onChange={onQueryValueChange}
           onSubmit={onSearch}
           isLoading={isLoading}
-          onAdvancedToggle={onAdvancedToggle}
-          isAdvancedActive={showAdvanced}
+          isAdmin={isAdmin}
+          onSearchModeChange={onSearchModeChange}
+          metadataProviders={metadataProviders}
+          activeMetadataProvider={activeMetadataProvider}
+          onMetadataProviderChange={onMetadataProviderChange}
+          filtersContent={filtersContent}
           contentType={contentType}
           onContentTypeChange={onContentTypeChange}
           allowedContentTypes={allowedContentTypes}
@@ -121,24 +110,6 @@ export const SearchSection = ({
             metadata, which can affect file naming templates.
           </p>
         )}
-        <AdvancedFilters
-          visible={showAdvanced}
-          bookLanguages={bookLanguages}
-          defaultLanguage={defaultLanguage}
-          filters={advancedFilters}
-          onFiltersChange={onAdvancedFiltersChange}
-          formClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-          renderWrapper={(form) => form}
-          searchMode={searchMode}
-          onSearchModeChange={onSearchModeChange}
-          metadataProviders={metadataProviders}
-          activeMetadataProvider={activeMetadataProvider}
-          onMetadataProviderChange={onMetadataProviderChange}
-          contentType={contentType}
-          combinedMode={combinedMode}
-          isAdmin={isAdmin}
-          onClose={onAdvancedToggle}
-        />
       </div>
     </section>
   );

@@ -27,8 +27,6 @@ interface UseSearchReturn {
   lastSearchQuery: string;
   searchInput: string;
   setSearchInput: (value: string) => void;
-  showAdvanced: boolean;
-  setShowAdvanced: (value: boolean) => void;
   advancedFilters: AdvancedFilterState;
   setAdvancedFilters: React.Dispatch<React.SetStateAction<AdvancedFilterState>>;
   updateAdvancedFilters: (updates: Partial<AdvancedFilterState>) => void;
@@ -74,7 +72,6 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
   const [isSearching, setIsSearching] = useState(false);
   const [lastSearchQuery, setLastSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [advancedFilters, setAdvancedFilters] = useState({
     isbn: '',
     author: '',
@@ -322,7 +319,6 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     (config: AppConfig | null) => {
       setBooks([]);
       setSearchInput('');
-      setShowAdvanced(false);
       setLastSearchQuery('');
       onSearchReset?.();
 
@@ -405,8 +401,6 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     lastSearchQuery,
     searchInput,
     setSearchInput,
-    showAdvanced,
-    setShowAdvanced,
     advancedFilters,
     setAdvancedFilters,
     updateAdvancedFilters,

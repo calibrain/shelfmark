@@ -497,8 +497,6 @@ function App() {
     isSearching,
     searchInput,
     setSearchInput,
-    showAdvanced,
-    setShowAdvanced,
     advancedFilters,
     setAdvancedFilters,
     updateAdvancedFilters,
@@ -968,10 +966,6 @@ function App() {
       resolvedMetadataSortOptions,
     ],
   );
-
-  // Non-admins in universal mode have nothing in the advanced panel
-  const hasAdvancedContent = requestRoleIsAdmin || effectiveSearchMode === 'direct';
-  const effectiveShowAdvanced = hasAdvancedContent ? showAdvanced : false;
 
   const runSearchWithPolicyRefresh = useCallback(
     (opts: {
@@ -2284,7 +2278,6 @@ function App() {
 
         const query = buildSearchQuery({
           searchInput: activeQueryOption?.source === 'general' ? searchInput : '',
-          showAdvanced: true,
           advancedFilters: directFilters,
           bookLanguages,
           defaultLanguage: defaultLanguageCodes,
@@ -2312,7 +2305,6 @@ function App() {
           activeQueryOption?.source === 'general' || activeQueryOption?.source === 'manual'
             ? searchInput
             : '',
-        showAdvanced: true,
         advancedFilters: nextFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2363,7 +2355,6 @@ function App() {
 
       const query = buildSearchQuery({
         searchInput: '',
-        showAdvanced: true,
         advancedFilters: seriesFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2510,6 +2501,20 @@ function App() {
     ? formatActingAsUserName(effectivePendingOnBehalfDownload.actingAsUser)
     : '';
 
+  // Direct-mode filters, rendered inside the search options menu (direct mode only).
+  const searchFiltersContent = (
+    <AdvancedFilters
+      visible
+      bookLanguages={bookLanguages}
+      defaultLanguage={defaultLanguageCodes}
+      filters={advancedFilters}
+      onFiltersChange={updateAdvancedFilters}
+      formClassName="grid grid-cols-1 gap-3 @sm:grid-cols-3"
+      renderWrapper={(form) => form}
+      positionStrategy="fixed"
+    />
+  );
+
   const mainAppContent = (
     <SearchModeProvider searchMode={effectiveSearchMode}>
       <div ref={headerRef} className="fixed top-0 right-0 left-0 z-40">
@@ -2547,10 +2552,11 @@ function App() {
             void handleLogoutWithCleanup();
           }}
           onSearch={handleSearchDispatch}
-          onAdvancedToggle={
-            hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-          }
-          isAdvancedActive={effectiveShowAdvanced}
+          onSearchModeChange={handleSearchModeChange}
+          metadataProviders={metadataProviders}
+          activeMetadataProvider={effectiveMetadataProvider}
+          onMetadataProviderChange={handleMetadataProviderChange}
+          searchFiltersContent={searchFiltersContent}
           isLoading={isSearching}
           onShowToast={showToast}
           onRemoveToast={removeToast}
@@ -2584,23 +2590,6 @@ function App() {
             : { paddingTop: `${headerHeight}px` }
         }
       >
-        <AdvancedFilters
-          visible={effectiveShowAdvanced && !isInitialState}
-          bookLanguages={bookLanguages}
-          defaultLanguage={defaultLanguageCodes}
-          filters={advancedFilters}
-          onFiltersChange={updateAdvancedFilters}
-          searchMode={effectiveSearchMode}
-          onSearchModeChange={handleSearchModeChange}
-          metadataProviders={metadataProviders}
-          activeMetadataProvider={effectiveMetadataProvider}
-          onMetadataProviderChange={handleMetadataProviderChange}
-          contentType={effectiveContentType}
-          combinedMode={effectiveCombinedMode}
-          isAdmin={requestRoleIsAdmin}
-          onClose={() => setShowAdvanced(false)}
-        />
-
         {!isInitialState && effectiveActiveQueryTarget === 'manual' && (
           <p className="px-4 pt-2 text-xs opacity-50 sm:px-6 lg:ml-16 lg:px-8">
             Manual search queries release sources directly. Some sources may return limited
@@ -2621,8 +2610,6 @@ function App() {
             isLoading={isSearching}
             isInitialState={isInitialState}
             searchPageTitle={config?.search_page_title || 'Shelfmark'}
-            bookLanguages={bookLanguages}
-            defaultLanguage={defaultLanguageCodes}
             logoUrl={logoUrl}
             queryValue={activeQueryValue}
             queryValueLabel={activeQueryValueLabel}
@@ -2630,12 +2617,11 @@ function App() {
             queryTargets={queryTargets}
             activeQueryTarget={effectiveActiveQueryTarget}
             onQueryTargetChange={handleQueryTargetChange}
-            showAdvanced={effectiveShowAdvanced}
-            onAdvancedToggle={
-              hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-            }
-            advancedFilters={advancedFilters}
-            onAdvancedFiltersChange={updateAdvancedFilters}
+            onSearchModeChange={handleSearchModeChange}
+            metadataProviders={metadataProviders}
+            activeMetadataProvider={effectiveMetadataProvider}
+            onMetadataProviderChange={handleMetadataProviderChange}
+            filtersContent={searchFiltersContent}
             contentType={effectiveContentType}
             onContentTypeChange={setContentType}
             allowedContentTypes={allowedContentTypes}
@@ -2643,11 +2629,6 @@ function App() {
             combinedModeLocked={combinedModeLocked}
             onCombinedModeChange={combinedModeAllowed ? setCombinedMode : undefined}
             activeQueryField={activeQueryField}
-            searchMode={effectiveSearchMode}
-            onSearchModeChange={handleSearchModeChange}
-            metadataProviders={metadataProviders}
-            activeMetadataProvider={effectiveMetadataProvider}
-            onMetadataProviderChange={handleMetadataProviderChange}
             isAdmin={requestRoleIsAdmin}
           />
 
@@ -2975,7 +2956,6 @@ function App() {
         setCombinedMode={setCombinedMode}
         setSearchInput={setSearchInput}
         setAdvancedFilters={setAdvancedFilters}
-        setShowAdvanced={setShowAdvanced}
         setActiveQueryTarget={setActiveQueryTarget}
         setSearchFieldValue={updateSearchFieldValue}
         runSearchWithPolicyRefresh={runSearchWithPolicyRefresh}

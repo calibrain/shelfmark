@@ -14,6 +14,9 @@ interface LanguageMultiSelectProps {
   defaultLanguageCodes: string[];
   label?: string;
   placeholder?: string;
+  positionStrategy?: 'absolute' | 'fixed';
+  buttonClassName?: string;
+  optionClassName?: string;
 }
 
 export const LanguageMultiSelect = ({
@@ -23,6 +26,9 @@ export const LanguageMultiSelect = ({
   defaultLanguageCodes,
   label,
   placeholder,
+  positionStrategy,
+  buttonClassName,
+  optionClassName,
 }: LanguageMultiSelectProps) => {
   const defaultCodeSet = new Set(defaultLanguageCodes);
 
@@ -122,6 +128,9 @@ export const LanguageMultiSelect = ({
       placeholder={placeholder}
       summaryFormatter={summaryFormatter}
       keepOpenOnSelect
+      positionStrategy={positionStrategy}
+      buttonClassName={buttonClassName}
+      optionClassName={optionClassName}
     />
   );
 };

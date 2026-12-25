@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useState, useRef, useMemo, forwardRef, useImperativeHandle } from 'react';
 
 import { useDismiss } from '../hooks/useDismiss';
@@ -5,8 +6,10 @@ import { useMountEffect } from '../hooks/useMountEffect';
 import type {
   ContentType,
   ActingAsUserSelection,
+  MetadataProviderSummary,
   MetadataSearchField,
   QueryTargetOption,
+  SearchMode,
 } from '../types';
 import { formatActingAsUserName } from '../utils/actingAsUser';
 import type { ActivityStatusCounts } from '../utils/activityBadge';
@@ -31,8 +34,11 @@ interface HeaderProps {
   searchInputLabel?: string;
   onSearchChange?: (value: string | number | boolean, label?: string) => void;
   onSearch?: () => void;
-  onAdvancedToggle?: () => void;
-  isAdvancedActive?: boolean;
+  onSearchModeChange?: (mode: SearchMode) => void;
+  metadataProviders?: MetadataProviderSummary[];
+  activeMetadataProvider?: string | null;
+  onMetadataProviderChange?: (provider: string) => void;
+  searchFiltersContent?: ReactNode;
   isLoading?: boolean;
   onDownloadsClick?: () => void;
   onSettingsClick?: () => void;
@@ -101,8 +107,11 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       searchInputLabel,
       onSearchChange,
       onSearch,
-      onAdvancedToggle,
-      isAdvancedActive = false,
+      onSearchModeChange,
+      metadataProviders,
+      activeMetadataProvider,
+      onMetadataProviderChange,
+      searchFiltersContent,
       isLoading = false,
       onDownloadsClick,
       onSettingsClick,
@@ -732,8 +741,12 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                   valueLabel={searchInputLabel}
                   onChange={handleSearchChange}
                   onSubmit={handleHeaderSearch}
-                  onAdvancedToggle={onAdvancedToggle}
-                  isAdvancedActive={isAdvancedActive}
+                  isAdmin={isAdmin}
+                  onSearchModeChange={onSearchModeChange}
+                  metadataProviders={metadataProviders}
+                  activeMetadataProvider={activeMetadataProvider}
+                  onMetadataProviderChange={onMetadataProviderChange}
+                  filtersContent={searchFiltersContent}
                   isLoading={isLoading}
                   contentType={contentType}
                   onContentTypeChange={onContentTypeChange}
