@@ -387,7 +387,9 @@ def queue_release(
             **retry_resolution_fields,
         )
 
-        if not book_queue.add(task):
+        if not book_queue.add(task) and (
+            request_id is not None or not book_queue.add(task, replace_completed=True)
+        ):
             logger.info("Release already in queue: %s", task.title)
             return False, "Release is already in the download queue"
 

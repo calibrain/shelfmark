@@ -442,3 +442,63 @@ def test_queue_release_without_language_leaves_it_unset(monkeypatch):
     )
 
     assert task.language is None
+
+
+def test_queue_release_can_redownload_a_completed_direct_release(monkeypatch):
+    """An explicit redownload replaces only this user's completed direct attempt."""
+    import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.core.models import QueueStatus
+    from shelfmark.core.queue import BookQueue
+
+    queue = BookQueue()
+    monkeypatch.setattr(orchestrator, "book_queue", queue)
+    monkeypatch.setattr(orchestrator, "ws_manager", None)
+    monkeypatch.setattr(orchestrator.config, "get", lambda _key, default=None, **_kwargs: default)
+    release = {
+        "source": "direct_download",
+        "source_id": "release-redownload",
+        "title": "Example Book",
+        "format": "epub",
+    }
+    task_id = release["source_id"]
+    assert orchestrator.queue_release(release, user_id=42) == (True, None)
+    original = queue.get_task(task_id)
+    assert queue.get_next() is not None
+
+    busy = (False, "Release is already in the download queue")
+    queue.update_status(task_id, QueueStatus.DOWNLOADING)
+    assert orchestrator.queue_release(release, user_id=42) == busy
+
+    during_completion = []
+    queue.set_terminal_status_hook(
+        lambda *_: during_completion.append(orchestrator.queue_release(release, user_id=42))
+    )
+    queue.update_status(task_id, QueueStatus.COMPLETE)
+    assert during_completion == [busy]
+    assert orchestrator.queue_release(release, user_id=41) == busy
+    assert orchestrator.queue_release({**release, "_request_id": 1}, user_id=42) == busy
+    assert orchestrator.queue_release(release, user_id=42) == (True, None)
+    assert queue.get_task(task_id) is not original
+    assert queue.get_task_status(task_id) == QueueStatus.QUEUED
+    assert orchestrator.queue_release(release, user_id=42) == busy
+
+
+def test_queue_release_does_not_replace_a_completed_request_download(monkeypatch):
+    """Direct redownload may not reopen a task linked to a fulfilled request."""
+    import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.core.models import QueueStatus
+    from shelfmark.core.queue import BookQueue
+
+    queue = BookQueue()
+    monkeypatch.setattr(orchestrator, "book_queue", queue)
+    monkeypatch.setattr(orchestrator, "ws_manager", None)
+    monkeypatch.setattr(orchestrator.config, "get", lambda _key, default=None, **_kwargs: default)
+    release = {"source": "direct_download", "source_id": "linked", "title": "Example Book"}
+    assert orchestrator.queue_release({**release, "_request_id": 1}, user_id=42) == (True, None)
+    assert queue.get_next() is not None
+    queue.update_status("linked", QueueStatus.COMPLETE)
+
+    assert orchestrator.queue_release(release, user_id=42) == (
+        False,
+        "Release is already in the download queue",
+    )

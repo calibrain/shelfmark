@@ -474,6 +474,7 @@ def general_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_calibre_library",
+            sends=(),
             label="Test Calibre library",
             description="Check that Shelfmark can read the Calibre database and count the books.",
             callback=_test_calibre_library,
@@ -498,6 +499,7 @@ def general_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="AUDIOBOOKSHELF_TOKEN",
+            bound_to=("AUDIOBOOKSHELF_URL",),
             label="Audiobookshelf API Token",
             description="API token from Audiobookshelf (Settings > Users > your user > API Token).",
         ),
@@ -509,6 +511,7 @@ def general_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_audiobookshelf_library",
+            sends=("AUDIOBOOKSHELF_TOKEN",),
             label="Test Audiobookshelf library",
             description="Check that Shelfmark can reach Audiobookshelf and count the items.",
             callback=_test_audiobookshelf_library,
@@ -542,12 +545,15 @@ def general_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="preview_cross_format_tags",
+            sends=("AUDIOBOOKSHELF_TOKEN",),
             label="Preview Audiobookshelf tags",
             description="Count the pairs and list what would change, without writing anything.",
             callback=_preview_cross_format_tags,
         ),
         ActionButton(
             key="apply_cross_format_tags",
+            # Writes with the saved Audiobookshelf settings and ignores the form values.
+            sends=(),
             label="Apply Audiobookshelf tags now",
             description="Write the tag changes now (uses saved settings; tagging must be on).",
             callback=_apply_cross_format_tags,
@@ -719,6 +725,17 @@ def search_mode_settings() -> list[SettingsField]:
             default="",
             show_when={"field": "SEARCH_MODE", "value": "universal"},
             user_overridable=True,
+        ),
+        CheckboxField(
+            key="SEARCH_ALL_RELEASE_SOURCES",
+            label="Search All Release Sources at Once",
+            description=(
+                "Start searching every release source when the release modal opens, instead of "
+                "when its tab is opened. Tabs are ready sooner, but every enabled source is "
+                "searched for each book you open."
+            ),
+            default=False,
+            show_when={"field": "SEARCH_MODE", "value": "universal"},
         ),
         HeadingField(
             key="release_columns_heading",
@@ -1198,6 +1215,7 @@ def download_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_destination",
+            sends=(),
             label="Test Destination",
             description="Check that Shelfmark can create and write to this destination.",
             style="primary",
@@ -1322,6 +1340,7 @@ def download_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="BOOKLORE_PASSWORD",
+            bound_to=("BOOKLORE_HOST",),
             label="Password",
             description="Grimmory account password",
             required=True,
@@ -1373,6 +1392,7 @@ def download_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_booklore",
+            sends=("BOOKLORE_PASSWORD",),
             label="Test Connection",
             description="Verify your Grimmory configuration",
             style="primary",
@@ -1444,6 +1464,12 @@ def download_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="EMAIL_SMTP_PASSWORD",
+            bound_to=(
+                "EMAIL_SMTP_HOST",
+                "EMAIL_SMTP_PORT",
+                "EMAIL_SMTP_SECURITY",
+                "EMAIL_ALLOW_UNVERIFIED_TLS",
+            ),
             label="Password",
             description="SMTP password (required if Username is set).",
             show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
@@ -1481,6 +1507,7 @@ def download_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_email",
+            sends=("EMAIL_SMTP_PASSWORD",),
             label="Test SMTP Connection",
             description="Verify your SMTP configuration (connect + optional login).",
             style="primary",
@@ -1504,6 +1531,7 @@ def download_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_destination_audiobook",
+            sends=(),
             label="Test Destination",
             description="Check that Shelfmark can create and write to this audiobook destination.",
             style="primary",
@@ -1781,6 +1809,8 @@ def download_source_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="AA_DONATOR_KEY",
+            # No Test action sends the donator key.
+            bound_to=(),
             label="Account Donator Key",
             description="Enables fast download access on AA. Get this from your donator account page.",
         ),

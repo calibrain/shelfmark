@@ -241,12 +241,14 @@ def my_provider_settings():
         ),
         PasswordField(
             key="MY_PROVIDER_API_KEY",
+            bound_to=(),  # Sent only to a host fixed in code
             label="API Key",
             description="Your API key",
             required=True,
         ),
         ActionButton(
             key="test_connection",
+            sends=("MY_PROVIDER_API_KEY",),
             label="Test Connection",
             style="primary",
             callback=_test_connection,

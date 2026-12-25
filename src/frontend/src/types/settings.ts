@@ -67,6 +67,7 @@ export interface PasswordFieldConfig extends BaseField {
   type: 'PasswordField';
   value: string;
   placeholder?: string;
+  hasValue?: boolean; // A value is saved; it is never sent to the browser
 }
 
 export interface NumberFieldConfig extends BaseField {

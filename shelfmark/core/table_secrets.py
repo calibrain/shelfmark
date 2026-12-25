@@ -17,6 +17,7 @@ URL it used, credential included.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
@@ -31,31 +32,44 @@ if TYPE_CHECKING:
 # The token ``shelfmark.core.redaction`` already uses for removed credentials.
 MASK = "(removed)"
 
+# Set on a row read by the browser whose secret cell is saved, so it can offer to
+# remove it. Never stored.
+SAVED_FLAG = "_hasSavedSecret"
+
 # Query parameter name prefixes Apprise gives a special meaning: ``+Name=value``
 # is a request header, ``-name=value`` a GET argument and ``:name=value`` a
 # payload field. Its privacy URL prints all three verbatim, so their values are
 # secrets even though the two privacy URLs agree on them.
 _CUSTOM_PARAM_PREFIXES = ("+", "-", ":")
 
-# Setting key -> (secret column, address column it is matched by).
-#
-# A table listed here is blanked in that column on read. On save and on a Test a
-# blank cell is filled from the stored row with the same address and the same
-# other cells, never from a row at another address. The columns are named here
-# rather than added to the field's column dicts, because those are sent to the
-# frontend.
-TABLE_SECRET_COLUMNS: dict[str, tuple[str, str]] = {
-    "NEWZNAB_INDEXERS": ("api_key", "url"),
-}
 
-# Setting key -> column holding a URL that may carry its credential itself, such
-# as an Apprise route. On read the credential part is masked; on save and on a
-# Test an unchanged masked cell is filled from the stored URL with the same mask
-# and the same other cells.
-TABLE_CREDENTIAL_URL_COLUMNS: dict[str, str] = {
-    "ADMIN_NOTIFICATION_ROUTES": "url",
-    "USER_NOTIFICATION_ROUTES": "url",
-}
+@dataclass(frozen=True)
+class SecretColumn:
+    """A password column, matched to its stored value by the row's address column.
+
+    On read the column is blanked. On save and on a Test a blank cell is filled
+    from the stored row with the same address and the same other cells, never
+    from a row at another address. A null cell removes the secret. ``endpoint`` is how the table's client reads
+    an address, for clients that treat two spellings as one.
+    """
+
+    column: str
+    address: str
+    endpoint: Callable[[str], str] | None = None
+
+
+@dataclass(frozen=True)
+class CredentialUrlColumn:
+    """A column holding a URL that may carry its credential itself, such as an
+    Apprise route.
+
+    On read the credential part is masked; on save and on a Test an unchanged
+    masked cell is filled from the stored URL with the same mask and the same
+    other cells.
+    """
+
+    column: str
+
 
 _SCHEME_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
@@ -232,19 +246,33 @@ def _rows(value: object) -> list[dict[str, Any]]:
     return [row if isinstance(row, dict) else {} for row in value]
 
 
-def mask_table_value(key: str, rows: object) -> object:
+def _without_saved_flag(row: dict[str, Any]) -> dict[str, Any]:
+    """Return a row without the browser-only saved-secret flag."""
+    return {key: value for key, value in row.items() if key != SAVED_FLAG}
+
+
+def _masked_secret_row(row: object, column: str) -> object:
+    """Blank one row's secret cell, flagging that there was one."""
+    if not isinstance(row, dict):
+        return row
+    masked = {**row, column: ""}
+    masked.pop(SAVED_FLAG, None)
+    if _cell(row, column):
+        masked[SAVED_FLAG] = True
+    return masked
+
+
+def mask_table_value(cells: SecretColumn | CredentialUrlColumn | None, rows: object) -> object:
     """Return new rows with the secret cells of a mapped table hidden."""
     if not isinstance(rows, list):
         return rows
 
-    secret_layout = TABLE_SECRET_COLUMNS.get(key)
-    if secret_layout is not None:
-        column = secret_layout[0]
-        return [{**row, column: ""} if isinstance(row, dict) else row for row in rows]
+    if isinstance(cells, SecretColumn):
+        return [_masked_secret_row(row, cells.column) for row in rows]
 
-    url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
-    if url_column is None:
+    if cells is None:
         return rows
+    url_column = cells.column
 
     masked: list[object] = []
     for row in rows:
@@ -358,13 +386,16 @@ def _restore_secret_cells(
 ) -> tuple[object, str | None]:
     """Fill blank secret cells from the stored row with the same content.
 
+    A null cell is a removal: it is stored blank and takes nothing from a saved row.
+
     The row identity is the endpoint the client requests plus the canonical other
     cells, so a renamed or reordered row is matched on what identifies it rather
     than on where it sits. Position decides only when the whole identity sequence
     is unchanged, which is what an untouched save sends.
     """
+    incoming = [_without_saved_flag(row) if isinstance(row, dict) else row for row in incoming]
     incoming_rows = _rows(incoming)
-    stored_rows = _rows(stored)
+    stored_rows = [_without_saved_flag(row) for row in _rows(stored)]
     other_columns = _other_columns(
         frozenset({secret_column, address_column}), incoming_rows, stored_rows
     )
@@ -380,6 +411,9 @@ def _restore_secret_cells(
     claims: dict[tuple[object, ...], int] = {}
     for index, row in enumerate(incoming_rows):
         if not isinstance(incoming[index], dict):
+            continue
+        if secret_column in row and row[secret_column] is None:
+            restored[index] = {**row, secret_column: ""}
             continue
         if _cell(row, secret_column).strip():
             continue  # a typed secret wins over the stored one
@@ -480,16 +514,9 @@ def _restore_url_cells(
     return restored, None
 
 
-def _address_endpoint(key: str) -> Callable[[str], str] | None:
-    """Return the endpoint rule of the table's client, if the client has one."""
-    if key == "NEWZNAB_INDEXERS":
-        from shelfmark.release_sources.newznab.api import api_endpoint
-
-        return api_endpoint
-    return None
-
-
-def restore_table_value(key: str, incoming: object, stored: object) -> tuple[object, str | None]:
+def restore_table_value(
+    cells: SecretColumn | CredentialUrlColumn | None, incoming: object, stored: object
+) -> tuple[object, str | None]:
     """Return the value a save or a Test should use, and why it cannot be one.
 
     A blank or masked cell is replaced by the stored cell of the row with the
@@ -500,17 +527,14 @@ def restore_table_value(key: str, incoming: object, stored: object) -> tuple[obj
     route table sent as a single row object is restored as a one-row list, the
     shape the notifications save handler stores anyway.
     """
-    secret_layout = TABLE_SECRET_COLUMNS.get(key)
-    if secret_layout is not None:
+    if isinstance(cells, SecretColumn):
         if not isinstance(incoming, list):
             return incoming, None
-        return _restore_secret_cells(
-            secret_layout[0], secret_layout[1], incoming, stored, _address_endpoint(key)
-        )
+        return _restore_secret_cells(cells.column, cells.address, incoming, stored, cells.endpoint)
 
-    url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
-    if url_column is None:
+    if cells is None:
         return incoming, None
+    url_column = cells.column
     if isinstance(incoming, dict):
         restored, error = _restore_url_cells(url_column, [incoming], stored)
         if error is not None:
@@ -533,20 +557,20 @@ def _url_secrets_or_url(url: str) -> list[str]:
     return parts
 
 
-def stored_table_secrets(key: str, stored: object) -> list[str]:
+def stored_table_secrets(
+    cells: SecretColumn | CredentialUrlColumn | None, stored: object
+) -> list[str]:
     """Return every stored secret of a mapped table, for scrubbing a Test result."""
     rows = _rows(stored)
     secrets: list[str] = []
 
-    secret_layout = TABLE_SECRET_COLUMNS.get(key)
-    if secret_layout is not None:
+    if isinstance(cells, SecretColumn):
         # The table's consumer trims the cell before it uses it, so the result
         # has to quote the trimmed value to match what was sent.
-        secrets.extend(_cell(row, secret_layout[0]).strip() for row in rows)
+        secrets.extend(_cell(row, cells.column).strip() for row in rows)
 
-    url_column = TABLE_CREDENTIAL_URL_COLUMNS.get(key)
-    if url_column is not None:
+    elif cells is not None:
         for row in rows:
-            secrets.extend(_url_secrets_or_url(_cell(row, url_column)))
+            secrets.extend(_url_secrets_or_url(_cell(row, cells.column)))
 
     return list(dict.fromkeys(secret for secret in secrets if secret))

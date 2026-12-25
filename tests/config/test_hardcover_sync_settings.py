@@ -31,7 +31,7 @@ def test_schedule_and_content_type_defaults():
     assert fields["HARDCOVER_SYNC_INTERVAL"].min_value == 1
     assert fields["HARDCOVER_SYNC_INTERVAL_UNIT"].default == "hours"
     assert fields["HARDCOVER_SYNC_CONTENT_TYPE"].default == "audiobook"
-    assert fields["HARDCOVER_SYNC_STATUSES"].default == "1"
+    assert fields["HARDCOVER_SYNC_STATUSES"].default == ["1"]
     assert fields["AUTO_DOWNLOAD_SOURCE_PRIORITY"].default == []
 
 
@@ -104,3 +104,9 @@ def test_request_as_offers_both_and_ebook_sources_have_their_own_priority_list()
     assert values == {"audiobook", "ebook", "both"}
     assert "AUTO_DOWNLOAD_EBOOK_SOURCE_PRIORITY" in fields
     assert fields["AUTO_DOWNLOAD_EBOOK_SOURCE_PRIORITY"].default == []
+
+
+def test_several_shelves_can_be_synced_and_the_env_value_is_a_comma_list():
+    field = _field_map()["HARDCOVER_SYNC_STATUSES"]
+    assert isinstance(field, settings_registry.MultiSelectField)
+    assert settings_registry._parse_env_value("1, 2,3", field) == ["1", "2", "3"]

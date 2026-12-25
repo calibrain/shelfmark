@@ -22,6 +22,7 @@ from shelfmark.core.settings_registry import (
     register_on_save,
     register_settings,
 )
+from shelfmark.core.table_secrets import CredentialUrlColumn
 
 _URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*$")
 
@@ -311,6 +312,7 @@ def notifications_settings() -> list[SettingsField]:
         ),
         TableField(
             key="ADMIN_NOTIFICATION_ROUTES",
+            secret_cells=CredentialUrlColumn("url"),
             label="",
             description=(
                 "Create one route per URL. Start with All, then add event-specific routes "
@@ -354,6 +356,7 @@ def notifications_settings() -> list[SettingsField]:
         ),
         TableField(
             key="USER_NOTIFICATION_ROUTES",
+            secret_cells=CredentialUrlColumn("url"),
             label="",
             description=(
                 "Create one route per URL. Start with All, then add event-specific routes "

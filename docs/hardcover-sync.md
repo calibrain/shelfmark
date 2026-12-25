@@ -8,7 +8,7 @@ Hardcover Sync pulls books from your [Hardcover](https://hardcover.app) reading 
 
 ### Shelf sync
 
-On a schedule, Shelfmark reads the selected Hardcover shelf (by default **Want to Read**) through the Hardcover metadata provider and creates a **pending** request for each book that is not already known. Requests carry Hardcover's metadata, including the cover. Requests from the token on this tab are owned by the lowest-id admin account; requests from a user's own token are theirs (see [Per-user accounts](#per-user-accounts)).
+On a schedule, Shelfmark reads the selected Hardcover shelves (by default **Want to Read**; with none selected, Want to Read is still synced) through the Hardcover metadata provider and creates a **pending** request for each book that is not already known. A book on more than one selected shelf is requested once. Requests carry Hardcover's metadata, including the cover. Requests from the token on this tab are owned by the lowest-id admin account; requests from a user's own token are theirs (see [Per-user accounts](#per-user-accounts)).
 
 A book is skipped when:
 
@@ -88,6 +88,8 @@ an admin can still sync users' accounts by hand with **Sync (all)**.
 
 The same account answers for the user in search. With a token of their own, a user sees their own lists in the **List** filter, their own lists and reading statuses on search results, can change those lists, and can paste a link to one of their private lists. A user without an account of their own sees none of that, and an admin without one uses the account of the Hardcover metadata provider's token. Public search fields and suggestions are the same for everyone. Lists are kept apart per account, so one user's lists never appear in another's search.
 
+When neither the metadata provider nor this tab has a token, automatic downloads look up a user's request with that user's own token.
+
 When a user connects a token, each scheduled run syncs their shelf on their own token and
 the requests it creates are owned by them, deduplicated against their own requests rather
 than the whole instance. Accounts are synced one at a time, so a token that has expired or
@@ -101,8 +103,8 @@ which is what a single-account install keeps doing with no change.
 | Key | Label | Default | Notes |
 |-----|-------|---------|-------|
 | `HARDCOVER_SYNC_ENABLED` | Enable scheduled sync | Off | Runs shelf sync on the interval below |
-| `HARDCOVER_SYNC_TOKEN` | Hardcover API Token | — | Leave blank to reuse the Hardcover metadata provider's token. Each user can connect their own account instead, see [Per-user accounts](#per-user-accounts) |
-| `HARDCOVER_SYNC_STATUSES` | Shelves to sync | Want to Read | Hardcover reading status to pull from |
+| `HARDCOVER_SYNC_TOKEN` | Hardcover API Token | — | Leave blank to reuse the Hardcover metadata provider's token. If the metadata provider has no token, this one is used for Hardcover searches and lookups too, including the ones automatic downloads make. Each user can connect their own account instead, see [Per-user accounts](#per-user-accounts) |
+| `HARDCOVER_SYNC_STATUSES` | Shelves to sync | Want to Read | Hardcover reading shelves to pull from; with none selected, Want to Read. As an environment variable, a comma-separated list of status ids: `HARDCOVER_SYNC_STATUSES=1,2,3` (1 Want to Read, 2 Currently Reading, 3 Read, 5 Did Not Finish) |
 | `HARDCOVER_SYNC_CONTENT_TYPE` | Request as | Audiobooks | `Audiobooks`, `Ebooks`, or `Ebooks and audiobooks` — the last creates one request of each per shelf book, each checked against its own library |
 | `HARDCOVER_SYNC_INTERVAL` | Sync interval | 6 | Combined with the unit below |
 | `HARDCOVER_SYNC_INTERVAL_UNIT` | Interval unit | Hours | Minutes or hours. The effective interval never drops below 60 seconds |

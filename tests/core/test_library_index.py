@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from shelfmark.core import library_index
 from shelfmark.core.library_providers import LibraryEntry
-from shelfmark.core.text_match import isbn_variants
+from shelfmark.core.text_match import isbn_variants, tokens
 from shelfmark.metadata_providers import BookMetadata
 
 
@@ -505,6 +506,101 @@ def test_an_exact_shelf_title_outranks_a_collection_holding_the_same_book() -> N
     assert library_index.match_entries(book, [collection, single]) == "owned"
 
 
+def _volume_entry(title: str, author: str, series: str | None, index: float | None) -> LibraryEntry:
+    entry = _shelf_entry(set(tokens(title)), set(tokens(series)) | set(tokens(author)))
+    return replace(entry, title=title, author=author, series_name=series, series_index=index)
+
+
+@pytest.mark.parametrize(
+    ("title", "author", "shelf_title", "series", "index"),
+    [
+        (
+            "This Inevitable Ruin: Dungeon Crawler Carl, Book 7",
+            "Matt Dinniman",
+            "This Inevitable Ruin",
+            "Dungeon Crawler Carl",
+            7.0,
+        ),
+        ("Cross Kill: Alex Cross, Book 25", "James Patterson", "Cross Kill", "Alex Cross", 25.0),
+        ("Cross Kill (Alex Cross, Vol. 25)", "James Patterson", "Cross Kill", "Alex Cross", 25.0),
+        ("Cross Kill (Alex Cross Book 25)", "James Patterson", "Cross Kill", "Alex Cross", 25.0),
+        ("Jack & Jill: Alex Cross Part Three", "James Patterson", "Jack & Jill", "Alex Cross", 3.0),
+        ("Dune: Book One", "Frank Herbert", "Dune", "Dune", 1.0),
+        ("Dawnshard: Stormlight, Book 3.5", "B. Sanderson", "Dawnshard", "Stormlight Series", 3.5),
+        (
+            "Dawnshard: Stormlight, Book 3.5",
+            "B. Sanderson",
+            "Dawnshard, Vol. 3.50",
+            "Stormlight Series",
+            3.5,
+        ),
+    ],
+)
+def test_a_series_and_volume_after_the_title_do_not_hide_an_owned_book(
+    title: str, author: str, shelf_title: str, series: str, index: float
+) -> None:
+    shelf = [_volume_entry(shelf_title, author, series, index)]
+
+    assert library_index.match_entries(_book(title=title, authors=[author]), shelf) == "owned"
+
+
+@pytest.mark.parametrize(
+    ("title", "shelf_title", "series", "index"),
+    [
+        # The first book is titled after the series, so only the number tells them apart.
+        ("Dungeon Crawler Carl, Book 2", "Dungeon Crawler Carl", "Dungeon Crawler Carl", 1.0),
+        ("Dungeon Crawler Carl, Book 2", "Dungeon Crawler Carl", "Dungeon Crawler Carl", None),
+        ("Dungeon Crawler Carl, Book 2", "Dungeon Crawler Carl", None, None),
+        ("Dungeon Crawler Carl, Book 2.5", "Dungeon Crawler Carl", "Dungeon Crawler Carl", 2.0),
+        # The right position, under a title that names another work.
+        ("Dungeon Crawler Carl, Book 2", "Carl's Doomsday Scenario", "Dungeon Crawler Carl", 2.0),
+        # A number in the title itself is not a volume marker.
+        ("The Jungle Book 2", "The Jungle Book", "The Jungle Book", 1.0),
+        ("The Jungle Book 2", "The Jungle", "The Jungle", 2.0),
+        # The number counts parts of the novel, not places in the publisher's series.
+        ("War and Peace, Book 1", "War and Peace", "Penguin Classics", 1.0),
+        # The shelf title's own number contradicts a position left at Calibre's default.
+        ("Berserk, Vol. 1", "Berserk, Vol. 2", "Berserk", 1.0),
+        ("Dune: Book One", "Dune 2", "Dune", 1.0),
+        # A set filed at that position, however its title says so.
+        ("One Piece, Vol. 2", "One Piece, Vol. 4-6", "One Piece", 2.0),
+        ("One Piece, Vol. 2", "One Piece Omnibus", "One Piece", 2.0),
+        # A spin-off or an omnibus whose long title is one word away from the main series.
+        (
+            "Re:ZERO -Starting Life in Another World-, Vol. 1",
+            "Re:ZERO -Starting Life in Another World- Ex",
+            "Re:ZERO -Starting Life in Another World-",
+            1.0,
+        ),
+        (
+            "Re:ZERO -Starting Life in Another World- Ex, Vol. 1",
+            "Re:ZERO -Starting Life in Another World-",
+            "Re:ZERO -Starting Life in Another World-",
+            1.0,
+        ),
+        (
+            "That Time I Got Reincarnated as a Slime Omnibus, Vol. 1",
+            "That Time I Got Reincarnated as a Slime",
+            "That Time I Got Reincarnated as a Slime",
+            1.0,
+        ),
+    ],
+)
+def test_a_volume_marker_does_not_claim_another_book(
+    title: str, shelf_title: str, series: str | None, index: float | None
+) -> None:
+    shelf = [_volume_entry(shelf_title, "Matt Dinniman", series, index)]
+
+    assert library_index.match_entries(_book(title=title), shelf) is None
+
+
+def test_a_volume_marker_still_needs_the_author() -> None:
+    shelf = [_volume_entry("Dune", "Frank Herbert", "Dune", 1.0)]
+    book = _book(title="Dune, Book 1", authors=["Someone Else"])
+
+    assert library_index.match_entries(book, shelf) is None
+
+
 # --------------------------------------------------------------------------- #
 # Fail closed for callers that act on the answer
 # --------------------------------------------------------------------------- #
@@ -626,3 +722,12 @@ def test_matching_tokenises_the_title_once_for_all_entries(monkeypatch: pytest.M
 
     assert library_index.match_entries(_book(), entries) is None
     assert len(calls) <= 2
+
+
+def test_a_number_word_in_the_title_does_not_stand_in_for_the_volume() -> None:
+    """The shelf title says volume 2; its series position was left at 1."""
+    book = BookMetadata(
+        provider="hardcover", provider_id="1", title="Two Worlds, Vol. 1", authors=["Ann Author"]
+    )
+    entry = _volume_entry("Two Worlds, Vol. 2", "Ann Author", "Two Worlds", 1.0)
+    assert library_index.match_entries(book, [entry]) is None
