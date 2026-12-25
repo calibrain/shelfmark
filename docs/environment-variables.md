@@ -3250,6 +3250,8 @@ Filter DNB results by Default Book Languages: each user's own setting, else the 
 | `MAX_RETRY` | Maximum retry attempts for failed downloads. | number | `10` |
 | `DEFAULT_SLEEP` | Wait time between download retry attempts. | number | `5` |
 | `RELEASE_SEARCH_TIMEOUT` | How long one release search may run before it gives up and reports why. A first search on a cold start pays for a browser solve, so leave room for one. If you use a reverse proxy, its read timeout should be at least this high or it will cut the search off with a 504 first. | number | `300` |
+| `GUTENBERG_ENABLED` | Search gutenberg.org in your book languages and download its EPUB editions. | boolean | `false` |
+| `WIKISOURCE_ENABLED` | Search the Wikisource wiki of each of your book languages (up to three) and download EPUBs built by WS Export. Large works can take a minute to export. | boolean | `false` |
 | `AA_CONTENT_TYPE_ROUTING` | Override destination based on content type metadata. | boolean | `false` |
 | `AA_CONTENT_TYPE_DIR_FICTION` | Fiction Books | string | _none_ |
 | `AA_CONTENT_TYPE_DIR_NON_FICTION` | Non-Fiction Books | string | _none_ |
@@ -3337,6 +3339,24 @@ How long one release search may run before it gives up and reports why. A first 
 - **Type:** number
 - **Default:** `300`
 - **Constraints:** min: 30, max: 1800
+
+#### `GUTENBERG_ENABLED`
+
+**Project Gutenberg**
+
+Search gutenberg.org in your book languages and download its EPUB editions.
+
+- **Type:** boolean
+- **Default:** `false`
+
+#### `WIKISOURCE_ENABLED`
+
+**Wikisource**
+
+Search the Wikisource wiki of each of your book languages (up to three) and download EPUBs built by WS Export. Large works can take a minute to export.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `AA_CONTENT_TYPE_ROUTING`
 
