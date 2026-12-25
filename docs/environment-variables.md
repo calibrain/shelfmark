@@ -1006,7 +1006,7 @@ How long to keep completed/failed downloads in the queue display.
 | `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled. | string (comma-separated) | `openid,email,profile` |
 | `OIDC_GROUP_CLAIM` | The name of the claim in the ID token that contains user groups. | string | `groups` |
 | `OIDC_DISPLAY_NAME_CLAIM` | The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing. | string | `name` |
-| `OIDC_AVATAR_CLAIM` | The name of the claim in the ID token or userinfo response that holds the URL of the user's avatar image. Only http and https URLs are used. | string | `picture` |
+| `OIDC_AVATAR_CLAIM` | The name of the claim that holds the URL of the user's avatar image. Only http and https URLs are used. A custom claim missing from the ID token is looked up in the userinfo response; the default, 'picture', is not. | string | `picture` |
 | `OIDC_ADMIN_GROUP` | Users in this group will be given admin access (if enabled below). Leave empty to use database roles only. | string | _empty string_ |
 | `OIDC_USE_ADMIN_GROUP` | When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles. | boolean | `true` |
 | `OIDC_REQUEST_GROUP_SCOPE` | Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is already listed in Scopes, remove it there too. | boolean | `true` |
@@ -1133,7 +1133,7 @@ The name of the claim in the ID token or userinfo response to use for the user's
 
 **Avatar Claim**
 
-The name of the claim in the ID token or userinfo response that holds the URL of the user's avatar image. Only http and https URLs are used.
+The name of the claim that holds the URL of the user's avatar image. Only http and https URLs are used. A custom claim missing from the ID token is looked up in the userinfo response; the default, 'picture', is not.
 
 - **Type:** string
 - **Default:** `picture`

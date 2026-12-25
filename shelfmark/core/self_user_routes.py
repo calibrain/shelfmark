@@ -109,6 +109,7 @@ def _serialize_self_user(user: Mapping[str, Any], auth_mode: str) -> dict[str, A
     payload = dict(user)
     payload.pop("password_hash", None)
     payload.pop(SESSION_NONCE_KEY, None)
+    payload.pop("avatar_url", None)
     payload["auth_source"] = normalize_auth_source(
         payload.get("auth_source"),
         payload.get("oidc_subject"),

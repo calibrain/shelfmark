@@ -38,7 +38,7 @@ def parse_avatar_url(value: object) -> str | None:
         return None
     url = value.strip()
     # Not printable covers control characters and lone surrogates, which SQLite cannot store.
-    if len(url) > MAX_AVATAR_URL_LENGTH or " " in url or not url.isprintable():
+    if len(url) > MAX_AVATAR_URL_LENGTH or not url.isprintable() or any(c in url for c in " \\"):
         return None
     try:
         parsed = urlsplit(url)
@@ -46,7 +46,9 @@ def parse_avatar_url(value: object) -> str | None:
         hostname, _ = parsed.hostname, parsed.port
     except ValueError:
         return None
-    return url if parsed.scheme in {"http", "https"} and hostname else None
+    if parsed.scheme not in {"http", "https"} or not hostname or "@" in parsed.netloc:
+        return None
+    return url
 
 
 def extract_user_info(

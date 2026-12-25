@@ -484,6 +484,17 @@ class TestAdminUserUpdateEndpoint:
         assert resp.status_code == 200
         assert resp.json["email"] == "alice@new.com"
 
+    def test_user_payloads_leave_out_the_avatar_url(self, admin_client, user_db):
+        """It is the provider's own link to the user's picture, and nothing reads it yet."""
+        user = user_db.create_user(username="alice", avatar_url="https://img.example.com/a.png")
+
+        listed = admin_client.get("/api/admin/users").json
+        saved = admin_client.put(f"/api/admin/users/{user['id']}", json={"display_name": "Al"})
+
+        assert [u["username"] for u in listed if "avatar_url" in u] == []
+        assert saved.status_code == 200
+        assert "avatar_url" not in saved.json
+
     def test_update_user_display_name(self, admin_client, user_db):
         user = user_db.create_user(username="alice")
 
