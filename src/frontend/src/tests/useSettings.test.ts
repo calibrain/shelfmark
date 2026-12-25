@@ -138,11 +138,12 @@ const tabWithField = (field: SettingsTab['fields'][number]): SettingsTab[] => [
   { name: 'source', displayName: 'Source', order: 1, fields: [field] },
 ];
 
+const password = (hasValue: boolean) =>
+  tabWithField({ key: 'API_KEY', label: 'API Key', type: 'PasswordField', value: '', hasValue });
+const table = (row: Record<string, unknown>) =>
+  tabWithField({ key: 'ROWS', label: 'Rows', type: 'TableField', value: [row], columns: [] });
+
 describe('settingsTabMatchesSavedValues after a removal', () => {
-  const password = (hasValue: boolean) =>
-    tabWithField({ key: 'API_KEY', label: 'API Key', type: 'PasswordField', value: '', hasValue });
-  const table = (row: Record<string, unknown>) =>
-    tabWithField({ key: 'ROWS', label: 'Rows', type: 'TableField', value: [row], columns: [] });
   const submitted = { ROWS: [{ url: 'https://a.example', api_key: null, _hasSavedSecret: true }] };
 
   it('confirms a password removal only once nothing is saved', () => {
