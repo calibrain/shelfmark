@@ -27,6 +27,17 @@ logger = setup_logger(__name__)
 _OPERATIONAL_ERRORS = (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error)
 
 
+def _failed(
+    source_name: str, exc: Exception, *, include_error_detail: bool
+) -> tuple[None, list[Release], str]:
+    from shelfmark.release_sources import SourceUnavailableError
+
+    logger.warning("Release search failed for source %s: %s", source_name, exc)
+    if include_error_detail or isinstance(exc, SourceUnavailableError):
+        return None, [], redact_secrets(f"{source_name}: {exc!s}")
+    return None, [], f"{source_name}: search failed"
+
+
 def search_source_releases(
     source_name: str,
     search_book: BookMetadata,
@@ -52,12 +63,21 @@ def search_source_releases(
     message, for callers that hand it to a non-admin. It is still logged in full. The message
     of a ``SourceUnavailableError`` is written for the user and is always kept.
     """
-    from shelfmark.release_sources import SourceUnavailableError, get_source
+    from shelfmark.providers import is_provider_source
+    from shelfmark.release_sources import SourceUnavailableError, get_source, is_source_registered
+
+    caught: type[Exception] | tuple[type[Exception], ...] = (
+        Exception
+        if is_provider_source(source_name)
+        else (SourceUnavailableError, *_OPERATIONAL_ERRORS)
+    )
 
     try:
         source = get_source(source_name)
-    except ValueError:
-        return None, [], f"Unknown source: {source_name}"
+    except caught as exc:
+        if isinstance(exc, ValueError) and not is_source_registered(source_name):
+            return None, [], f"Unknown source: {source_name}"
+        return _failed(source_name, exc, include_error_detail=include_error_detail)
 
     try:
         plan = build_release_search_plan(
@@ -99,10 +119,7 @@ def search_source_releases(
         releases = source.search(
             search_book, plan, expand_search=expand_search, content_type=content_type
         )
-    except (SourceUnavailableError, *_OPERATIONAL_ERRORS) as exc:
-        logger.warning("Release search failed for source %s: %s", source_name, exc)
-        if include_error_detail or isinstance(exc, SourceUnavailableError):
-            return None, [], redact_secrets(f"{source_name}: {exc!s}")
-        return None, [], f"{source_name}: search failed"
+    except caught as exc:
+        return _failed(source_name, exc, include_error_detail=include_error_detail)
     else:
         return source, releases, None

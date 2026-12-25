@@ -23,6 +23,7 @@ from shelfmark.config.env import (
     FLASK_PORT,
     HIDE_LOCAL_AUTH,
     OIDC_AUTO_REDIRECT,
+    PROVIDERS_DIR,
     SESSION_COOKIE_NAME,
     SESSION_COOKIE_SECURE_ENV,
     SOCKETIO_ALLOWED_ORIGINS,
@@ -90,6 +91,7 @@ from shelfmark.core.viewer_redaction import (
 )
 from shelfmark.download import orchestrator as backend
 from shelfmark.download import warmup
+from shelfmark.providers import load_providers
 
 if TYPE_CHECKING:
     from werkzeug.wrappers import Response
@@ -176,6 +178,8 @@ try:
     logger.debug("Plugin modules loaded successfully")
 except ImportError as e:
     logger.warning("Failed to import plugin modules: %s", e)
+
+load_providers(PROVIDERS_DIR)
 
 # Migrate legacy security settings if needed
 _migrate_security_settings()

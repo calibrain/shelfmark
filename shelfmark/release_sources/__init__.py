@@ -15,8 +15,10 @@ if TYPE_CHECKING:
     from shelfmark.core.search_plan import ReleaseSearchPlan
     from shelfmark.download.postprocess.packs import PackFile
 
-from shelfmark.core.logger import redact_secrets
+from shelfmark.core.logger import redact_secrets, setup_logger
 from shelfmark.metadata_providers import BookMetadata
+
+logger = setup_logger(__name__)
 
 
 class ReleaseProtocol(StrEnum):
@@ -570,6 +572,12 @@ def get_source(name: str) -> ReleaseSource:
     return _SOURCES[name]()
 
 
+def is_source_registered(name: str) -> bool:
+    """Whether a release source is registered under ``name``."""
+    _ensure_builtin_sources_registered()
+    return name in _SOURCES
+
+
 def get_handler(name: str) -> DownloadHandler:
     """Get a download handler instance by name."""
     _ensure_builtin_sources_registered()
@@ -582,21 +590,27 @@ def get_handler(name: str) -> DownloadHandler:
 def list_available_sources() -> list[dict]:
     """List all registered sources with their availability status."""
     _ensure_builtin_sources_registered()
+    from shelfmark.providers import is_provider_source
+
     result = []
-    for name, src_class in _SOURCES.items():
-        instance = src_class()
-        result.append(
-            {
-                "name": name,
-                "display_name": instance.display_name,
-                "enabled": instance.is_available(),
-                "supported_content_types": getattr(
-                    instance, "supported_content_types", ["ebook", "audiobook"]
-                ),
-                "browse_results_are_releases": instance.search_results_are_releases(),
-                "can_be_default": getattr(instance, "can_be_default", True),
-            }
-        )
+    for name, src_class in list(_SOURCES.items()):
+        try:
+            instance = src_class()
+            result.append(
+                {
+                    "name": name,
+                    "display_name": instance.display_name,
+                    "enabled": instance.is_available(),
+                    "supported_content_types": getattr(
+                        instance, "supported_content_types", ["ebook", "audiobook"]
+                    ),
+                    "browse_results_are_releases": instance.search_results_are_releases(),
+                    "can_be_default": getattr(instance, "can_be_default", True),
+                    "external": is_provider_source(name),
+                }
+            )
+        except Exception:
+            logger.exception("Release source %s failed to report its status; hiding it", name)
     return result
 
 
