@@ -47,6 +47,8 @@ interface DropdownProps {
   triggerChrome?: 'default' | 'minimal';
   positionStrategy?: 'absolute' | 'fixed';
   onOpenChange?: (isOpen: boolean) => void;
+  /** Identity that changes when the option list is replaced (e.g. loading -> loaded). */
+  contentKey?: unknown;
 }
 
 export const Dropdown = ({
@@ -63,6 +65,7 @@ export const Dropdown = ({
   triggerChrome = 'default',
   positionStrategy = 'absolute',
   onOpenChange,
+  contentKey,
 }: DropdownProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownId = useId();
@@ -130,8 +133,16 @@ export const Dropdown = ({
     if (!isOpen || !keyboardOpen) {
       return;
     }
-    getFocusableElements(panelRef.current)[0]?.focus();
-  }, [isOpen, keyboardOpen]);
+    const panel = panelRef.current;
+    if (!panel || panel.contains(document.activeElement)) {
+      return;
+    }
+    // `contentKey` is the option-list identity: when the list is replaced (loading ->
+    // loaded) its focused row unmounts, activeElement falls to body and this step
+    // restores focus to the first option.
+    getFocusableElements(panel)[0]?.focus();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- contentKey re-runs focus on list replacement
+  }, [contentKey, isOpen, keyboardOpen]);
 
   // Portalled option lists live at the end of <body>, so Tab has to be bridged at the
   // list ends: Shift+Tab on the first option and Tab on the last close the list instead
@@ -357,6 +368,12 @@ export const Dropdown = ({
         ref={triggerRef}
         className="relative"
         onClickCapture={(event) => {
+          // Clicks inside the panel (absolute panels render inside this wrapper) must not
+          // start or clear the trigger's keyboard session.
+          const eventTarget = event.target;
+          if (eventTarget instanceof Node && panelRef.current?.contains(eventTarget)) {
+            return;
+          }
           // Keyboard activation (Enter/Space on a button produces a click with detail 0)
           // is detected here so both the default trigger and renderTrigger controls start
           // the keyboard focus session for portalled panels.

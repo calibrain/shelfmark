@@ -121,6 +121,7 @@ export const DropdownList = ({
       positionStrategy={positionStrategy}
       renderTrigger={renderTrigger}
       onOpenChange={onOpenChange}
+      contentKey={options}
     >
       {({ close }) => {
         let lastGroup: string | undefined;
