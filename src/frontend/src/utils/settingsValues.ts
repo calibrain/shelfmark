@@ -9,6 +9,9 @@ export type SettingsValues = Record<string, Record<string, unknown>>;
  */
 export const SECRET_PLACEHOLDER = '********';
 
+/** Set by the server on a table row whose secret cell is saved but was not sent. */
+export const SAVED_SECRET_FLAG = '_hasSavedSecret';
+
 type ValueBearingField = Exclude<
   SettingsField,
   { type: 'ActionButton' } | { type: 'HeadingField' } | { type: 'CustomComponentField' }
@@ -84,6 +87,24 @@ export function getRestartRequiredFieldKeys(
     .map((field) => field.key);
 }
 
+/** A submitted table as the server reads it back: a removed secret is blank and unflagged. */
+function asSavedRows(value: unknown): unknown {
+  if (!Array.isArray(value)) {
+    return value;
+  }
+
+  return value.map((row: Record<string, unknown>) => {
+    if (row[SAVED_SECRET_FLAG] !== true || !Object.values(row).includes(null)) {
+      return row;
+    }
+    return Object.fromEntries(
+      Object.entries(row)
+        .filter(([key]) => key !== SAVED_SECRET_FLAG)
+        .map(([key, cell]) => [key, cell ?? '']),
+    );
+  });
+}
+
 export function settingsTabMatchesSavedValues(
   tabName: string,
   tabs: SettingsTab[],
@@ -101,14 +122,23 @@ export function settingsTabMatchesSavedValues(
       continue;
     }
 
-    // Passwords are intentionally not returned by the backend, so they
-    // cannot be verified from a follow-up fetch.
+    const expected = expectedValues[field.key];
+
+    // Passwords are intentionally not returned by the backend, so only a removal
+    // can be verified from a follow-up fetch.
     if (field.type === 'PasswordField') {
+      if (expected === null) {
+        if (field.hasValue !== false) {
+          return false;
+        }
+        verifiedFieldCount += 1;
+      }
       continue;
     }
 
     verifiedFieldCount += 1;
-    if (JSON.stringify(getFieldValue(field)) !== JSON.stringify(expectedValues[field.key])) {
+    const submitted = field.type === 'TableField' ? asSavedRows(expected) : expected;
+    if (JSON.stringify(getFieldValue(field)) !== JSON.stringify(submitted)) {
       return false;
     }
   }
@@ -204,4 +234,60 @@ export function mergeFetchedSettingsWithDirtyValues(
   }
 
   return mergedValues;
+}
+
+function getStringValue(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function getStringArrayValue(value: unknown): string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string') ? value : [];
+}
+
+function getBooleanValue(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+export function getNextOidcScopes(
+  tabValues: Record<string, unknown>,
+  changedKey: string,
+  changedValue: unknown,
+): string[] | null {
+  const currentScopes = getStringArrayValue(tabValues['OIDC_SCOPES']);
+  const groupClaim = getStringValue(tabValues['OIDC_GROUP_CLAIM'], 'groups');
+  const nextUseAdmin =
+    changedKey === 'OIDC_USE_ADMIN_GROUP'
+      ? changedValue
+      : getBooleanValue(tabValues['OIDC_USE_ADMIN_GROUP']);
+  const nextRequestScope =
+    changedKey === 'OIDC_REQUEST_GROUP_SCOPE'
+      ? changedValue
+      : getBooleanValue(tabValues['OIDC_REQUEST_GROUP_SCOPE'], true);
+
+  if (
+    (changedKey === 'OIDC_USE_ADMIN_GROUP' || changedKey === 'OIDC_REQUEST_GROUP_SCOPE') &&
+    typeof changedValue === 'boolean'
+  ) {
+    if (nextUseAdmin === true && nextRequestScope === true) {
+      return groupClaim && !currentScopes.includes(groupClaim)
+        ? [...currentScopes, groupClaim]
+        : null;
+    }
+    return groupClaim && currentScopes.includes(groupClaim)
+      ? currentScopes.filter((s) => s !== groupClaim)
+      : null;
+  }
+
+  if (changedKey === 'OIDC_GROUP_CLAIM' && typeof changedValue === 'string') {
+    if (nextUseAdmin !== true || nextRequestScope !== true) {
+      return null;
+    }
+    const newScopes = currentScopes.filter((s) => s !== groupClaim);
+    if (changedValue && !newScopes.includes(changedValue)) {
+      newScopes.push(changedValue);
+    }
+    return newScopes;
+  }
+
+  return null;
 }

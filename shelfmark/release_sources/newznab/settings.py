@@ -13,6 +13,7 @@ from shelfmark.core.settings_registry import (
     TextField,
     register_settings,
 )
+from shelfmark.core.table_secrets import SecretColumn
 from shelfmark.core.utils import normalize_http_url
 
 
@@ -66,6 +67,13 @@ def _test_newznab_connection(current_values: dict[str, Any] | None = None) -> di
         return {"success": success, "message": message}
 
 
+def _indexer_endpoint(url: str) -> str:
+    """The address the Newznab client calls for an indexer URL."""
+    from shelfmark.release_sources.newznab.api import api_endpoint
+
+    return api_endpoint(url)
+
+
 @register_settings(
     name="newznab_config",
     display_name="Newznab",
@@ -91,6 +99,7 @@ def newznab_config_settings() -> list[SettingsField]:
         ),
         TableField(
             key="NEWZNAB_INDEXERS",
+            secret_cells=SecretColumn("api_key", address="url", endpoint=_indexer_endpoint),
             label="Named Indexers",
             description=(
                 "Add each Newznab-compatible indexer separately. The configured name is shown "
@@ -134,6 +143,7 @@ def newznab_config_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="NEWZNAB_API_KEY",
+            bound_to=("NEWZNAB_URL",),
             label="Legacy API Key",
             description="Used only with the legacy Newznab URL",
             required=False,
@@ -141,6 +151,7 @@ def newznab_config_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_newznab",
+            sends=("NEWZNAB_API_KEY",),
             label="Test Connections",
             description="Verify every named indexer, or the legacy connection when the list is empty",
             style="primary",

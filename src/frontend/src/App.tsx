@@ -2751,6 +2751,7 @@ function App() {
               currentStatus={statusForButtonState}
               defaultReleaseSource={config?.default_release_source}
               defaultAudiobookReleaseSource={config?.default_release_source_audiobook}
+              searchAllSources={config?.search_all_release_sources === true}
               onSearchSeries={
                 isBrowseFulfilMode || !canSearchSeriesForBook(activeReleaseBook)
                   ? undefined

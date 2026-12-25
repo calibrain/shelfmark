@@ -1009,11 +1009,11 @@ wheels = [
 
 [[package]]
 name = "publicsuffixlist"
-version = "1.1.2.20261214"
+version = "1.1.2.20261220"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b5/57/e4415599f94b0c753ebf27e5c37b7c49ec5f6f164352e8f377babc622f18/publicsuffixlist-1.1.2.20261214.tar.gz", hash = "sha256:8bfc4e85868b943f532436fbcd75001c4814d3c05392222a25c18f0a118a28c6", size = 110799, upload-time = "2026-12-14T18:57:58.088Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/b9/e7363810687ff706586de517af550433f9cdfceb19fd0dbe441669908afb/publicsuffixlist-1.1.2.20261220.tar.gz", hash = "sha256:e2ec84bb6e98e939e339cce835a52ec8adb9f1ecd8281dd12e5268df71563555", size = 111125, upload-time = "2026-12-20T09:14:08.348Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/df/9373e22948a608e82cf5b527173480e1b88b2976519ae03a4c7e005aa258/publicsuffixlist-1.1.2.20261214-py3-none-any.whl", hash = "sha256:92455761f1b7acf1eef6aed9403b97285c5f27f0dba678fa0caf18aad2ab4ca7", size = 113643, upload-time = "2026-12-14T18:57:56.849Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/12/4f9eddf8ff21ae294eede117b9fb9caafe8da0adc13eb77c7ee97caf10aa/publicsuffixlist-1.1.2.20261220-py3-none-any.whl", hash = "sha256:abe4a63bd99750e2177c05a00735acec5a3db1e23b3dfaa3b414e05b75af7e6e", size = 113972, upload-time = "2026-12-20T09:14:07.076Z" },
 ]
 
 [[package]]
@@ -1623,7 +1623,7 @@ requires-dist = [
     { name = "httpx", extras = ["http2", "socks"], specifier = ">=0.29.0" },
     { name = "joserfc", specifier = ">=1.8.0" },
     { name = "psutil" },
-    { name = "publicsuffixlist", specifier = ">=1.1.2.20261214" },
+    { name = "publicsuffixlist", specifier = ">=1.1.2.20261220" },
     { name = "pyautogui", marker = "extra == 'browser'" },
     { name = "python-socketio" },
     { name = "python-xlib", marker = "extra == 'browser'" },

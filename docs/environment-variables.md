@@ -459,6 +459,7 @@ Audiobook formats to include in search results. ZIP/RAR archives are extracted a
 | `METADATA_PROVIDER_COMBINED` | Metadata provider for combined mode searches. Uses the book provider if not set. | string (choice) | _empty string_ |
 | `DEFAULT_RELEASE_SOURCE` | The release source tab to open by default in the release modal for books. Leave unset to use the first available source. | string (choice) | _empty string_ |
 | `DEFAULT_RELEASE_SOURCE_AUDIOBOOK` | The release source tab to open by default in the release modal for audiobooks. Uses the book release source if not set. | string (choice) | _empty string_ |
+| `SEARCH_ALL_RELEASE_SOURCES` | Start searching every release source when the release modal opens, instead of when its tab is opened. Tabs are ready sooner, but every enabled source is searched for each book you open. | boolean | `false` |
 | `SHOW_SERIES_COLUMN` | Series name and number, for books and audiobooks. Filled in for MyAnonamouse results from Prowlarr when a MAM session ID is set in the Prowlarr settings. | boolean | `true` |
 | `SHOW_NARRATOR_COLUMN` | Audiobooks only. Filled in for MyAnonamouse results from Prowlarr when a MAM session ID is set in the Prowlarr settings. | boolean | `true` |
 | `SHOW_BITRATE_COLUMN` | Audiobooks only. AudiobookBay lists it for most releases. In Prowlarr results it needs a MAM session ID and is read from the MyAnonamouse uploader's tags, so some releases won't have one. Other Prowlarr indexers fill it only if they report a bitrate attribute, which most don't. | boolean | `true` |
@@ -581,6 +582,15 @@ The release source tab to open by default in the release modal for audiobooks. U
 - **Type:** string (choice)
 - **Default:** _empty string_
 - **Options:** `""` (Use book release source)
+
+#### `SEARCH_ALL_RELEASE_SOURCES`
+
+**Search All Release Sources at Once**
+
+Start searching every release source when the release modal opens, instead of when its tab is opened. Tabs are ready sooner, but every enabled source is searched for each book you open.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `SHOW_SERIES_COLUMN`
 
@@ -994,10 +1004,12 @@ How long to keep completed/failed downloads in the queue display.
 | `OIDC_DISCOVERY_URL` | OpenID Connect discovery endpoint URL. Usually ends with /.well-known/openid-configuration. | string | _none_ |
 | `OIDC_CLIENT_ID` | OAuth2 client ID from your identity provider. | string | _none_ |
 | `OIDC_CLIENT_SECRET` | OAuth2 client secret from your identity provider. | string (secret) | _none_ |
-| `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization. | string (comma-separated) | `openid,email,profile` |
+| `OIDC_SCOPES` | OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled. | string (comma-separated) | `openid,email,profile` |
 | `OIDC_GROUP_CLAIM` | The name of the claim in the ID token that contains user groups. | string | `groups` |
+| `OIDC_DISPLAY_NAME_CLAIM` | The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing. | string | `name` |
 | `OIDC_ADMIN_GROUP` | Users in this group will be given admin access (if enabled below). Leave empty to use database roles only. | string | _empty string_ |
 | `OIDC_USE_ADMIN_GROUP` | When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles. | boolean | `true` |
+| `OIDC_REQUEST_GROUP_SCOPE` | Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is already listed in Scopes, remove it there too. | boolean | `true` |
 | `OIDC_AUTO_PROVISION` | Automatically create a user account on first OIDC login. When disabled, users must be pre-created by an admin. | boolean | `true` |
 | `OIDC_BUTTON_LABEL` | Custom label for the OIDC sign-in button on the login page. | string | _empty string_ |
 
@@ -1094,7 +1106,7 @@ OAuth2 client secret from your identity provider.
 
 **Scopes**
 
-OAuth2 scopes to request from the identity provider. Managed automatically: includes essential scopes and the group claim when using admin group authorization.
+OAuth2 scopes to request from the identity provider. Essential scopes are always included, and the group claim is added automatically when admin group authorization and Request Group Claim as Scope are enabled.
 
 - **Type:** string (comma-separated)
 - **Default:** `openid,email,profile`
@@ -1107,6 +1119,15 @@ The name of the claim in the ID token that contains user groups.
 
 - **Type:** string
 - **Default:** `groups`
+
+#### `OIDC_DISPLAY_NAME_CLAIM`
+
+**Display Name Claim**
+
+The name of the claim in the ID token or userinfo response to use for the user's display name. Falls back to the standard 'name' claim if missing.
+
+- **Type:** string
+- **Default:** `name`
 
 #### `OIDC_ADMIN_GROUP`
 
@@ -1122,6 +1143,15 @@ Users in this group will be given admin access (if enabled below). Leave empty t
 **Use Admin Group for Authorization**
 
 When enabled, users in the Admin Group are granted admin access. When disabled, admin access is determined solely by database roles.
+
+- **Type:** boolean
+- **Default:** `true`
+
+#### `OIDC_REQUEST_GROUP_SCOPE`
+
+**Request Group Claim as Scope**
+
+Automatically request the Group Claim Name as an OAuth2 scope when admin group authorization is enabled. Disable if your provider returns the group claim without accepting it as a scope (e.g. Tailscale tsidp). If the claim is already listed in Scopes, remove it there too.
 
 - **Type:** boolean
 - **Default:** `true`
@@ -1152,7 +1182,7 @@ Custom label for the OIDC sign-in button on the login page.
 |----------|-------------|------|---------|
 | `HARDCOVER_SYNC_ENABLED` | Periodically sync the selected Hardcover shelves into requests. | boolean | `false` |
 | `HARDCOVER_SYNC_TOKEN` | Bearer token for your Hardcover account. Leave blank to reuse the token from the Hardcover metadata provider. Each user can connect their own account instead, in which case their shelf syncs to requests they own and this token is the fallback for everyone else. | string (secret) | _none_ |
-| `HARDCOVER_SYNC_STATUSES` | Which Hardcover reading shelf to pull from. | string (choice) | `1` |
+| `HARDCOVER_SYNC_STATUSES` | Which Hardcover reading shelves to pull from. A book on several of them is requested once. With none selected, Want to Read is synced. As an environment variable, a comma-separated list of ids: 1,2,3. | string (comma-separated) | `1` |
 | `HARDCOVER_SYNC_CONTENT_TYPE` | Content type for synced requests. "Ebooks and audiobooks" creates one request of each per shelf book; every request is checked against its own library and downloaded with its own format guard and source priority. | string (choice) | `audiobook` |
 | `HARDCOVER_SYNC_INTERVAL` | How often the scheduled sync runs (minimum 1 minute). | number | `6` |
 | `HARDCOVER_SYNC_INTERVAL_UNIT` | Whether the sync interval is measured in minutes or hours. | string (choice) | `hours` |
@@ -1194,11 +1224,10 @@ Bearer token for your Hardcover account. Leave blank to reuse the token from the
 
 **Shelves to sync**
 
-Which Hardcover reading shelf to pull from.
+Which Hardcover reading shelves to pull from. A book on several of them is requested once. With none selected, Want to Read is synced. As an environment variable, a comma-separated list of ids: 1,2,3.
 
-- **Type:** string (choice)
+- **Type:** string (comma-separated)
 - **Default:** `1`
-- **Options:** `1` (Want to Read), `2` (Currently Reading), `3` (Read), `5` (Did Not Finish)
 
 #### `HARDCOVER_SYNC_CONTENT_TYPE`
 
@@ -2473,6 +2502,7 @@ How long to keep cached search results before they expire.
 | `NZBGET_PASSWORD` | NZBGet control password | string (secret) | _none_ |
 | `NZBGET_CATEGORY` | Category to assign to book downloads in NZBGet | string | `Books` |
 | `NZBGET_CATEGORY_AUDIOBOOK` | Category for audiobook downloads. Leave empty to use the book category. | string | _empty string_ |
+| `NZBGET_USER_AGENT` | Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default. | string | _empty string_ |
 | `SABNZBD_URL` | URL of your SABnzbd instance | string | _none_ |
 | `SABNZBD_API_KEY` | Found in SABnzbd: Config > General > API Key | string (secret) | _none_ |
 | `SABNZBD_CATEGORY` | Category to assign to book downloads in SABnzbd | string | `books` |
@@ -2993,6 +3023,15 @@ Category for audiobook downloads. Leave empty to use the book category.
 - **Type:** string
 - **Default:** _empty string_
 
+#### `NZBGET_USER_AGENT`
+
+**Custom User-Agent**
+
+Optional User-Agent for NZBGet RPC and NZB fetch requests. Leave blank for the default.
+
+- **Type:** string
+- **Default:** _empty string_
+
 #### `SABNZBD_URL`
 
 **SABnzbd URL**
@@ -3234,6 +3273,7 @@ Enable Databáze knih as a metadata provider for book searches
 |----------|-------------|------|---------|
 | `DNB_ENABLED` | Enable DNB as a metadata provider for book searches | boolean | `false` |
 | `DNB_DEFAULT_SORT` | Default sort order for DNB search results. | string (choice) | `relevance` |
+| `DNB_OPENLIBRARY_COVERS` | Look up missing covers by ISBN in Open Library for DNB results (Open Library covers API limit: 100 requests per 5 minutes per IP). | boolean | `false` |
 | `DNB_USE_BOOK_LANGUAGES` | Filter DNB results by Default Book Languages: each user's own setting, else the system default. DNB also catalogs translations into many other languages. | boolean | `true` |
 
 <details>
@@ -3257,6 +3297,15 @@ Default sort order for DNB search results.
 - **Type:** string (choice)
 - **Default:** `relevance`
 - **Options:** `relevance` (Most relevant), `newest` (Newest), `oldest` (Oldest)
+
+#### `DNB_OPENLIBRARY_COVERS`
+
+**Use Open Library covers**
+
+Look up missing covers by ISBN in Open Library for DNB results (Open Library covers API limit: 100 requests per 5 minutes per IP).
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `DNB_USE_BOOK_LANGUAGES`
 

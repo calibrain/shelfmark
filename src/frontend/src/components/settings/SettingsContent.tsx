@@ -219,6 +219,15 @@ const renderField = (
           value={toStringValue(value, field.value)}
           onChange={onChange}
           disabled={isDisabled}
+          removal={
+            field.hasValue
+              ? {
+                  pending: value === null,
+                  onRemove: () => onChange(null),
+                  onUndo: () => onChange(''),
+                }
+              : undefined
+          }
         />
       );
     case 'NumberField':

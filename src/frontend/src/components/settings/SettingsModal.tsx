@@ -8,6 +8,7 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useMountEffect } from '../../hooks/useMountEffect';
 import { useSettings } from '../../hooks/useSettings';
 import { getAdminSettingsOverridesSummary, getSettingsTab } from '../../services/api';
+import { getNextOidcScopes } from '../../utils/settingsValues';
 import { SettingsContent } from './SettingsContent';
 import { SettingsHeader } from './SettingsHeader';
 import { SettingsSidebar } from './SettingsSidebar';
@@ -19,18 +20,6 @@ interface SettingsModalProps {
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onSettingsSaved?: () => void;
   onRefreshAuth?: () => Promise<void>;
-}
-
-function getStringValue(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
-}
-
-function getStringArrayValue(value: unknown): string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string') ? value : [];
-}
-
-function getBooleanValue(value: unknown): boolean {
-  return typeof value === 'boolean' ? value : false;
 }
 
 export const SettingsModal = ({
@@ -305,32 +294,9 @@ const SettingsModalSession = ({
       updateValue(selectedTab, key, value);
 
       if (selectedTab === 'security') {
-        const tabValues = values[selectedTab] || {};
-        const currentScopes = getStringArrayValue(tabValues['OIDC_SCOPES']);
-
-        if (key === 'OIDC_USE_ADMIN_GROUP') {
-          const groupClaim = getStringValue(tabValues['OIDC_GROUP_CLAIM'], 'groups');
-          if (value === true && !currentScopes.includes(groupClaim)) {
-            updateValue(selectedTab, 'OIDC_SCOPES', [...currentScopes, groupClaim]);
-          } else if (value === false && currentScopes.includes(groupClaim)) {
-            updateValue(
-              selectedTab,
-              'OIDC_SCOPES',
-              currentScopes.filter((s) => s !== groupClaim),
-            );
-          }
-        }
-
-        if (key === 'OIDC_GROUP_CLAIM' && typeof value === 'string') {
-          const useAdminGroup = getBooleanValue(tabValues['OIDC_USE_ADMIN_GROUP']);
-          if (useAdminGroup) {
-            const oldClaim = getStringValue(tabValues['OIDC_GROUP_CLAIM'], 'groups');
-            const newScopes = currentScopes.filter((s) => s !== oldClaim);
-            if (value && !newScopes.includes(value)) {
-              newScopes.push(value);
-            }
-            updateValue(selectedTab, 'OIDC_SCOPES', newScopes);
-          }
+        const nextScopes = getNextOidcScopes(values[selectedTab] || {}, key, value);
+        if (nextScopes !== null) {
+          updateValue(selectedTab, 'OIDC_SCOPES', nextScopes);
         }
       }
     },

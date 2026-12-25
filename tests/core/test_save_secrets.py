@@ -536,3 +536,76 @@ def test_table_restore_and_plain_secret_check_share_one_read(monkeypatch, settin
     stored = json.loads(settings_registry._get_config_file_path("newznab_config").read_text())
     assert stored["NEWZNAB_API_KEY"] == "plain-secret"
     assert stored["NEWZNAB_INDEXERS"][0]["api_key"] == "row-secret"
+
+
+def test_new_discovery_url_with_blank_client_secret_is_not_saved(settings_dir):
+    """The client secret belongs to the provider it was entered for."""
+    import shelfmark.config.security  # noqa: F401 - registers the tab
+
+    stored = {
+        "OIDC_DISCOVERY_URL": "https://id.example/.well-known/openid-configuration",
+        "OIDC_CLIENT_SECRET": "stored-secret",
+    }
+    _store("security", stored)
+    new_url = "https://other.example/.well-known/openid-configuration"
+
+    result = update_settings("security", {"OIDC_DISCOVERY_URL": new_url, "OIDC_CLIENT_SECRET": ""})
+
+    assert result["success"] is False
+    assert "Client Secret" in result["message"]
+    assert _saved_file("security")["OIDC_DISCOVERY_URL"] == stored["OIDC_DISCOVERY_URL"]
+
+    result = update_settings(
+        "security", {"OIDC_DISCOVERY_URL": new_url, "OIDC_CLIENT_SECRET": "new-secret"}
+    )
+
+    assert result["success"] is True
+    assert _saved_file("security")["OIDC_CLIENT_SECRET"] == "new-secret"
+
+
+def test_a_null_password_removes_the_saved_one(settings_dir):
+    result = update_settings("prowlarr_config", {"PROWLARR_API_KEY": None})
+
+    assert result["success"] is True
+    assert _saved_file("prowlarr_config")["PROWLARR_API_KEY"] == ""
+    assert config.get("PROWLARR_API_KEY", "") == ""
+
+
+def test_a_removed_key_does_not_hold_back_a_new_address(settings_dir):
+    """Nothing is left to follow the address, so it saves in one go."""
+    result = update_settings("prowlarr_config", {"PROWLARR_URL": NEW_URL, "PROWLARR_API_KEY": None})
+
+    assert result["success"] is True
+    assert _saved_file("prowlarr_config")["PROWLARR_URL"] == NEW_URL
+    assert _saved_file("prowlarr_config")["PROWLARR_API_KEY"] == ""
+
+
+def test_the_api_says_only_whether_a_password_is_saved(settings_dir):
+    def _key_field():
+        """The serialized Prowlarr key field, as the browser receives it."""
+        tab = settings_registry.serialize_tab(settings_registry.get_settings_tab("prowlarr_config"))
+        return next(field for field in tab["fields"] if field["key"] == "PROWLARR_API_KEY")
+
+    assert (_key_field()["hasValue"], _key_field()["value"]) == (True, "")
+
+    update_settings("prowlarr_config", {"PROWLARR_API_KEY": None})
+
+    assert _key_field()["hasValue"] is False
+
+
+def test_a_test_waits_while_a_removal_is_not_saved(monkeypatch, settings_dir):
+    """The callback reads a blank secret as the saved one, so it must not run yet."""
+    tab = settings_registry.get_settings_tab("prowlarr_config")
+    button = next(field for field in tab.fields if field.key == "test_prowlarr")
+    calls: list[object] = []
+    monkeypatch.setattr(
+        button, "callback", lambda current_values=None: calls.append(current_values)
+    )
+
+    result = settings_registry.execute_action(
+        "prowlarr_config", "test_prowlarr", {"PROWLARR_API_KEY": None}
+    )
+
+    assert result["success"] is False
+    assert "Save before testing" in result["message"]
+    assert calls == []

@@ -76,7 +76,7 @@ TextField(
 
 ### PasswordField
 
-Masked input for sensitive values (API keys, passwords). Values are never echoed back to the frontend.
+Masked input for sensitive values (API keys, passwords). Values are never echoed back to the frontend; it only learns that one is saved. Saving an empty value keeps the saved one, and saving `null` removes it. A Test that sends a value marked for removal is refused until the removal is saved.
 
 ```python
 PasswordField(
@@ -85,6 +85,7 @@ PasswordField(
     description="Your secret API key",
     placeholder="sk-...",
     required=True,
+    bound_to=("MY_PLUGIN_URL",),  # The address fields the secret belongs to, or ()
 )
 ```
 
@@ -208,15 +209,22 @@ TableField(
 )
 ```
 
-A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the plugin has to declare it in `TABLE_SECRET_COLUMNS` in `shelfmark/core/table_secrets.py` together with the column the row is matched by (usually the address the secret belongs to). A row is matched on that address, and its other cells decide between saved rows that share one; position decides only when every row keeps its address and other cells, in the same order:
+A column with `"type": "password"` is blank in the settings API response, and its value is restored from the saved row on a save or a Test, so the table has to declare it with `secret_cells`, naming the column and the column the row is matched by (usually the address the secret belongs to). The declaration is on the field, not in `columns`, because the columns are sent to the frontend. A `null` cell removes the saved value; a row that has one is flagged `_hasSavedSecret` in the response, and the flag is never stored. A row is matched on that address, and its other cells decide between saved rows that share one; position decides only when every row keeps its address and other cells, in the same order:
 
 ```python
-TABLE_SECRET_COLUMNS = {
-    "MY_PLUGIN_CONNECTIONS": ("api_key", "url"),
-}
+from shelfmark.core.table_secrets import SecretColumn
+
+TableField(
+    key="MY_PLUGIN_CONNECTIONS",
+    label="Connections",
+    columns=_connection_columns,
+    secret_cells=SecretColumn("api_key", address="url"),
+)
 ```
 
-A column that holds a URL carrying its own credential, such as an Apprise route URL, goes in `TABLE_CREDENTIAL_URL_COLUMNS` instead; on read its credential is replaced by `(removed)`, and an unchanged masked value is restored from the saved URL. The credential is the parts Apprise treats as private, plus the values of its custom header, query and payload parameters (`+`, `-` and `:` parameter names). A blank or masked cell is only ever filled from a saved row with the same address (or mask); the other cells only decide between saved rows that share it, so a saved secret cannot follow a row to a new address. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is listed.
+If the client treats two spellings of an address as the same one, pass `endpoint=`, a function returning the address it calls.
+
+A column that holds a URL carrying its own credential, such as an Apprise route URL, is declared with `secret_cells=CredentialUrlColumn("url")` instead; on read its credential is replaced by `(removed)`, and an unchanged masked value is restored from the saved URL. The credential is the parts Apprise treats as private, plus the values of its custom header, query and payload parameters (`+`, `-` and `:` parameter names). A blank or masked cell is only ever filled from a saved row with the same address (or mask); the other cells only decide between saved rows that share it, so a saved secret cannot follow a row to a new address. The coverage test in `tests/core/test_table_secrets.py` fails until a new password-type column is declared.
 
 ### ActionButton
 
@@ -229,6 +237,7 @@ ActionButton(
     description="Test the API connection",
     style="primary",  # "default", "primary", or "danger"
     callback=my_callback_fn,  # Function to execute
+    sends=("MY_PLUGIN_API_KEY",),  # Password fields the action sends, or ()
 )
 
 
@@ -251,7 +260,9 @@ def my_callback_fn(current_values: dict):
     ...
 ```
 
-A Test action that sends a stored secret to an address taken from a settings field must be listed in `ACTION_SECRET_DESTINATIONS` in `shelfmark/core/action_secrets.py`, pairing the secret with every address field the callback reads. A secret sent only to a host fixed in code goes in `FIXED_DESTINATION_SECRETS` instead, and a password field that no action sends goes in `NOT_SENT_BY_ACTIONS`. The coverage test fails until every password field on a tab with an action that receives the form values is in one of the three. It does not check address fields: a callback that starts reading a new address field must add that field to its map entry. A second test fails until every such action on a tab with a password field is either in `ACTION_SECRET_DESTINATIONS` or listed, with its reason, in `ACTIONS_WITHOUT_SECRETS` in `tests/core/test_action_secrets.py`. An address field the request leaves out is unchanged. One it sends counts as changed when its trimmed value, without a trailing slash, differs from the saved one; a checkbox counts as unchanged only when the request sends a real boolean equal to the saved value, or to the field default when nothing is saved; a number field (the SMTP port) compares as the whole number `int()` reads from it, so `587.5` and `"0587"` are port 587, while a value `int()` cannot read, such as `"587.5"` or a boolean, compares as text; a choice field compares without regard to case. Saving the tab, in the settings or in onboarding, checks the same pairs against the saved settings files, not the settings cache: a save that changes a paired address and leaves its stored secret blank is refused, and so is a save whose saved file cannot be read, because the check cannot tell which secret it would keep.
+A stored secret is kept from following a new address by two declarations. Each `PasswordField` names the address fields it belongs to in `bound_to`, every one the callbacks read, or `()` when it goes only to a host fixed in code or no action sends it. Each `ActionButton` that takes the form values names the password fields it sends in `sends`, or `()` when it sends none. The tests fail until every password field has `bound_to` and every such action on a tab with a password field has `sends`. They do not check the address fields: a callback that starts reading a new one must add it to `bound_to`.
+
+An address field the request leaves out is unchanged. One it sends counts as changed when its trimmed value, without a trailing slash, differs from the saved one; a checkbox counts as unchanged only when the request sends a real boolean equal to the saved value, or to the field default when nothing is saved; a number field (the SMTP port) compares as the whole number `int()` reads from it, so `587.5` and `"0587"` are port 587, while a value `int()` cannot read, such as `"587.5"` or a boolean, compares as text; a choice field compares without regard to case. Saving the tab, in the settings or in onboarding, checks the same declarations against the saved settings files, not the settings cache: a save that changes a bound address and leaves its stored secret blank is refused, and so is a save whose saved file cannot be read, because the check cannot tell which secret it would keep.
 
 The decorator calls your settings function as soon as the module is imported, so define the callback above `@register_settings`, not below it.
 

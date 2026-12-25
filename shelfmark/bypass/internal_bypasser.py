@@ -829,6 +829,40 @@ async def _bypass(
     return False
 
 
+_BROWSER_LOG_RETENTION = 10
+
+
+def _create_browser_log() -> Path | None:
+    """Reserve a unique log; diagnostics must never prevent startup."""
+    try:
+        # Resolved once, so creating and pruning cannot disagree about which directory.
+        log_dir = LOG_DIR.resolve()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        fd, filename = tempfile.mkstemp(prefix="chrome_browser-", suffix=".log", dir=log_dir)
+        os.close(fd)
+    except OSError:
+        logger.warning("Could not create Chromium debug log; continuing without file logging")
+        return None
+
+    path = Path(filename)
+    try:
+        # lstat excludes symlinks without following them. Never prune other app logs.
+        previous = []
+        for candidate in log_dir.glob("chrome_browser-*.log"):
+            if candidate == path:
+                continue
+            info = candidate.lstat()
+            if stat.S_ISREG(info.st_mode):
+                previous.append((info.st_mtime_ns, candidate.name, candidate))
+        previous.sort(reverse=True)
+        for _, _, candidate in previous[_BROWSER_LOG_RETENTION - 1 :]:
+            candidate.unlink()
+    except OSError:
+        logger.warning("Could not prune Chromium debug logs; retention is best effort")
+    logger.debug("Chromium debug log for this launch: %s", path)
+    return path
+
+
 def _get_browser_args() -> list[str]:
     """Build extra Chrome arguments."""
     arguments = [
@@ -844,9 +878,9 @@ def _get_browser_args() -> list[str]:
     ]
 
     if app_config.get("DEBUG", False):
-        arguments.extend(
-            ["--enable-logging", "--v=1", "--log-file=" + str(LOG_DIR / "chrome_browser.log")]
-        )
+        log_path = _create_browser_log()
+        if log_path is not None:
+            arguments.extend(["--enable-logging", "--v=1", "--log-file=" + str(log_path)])
 
     return arguments
 

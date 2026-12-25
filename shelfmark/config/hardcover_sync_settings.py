@@ -8,6 +8,7 @@ from shelfmark.core.settings_registry import (
     ActionButton,
     CheckboxField,
     HeadingField,
+    MultiSelectField,
     NumberField,
     OrderableListField,
     PasswordField,
@@ -113,6 +114,8 @@ def hardcover_sync_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="HARDCOVER_SYNC_TOKEN",
+            # Sync now runs from saved settings; the token never travels with the request.
+            bound_to=(),
             label="Hardcover API Token",
             description=(
                 "Bearer token for your Hardcover account. Leave blank to reuse the "
@@ -123,12 +126,16 @@ def hardcover_sync_settings() -> list[SettingsField]:
             placeholder="Reuses metadata provider token if blank",
             user_overridable=True,
         ),
-        SelectField(
+        MultiSelectField(
             key="HARDCOVER_SYNC_STATUSES",
             label="Shelves to sync",
-            description="Which Hardcover reading shelf to pull from.",
+            description=(
+                "Which Hardcover reading shelves to pull from. A book on several of them is "
+                "requested once. With none selected, Want to Read is synced. As an environment "
+                "variable, a comma-separated list of ids: 1,2,3."
+            ),
             options=_status_options,
-            default="1",
+            default=["1"],
         ),
         SelectField(
             key="HARDCOVER_SYNC_CONTENT_TYPE",
@@ -321,6 +328,7 @@ def hardcover_sync_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="sync_now_admin",
+            sends=(),
             label="Sync (admin)",
             description=(
                 "Sync the admins' Hardcover accounts (and the token above) now, then "
@@ -331,6 +339,7 @@ def hardcover_sync_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="sync_now",
+            sends=(),
             label="Sync (all)",
             description=(
                 "Sync every connected account now, admins' and users', then run "

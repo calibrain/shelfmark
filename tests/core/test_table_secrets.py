@@ -21,8 +21,8 @@ from shelfmark.core.settings_registry import (
 )
 from shelfmark.core.table_secrets import (
     MASK,
-    TABLE_CREDENTIAL_URL_COLUMNS,
-    TABLE_SECRET_COLUMNS,
+    CredentialUrlColumn,
+    SecretColumn,
     mask_credential_url,
     mask_table_value,
     restore_table_value,
@@ -212,17 +212,24 @@ def test_mask_table_value_returns_new_rows():
         {"name": "Geek", "url": "https://api.nzbgeek.info", "api_key": "stored-key"},
     ]
 
-    masked = mask_table_value("NEWZNAB_INDEXERS", rows)
+    masked = mask_table_value(_cells("NEWZNAB_INDEXERS"), rows)
 
-    assert masked == [{"name": "Geek", "url": "https://api.nzbgeek.info", "api_key": ""}]
+    assert masked == [
+        {
+            "name": "Geek",
+            "url": "https://api.nzbgeek.info",
+            "api_key": "",
+            "_hasSavedSecret": True,
+        }
+    ]
     assert rows[0]["api_key"] == "stored-key"
     assert masked is not rows and masked[0] is not rows[0]
 
 
 def test_mask_table_value_ignores_other_and_non_list_values():
-    assert mask_table_value("SOME_OTHER_TABLE", [{"api_key": "x"}]) == [{"api_key": "x"}]
-    assert mask_table_value("NEWZNAB_INDEXERS", None) is None
-    assert mask_table_value("NEWZNAB_INDEXERS", "text") == "text"
+    assert mask_table_value(_cells("SOME_OTHER_TABLE"), [{"api_key": "x"}]) == [{"api_key": "x"}]
+    assert mask_table_value(_cells("NEWZNAB_INDEXERS"), None) is None
+    assert mask_table_value(_cells("NEWZNAB_INDEXERS"), "text") == "text"
 
 
 # --------------------------------------------------------------------------- #
@@ -237,7 +244,12 @@ def test_serialize_newznab_table_blanks_the_api_key(monkeypatch):
     serialized = serialize_field(_field("NEWZNAB_INDEXERS"), "newznab_config", include_value=True)
 
     assert serialized["value"] == [
-        {"name": "NZBGeek", "url": "https://api.nzbgeek.info", "api_key": ""}
+        {
+            "name": "NZBGeek",
+            "url": "https://api.nzbgeek.info",
+            "api_key": "",
+            "_hasSavedSecret": True,
+        }
     ]
     assert stored[0]["api_key"] == "stored-key"
 
@@ -718,7 +730,7 @@ def test_custom_param_value_is_masked(url, secret):
     assert secret.lower() not in masked.lower()
     assert secret.lower() not in unquote(masked).lower()
     assert MASK in masked
-    assert secret in stored_table_secrets("ADMIN_NOTIFICATION_ROUTES", [{"url": url}])
+    assert secret in stored_table_secrets(_cells("ADMIN_NOTIFICATION_ROUTES"), [{"url": url}])
 
 
 def test_serialize_hides_a_custom_authorization_header(monkeypatch):
@@ -886,11 +898,11 @@ def test_newznab_test_result_scrubs_the_plus_encoded_key(monkeypatch):
 def test_stored_keys_are_stripped_for_scrubbing():
     """The Newznab source trims the cell, so the scrub list holds the trimmed key."""
     secrets = stored_table_secrets(
-        "NEWZNAB_INDEXERS",
+        _cells("NEWZNAB_INDEXERS"),
         [{"name": "S", "url": "https://x.example", "api_key": " kA "}],
     )
     blank = stored_table_secrets(
-        "NEWZNAB_INDEXERS",
+        _cells("NEWZNAB_INDEXERS"),
         [{"name": "S", "url": "https://x.example", "api_key": "  "}],
     )
 
@@ -979,18 +991,18 @@ def test_unmatched_dict_route_body_is_refused(monkeypatch):
 
 
 def test_restore_table_value_passes_through_other_keys_and_non_lists():
-    assert restore_table_value("SOME_OTHER_TABLE", [{"a": 1}], []) == ([{"a": 1}], None)
-    assert restore_table_value("NEWZNAB_INDEXERS", "text", []) == ("text", None)
-    assert restore_table_value("NEWZNAB_INDEXERS", {"url": "https://x"}, []) == (
+    assert restore_table_value(_cells("SOME_OTHER_TABLE"), [{"a": 1}], []) == ([{"a": 1}], None)
+    assert restore_table_value(_cells("NEWZNAB_INDEXERS"), "text", []) == ("text", None)
+    assert restore_table_value(_cells("NEWZNAB_INDEXERS"), {"url": "https://x"}, []) == (
         {"url": "https://x"},
         None,
     )
-    assert restore_table_value("ADMIN_NOTIFICATION_ROUTES", "text", []) == ("text", None)
+    assert restore_table_value(_cells("ADMIN_NOTIFICATION_ROUTES"), "text", []) == ("text", None)
 
 
 def test_stored_table_secrets_lists_keys_and_url_credentials():
     secrets = stored_table_secrets(
-        "ADMIN_NOTIFICATION_ROUTES",
+        _cells("ADMIN_NOTIFICATION_ROUTES"),
         [
             {"event": ["all"], "url": "discord://1234567890/AbCdEfToken"},
             {"event": ["all"], "url": "ntfys://ntfy.sh/shelfmark"},
@@ -1019,28 +1031,36 @@ def _table_fields() -> list[TableField]:
     ]
 
 
+def _cells(key: str) -> SecretColumn | CredentialUrlColumn | None:
+    """The secret column a registered table declares, None for any other key."""
+    return next((field.secret_cells for field in _table_fields() if field.key == key), None)
+
+
 def test_every_password_column_is_declared():
     """Every password-type column of a table must be declared, and only that one."""
     for field in _table_fields():
         columns = field.columns() if callable(field.columns) else field.columns
         password_columns = {column["key"] for column in columns if column.get("type") == "password"}
-        declared = TABLE_SECRET_COLUMNS.get(field.key)
-        if declared is None:
-            assert password_columns == set(), field.key
+        if isinstance(field.secret_cells, SecretColumn):
+            assert password_columns == {field.secret_cells.column}, field.key
         else:
-            assert password_columns == {declared[0]}, field.key
+            assert password_columns == set(), field.key
 
 
-def test_declared_tables_exist_with_their_columns():
-    tables = {field.key: field for field in _table_fields()}
+def test_declared_columns_exist():
+    declared = [field for field in _table_fields() if field.secret_cells is not None]
 
-    for key, (secret_column, address_column) in TABLE_SECRET_COLUMNS.items():
-        assert key in tables
-        assert {secret_column, address_column} <= set(_column_keys(tables[key]))
-
-    for key, url_column in TABLE_CREDENTIAL_URL_COLUMNS.items():
-        assert key in tables
-        assert url_column in _column_keys(tables[key])
+    assert {field.key for field in declared} == {
+        "NEWZNAB_INDEXERS",
+        "ADMIN_NOTIFICATION_ROUTES",
+        "USER_NOTIFICATION_ROUTES",
+    }
+    for field in declared:
+        cells = field.secret_cells
+        wanted = {cells.column}
+        if isinstance(cells, SecretColumn):
+            wanted.add(cells.address)
+        assert wanted <= set(_column_keys(field)), field.key
 
 
 # --------------------------------------------------------------------------- #
@@ -1529,7 +1549,9 @@ def test_restore_invariant_for_indexer_tables(monkeypatch):
     checked = 0
     for stored in _indexer_stored_tables():
         for incoming in _indexer_incoming_tables():
-            restored, error = restore_table_value("NEWZNAB_INDEXERS", list(incoming), list(stored))
+            restored, error = restore_table_value(
+                _cells("NEWZNAB_INDEXERS"), list(incoming), list(stored)
+            )
             if error is not None:
                 continue
             _check_indexer_restore(stored, incoming, restored)
@@ -1607,7 +1629,7 @@ def test_restore_invariant_for_route_tables(monkeypatch):
         ]
         for incoming in _route_incoming_tables():
             restored, error = restore_table_value(
-                "ADMIN_NOTIFICATION_ROUTES", list(incoming), list(stored)
+                _cells("ADMIN_NOTIFICATION_ROUTES"), list(incoming), list(stored)
             )
             if error is not None:
                 continue
@@ -1878,7 +1900,7 @@ def test_the_address_is_the_url_requests_prepares():
     """Two spellings share an address exactly when they send the same request."""
     from shelfmark.core import table_secrets
 
-    rule = table_secrets._address_endpoint("NEWZNAB_INDEXERS")
+    rule = _cells("NEWZNAB_INDEXERS").endpoint
     assert rule is not None
     addresses = {url: table_secrets._table_address(url, rule) for url in ENDPOINT_SPELLINGS}
     prepared_endpoints = {url: _prepared_client_endpoint(url) for url in ENDPOINT_SPELLINGS}
@@ -1939,3 +1961,38 @@ def test_an_empty_indexer_table_is_left_as_sent(monkeypatch):
 
     assert recorder.built == []
     assert "kSnap" not in str(result)
+
+
+def test_mask_table_value_flags_only_rows_with_a_saved_secret():
+    rows = [{"url": "https://a.example", "api_key": ""}]
+
+    assert mask_table_value(_cells("NEWZNAB_INDEXERS"), rows) == rows
+
+
+@pytest.mark.parametrize("flag", [{}, {"_hasSavedSecret": True}])
+def test_a_null_secret_cell_removes_the_saved_one_and_drops_the_flag(flag):
+    """Holds for an untouched table, where rows are otherwise matched by position."""
+    row = {"name": "Geek", "url": "https://api.nzbgeek.info"}
+    stored = [{**row, "api_key": "stored-key"}]
+
+    restored, error = restore_table_value(
+        _cells("NEWZNAB_INDEXERS"), [{**row, "api_key": None, **flag}], stored
+    )
+
+    assert error is None
+    assert restored == [{**row, "api_key": ""}]
+
+
+def test_removing_one_row_secret_keeps_the_others_in_a_reordered_table():
+    first = {"name": "A", "url": "https://a.example"}
+    second = {"name": "B", "url": "https://b.example"}
+    stored = [{**first, "api_key": "key-a"}, {**second, "api_key": "key-b"}]
+    incoming = [
+        {**second, "api_key": "", "_hasSavedSecret": True},
+        {**first, "api_key": None, "_hasSavedSecret": True},
+    ]
+
+    restored, error = restore_table_value(_cells("NEWZNAB_INDEXERS"), incoming, stored)
+
+    assert error is None
+    assert restored == [{**second, "api_key": "key-b"}, {**first, "api_key": ""}]

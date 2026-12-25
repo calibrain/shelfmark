@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import type { SettingsTab } from '../types/settings';
 import {
+  getNextOidcScopes,
   getRestartRequiredFieldKeys,
   mergeFetchedSettingsWithDirtyValues,
   normalizeDependentSelectValues,
@@ -133,6 +134,37 @@ describe('settings save verification helpers', () => {
   });
 });
 
+const tabWithField = (field: SettingsTab['fields'][number]): SettingsTab[] => [
+  { name: 'source', displayName: 'Source', order: 1, fields: [field] },
+];
+
+const password = (hasValue: boolean) =>
+  tabWithField({ key: 'API_KEY', label: 'API Key', type: 'PasswordField', value: '', hasValue });
+const table = (row: Record<string, unknown>) =>
+  tabWithField({ key: 'ROWS', label: 'Rows', type: 'TableField', value: [row], columns: [] });
+
+describe('settingsTabMatchesSavedValues after a removal', () => {
+  const submitted = { ROWS: [{ url: 'https://a.example', api_key: null, _hasSavedSecret: true }] };
+
+  it('confirms a password removal only once nothing is saved', () => {
+    expect(settingsTabMatchesSavedValues('source', password(false), { API_KEY: null })).toBe(true);
+    expect(settingsTabMatchesSavedValues('source', password(true), { API_KEY: null })).toBe(false);
+  });
+
+  it('confirms a row removal only once the row has no saved secret', () => {
+    const removed = { url: 'https://a.example', api_key: '' };
+
+    expect(settingsTabMatchesSavedValues('source', table(removed), submitted)).toBe(true);
+    expect(
+      settingsTabMatchesSavedValues(
+        'source',
+        table({ ...removed, _hasSavedSecret: true }),
+        submitted,
+      ),
+    ).toBe(false);
+  });
+});
+
 describe('normalizeDependentSelectValues', () => {
   it('clears an invalid child select when its parent changes', () => {
     const fields: SettingsTab['fields'] = [
@@ -245,5 +277,52 @@ describe('normalizeDependentSelectValues', () => {
       REMOTE_TYPE: '',
       REMOTE_REGION: '',
     });
+  });
+});
+
+describe('getNextOidcScopes', () => {
+  const scopes = ['openid', 'email', 'profile'];
+  const tab = (overrides: Record<string, unknown>) => ({
+    OIDC_SCOPES: scopes,
+    OIDC_GROUP_CLAIM: 'groups',
+    ...overrides,
+  });
+
+  it('adds and removes group claim when OIDC_REQUEST_GROUP_SCOPE is enabled', () => {
+    expect(
+      getNextOidcScopes(
+        tab({ OIDC_USE_ADMIN_GROUP: false, OIDC_REQUEST_GROUP_SCOPE: true }),
+        'OIDC_USE_ADMIN_GROUP',
+        true,
+      ),
+    ).toEqual([...scopes, 'groups']);
+    expect(
+      getNextOidcScopes(
+        tab({
+          OIDC_SCOPES: [...scopes, 'groups'],
+          OIDC_USE_ADMIN_GROUP: true,
+          OIDC_REQUEST_GROUP_SCOPE: true,
+        }),
+        'OIDC_REQUEST_GROUP_SCOPE',
+        false,
+      ),
+    ).toEqual(scopes);
+  });
+
+  it('does not add group claim when OIDC_REQUEST_GROUP_SCOPE is disabled', () => {
+    expect(
+      getNextOidcScopes(
+        tab({ OIDC_USE_ADMIN_GROUP: false, OIDC_REQUEST_GROUP_SCOPE: false }),
+        'OIDC_USE_ADMIN_GROUP',
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      getNextOidcScopes(
+        tab({ OIDC_USE_ADMIN_GROUP: true, OIDC_REQUEST_GROUP_SCOPE: false }),
+        'OIDC_GROUP_CLAIM',
+        'roles',
+      ),
+    ).toBeNull();
   });
 });

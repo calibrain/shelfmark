@@ -40,6 +40,7 @@ def test_config_endpoint_uses_user_scope_and_runtime_flags(main_module, client):
         calls.append((key, user_id))
         values = {
             "SHOW_RELEASE_SOURCE_LINKS": False,
+            "SEARCH_ALL_RELEASE_SOURCES": True,
             "SHOW_COMBINED_SELECTOR": False,
             "SEARCH_MODE": "universal",
             "SEARCH_PAGE_TITLE": "Custom Shelfmark",
@@ -69,6 +70,7 @@ def test_config_endpoint_uses_user_scope_and_runtime_flags(main_module, client):
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["show_release_source_links"] is False
+    assert data["search_all_release_sources"] is True
     assert data["show_combined_selector"] is False
     assert data["search_mode"] == "universal"
     assert data["search_page_title"] == "Custom Shelfmark"
@@ -126,6 +128,7 @@ def test_config_endpoint_falls_back_to_audiobook_metadata_provider(main_module, 
 
     assert resp.status_code == 200
     data = resp.get_json()
+    assert data["search_all_release_sources"] is False
     assert data["metadata_sort_options"] == ["audiobook-search-sort"]
     assert data["metadata_search_fields"] == ["audiobook-search-field"]
     assert data["metadata_default_sort"] == "audiobook-search-default"
