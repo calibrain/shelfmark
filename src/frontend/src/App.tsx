@@ -2209,6 +2209,10 @@ function App() {
 
   const handleSearchModeChange = useCallback(
     (nextMode: SearchMode) => {
+      // Re-selecting the active mode must not clear the results.
+      if (nextMode === effectiveSearchMode) {
+        return;
+      }
       resetSearchResultsState();
       setConfig((prev) => (prev ? { ...prev, search_mode: nextMode } : prev));
       if (nextMode !== 'universal') {
@@ -2218,7 +2222,7 @@ function App() {
         .then(() => loadConfig('settings-saved'))
         .catch((err) => console.error('Failed to save search mode:', err));
     },
-    [loadConfig, resetSearchResultsState, setCombinedMode],
+    [effectiveSearchMode, loadConfig, resetSearchResultsState, setCombinedMode],
   );
 
   const handleMetadataProviderChange = useCallback(

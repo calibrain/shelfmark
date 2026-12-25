@@ -722,7 +722,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     );
 
     let metadataProviderLabel = 'Book Metadata Provider';
-    if (combinedSelectionActive) {
+    if (combinedMode) {
       metadataProviderLabel = 'Combined Metadata Provider';
     } else if (contentType === 'audiobook') {
       metadataProviderLabel = 'Audiobook Metadata Provider';
@@ -848,7 +848,9 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                   <button
                     type="button"
                     key={mode}
-                    onClick={() => onSearchModeChange?.(mode)}
+                    onClick={() => {
+                      if (!isActive) onSearchModeChange?.(mode);
+                    }}
                     title={description}
                     className={optionClasses(isActive)}
                   >
@@ -870,7 +872,9 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                     <button
                       type="button"
                       key={provider.value}
-                      onClick={() => onMetadataProviderChange?.(provider.value)}
+                      onClick={() => {
+                        if (!isActive) onMetadataProviderChange?.(provider.value);
+                      }}
                       disabled={provider.disabled}
                       title={provider.description ?? provider.label}
                       className={optionClasses(isActive)}
