@@ -9,6 +9,8 @@ from shelfmark.core.auth_modes import normalize_auth_source
 from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from shelfmark.core.user_db import UserDB
 
 UNSET = object()
@@ -195,13 +197,19 @@ def find_existing_alias_user(
     *,
     auth_source: str,
     alias_base: str,
+    real_names: Collection[str] = (),
 ) -> dict[str, Any] | None:
-    """Return the oldest user of this auth source stored under a collision alias."""
+    """Return the oldest user of this auth source stored under a collision alias.
+
+    ``real_names`` are external usernames that exist in their own right, so a user
+    stored under one of them is that account and not an alias.
+    """
     pattern = re.compile(rf"^{re.escape(alias_base)}(?:_\d+)?$")
     candidates = [
         user
         for user in user_db.list_users()
         if pattern.match(str(user.get("username") or ""))
+        and str(user.get("username") or "") not in real_names
         and normalize_auth_source(user.get("auth_source"), user.get("oidc_subject")) == auth_source
     ]
     if not candidates:

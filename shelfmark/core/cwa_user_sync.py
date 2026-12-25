@@ -245,7 +245,9 @@ def upsert_cwa_user(
     return user, action
 
 
-def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) -> int | None:
+def _keep_refused_cwa_user(
+    user_db: UserDB, username: str, email: str | None, cwa_names: set[str]
+) -> int | None:
     """Return the id of the Shelfmark user a refused CWA account already has, if any.
 
     The user keeps its settings and requests in case the account gets the role back, but not
@@ -269,6 +271,7 @@ def _keep_refused_cwa_user(user_db: UserDB, username: str, email: str | None) ->
             user_db,
             auth_source=AUTH_SOURCE_CWA,
             alias_base=f"{username}{_CWA_ALIAS_SUFFIX}",
+            real_names=cwa_names,
         )
     if user is None:
         return None
@@ -305,6 +308,8 @@ def sync_cwa_users_from_rows(
     updated = 0
     skipped = 0
     active_cwa_user_ids: set[int] = set()
+    rows = list(rows)
+    cwa_names = {str(row[0] or "").strip() for row in rows}
     for username, role_flags, email in rows:
         normalized_username = str(username or "").strip()
         if not normalized_username:
@@ -312,7 +317,9 @@ def sync_cwa_users_from_rows(
 
         if not cwa_role_may_sign_in(role_flags):
             skipped += 1
-            kept_id = _keep_refused_cwa_user(user_db, normalized_username, _normalize_email(email))
+            kept_id = _keep_refused_cwa_user(
+                user_db, normalized_username, _normalize_email(email), cwa_names
+            )
             if kept_id is not None:
                 active_cwa_user_ids.add(kept_id)
             continue

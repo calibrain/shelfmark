@@ -322,3 +322,28 @@ def test_sync_leaves_an_aliased_refused_user_under_its_alias(user_db, role_requi
     sync_cwa_users_from_rows(user_db, [("opds", 0, "")])
 
     assert user_db.get_user(user_id=alias["id"])["username"] == "opds__cwa"
+
+
+def test_sync_does_not_take_a_real_account_for_a_collision_alias(user_db, role_required):
+    other = user_db.create_user(username="opds__cwa", auth_source="cwa")
+
+    sync_cwa_users_from_rows(user_db, [("opds", 0, ""), ("opds__cwa", 2, "")])
+
+    assert user_db.get_user(user_id=other["id"])["username"] == "opds__cwa"
+
+
+@pytest.mark.parametrize(
+    ("local_user", "stored_name"),
+    [
+        ({"username": "me", "email": "reader@example.invalid"}, "me"),
+        ({"username": "reader", "email": "someone@example.invalid"}, "reader__cwa"),
+    ],
+)
+def test_a_session_survives_when_the_local_name_differs(app, user_db, local_user, stored_name):
+    """Linking by email or aliasing must not change the name looked up in app.db."""
+    user_db.create_user(auth_source="builtin", **local_user)
+    client = app.test_client()
+
+    assert _login(client, "reader").status_code == 200
+    assert user_db.get_user(username=stored_name)["auth_source"] == "cwa"
+    assert _signed_in(client)
