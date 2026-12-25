@@ -2275,9 +2275,10 @@ function App() {
         .catch((err) => {
           if (requestSeq === searchModeSeqRef.current) {
             latestSearchModeRef.current = null;
+            // Revert the optimistic choice right away (works offline too), then resync from
+            // the server so a failed save can never leave the toggle stuck on an unsaved mode.
+            setConfig((prev) => (prev ? { ...prev, search_mode: effectiveSearchMode } : prev));
             showToast('Failed to save search mode', 'error');
-            // Resync from the server so the optimistic toggle cannot stay stuck on a mode
-            // that was never saved.
             void loadConfig('settings-saved');
           }
           console.error('Failed to save search mode:', err);
