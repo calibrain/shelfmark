@@ -19,9 +19,9 @@ import {
   type SettingsValues,
 } from '../utils/settingsValues';
 import {
+  THEME_FIELD,
   getStoredThemePreference,
   setThemePreference,
-  THEME_FIELD,
 } from '../utils/themePreference';
 import { useLatestCallback } from './useLatestCallback';
 import { useMountEffect } from './useMountEffect';

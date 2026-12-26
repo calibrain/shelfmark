@@ -4,7 +4,7 @@
 @source '../index.html';
 @source './**/*.{ts,tsx}';
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="oled"], [data-theme="oled"] *, [data-theme="midnight"], [data-theme="midnight"] *));
 
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
@@ -115,6 +115,104 @@
     --hover-row: rgba(255, 255, 255, 0.08);
     --scrollbar-thumb: rgba(255, 255, 255, 0.15);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.25);
+  }
+
+  /* OLED theme: true-black background with near-black surfaces and subtle hairline
+     borders — minimal, high-contrast and power-friendly on OLED screens. */
+  [data-theme='oled'] {
+    color-scheme: dark;
+
+    --background-color: #000000;
+    --text-color: #f2f2f2;
+    --heading-color: #ffffff;
+    --card-background: #0a0a0a;
+    --border-color: #262626;
+    --input-background: #0f0f0f;
+    --loading-overlay: rgba(0, 0, 0, 0.8);
+    --hover-surface: rgba(255, 255, 255, 0.06);
+    --hover-action: rgba(255, 255, 255, 0.1);
+    --hover-row: rgba(255, 255, 255, 0.07);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+  }
+
+  /* Midnight theme: Hermes-inspired deep navy (#000120) with indigo cards, bright
+     Hermes teal main highlights and lavender secondary (Direct/links) highlights. */
+  [data-theme='midnight'] {
+    color-scheme: dark;
+    accent-color: var(--color-emerald-500);
+
+    --background-color: #000120;
+    --text-color: #e7e7f5;
+    --heading-color: #ffffff;
+    --card-background: #1f1f45;
+    --border-color: #30305a;
+    --input-background: #151538;
+    --loading-overlay: rgba(0, 1, 32, 0.78);
+    --hover-surface: rgba(255, 255, 255, 0.06);
+    --hover-action: rgba(255, 255, 255, 0.11);
+    --hover-row: rgba(255, 255, 255, 0.07);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+
+    /* Main highlight (actions / Universal search): bright Hermes teal */
+    --color-emerald-50: #edfbfc;
+    --color-emerald-100: #d2f4f7;
+    --color-emerald-200: #a9eaee;
+    --color-emerald-300: #8ce2e8;
+    --color-emerald-400: #67c8ce;
+    --color-emerald-500: #5cc0c8;
+    --color-emerald-600: #3399a3;
+    --color-emerald-700: #2a7e87;
+    --color-emerald-800: #25666e;
+    --color-emerald-900: #22535a;
+    --color-emerald-950: #102c31;
+    /* Secondary highlight (links / Direct): midnight lavender */
+    --color-sky-50: #f1efff;
+    --color-sky-100: #e4dfff;
+    --color-sky-200: #cdc4ff;
+    --color-sky-300: #b1a3fb;
+    --color-sky-400: #9888f5;
+    --color-sky-500: #826fe8;
+    --color-sky-600: #6d58d9;
+    --color-sky-700: #5b46ba;
+    --color-sky-800: #4b3a96;
+    --color-sky-900: #3f3278;
+    --color-sky-950: #26204d;
+  }
+
+  /* Settings controls/links use Tailwind's sky ramp; keep them Hermes-teal in Midnight
+     while the secondary (Direct/links) ramp stays lavender. */
+  [data-theme='midnight'] [data-settings-surface] {
+    --color-sky-50: #edfbfc;
+    --color-sky-100: #d2f4f7;
+    --color-sky-200: #a9eaee;
+    --color-sky-300: #8ce2e8;
+    --color-sky-400: #67c8ce;
+    --color-sky-500: #5cc0c8;
+    --color-sky-600: #3399a3;
+    --color-sky-700: #2a7e87;
+    --color-sky-800: #25666e;
+    --color-sky-900: #22535a;
+    --color-sky-950: #102c31;
+  }
+
+  /* Sepia theme: warm paper (slightly deeper than ivory, not yellow) for comfortable reading. */
+  [data-theme='sepia'] {
+    color-scheme: light;
+
+    --background-color: #f1ece3;
+    --text-color: #373029;
+    --heading-color: #2a241e;
+    --card-background: #fbf8f2;
+    --border-color: #ddd4c5;
+    --input-background: #fdfbf6;
+    --loading-overlay: rgba(42, 36, 30, 0.5);
+    --hover-surface: rgba(65, 50, 30, 0.06);
+    --hover-action: rgba(65, 50, 30, 0.1);
+    --hover-row: rgba(65, 50, 30, 0.08);
+    --scrollbar-thumb: rgba(65, 50, 30, 0.22);
+    --scrollbar-thumb-hover: rgba(65, 50, 30, 0.36);
   }
 
   /* Global scrollbar styling - thin, subtle, theme-aware */
