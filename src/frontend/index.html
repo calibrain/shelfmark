@@ -2,12 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Shelfmark - Book search and download" />
     <base href="/" data-shelfmark-base />
+
+    <!-- Paint the correct system background before theme-init.js/CSS arrives (no white flash) -->
+    <style>
+      html { background: #f8f8f8; }
+      @media (prefers-color-scheme: dark) {
+        html { background: #000000; }
+      }
+    </style>
 
     <!-- Theme color with media queries for light/dark mode -->
     <meta name="theme-color" content="#f8f8f8" media="(prefers-color-scheme: light)" />
