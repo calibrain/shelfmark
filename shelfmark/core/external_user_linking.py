@@ -59,13 +59,19 @@ def _get_by_subject(
     return None
 
 
-def find_unique_user_by_email(user_db: UserDB, email: str | None) -> dict[str, Any] | None:
-    """Return the unique local user matching an email address, if any."""
+def find_unique_user_by_email(
+    user_db: UserDB, email: str | None, subject_field: str | None = None
+) -> dict[str, Any] | None:
+    """Return the unique user matching an email address and not yet linked to a subject."""
     key = _email_key(_normalize_email(email))
     if not key:
         return None
 
-    matches = [u for u in user_db.list_users() if _email_key(u.get("email")) == key]
+    matches = [
+        u
+        for u in user_db.list_users()
+        if _email_key(u.get("email")) == key and not (subject_field and u.get(subject_field))
+    ]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -87,7 +93,8 @@ def find_external_user_match(
     if by_subject is not None:
         return by_subject, "subject_match"
 
-    by_username = user_db.get_user(username=normalized_username)
+    # A username is not proof of identity, so sources with subjects never match on it.
+    by_username = None if subject_field else user_db.get_user(username=normalized_username)
     if (
         by_username
         and normalize_auth_source(
@@ -99,7 +106,9 @@ def find_external_user_match(
         return by_username, "existing_source_username_match"
 
     if allow_email_link:
-        return find_unique_user_by_email(user_db, normalized_email), "unique_email_match"
+        return find_unique_user_by_email(
+            user_db, normalized_email, subject_field
+        ), "unique_email_match"
     return None, None
 
 

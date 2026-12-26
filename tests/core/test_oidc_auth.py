@@ -276,6 +276,39 @@ class TestProvisionOIDCUser:
         assert user["oidc_subject"] == "sub-456"
         assert user["auth_source"] == "oidc"
 
+    def test_provision_never_reuses_another_subjects_account(self, user_db):
+        """Neither the username nor a verified email hands over a linked account."""
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"username": "alice", "email": "alice@example.com"}
+        alice = provision_oidc_user(user_db, {"oidc_subject": "sub-a", **claims})
+
+        other = provision_oidc_user(
+            user_db, {"oidc_subject": "sub-b", **claims}, allow_email_link=True
+        )
+
+        assert other["id"] != alice["id"]
+        assert user_db.get_user(user_id=alice["id"])["oidc_subject"] == "sub-a"
+
+    def test_provision_links_local_account_when_a_linked_account_has_its_email(self, user_db):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"username": "other", "email": "victor@example.com"}
+        local = user_db.create_user(username="victor", email=claims["email"], password_hash="hash")
+        provision_oidc_user(user_db, {"oidc_subject": "sub-m", **claims})
+
+        user = provision_oidc_user(
+            user_db, {"oidc_subject": "sub-v", **claims}, allow_email_link=True
+        )
+
+        assert user["id"] == local["id"]
+
+    def test_provision_rejects_a_login_without_a_subject(self, user_db):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        with pytest.raises(ValueError, match="no subject"):
+            provision_oidc_user(user_db, {"oidc_subject": "", "username": "alice"})
+
     def test_provision_links_to_existing_user_by_email(self, user_db):
         """When allow_email_link=True and emails match, link to existing local user."""
         from shelfmark.core.oidc_auth import provision_oidc_user
