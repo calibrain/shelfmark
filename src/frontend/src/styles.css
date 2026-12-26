@@ -771,16 +771,3 @@
     }
   }
 }
-
-/* iOS Safari auto-zooms the page when a focused text control has a font-size below 16px.
-   Keep touch-device inputs/selects/textareas at 16px so focusing a field does not zoom the
-   page, while leaving user pinch-zoom fully enabled (no maximum-scale in the viewport). */
-@media (hover: none) and (pointer: coarse) {
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not(
-      [type='file']
-    ),
-  select,
-  textarea {
-    font-size: 16px;
-  }
-}

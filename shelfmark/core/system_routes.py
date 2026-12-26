@@ -143,11 +143,6 @@ def register_system_routes(
             get_frontend_dist(), "favicon.ico", mimetype="image/vnd.microsoft.icon"
         )
 
-    @app.route("/splash/<path:filename>")
-    def splash_image(filename: str) -> Response:
-        """Serve iOS home-screen launch-screen images."""
-        return send_from_directory(get_frontend_dist() / "splash", filename, mimetype="image/png")
-
     @app.route("/api/config", methods=["GET"])
     @login_required
     def api_config() -> Response | tuple[Response, int]:
