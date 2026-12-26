@@ -432,6 +432,28 @@ def test_empty_fetch_page_retries_once(configured, monkeypatch, tmp_path):
     assert len(posts) == 2
 
 
+def test_cancel_during_the_form_post_skips_the_retry(configured, monkeypatch, tmp_path):
+    posts, _downloads = _wire_download(
+        monkeypatch,
+        post_responses=[_FakeResponse("<html></html>"), _FakeResponse(INTERSTITIAL_PAGE)],
+        payload=b"PK" * 10_000,
+    )
+    cancelled = Event()
+    fake_post = _shared_session().post
+
+    def post_then_cancel(*args, **kwargs):
+        response = fake_post(*args, **kwargs)
+        cancelled.set()
+        return response
+
+    monkeypatch.setattr(_shared_session(), "post", post_then_cancel)
+
+    result = op.OceanofPDFProvider().download(_record(), tmp_path / "d.epub", None, cancelled, None)
+
+    assert result is None
+    assert len(posts) == 1
+
+
 def test_download_rejects_an_html_page_served_as_the_file(configured, monkeypatch, tmp_path):
     _wire_download(
         monkeypatch,

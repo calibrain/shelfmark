@@ -429,6 +429,8 @@ class OceanofPDFProvider:
         response.raise_for_status()
         resolved = parse_file_redirect(response.text, response.url or action_url)
         if resolved is None:
+            if cancel_flag and cancel_flag.is_set():
+                return None
             # The site sometimes answers with a 20-byte stub instead of the interstitial.
             # One retry clears it; only log when the retry is empty too.
             logger.info("OceanofPDF download form returned no file link; retrying")
