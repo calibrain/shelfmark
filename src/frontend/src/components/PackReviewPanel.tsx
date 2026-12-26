@@ -23,7 +23,7 @@ interface PackReviewPanelProps {
 }
 
 const inputClassName =
-  'w-full rounded-md border border-(--border-muted) bg-(--bg) px-2 py-1 text-sm text-(--text) focus:border-emerald-500 focus:outline-none';
+  'w-full rounded-md border border-(--border-muted) bg-(--bg) px-2 py-1 text-base text-(--text) md:text-sm focus:border-emerald-500 focus:outline-none';
 
 export const PackReviewPanel = ({
   release,

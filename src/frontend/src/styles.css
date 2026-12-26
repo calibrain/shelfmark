@@ -39,9 +39,10 @@
 /* Fonts */
 @font-face {
   font-family: 'Inter';
-  src: url('./assets/fonts/Inter-Variable.ttf') format('truetype');
+  src: url('./assets/fonts/Inter-Variable.woff2') format('woff2');
   font-weight: 100 900;
-  font-display: swap;
+  /* optional avoids a late font-swap flash/fade on startup; cached visits use Inter immediately */
+  font-display: optional;
   font-style: normal;
 }
 
@@ -768,5 +769,22 @@
       width: 1rem;
       height: 1rem;
     }
+  }
+}
+
+/* iOS WebKit auto-zooms the page when a focused text control computes below 16px
+   (scale = 16 / fontSize; 14px -> ~1.14x). Keep all text controls at >=16px on iOS
+   instead of limiting the viewport with maximum-scale, so pinch-zoom stays available.
+   Component classes also use text-base md:text-sm so desktop keeps its compact sizes;
+   this unlayered rule is the safety net for any field we missed (needs !important to
+   beat utility classes on the element). */
+@supports (-webkit-touch-callout: none) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not(
+      [type='file']
+    ),
+  select,
+  textarea,
+  [contenteditable='true'] {
+    font-size: max(16px, 1rem) !important;
   }
 }

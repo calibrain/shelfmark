@@ -500,7 +500,7 @@ const RejectInlinePanel = ({
         rows={3}
         maxLength={MAX_ADMIN_NOTE_LENGTH}
         placeholder="Optional note shown to the user"
-        className="min-h-[72px] w-full resize-y rounded-md border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-xs focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden"
+        className="min-h-[72px] w-full resize-y rounded-md border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 md:text-xs focus:ring-2 focus:ring-red-500/30 focus:outline-hidden"
         disabled={isSubmitting}
       />
       <div className="flex items-center justify-between">
