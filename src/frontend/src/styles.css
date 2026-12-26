@@ -742,6 +742,13 @@
     .search-initial-state {
       justify-content: flex-start;
       padding-top: 18vh; /* push the search UI toward the upper third */
+      transition: padding-top 200ms ease-out;
+    }
+
+    /* The inline Advanced settings open in normal flow below the bar; lift the initial
+       section under the header while they are expanded so they get the viewport. */
+    .search-initial-state.search-advanced-open {
+      padding-top: 1rem;
     }
 
     .book-card-content {
@@ -839,6 +846,10 @@
 
 /* Respect users who prefer reduced motion: skip the dropdown/entry fade animations. */
 @media (prefers-reduced-motion: reduce) {
+  .search-initial-state {
+    transition: none;
+  }
+
   .animate-fade-in-down,
   .animate-fade-in-up,
   .animate-fade-out-up,

@@ -301,6 +301,22 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       setIsSearchSettingsExpanded(false);
     };
 
+    // On phones the initial search section sits 18vh down the page. While the
+    // Advanced settings section is expanded in the inline context panel, lift just
+    // that section to the top so the extra controls get the available viewport.
+    // The padding-top transition keeps the shift smooth; desktop is untouched.
+    useLayoutEffect(() => {
+      const section = selectorRef.current?.closest<HTMLElement>('#search-section');
+      if (!section) {
+        return undefined;
+      }
+      section.classList.toggle(
+        'search-advanced-open',
+        isOptionsOpen && !isPopover && isSearchSettingsExpanded,
+      );
+      return () => section.classList.remove('search-advanced-open');
+    }, [isOptionsOpen, isPopover, isSearchSettingsExpanded]);
+
     const hasMultipleContentTypes = !allowedContentTypes || allowedContentTypes.length !== 1;
     const showContentTypeSelector =
       searchMode !== 'direct' && !!onContentTypeChange && hasMultipleContentTypes;
