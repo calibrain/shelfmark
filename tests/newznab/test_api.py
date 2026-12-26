@@ -37,6 +37,7 @@ def _make_response(text: str, status: int = 200) -> MagicMock:
     r = MagicMock(spec=requests.Response)
     r.status_code = status
     r.text = text
+    r.content = text.encode()
     r.ok = status < 400
     r.raise_for_status = MagicMock()
     if status >= 400:
@@ -123,6 +124,15 @@ class TestSearch:
         client = NewznabClient("http://nzbhydra:5076", "key")
         results = client.search(query="")
         assert results == []
+
+    def test_reads_the_encoding_from_the_xml(self):
+        """An indexer that names no charset leaves ``.text`` to a guess that can be wrong."""
+        client = NewznabClient("http://nzbhydra:5076", "key")
+        response = _make_response(NZB_XML.replace("Some Book", "Cien años de soledad"))
+        response.text = response.content.decode("latin-1")
+        with patch.object(client, "_get", return_value=response):
+            results = client.search(query="Cien años de soledad")
+        assert results[0]["title"] == "Cien años de soledad (2024) [EPUB]"
 
     def test_parses_nzb_xml(self):
         client = NewznabClient("http://nzbhydra:5076", "key")

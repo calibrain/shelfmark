@@ -1,5 +1,8 @@
 """Tests for Torznab XML parsing helpers."""
 
+import requests
+
+from shelfmark.release_sources.prowlarr.api import ProwlarrClient
 from shelfmark.release_sources.prowlarr.torznab import parse_torznab_xml
 
 
@@ -49,3 +52,19 @@ def test_parse_torznab_xml_rejects_entity_expansion_payload():
 </rss>
 """
     assert parse_torznab_xml(xml_text) == []
+
+
+def test_torznab_search_reads_the_encoding_from_the_xml(sent_requests):
+    """Prowlarr names no charset, and the one requests guesses for ``.text`` can be wrong."""
+    response = requests.Response()
+    response.status_code = 200
+    response._content = """<?xml version="1.0" encoding="UTF-8"?>
+<rss><channel><item><title>La vuelta al mundo en ochenta días</title></item></channel></rss>
+""".encode()
+    response.encoding = "cp1258"
+    sent_requests.respond = response
+    client = ProwlarrClient("http://prowlarr:9696", "apikey", indexer_timeout=90)
+
+    (release,) = client.torznab_search(indexer_id=1, query="Verne")
+
+    assert release["title"] == "La vuelta al mundo en ochenta días"

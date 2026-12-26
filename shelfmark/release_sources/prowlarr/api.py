@@ -453,7 +453,8 @@ class ProwlarrClient:
                     logger.error("Prowlarr Torznab error response: %s", error_body)
             response.raise_for_status()
 
-            results = parse_torznab_xml(response.text)
+            # Prowlarr names no charset, so .text would be decoded with a guessed one.
+            results = parse_torznab_xml(response.content)
             # Ensure indexerId is always set (Prowlarr includes it, but be defensive).
             for r in results:
                 if r.get("indexerId") is None:

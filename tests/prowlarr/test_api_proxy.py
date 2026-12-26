@@ -12,6 +12,7 @@ _TORZNAB_EMPTY = """<?xml version="1.0" encoding="UTF-8"?>
 class _Response:
     def __init__(self, text="", status_code=200, reason="OK", payload=None):
         self.text = text
+        self.content = text.encode()
         self.status_code = status_code
         self.reason = reason
         self.ok = status_code < 400

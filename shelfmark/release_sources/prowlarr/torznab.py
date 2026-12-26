@@ -60,16 +60,18 @@ def _strip_author_from_title(title: str, author: str | None) -> str:
     return title
 
 
-def parse_torznab_xml(xml_text: str) -> list[dict[str, Any]]:
+def parse_torznab_xml(xml: str | bytes) -> list[dict[str, Any]]:
     """Parse a Torznab/Newznab XML response into Prowlarr-like result dicts.
 
-    This keeps the parsed shape close to Prowlarr's JSON search results.
+    This keeps the parsed shape close to Prowlarr's JSON search results. Given bytes, the
+    parser reads the encoding from the XML declaration, whether or not the server names a
+    charset.
     """
-    if not xml_text or not xml_text.strip():
+    if not xml or not xml.strip():
         return []
 
     try:
-        root = DefusedElementTree.fromstring(xml_text)
+        root = DefusedElementTree.fromstring(xml)
     except DefusedElementTree.ParseError, DefusedXmlException:
         return []
 

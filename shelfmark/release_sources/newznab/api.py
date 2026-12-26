@@ -126,7 +126,8 @@ class NewznabClient:
 
         try:
             response = self._get(params, accept_xml=True)
-            results = parse_torznab_xml(response.text)
+            # Not every indexer names a charset, and .text is then decoded with a guessed one.
+            results = parse_torznab_xml(response.content)
             logger.debug("Newznab search '%s': %d results", query, len(results))
             if not results:
                 preview = response.text[:300].strip() if response.text else "<empty>"
