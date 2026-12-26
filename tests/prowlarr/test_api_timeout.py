@@ -27,6 +27,7 @@ class _Response:
     def __init__(self, text="", status_code=200, reason="OK"):
         self.text = text
         self.content = text.encode()
+        self.headers = {}
         self.status_code = status_code
         self.reason = reason
         self.ok = status_code < 400

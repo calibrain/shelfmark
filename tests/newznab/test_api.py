@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 
 from shelfmark.release_sources.newznab.api import NewznabClient
@@ -38,6 +39,7 @@ def _make_response(text: str, status: int = 200) -> MagicMock:
     r.status_code = status
     r.text = text
     r.content = text.encode()
+    r.headers = {}
     r.ok = status < 400
     r.raise_for_status = MagicMock()
     if status >= 400:
@@ -125,14 +127,28 @@ class TestSearch:
         results = client.search(query="")
         assert results == []
 
-    def test_reads_the_encoding_from_the_xml(self):
-        """An indexer that names no charset leaves ``.text`` to a guess that can be wrong."""
+    @pytest.mark.parametrize(
+        ("content_type", "declaration", "encoding"),
+        [
+            # requests takes text/xml without a charset as Latin-1, but the XML says UTF-8.
+            ("text/xml", '<?xml version="1.0" encoding="UTF-8"?>', "utf-8"),
+            # Only the headers say it.
+            ("text/xml; charset=iso-8859-1", '<?xml version="1.0"?>', "iso-8859-1"),
+        ],
+    )
+    def test_keeps_accents(self, content_type, declaration, encoding):
+        """A charset in the headers decides; without one, the XML declaration does."""
+        title = "Cien años de soledad"
+        xml = f"{declaration}<rss><channel><item><title>{title}</title></item></channel></rss>"
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = content_type
+        response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+        response._content = xml.encode(encoding)
         client = NewznabClient("http://nzbhydra:5076", "key")
-        response = _make_response(NZB_XML.replace("Some Book", "Cien años de soledad"))
-        response.text = response.content.decode("latin-1")
         with patch.object(client, "_get", return_value=response):
-            results = client.search(query="Cien años de soledad")
-        assert results[0]["title"] == "Cien años de soledad (2024) [EPUB]"
+            results = client.search(query=title)
+        assert [result["title"] for result in results] == [title]
 
     def test_parses_nzb_xml(self):
         client = NewznabClient("http://nzbhydra:5076", "key")
