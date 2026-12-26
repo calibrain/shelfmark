@@ -110,8 +110,10 @@ def register_system_routes(
     # Serve frontend static files
     @app.route("/assets/<path:filename>")
     def serve_frontend_assets(filename: str) -> Response:
-        """Serve static assets from the built frontend."""
-        return send_from_directory(get_frontend_dist() / "assets", filename)
+        """Serve static assets from the built frontend (content-hashed, immutable)."""
+        response = send_from_directory(get_frontend_dist() / "assets", filename)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
     @app.route("/")
     def index() -> Response:
@@ -140,6 +142,11 @@ def register_system_routes(
         return send_from_directory(
             get_frontend_dist(), "favicon.ico", mimetype="image/vnd.microsoft.icon"
         )
+
+    @app.route("/splash/<path:filename>")
+    def splash_image(filename: str) -> Response:
+        """Serve iOS home-screen launch-screen images."""
+        return send_from_directory(get_frontend_dist() / "splash", filename, mimetype="image/png")
 
     @app.route("/api/config", methods=["GET"])
     @login_required
