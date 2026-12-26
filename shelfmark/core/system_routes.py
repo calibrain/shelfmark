@@ -110,8 +110,10 @@ def register_system_routes(
     # Serve frontend static files
     @app.route("/assets/<path:filename>")
     def serve_frontend_assets(filename: str) -> Response:
-        """Serve static assets from the built frontend."""
-        return send_from_directory(get_frontend_dist() / "assets", filename)
+        """Serve static assets from the built frontend (content-hashed, immutable)."""
+        response = send_from_directory(get_frontend_dist() / "assets", filename)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
     @app.route("/")
     def index() -> Response:

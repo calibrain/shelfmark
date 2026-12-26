@@ -2348,7 +2348,7 @@ const ReleaseModalSession = ({
                     onChange={(e) => setManualQuery(e.target.value)}
                     placeholder="Type a custom search query (overrides all sources)"
                     aria-label="Custom search query"
-                    className="w-full rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-2 text-sm text-(--text)"
+                    className="w-full rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-2 text-base text-(--text) md:text-sm"
                   />
                   <button
                     type="submit"
