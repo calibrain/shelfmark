@@ -370,6 +370,23 @@ class _FakeConn:
                 yield hdr
 
 
+class _ClosableFakeConn(_FakeConn):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def _file_signature(entry: dict) -> tuple:
+    return (
+        entry.get("expected_parts"),
+        [(seg["part"], seg["msg_id"], seg["bytes"]) for seg in entry["segments"]],
+        entry.get("total_bytes"),
+    )
+
+
 def _by_date(date_map: dict[int, datetime]):
     return lambda article_id: date_map.get(article_id)
 
@@ -659,6 +676,227 @@ class TestSearchHeaders:
             (start, min(start + chunk - 1, last_id)) for start in range(1, last_id + 1, chunk)
         ]
         assert conn.xover_ranges == expected
+
+    def test_large_window_uses_parallel_connections_in_order(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/4)", number=1, size=100),
+            _header("Dune - Frank Herbert yEnc (2/4)", number=3, size=100),
+            _header("Dune - Frank Herbert yEnc (3/4)", number=5, size=100),
+            _header("Dune - Frank Herbert yEnc (4/4)", number=6, size=120),
+        ]
+        main = _FakeConn(headers, first=1, last=6)
+        extras: list[_ClosableFakeConn] = []
+
+        def factory():
+            conn = _ClosableFakeConn(headers, first=1, last=6)
+            extras.append(conn)
+            return conn
+
+        results = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert len(results) == 1
+        assert [seg["msg_id"] for seg in results[0]["segments"]] == [
+            "msg1@news",
+            "msg3@news",
+            "msg5@news",
+            "msg6@news",
+        ]
+        assert main.xover_ranges == [(1, 2)]
+        # One extra for the date boundaries, then two for the XOVER chunks.
+        assert len(extras) == 3
+        assert extras[0].xover_ranges == []
+        assert sorted(conn.xover_ranges[0] for conn in extras[1:]) == [(3, 4), (5, 6)]
+        assert all(conn.group == "g" and conn.closed for conn in extras)
+
+    def test_parallel_scan_falls_back_when_extra_connection_fails(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/2)", number=1, size=100),
+            _header("Dune - Frank Herbert yEnc (2/2)", number=3, size=120),
+        ]
+        main = _FakeConn(headers, first=1, last=4)
+        calls = 0
+
+        def factory():
+            nonlocal calls
+            calls += 1
+            msg = "too many connections"
+            raise nntp.NntpError(msg)
+
+        results = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert len(results) == 1
+        assert [seg["part"] for seg in results[0]["segments"]] == [1, 2]
+        assert main.xover_ranges == [(1, 2), (3, 4)]
+        # One attempt for the boundary helper, one for the chunk helpers.
+        assert calls == 2
+
+    def test_parallel_boundary_failure_falls_back_to_main_connection(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/2)", number=1, size=100),
+            _header("Dune - Frank Herbert yEnc (2/2)", number=3, size=120),
+        ]
+        main = _FakeConn(headers, first=1, last=4)
+        extras: list[_ClosableFakeConn] = []
+
+        class _BoundaryFailConn(_ClosableFakeConn):
+            def first_article_date_in_range(self, *args, **kwargs):
+                msg = "boundary probe failed"
+                raise nntp.NntpError(msg)
+
+        def factory():
+            conn = _BoundaryFailConn(headers, first=1, last=4)
+            extras.append(conn)
+            return conn
+
+        results = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert len(results) == 1
+        assert [seg["part"] for seg in results[0]["segments"]] == [1, 2]
+        assert main.xover_ranges == [(1, 2)]
+        assert extras[0].xover_ranges == []
+        assert extras[1].xover_ranges == [(3, 4)]
+        assert all(conn.closed for conn in extras)
+
+    def test_parallel_xover_failure_falls_back_to_main_connection(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/2)", number=1, size=100),
+            _header("Dune - Frank Herbert yEnc (2/2)", number=3, size=120),
+        ]
+        main = _FakeConn(headers, first=1, last=4)
+        extras: list[_ClosableFakeConn] = []
+
+        class _XoverFailConn(_ClosableFakeConn):
+            def xover(self, *args, **kwargs):
+                msg = "xover failed"
+                raise nntp.NntpError(msg)
+
+        def factory():
+            # First extra is the boundary connection; later ones fetch XOVER chunks.
+            cls = _ClosableFakeConn if not extras else _XoverFailConn
+            conn = cls(headers, first=1, last=4)
+            extras.append(conn)
+            return conn
+
+        results = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert len(results) == 1
+        assert [seg["part"] for seg in results[0]["segments"]] == [1, 2]
+        assert main.xover_ranges == [(1, 2), (1, 2), (3, 4)]
+        assert all(conn.closed for conn in extras)
+
+    def test_parallel_xover_cancellation_closes_extras(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        headers = [_header("Dune yEnc (1/1)", number=1)]
+        main = _FakeConn(headers, first=1, last=4)
+        extras: list[_ClosableFakeConn] = []
+
+        class _CancelledConn(_ClosableFakeConn):
+            def xover(self, *args, **kwargs):
+                raise nntp.NntpCancelledError("cancelled")
+
+        def factory():
+            cls = _ClosableFakeConn if not extras else _CancelledConn
+            conn = cls(headers, first=1, last=4)
+            extras.append(conn)
+            return conn
+
+        with pytest.raises(nntp.NntpCancelledError):
+            nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert all(conn.closed for conn in extras)
+
+    def test_parallel_boundaries_match_sequential_on_out_of_order_dates(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        dates = {
+            1: datetime(2021, 5, 3, 12, 0, tzinfo=UTC),
+            2: datetime(2021, 5, 6, 12, 0, tzinfo=UTC),
+            3: IN_WINDOW,
+            4: datetime(2021, 5, 6, 13, 0, tzinfo=UTC),
+            5: IN_WINDOW,
+            6: datetime(2021, 5, 3, 13, 0, tzinfo=UTC),
+        }
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/2)", number=3, size=100),
+            _header("Dune - Frank Herbert yEnc (2/2)", number=5, size=120),
+        ]
+        sequential_conn = _FakeConn(headers, first=1, last=6, dates=_by_date(dates))
+        sequential = nntp.search_headers(sequential_conn, "g", START, END, "Dune")
+
+        main = _FakeConn(headers, first=1, last=6, dates=_by_date(dates))
+        extras: list[_ClosableFakeConn] = []
+
+        def factory():
+            conn = _ClosableFakeConn(headers, first=1, last=6, dates=_by_date(dates))
+            extras.append(conn)
+            return conn
+
+        parallel = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert [_file_signature(entry) for entry in parallel] == [
+            _file_signature(entry) for entry in sequential
+        ]
+        assert all(conn.closed for conn in extras)
+
+    def test_empty_parallel_window_closes_boundary_connection(self):
+        before_start = datetime(2021, 4, 1, 12, 0, tzinfo=UTC)
+        main = _FakeConn([], first=1, last=4, dates=before_start)
+        extras: list[_ClosableFakeConn] = []
+
+        def factory():
+            conn = _ClosableFakeConn([], first=1, last=4, dates=before_start)
+            extras.append(conn)
+            return conn
+
+        results = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert results == []
+        assert len(extras) == 1
+        assert extras[0].xover_ranges == []
+        assert extras[0].closed
+
+    def test_parallel_boundary_cancellation_closes_extra_connection(self):
+        headers = [_header("Dune yEnc (1/1)", number=1)]
+        main = _FakeConn(headers, first=1, last=4)
+        extras: list[_ClosableFakeConn] = []
+
+        class _BoundaryCancelConn(_ClosableFakeConn):
+            def first_article_date_in_range(self, *args, **kwargs):
+                raise nntp.NntpCancelledError("cancelled")
+
+        def factory():
+            conn = _BoundaryCancelConn(headers, first=1, last=4)
+            extras.append(conn)
+            return conn
+
+        with pytest.raises(nntp.NntpCancelledError):
+            nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert len(extras) == 1
+        assert extras[0].closed
+
+    def test_partial_extra_connection_failure_uses_remaining_connections(self, monkeypatch):
+        monkeypatch.setattr(nntp, "XOVER_CHUNK", 2)
+        headers = [
+            _header("Dune - Frank Herbert yEnc (1/3)", number=1, size=100),
+            _header("Dune - Frank Herbert yEnc (2/3)", number=3, size=100),
+            _header("Dune - Frank Herbert yEnc (3/3)", number=5, size=120),
+        ]
+        main = _FakeConn(headers, first=1, last=6)
+        extras: list[_ClosableFakeConn] = []
+        calls = 0
+
+        def factory():
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                msg = "too many connections"
+                raise nntp.NntpError(msg)
+            conn = _ClosableFakeConn(headers, first=1, last=6)
+            extras.append(conn)
+            return conn
+
+        results = nntp.search_headers(main, "g", START, END, "Dune", connection_factory=factory)
+        assert len(results) == 1
+        assert [seg["part"] for seg in results[0]["segments"]] == [1, 2, 3]
+        assert calls == 3
+        assert len(extras) == 2
+        assert all(conn.closed for conn in extras)
 
     def test_cancellation_aborts_before_xover(self):
         conn = _FakeConn([_header("Dune yEnc (1/1)", number=1)])

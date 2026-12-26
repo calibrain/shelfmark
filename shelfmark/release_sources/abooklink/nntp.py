@@ -16,6 +16,7 @@ import time
 
 # Only serializes NZB XML (never parses untrusted input), so stdlib ET is safe here.
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.header import decode_header
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING
 from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 logger = setup_logger(__name__)
 
@@ -42,6 +43,9 @@ BOUNDARY_MAX_EXTEND_ARTICLES = 2000
 # XOVER_CHUNK requests, bounded by the deadline and cancellation checks.
 LARGE_SCAN_ARTICLES = 150_000
 SEARCH_TIMEOUT_SECONDS = 300.0
+# Total NNTP connections used for large date-window scans (main + extras).
+# Extra connections are optional; the scan falls back to one if they cannot open.
+SEARCH_CONNECTIONS = 3
 # (days before createdAt, days after createdAt) windows tried in order.
 DATE_WINDOWS = ((1, 1), (5, 2))
 
@@ -787,6 +791,220 @@ class ReleaseSearch:
     incomplete: int
 
 
+def _consume_header_chunk(
+    headers: Iterable[dict],
+    grouped: dict[tuple[str, str], dict],
+    pattern: re.Pattern[str],
+    start_dt: datetime,
+    end_dt: datetime,
+    *,
+    scan_to_group_end: bool,
+) -> tuple[bool, bool]:
+    """Merge one XOVER chunk into ``grouped``; return chunk date flags."""
+    chunk_has_date = False
+    chunk_all_past_end = True
+    for hdr in headers:
+        header_dt = None
+        if scan_to_group_end:
+            header_dt = _parse_header_datetime(hdr["date"])
+            if header_dt is not None:
+                chunk_has_date = True
+                if header_dt <= end_dt:
+                    chunk_all_past_end = False
+        if not pattern.search(hdr["subject"]):
+            continue
+        if not scan_to_group_end:
+            header_dt = _parse_header_datetime(hdr["date"])
+        if header_dt is not None and not start_dt <= header_dt <= end_dt:
+            # Never let an out-of-window segment satisfy a missing part of a
+            # current upload.
+            continue
+        if not hdr["msg_id"] or hdr["bytes"] <= 0:
+            continue
+        base_subject = clean_base_subject(hdr["subject"])
+        part_num, total_parts = extract_segment_num(hdr["subject"])
+        if total_parts < 1 or not 1 <= part_num <= total_parts:
+            continue
+        key = (base_subject, hdr["poster"])
+        entry = grouped.get(key)
+        if entry is None:
+            timestamp = header_dt.timestamp() if header_dt is not None else 0
+            entry = grouped[key] = {
+                "poster": hdr["poster"],
+                "timestamp": timestamp,
+                "date_str": hdr["date"],
+                "sample_subject": hdr["subject"],
+                "total_bytes": 0,
+                "expected_parts": total_parts,
+                "parts_consistent": True,
+                "segments": [],
+            }
+        segment = {
+            "part": part_num,
+            "bytes": hdr["bytes"],
+            "msg_id": hdr["msg_id"],
+            "date": hdr["date"],
+            "total_parts": total_parts,
+        }
+        same_part = [existing for existing in entry["segments"] if existing["part"] == part_num]
+        new_in_window = header_dt is not None and start_dt <= header_dt <= end_dt
+        if not same_part:
+            entry["segments"].append(segment)
+        elif new_in_window:
+            if any(_segment_in_window(existing, start_dt, end_dt) for existing in same_part):
+                # Multiple in-window candidates for one part stay ambiguous.
+                entry["segments"].append(segment)
+            else:
+                # Drop every stale out-of-window duplicate for this part.
+                entry["segments"] = [
+                    existing for existing in entry["segments"] if existing["part"] != part_num
+                ]
+                entry["segments"].append(segment)
+        elif any(_segment_in_window(existing, start_dt, end_dt) for existing in same_part):
+            continue
+        else:
+            entry["segments"].append(segment)
+    return chunk_has_date, chunk_all_past_end
+
+
+def _fetch_chunk(
+    conn: NntpConnection,
+    chunk_start: int,
+    chunk_end: int,
+    *,
+    cancel_check: Callable[[], bool] | None,
+    deadline: float | None,
+) -> list[dict]:
+    """Read one XOVER chunk into memory so the main connection can stay ordered."""
+    return list(conn.xover(chunk_start, chunk_end, cancel_check=cancel_check, deadline=deadline))
+
+
+def _open_extra_connections(
+    connection_factory: Callable[[], NntpConnection],
+    group: str,
+    count: int,
+    *,
+    cancel_check: Callable[[], bool] | None,
+    deadline: float | None,
+) -> list[NntpConnection]:
+    """Open optional parallel connections; keep any that opened for safe fallback."""
+    extras: list[NntpConnection] = []
+    try:
+        for _ in range(count):
+            _abort_check(deadline, cancel_check)
+            extra = connection_factory()
+            try:
+                extra.select_group(group, cancel_check=cancel_check, deadline=deadline)
+            except BaseException:
+                extra.close()
+                raise
+            extras.append(extra)
+    except NntpCancelledError:
+        for opened in extras:
+            opened.close()
+        raise
+    except NntpError as exc:
+        logger.warning(
+            "abook.link: could not open another NNTP connection for parallel header scan "
+            "(%s); using %d connection(s)",
+            exc,
+            1 + len(extras),
+        )
+        return extras
+    except BaseException:
+        for opened in extras:
+            opened.close()
+        raise
+    return extras
+
+
+def _consume_chunks_sequential(
+    conn: NntpConnection,
+    chunk_starts: list[int],
+    range_end: int,
+    grouped: dict[tuple[str, str], dict],
+    pattern: re.Pattern[str],
+    start_dt: datetime,
+    end_dt: datetime,
+    *,
+    scan_to_group_end: bool,
+    cancel_check: Callable[[], bool] | None,
+    deadline: float | None,
+) -> None:
+    """Scan XOVER chunks in order on the main connection."""
+    for chunk_start in chunk_starts:
+        _abort_check(deadline, cancel_check)
+        chunk_end = min(chunk_start + XOVER_CHUNK - 1, range_end)
+        chunk_has_date, chunk_all_past_end = _consume_header_chunk(
+            conn.xover(
+                chunk_start,
+                chunk_end,
+                cancel_check=cancel_check,
+                deadline=deadline,
+            ),
+            grouped,
+            pattern,
+            start_dt,
+            end_dt,
+            scan_to_group_end=scan_to_group_end,
+        )
+        if scan_to_group_end and chunk_has_date and chunk_all_past_end:
+            break
+
+
+def _find_boundaries_sequential(
+    conn: NntpConnection,
+    first_id: int,
+    last_id: int,
+    start_dt: datetime,
+    end_dt: datetime,
+    *,
+    cancel_check: Callable[[], bool] | None,
+    deadline: float | None,
+) -> tuple[int | None, int | None]:
+    """Find the date-window article bounds on one connection."""
+    range_start = _first_article_on_or_after(
+        conn, first_id, last_id, start_dt, cancel_check=cancel_check, deadline=deadline
+    )
+    if range_start is None:
+        return None, None
+    range_end = _last_article_on_or_before(
+        conn, range_start, last_id, end_dt, cancel_check=cancel_check, deadline=deadline
+    )
+    return range_start, range_end
+
+
+def _find_boundaries_parallel(
+    conn: NntpConnection,
+    extra_conn: NntpConnection,
+    first_id: int,
+    last_id: int,
+    start_dt: datetime,
+    end_dt: datetime,
+    *,
+    cancel_check: Callable[[], bool] | None,
+    deadline: float | None,
+) -> tuple[int | None, int | None]:
+    """Find the lower and (possibly upper) article bounds concurrently."""
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="AbookDates") as executor:
+        last_future = executor.submit(
+            _last_article_on_or_before,
+            extra_conn,
+            first_id,
+            last_id,
+            end_dt,
+            cancel_check=cancel_check,
+            deadline=deadline,
+        )
+        range_start = _first_article_on_or_after(
+            conn, first_id, last_id, start_dt, cancel_check=cancel_check, deadline=deadline
+        )
+        if range_start is None:
+            last_future.cancel()
+            return None, None
+        return range_start, last_future.result()
+
+
 def scan_headers(
     conn: NntpConnection,
     group: str,
@@ -796,19 +1014,71 @@ def scan_headers(
     *,
     cancel_check: Callable[[], bool] | None = None,
     deadline: float | None = None,
+    connection_factory: Callable[[], NntpConnection] | None = None,
 ) -> HeaderScanResult:
-    """Scan one date window and report complete groups plus incomplete ones."""
+    """Scan one date window and report complete groups plus incomplete ones.
+
+    ``connection_factory`` optionally supplies authenticated extra NNTP connections
+    so date-boundary probes and large XOVER scans can run concurrently. Failures to
+    use extra connections fall back to scanning on the main connection.
+    """
     _abort_check(deadline, cancel_check)
     pattern = re.compile(re.escape(query), re.IGNORECASE)
     _, first_id, last_id = conn.select_group(group, cancel_check=cancel_check, deadline=deadline)
-    range_start = _first_article_on_or_after(
-        conn, first_id, last_id, start_dt, cancel_check=cancel_check, deadline=deadline
-    )
+    boundary_extras: list[NntpConnection] = []
+    if connection_factory is not None:
+        boundary_extras = _open_extra_connections(
+            connection_factory,
+            group,
+            1,
+            cancel_check=cancel_check,
+            deadline=deadline,
+        )
+    try:
+        if boundary_extras:
+            try:
+                range_start, range_end = _find_boundaries_parallel(
+                    conn,
+                    boundary_extras[0],
+                    first_id,
+                    last_id,
+                    start_dt,
+                    end_dt,
+                    cancel_check=cancel_check,
+                    deadline=deadline,
+                )
+            except NntpCancelledError:
+                raise
+            except NntpError as exc:
+                logger.warning(
+                    "abook.link: parallel date boundary lookup failed (%s); "
+                    "retrying on the main connection",
+                    exc,
+                )
+                range_start, range_end = _find_boundaries_sequential(
+                    conn,
+                    first_id,
+                    last_id,
+                    start_dt,
+                    end_dt,
+                    cancel_check=cancel_check,
+                    deadline=deadline,
+                )
+        else:
+            range_start, range_end = _find_boundaries_sequential(
+                conn,
+                first_id,
+                last_id,
+                start_dt,
+                end_dt,
+                cancel_check=cancel_check,
+                deadline=deadline,
+            )
+    finally:
+        for boundary_conn in boundary_extras:
+            boundary_conn.close()
     if range_start is None:
         return HeaderScanResult(complete=[], incomplete=0)
-    range_end = _last_article_on_or_before(
-        conn, range_start, last_id, end_dt, cancel_check=cancel_check, deadline=deadline
-    )
     scan_to_group_end = range_end is None
     if scan_to_group_end:
         # A None upper bound may itself be caused by out-of-order Date headers
@@ -833,74 +1103,113 @@ def scan_headers(
         )
 
     grouped: dict[tuple[str, str], dict] = {}
-    for chunk_start in range(range_start, range_end + 1, XOVER_CHUNK):
-        _abort_check(deadline, cancel_check)
-        chunk_end = min(chunk_start + XOVER_CHUNK - 1, range_end)
-        chunk_has_date = False
-        chunk_all_past_end = True
-        for hdr in conn.xover(chunk_start, chunk_end, cancel_check=cancel_check, deadline=deadline):
-            header_dt = None
-            if scan_to_group_end:
-                header_dt = _parse_header_datetime(hdr["date"])
-                if header_dt is not None:
-                    chunk_has_date = True
-                    if header_dt <= end_dt:
-                        chunk_all_past_end = False
-            if not pattern.search(hdr["subject"]):
-                continue
-            if not scan_to_group_end:
-                header_dt = _parse_header_datetime(hdr["date"])
-            if header_dt is not None and not start_dt <= header_dt <= end_dt:
-                # Never let an out-of-window segment satisfy a missing part of a
-                # current upload.
-                continue
-            if not hdr["msg_id"] or hdr["bytes"] <= 0:
-                continue
-            base_subject = clean_base_subject(hdr["subject"])
-            part_num, total_parts = extract_segment_num(hdr["subject"])
-            if total_parts < 1 or not 1 <= part_num <= total_parts:
-                continue
-            key = (base_subject, hdr["poster"])
-            entry = grouped.get(key)
-            if entry is None:
-                timestamp = header_dt.timestamp() if header_dt is not None else 0
-                entry = grouped[key] = {
-                    "poster": hdr["poster"],
-                    "timestamp": timestamp,
-                    "date_str": hdr["date"],
-                    "sample_subject": hdr["subject"],
-                    "total_bytes": 0,
-                    "expected_parts": total_parts,
-                    "parts_consistent": True,
-                    "segments": [],
-                }
-            segment = {
-                "part": part_num,
-                "bytes": hdr["bytes"],
-                "msg_id": hdr["msg_id"],
-                "date": hdr["date"],
-                "total_parts": total_parts,
-            }
-            same_part = [existing for existing in entry["segments"] if existing["part"] == part_num]
-            new_in_window = header_dt is not None and start_dt <= header_dt <= end_dt
-            if not same_part:
-                entry["segments"].append(segment)
-            elif new_in_window:
-                if any(_segment_in_window(existing, start_dt, end_dt) for existing in same_part):
-                    # Multiple in-window candidates for one part stay ambiguous.
-                    entry["segments"].append(segment)
-                else:
-                    # Drop every stale out-of-window duplicate for this part.
-                    entry["segments"] = [
-                        existing for existing in entry["segments"] if existing["part"] != part_num
-                    ]
-                    entry["segments"].append(segment)
-            elif any(_segment_in_window(existing, start_dt, end_dt) for existing in same_part):
-                continue
-            else:
-                entry["segments"].append(segment)
-        if scan_to_group_end and chunk_has_date and chunk_all_past_end:
-            break
+    chunk_starts = list(range(range_start, range_end + 1, XOVER_CHUNK))
+    extra_connections: list[NntpConnection] = []
+    if not scan_to_group_end and connection_factory is not None and len(chunk_starts) > 1:
+        extra_connections = _open_extra_connections(
+            connection_factory,
+            group,
+            min(SEARCH_CONNECTIONS, len(chunk_starts)) - 1,
+            cancel_check=cancel_check,
+            deadline=deadline,
+        )
+    if extra_connections:
+        batch_size = len(extra_connections) + 1
+        logger.info(
+            "abook.link: scanning %d header chunk(s) in %s with %d connections",
+            len(chunk_starts),
+            group,
+            batch_size,
+        )
+        executor = ThreadPoolExecutor(
+            max_workers=len(extra_connections),
+            thread_name_prefix="AbookXover",
+        )
+        parallel_error: NntpError | None = None
+        try:
+            for batch_offset in range(0, len(chunk_starts), batch_size):
+                _abort_check(deadline, cancel_check)
+                batch = chunk_starts[batch_offset : batch_offset + batch_size]
+                futures = []
+                for conn_offset, extra_conn in enumerate(extra_connections):
+                    chunk_index = conn_offset + 1
+                    if chunk_index >= len(batch):
+                        break
+                    chunk_start = batch[chunk_index]
+                    chunk_end = min(chunk_start + XOVER_CHUNK - 1, range_end)
+                    futures.append(
+                        executor.submit(
+                            _fetch_chunk,
+                            extra_conn,
+                            chunk_start,
+                            chunk_end,
+                            cancel_check=cancel_check,
+                            deadline=deadline,
+                        )
+                    )
+                chunk_start = batch[0]
+                chunk_end = min(chunk_start + XOVER_CHUNK - 1, range_end)
+                _consume_header_chunk(
+                    conn.xover(
+                        chunk_start,
+                        chunk_end,
+                        cancel_check=cancel_check,
+                        deadline=deadline,
+                    ),
+                    grouped,
+                    pattern,
+                    start_dt,
+                    end_dt,
+                    scan_to_group_end=False,
+                )
+                for future in futures:
+                    _consume_header_chunk(
+                        future.result(),
+                        grouped,
+                        pattern,
+                        start_dt,
+                        end_dt,
+                        scan_to_group_end=False,
+                    )
+        except NntpCancelledError:
+            raise
+        except NntpError as exc:
+            parallel_error = exc
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
+            for extra_conn in extra_connections:
+                extra_conn.close()
+        if parallel_error is not None:
+            logger.warning(
+                "abook.link: parallel header scan failed (%s); retrying on the main connection",
+                parallel_error,
+            )
+            grouped.clear()
+            _consume_chunks_sequential(
+                conn,
+                chunk_starts,
+                range_end,
+                grouped,
+                pattern,
+                start_dt,
+                end_dt,
+                scan_to_group_end=False,
+                cancel_check=cancel_check,
+                deadline=deadline,
+            )
+    else:
+        _consume_chunks_sequential(
+            conn,
+            chunk_starts,
+            range_end,
+            grouped,
+            pattern,
+            start_dt,
+            end_dt,
+            scan_to_group_end=scan_to_group_end,
+            cancel_check=cancel_check,
+            deadline=deadline,
+        )
 
     complete: list[dict] = []
     for entry in grouped.values():
@@ -931,6 +1240,7 @@ def search_headers(
     *,
     cancel_check: Callable[[], bool] | None = None,
     deadline: float | None = None,
+    connection_factory: Callable[[], NntpConnection] | None = None,
 ) -> list[dict]:
     """Return complete Usenet file groups whose subjects contain ``query``."""
     return scan_headers(
@@ -941,6 +1251,7 @@ def search_headers(
         query,
         cancel_check=cancel_check,
         deadline=deadline,
+        connection_factory=connection_factory,
     ).complete
 
 
@@ -973,6 +1284,18 @@ def find_release(
         deadline=deadline,
         cancel_check=cancel_check,
     )
+
+    def _open_search_connection() -> NntpConnection:
+        return NntpConnection(
+            host,
+            port,
+            use_ssl=use_ssl,
+            username=username,
+            password=password or "",
+            deadline=deadline,
+            cancel_check=cancel_check,
+        )
+
     try:
         for query in queries:
             best_partial: list[dict] = []
@@ -989,6 +1312,7 @@ def find_release(
                         query,
                         cancel_check=cancel_check,
                         deadline=deadline,
+                        connection_factory=_open_search_connection,
                     )
                 except NntpCancelledError:
                     raise
