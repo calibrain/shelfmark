@@ -406,7 +406,7 @@ def test_download_form_post_never_offers_brotli(configured, monkeypatch, tmp_pat
 def test_page_without_a_file_link_is_described_in_the_log(configured, monkeypatch, tmp_path):
     page = _FakeResponse("<html><title>Fetching Resource</title><p>Please donate</p></html>")
     page.headers = {"Content-Type": "text/html", "Content-Encoding": "br"}
-    _wire_download(monkeypatch, post_responses=[page], payload=b"")
+    _wire_download(monkeypatch, post_responses=[page, page], payload=b"")
     warnings: list[str] = []
     monkeypatch.setattr(op.logger, "warning", lambda msg, *args: warnings.append(msg % args))
 
@@ -417,6 +417,19 @@ def test_page_without_a_file_link_is_described_in_the_log(configured, monkeypatc
     assert described
     assert "content-encoding='br'" in described[0]
     assert "title='Fetching Resource'" in described[0]
+
+
+def test_empty_fetch_page_retries_once(configured, monkeypatch, tmp_path):
+    posts, _downloads = _wire_download(
+        monkeypatch,
+        post_responses=[_FakeResponse("<html></html>"), _FakeResponse(INTERSTITIAL_PAGE)],
+        payload=b"PK" * 10_000,
+    )
+
+    result = op.OceanofPDFProvider().download(_record(), tmp_path / "d.epub", None, Event(), None)
+
+    assert result == FILE_URL
+    assert len(posts) == 2
 
 
 def test_download_rejects_an_html_page_served_as_the_file(configured, monkeypatch, tmp_path):

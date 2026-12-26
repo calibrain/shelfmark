@@ -20,6 +20,7 @@ const baseBook: Book = {
   provider_id: 'ol-1',
   source: 'direct_download',
   preview: 'https://example.com/cover.jpg',
+  source_url: 'https://example.com/book-download/',
 };
 
 const baseRelease: Release = {
@@ -75,6 +76,7 @@ describe('requestPayload utilities', () => {
     expect(releaseData.format).toBe('epub');
     expect(releaseData.content_type).toBe('ebook');
     expect(directReleaseData.search_mode).toBe('direct');
+    expect(directReleaseData.download_url).toBe(baseBook.source_url);
     expect(sourceBackedReleaseData.search_mode).toBe('direct');
   });
 
