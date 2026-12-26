@@ -12,7 +12,7 @@ from shelfmark.core.cache import get_metadata_cache
 from shelfmark.core.library_providers import LibraryEntry
 from shelfmark.core.text_match import tokens
 from shelfmark.core.user_db import UserDB
-from shelfmark.metadata_providers import BookMetadata
+from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions
 
 pytestmark = pytest.mark.usefixtures("fake_app_config")
 
@@ -49,6 +49,7 @@ def _volume(
     *,
     author: str = AUTHOR,
     series: str = DCC,
+    series_id: int = 77,
     year: int | None = 2020,
 ) -> BookMetadata:
     return BookMetadata(
@@ -58,7 +59,7 @@ def _volume(
         authors=[author],
         search_title=title,
         search_author=author,
-        series_id="77",
+        series_id=str(series_id),
         series_name=series,
         series_position=position,  # type: ignore[arg-type]  - raw API value, as the provider sets it
         publish_year=year,
@@ -75,22 +76,29 @@ VOLUMES = [
 
 
 class _Hardcover:
-    """Stub of the two provider methods the report uses, counting what it is asked."""
+    """Stub of the provider methods the report uses, counting what it is asked."""
 
     def __init__(
         self,
         hits: dict[str, list[dict[str, Any]]] | None = None,
         volumes: dict[int, list[BookMetadata]] | None = None,
+        book_hits: list[BookMetadata] | None = None,
     ) -> None:
         self.hits = hits if hits is not None else {DCC: [{"id": 77, "name": DCC}]}
         self.volumes = volumes if volumes is not None else {77: VOLUMES}
         self.searches: list[str] = []
         self.fetches: list[int] = []
+        self.book_hits = book_hits or []
+        self.book_searches: list[str] = []
 
     def _search_field_hits(self, *, query: str, query_type: str, **_kwargs: Any) -> list[dict]:
         assert query_type == "Series"
         self.searches.append(query)
         return [{"document": document} for document in self.hits.get(query, [])]
+
+    def search(self, options: MetadataSearchOptions) -> list[BookMetadata]:
+        self.book_searches.append(options.query)
+        return self.book_hits
 
     def _fetch_series_books_by_id(
         self, series_id: int, page: int, limit: int, **_kwargs: Any
@@ -201,6 +209,21 @@ class TestLibrarySeries:
             ("Andy Weir", {"ebook": {7.0}}),
         ]
         assert len({s.key for s in series}) == 2
+
+    def test_author_spacing_variants_share_one_series_and_pool_positions(self) -> None:
+        entries = {
+            "ebook": [
+                _entry("Book One", author="SableFox", series="Woodland Tales", index=1),
+                _entry("Book Two", author="Sable Fox", series="Woodland Tales", index=2),
+            ],
+            "audiobook": [
+                _entry("Book Two", author="Sable Fox", series="Woodland Tales", index=2),
+            ],
+        }
+
+        (series,) = series_gap.library_series(entries)
+
+        assert series.positions == {"ebook": {1.0, 2.0}, "audiobook": {2.0}}
 
     def test_an_entry_without_a_series_is_not_a_series(self) -> None:
         assert series_gap.library_series({"ebook": [_entry("Lone Book", series=None)]}) == []
@@ -395,6 +418,65 @@ class TestBuildReport:
         assert report["series"][0]["hardcover"]["id"] == 2
         assert hardcover.fetches == [2]
 
+    @pytest.mark.parametrize(
+        ("name", "shelf_author", "series_author", "book_author"),
+        [
+            ("Cinnamon Bun", "RavensDagger", "Ravens Dagger", "RavensDagger"),
+            ("Cinnamon Bun", "RavensDagger", "RavensDagger", "Ravens Dagger"),
+            ("Woodland Tales", "SableFox", "Sable Fox", "SableFox"),
+        ],
+    )
+    def test_spacing_in_an_author_credit_does_not_hide_the_series(
+        self, libraries, user_db, name: str, shelf_author: str, series_author: str, book_author: str
+    ) -> None:
+        libraries.append(
+            _Library("calibre", "ebook", [_entry(name, author=shelf_author, series=name)])
+        )
+        hardcover = _Hardcover(
+            hits={name: [{"id": 77, "name": name, "author_name": series_author}]},
+            volumes={77: [_volume(1, name, 1, author=book_author, series=name)]},
+        )
+
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+
+        assert row["status"] == "ok"
+        assert row["hardcover"]["id"] == 77
+        assert hardcover.book_searches == []
+
+    @pytest.mark.parametrize("series_hit", [False, True])
+    def test_book_search_recovers_a_series_missing_from_series_search(
+        self, libraries, user_db, series_hit: bool
+    ) -> None:
+        name = "The Hitchhiker's Guide to the Galaxy"
+        author = "Douglas Adams"
+        libraries.append(_Library("calibre", "ebook", [_entry(name, author=author, series=name)]))
+        tie_in = _volume(
+            1,
+            "The Filming of the Douglas Adams Classic",
+            1,
+            author="Robbie Stamp",
+            series=name,
+            series_id=323774,
+        )
+        novel = _volume(2, name, 1, author=author, series=name, series_id=3400)
+        unrelated = _volume(3, "Dirk Gently", 1, author=author, series="Dirk Gently", series_id=14)
+        stale_hit = _volume(4, name, 1, author=author, series=name, series_id=15)
+        hardcover = _Hardcover(
+            hits={
+                name: [{"id": 323774, "name": name, "author_name": author}] if series_hit else []
+            },
+            volumes={323774: [tie_in], 3400: [novel], 15: [tie_in]},
+            book_hits=[tie_in, unrelated, stale_hit, stale_hit, novel],
+        )
+
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+
+        assert row["status"] == "ok"
+        assert row["hardcover"]["id"] == 3400
+        assert hardcover.fetches == ([323774, 15, 3400] if series_hit else [15, 3400])
+        series_gap.build_report(user_db, hardcover)
+        assert hardcover.book_searches == [name]
+
     def test_a_listing_by_another_author_is_rejected_and_remembered(
         self, libraries, user_db
     ) -> None:
@@ -521,6 +603,26 @@ class TestBuildReport:
         series_gap.build_report(user_db, hardcover)
         assert hardcover.fetches == [77, 77]
 
+    def test_a_rejected_fallback_does_not_hide_a_series_after_an_empty_fetch(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC, index=1)]))
+        hardcover = _Hardcover(
+            volumes={88: [_volume(8, DCC, 1, author="Someone Else", series_id=88)]},
+            book_hits=[_volume(8, DCC, 1, series_id=88)],
+        )
+
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+        assert row["status"] == "unresolved"
+        assert hardcover.fetches == [77, 88]
+
+        hardcover.volumes[77] = VOLUMES
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+
+        assert row["status"] == "ok"
+        assert row["hardcover"]["id"] == 77
+        assert hardcover.fetches == [77, 88, 77]
+
     def test_a_lookup_that_raises_fails_only_that_series(self, libraries, user_db) -> None:
         libraries.append(_Library("calibre", "ebook", [_entry("Dungeon Crawler Carl", index=1)]))
         hardcover = _Hardcover()
@@ -609,6 +711,55 @@ class TestRequestVolumes:
 
         assert (result["created"], result["skipped"], result["errors"]) == (1, 2, 0)
         assert [item["result"] for item in result["items"]] == ["owned", "requested", "created"]
+
+    @pytest.mark.parametrize(
+        ("name", "shelf_author", "book_author"),
+        [
+            ("Cinnamon Bun", "RavensDagger", "Ravens Dagger"),
+            ("Cinnamon Bun", "Ravens Dagger", "RavensDagger"),
+            ("Woodland Tales", "Sable Fox", "SableFox"),
+        ],
+    )
+    def test_an_owned_volume_with_a_spacing_variant_is_not_requested(
+        self, libraries, user_db, name: str, shelf_author: str, book_author: str
+    ) -> None:
+        libraries.append(
+            _Library("calibre", "ebook", [_entry(name, author=shelf_author, series=name)])
+        )
+        hardcover = _Hardcover(
+            hits={name: [{"id": 77, "name": name, "author_name": shelf_author}]},
+            volumes={77: [_volume(1, name, 1, author=book_author, series=name)]},
+        )
+
+        report = series_gap.build_report(user_db, hardcover)
+        result = series_gap.request_volumes(user_db, hardcover, self._items("1"))
+
+        assert _statuses(report, "ebook") == {1.0: "owned"}
+        assert (result["created"], result["skipped"], result["errors"]) == (0, 1, 0)
+        assert result["items"][0]["result"] == "owned"
+        assert not user_db.list_requests()
+
+    def test_ownership_checks_the_original_credit_when_search_author_drops_initials(
+        self, libraries, user_db
+    ) -> None:
+        title = "A Wizard of Earthsea"
+        shelf_book = _entry(title, author="Ursula K. LeGuin", series="Earthsea")
+        libraries.append(_Library("abs", "audiobook", [shelf_book]))
+        book = _volume(1, title, 1, author="Ursula K. Le Guin", series="Earthsea")
+        book.search_author = "Ursula Le Guin"
+        hardcover = _Hardcover(
+            hits={"Earthsea": [{"id": 77, "name": "Earthsea", "author_name": "Ursula K. Le Guin"}]},
+            volumes={77: [book]},
+        )
+
+        report = series_gap.build_report(user_db, hardcover)
+        result = series_gap.request_volumes(
+            user_db, hardcover, self._items("1", content_type="audiobook")
+        )
+
+        assert _statuses(report, "audiobook") == {1.0: "owned"}
+        assert result["items"][0]["result"] == "owned"
+        assert not user_db.list_requests()
 
     def test_the_same_volume_chosen_twice_is_requested_once(self, libraries, user_db) -> None:
         libraries.append(_Library("calibre", "ebook", [_entry("Dungeon Crawler Carl", index=1)]))
