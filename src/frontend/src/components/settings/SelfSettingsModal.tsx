@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -13,6 +13,7 @@ import {
 } from '../../services/api';
 import {
   THEME_FIELD,
+  THEME_PREFERENCE_KEY,
   getStoredThemePreference,
   setThemePreference,
 } from '../../utils/themePreference';
@@ -135,6 +136,17 @@ const SelfSettingsModalSession = ({
   const [editCurrentPassword, setEditCurrentPassword] = useState('');
 
   const [themeValue, setThemeValue] = useState<string>(getStoredThemePreference());
+
+  // Keep this selector in sync when the theme changes in another tab/window.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_PREFERENCE_KEY || event.key === null) {
+        setThemeValue(getStoredThemePreference());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const preferenceGroups = useMemo(
     () => [deliveryPreferences, searchPreferences, notificationPreferences, hardcoverPreferences],

@@ -28,9 +28,13 @@
   document.documentElement.style.colorScheme =
     effective === 'dark' || effective === 'oled' || effective === 'midnight' ? 'dark' : 'light';
 
-  var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) {
-    meta.setAttribute('content', colors.bg);
+  var metas = document.querySelectorAll
+    ? document.querySelectorAll('meta[name="theme-color"]')
+    : [document.querySelector('meta[name="theme-color"]')];
+  for (var i = 0; i < metas.length; i += 1) {
+    if (metas[i]) {
+      metas[i].setAttribute('content', colors.bg);
+    }
   }
 
   var s = document.createElement('style');

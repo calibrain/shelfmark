@@ -450,6 +450,7 @@ const SettingsModalSession = ({
       <>
         {tabSync}
         <div
+          data-settings-surface
           className={`fixed inset-0 z-50 flex flex-col ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
           {...dialogFocus}
           style={{ background: 'var(--bg)' }}

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 
 import { getSettings, updateSettings, executeSettingsAction } from '../services/api';
 import type {
@@ -20,6 +20,7 @@ import {
 } from '../utils/settingsValues';
 import {
   THEME_FIELD,
+  THEME_PREFERENCE_KEY,
   getStoredThemePreference,
   setThemePreference,
 } from '../utils/themePreference';
@@ -198,6 +199,23 @@ export function useSettings(): UseSettingsReturn {
       force: cachedSettingsResponse !== null,
     });
   });
+
+  // Reflect cross-tab theme changes in the General settings selector and its baseline,
+  // preserving any other unsaved edits.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_PREFERENCE_KEY && event.key !== null) {
+        return;
+      }
+      const stored = getStoredThemePreference();
+      const applyTheme = (prev: SettingsValues) =>
+        prev.general ? { ...prev, general: { ...prev.general, [THEME_FIELD.key]: stored } } : prev;
+      setValues(applyTheme);
+      setOriginalValues(applyTheme);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const updateValue = useCallback(
     (tabName: string, key: string, value: unknown) => {

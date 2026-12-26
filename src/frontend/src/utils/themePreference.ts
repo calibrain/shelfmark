@@ -71,9 +71,15 @@ function prefersDarkScheme(): boolean {
 
 function updateThemeColorMeta(theme: EffectiveTheme): void {
   try {
+    const background = getThemeBackground(theme);
+    const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+    if (metas.length > 0) {
+      metas.forEach((meta) => meta.setAttribute('content', background));
+      return;
+    }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', getThemeBackground(theme));
+      meta.setAttribute('content', background);
     }
   } catch {
     // document may be unavailable in non-browser contexts
