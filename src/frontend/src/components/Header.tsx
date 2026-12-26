@@ -13,6 +13,11 @@ import type { ActivityStatusCounts } from '../utils/activityBadge';
 import { getActivityBadgeState } from '../utils/activityBadge';
 import { withBasePath } from '../utils/basePath';
 import { isRecord } from '../utils/objectHelpers';
+import {
+  THEME_PREFERENCE_KEY,
+  applyThemePreference,
+  getStoredThemePreference,
+} from '../utils/themePreference';
 import { DropdownList } from './DropdownList';
 import type { SearchBarHandle } from './SearchBar';
 import { SearchBar } from './SearchBar';
@@ -69,16 +74,6 @@ interface HeaderProps {
   onQueryTargetChange?: (target: string) => void;
   activeQueryField?: MetadataSearchField | null;
 }
-
-const applyTheme = (preference: string): void => {
-  let effective = preference;
-  if (preference === 'auto') {
-    effective = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
-
-  document.documentElement.setAttribute('data-theme', effective);
-  document.documentElement.style.colorScheme = effective;
-};
 
 const DEFAULT_STATUS_COUNTS: ActivityStatusCounts = {
   ongoing: 0,
@@ -176,28 +171,36 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     const dropdownPanelWidthClass = 'w-48';
 
     useMountEffect(() => {
-      const saved = localStorage.getItem('preferred-theme') || 'auto';
-      applyTheme(saved);
+      applyThemePreference(getStoredThemePreference());
 
-      // Remove preload class and inline theme-init styles now that the
-      // external CSS is loaded and React has mounted.
-      requestAnimationFrame(() => {
-        document.documentElement.classList.remove('preload');
-        document.getElementById('theme-init')?.remove();
-      });
+      // The app has mounted with the stylesheet applied, so drop the pre-paint guard now.
+      // (Not in requestAnimationFrame: throttled/hidden tabs may never run it, leaving the
+      // inline theme-init colors to override later theme switches.)
+      document.documentElement.classList.remove('preload');
+      document.getElementById('theme-init')?.remove();
     });
 
     useMountEffect(() => {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const handler = (e: MediaQueryListEvent) => {
-        if (localStorage.getItem('preferred-theme') === 'auto') {
-          const effective = e.matches ? 'dark' : 'light';
-          document.documentElement.setAttribute('data-theme', effective);
-          document.documentElement.style.colorScheme = effective;
+      const handler = () => {
+        if (getStoredThemePreference() === 'auto') {
+          applyThemePreference('auto');
         }
       };
       mq.addEventListener('change', handler);
-      return () => mq.removeEventListener('change', handler);
+
+      // Keep other open tabs in sync when the theme changes.
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === THEME_PREFERENCE_KEY || event.key === null) {
+          applyThemePreference(getStoredThemePreference());
+        }
+      };
+      window.addEventListener('storage', onStorage);
+
+      return () => {
+        mq.removeEventListener('change', handler);
+        window.removeEventListener('storage', onStorage);
+      };
     });
 
     // Helper function to close dropdown with animation

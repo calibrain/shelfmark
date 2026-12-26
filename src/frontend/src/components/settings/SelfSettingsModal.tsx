@@ -12,9 +12,10 @@ import {
   updateSelfUser,
 } from '../../services/api';
 import {
+  THEME_FIELD,
+  THEME_PREFERENCE_KEY,
   getStoredThemePreference,
   setThemePreference,
-  THEME_FIELD,
 } from '../../utils/themePreference';
 import { SelectField } from './fields';
 import { FieldWrapper } from './shared';
@@ -134,7 +135,18 @@ const SelfSettingsModalSession = ({
   const [editPasswordConfirm, setEditPasswordConfirm] = useState('');
   const [editCurrentPassword, setEditCurrentPassword] = useState('');
 
-  const [themeValue, setThemeValue] = useState(getStoredThemePreference());
+  const [themeValue, setThemeValue] = useState<string>(getStoredThemePreference());
+
+  // Keep this selector in sync when the theme changes in another tab/window.
+  useMountEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_PREFERENCE_KEY || event.key === null) {
+        setThemeValue(getStoredThemePreference());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  });
 
   const preferenceGroups = useMemo(
     () => [deliveryPreferences, searchPreferences, notificationPreferences, hardcoverPreferences],
@@ -294,7 +306,7 @@ const SelfSettingsModalSession = ({
   const showInitialLoadErrorState = Boolean(loadError) && !hasCachedEditContext;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div data-settings-surface className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
         className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
