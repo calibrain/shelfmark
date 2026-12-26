@@ -497,8 +497,6 @@ function App() {
     isSearching,
     searchInput,
     setSearchInput,
-    showAdvanced,
-    setShowAdvanced,
     advancedFilters,
     setAdvancedFilters,
     updateAdvancedFilters,
@@ -747,6 +745,14 @@ function App() {
   });
 
   const prevSearchModeRef = useRef<string | undefined>(undefined);
+  // Apply only the newest config load: an older in-flight reload must never overwrite
+  // newer state (e.g. rapid Search mode toggles flashing the UI back).
+  const configLoadSeqRef = useRef(0);
+  // Serialize rapid Search mode toggles: only the last click writes and reloads, so a
+  // stale save can neither land after a newer one nor flash the UI back before settling.
+  const searchModeSeqRef = useRef(0);
+  const latestSearchModeRef = useRef<SearchMode | null>(null);
+  const searchModeSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
   // Calculate status counts for header badges (memoized)
   const statusCounts = useMemo(() => {
@@ -808,12 +814,27 @@ function App() {
 
   // Load config function
   const loadConfig = useCallback(
-    async (mode: 'initial' | 'settings-saved' = 'initial') => {
+    async (
+      mode: 'initial' | 'settings-saved' = 'initial',
+      options?: { modeRequestSeq?: number },
+    ) => {
+      const loadSeq = ++configLoadSeqRef.current;
       try {
         const [cfg, metadataProviderState] = await Promise.all([
           getConfig(),
           getMetadataProviders(),
         ]);
+        if (loadSeq !== configLoadSeqRef.current) {
+          return;
+        }
+        // A search-mode reload belongs to one click; drop it if a newer click superseded it
+        // so its stale payload cannot flash the UI back to the previous mode.
+        if (
+          options?.modeRequestSeq !== undefined &&
+          options.modeRequestSeq !== searchModeSeqRef.current
+        ) {
+          return;
+        }
         const nextCombinedModeAllowed =
           cfg.search_mode === 'universal' &&
           (cfg.show_combined_selector ?? true) &&
@@ -844,6 +865,22 @@ function App() {
               metadataConfigError,
             );
           }
+          if (loadSeq !== configLoadSeqRef.current) {
+            return;
+          }
+          if (
+            options?.modeRequestSeq !== undefined &&
+            options.modeRequestSeq !== searchModeSeqRef.current
+          ) {
+            return;
+          }
+        }
+
+        // While a mode save is still in flight its optimistic choice wins over the fetched
+        // value, so any concurrent config reload cannot revert the toggle for a moment.
+        const pendingSearchMode = latestSearchModeRef.current;
+        if (pendingSearchMode) {
+          cfg.search_mode = pendingSearchMode;
         }
 
         const resolvedMetadataDefaultSort = getEffectiveMetadataSort({
@@ -968,10 +1005,6 @@ function App() {
       resolvedMetadataSortOptions,
     ],
   );
-
-  // Non-admins in universal mode have nothing in the advanced panel
-  const hasAdvancedContent = requestRoleIsAdmin || effectiveSearchMode === 'direct';
-  const effectiveShowAdvanced = hasAdvancedContent ? showAdvanced : false;
 
   const runSearchWithPolicyRefresh = useCallback(
     (opts: {
@@ -2215,16 +2248,43 @@ function App() {
 
   const handleSearchModeChange = useCallback(
     (nextMode: SearchMode) => {
+      // Re-selecting the active mode (or one already queued) must not clear the results.
+      if (nextMode === (latestSearchModeRef.current ?? effectiveSearchMode)) {
+        return;
+      }
+      const requestSeq = ++searchModeSeqRef.current;
+      latestSearchModeRef.current = nextMode;
       resetSearchResultsState();
       setConfig((prev) => (prev ? { ...prev, search_mode: nextMode } : prev));
       if (nextMode !== 'universal') {
         setCombinedMode(false);
       }
-      updateSelfUser({ settings: { SEARCH_MODE: nextMode } })
-        .then(() => loadConfig('settings-saved'))
-        .catch((err) => console.error('Failed to save search mode:', err));
+      // Queue behind any in-flight save so the server ends on the last click, and skip the
+      // config reload for superseded clicks so the UI cannot flash back to an older mode.
+      searchModeSaveChainRef.current = searchModeSaveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (requestSeq !== searchModeSeqRef.current) return;
+          await updateSelfUser({ settings: { SEARCH_MODE: nextMode } });
+          if (requestSeq !== searchModeSeqRef.current) return;
+          await loadConfig('settings-saved', { modeRequestSeq: requestSeq });
+          if (requestSeq === searchModeSeqRef.current) {
+            latestSearchModeRef.current = null;
+          }
+        })
+        .catch((err) => {
+          if (requestSeq === searchModeSeqRef.current) {
+            latestSearchModeRef.current = null;
+            // Revert the optimistic choice right away (works offline too), then resync from
+            // the server so a failed save can never leave the toggle stuck on an unsaved mode.
+            setConfig((prev) => (prev ? { ...prev, search_mode: effectiveSearchMode } : prev));
+            showToast('Failed to save search mode', 'error');
+            void loadConfig('settings-saved');
+          }
+          console.error('Failed to save search mode:', err);
+        });
     },
-    [loadConfig, resetSearchResultsState, setCombinedMode],
+    [effectiveSearchMode, loadConfig, resetSearchResultsState, setCombinedMode, showToast],
   );
 
   const handleMetadataProviderChange = useCallback(
@@ -2284,7 +2344,6 @@ function App() {
 
         const query = buildSearchQuery({
           searchInput: activeQueryOption?.source === 'general' ? searchInput : '',
-          showAdvanced: true,
           advancedFilters: directFilters,
           bookLanguages,
           defaultLanguage: defaultLanguageCodes,
@@ -2312,7 +2371,6 @@ function App() {
           activeQueryOption?.source === 'general' || activeQueryOption?.source === 'manual'
             ? searchInput
             : '',
-        showAdvanced: true,
         advancedFilters: nextFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2363,7 +2421,6 @@ function App() {
 
       const query = buildSearchQuery({
         searchInput: '',
-        showAdvanced: true,
         advancedFilters: seriesFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2510,6 +2567,20 @@ function App() {
     ? formatActingAsUserName(effectivePendingOnBehalfDownload.actingAsUser)
     : '';
 
+  // Direct-mode filters, rendered inside the search options menu (direct mode only).
+  const searchFiltersContent = (
+    <AdvancedFilters
+      visible
+      bookLanguages={bookLanguages}
+      defaultLanguage={defaultLanguageCodes}
+      filters={advancedFilters}
+      onFiltersChange={updateAdvancedFilters}
+      formClassName="grid grid-cols-1 gap-3 @sm:grid-cols-3"
+      renderWrapper={(form) => form}
+      positionStrategy="fixed"
+    />
+  );
+
   const mainAppContent = (
     <SearchModeProvider searchMode={effectiveSearchMode}>
       <div ref={headerRef} className="fixed top-0 right-0 left-0 z-40">
@@ -2547,10 +2618,11 @@ function App() {
             void handleLogoutWithCleanup();
           }}
           onSearch={handleSearchDispatch}
-          onAdvancedToggle={
-            hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-          }
-          isAdvancedActive={effectiveShowAdvanced}
+          onSearchModeChange={handleSearchModeChange}
+          metadataProviders={metadataProviders}
+          activeMetadataProvider={effectiveMetadataProvider}
+          onMetadataProviderChange={handleMetadataProviderChange}
+          searchFiltersContent={searchFiltersContent}
           isLoading={isSearching}
           onShowToast={showToast}
           onRemoveToast={removeToast}
@@ -2584,23 +2656,6 @@ function App() {
             : { paddingTop: `${headerHeight}px` }
         }
       >
-        <AdvancedFilters
-          visible={effectiveShowAdvanced && !isInitialState}
-          bookLanguages={bookLanguages}
-          defaultLanguage={defaultLanguageCodes}
-          filters={advancedFilters}
-          onFiltersChange={updateAdvancedFilters}
-          searchMode={effectiveSearchMode}
-          onSearchModeChange={handleSearchModeChange}
-          metadataProviders={metadataProviders}
-          activeMetadataProvider={effectiveMetadataProvider}
-          onMetadataProviderChange={handleMetadataProviderChange}
-          contentType={effectiveContentType}
-          combinedMode={effectiveCombinedMode}
-          isAdmin={requestRoleIsAdmin}
-          onClose={() => setShowAdvanced(false)}
-        />
-
         {!isInitialState && effectiveActiveQueryTarget === 'manual' && (
           <p className="px-4 pt-2 text-xs opacity-50 sm:px-6 lg:ml-16 lg:px-8">
             Manual search queries release sources directly. Some sources may return limited
@@ -2621,8 +2676,6 @@ function App() {
             isLoading={isSearching}
             isInitialState={isInitialState}
             searchPageTitle={config?.search_page_title || 'Shelfmark'}
-            bookLanguages={bookLanguages}
-            defaultLanguage={defaultLanguageCodes}
             logoUrl={logoUrl}
             queryValue={activeQueryValue}
             queryValueLabel={activeQueryValueLabel}
@@ -2630,12 +2683,11 @@ function App() {
             queryTargets={queryTargets}
             activeQueryTarget={effectiveActiveQueryTarget}
             onQueryTargetChange={handleQueryTargetChange}
-            showAdvanced={effectiveShowAdvanced}
-            onAdvancedToggle={
-              hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-            }
-            advancedFilters={advancedFilters}
-            onAdvancedFiltersChange={updateAdvancedFilters}
+            onSearchModeChange={handleSearchModeChange}
+            metadataProviders={metadataProviders}
+            activeMetadataProvider={effectiveMetadataProvider}
+            onMetadataProviderChange={handleMetadataProviderChange}
+            filtersContent={searchFiltersContent}
             contentType={effectiveContentType}
             onContentTypeChange={setContentType}
             allowedContentTypes={allowedContentTypes}
@@ -2643,11 +2695,6 @@ function App() {
             combinedModeLocked={combinedModeLocked}
             onCombinedModeChange={combinedModeAllowed ? setCombinedMode : undefined}
             activeQueryField={activeQueryField}
-            searchMode={effectiveSearchMode}
-            onSearchModeChange={handleSearchModeChange}
-            metadataProviders={metadataProviders}
-            activeMetadataProvider={effectiveMetadataProvider}
-            onMetadataProviderChange={handleMetadataProviderChange}
             isAdmin={requestRoleIsAdmin}
           />
 
@@ -2975,7 +3022,6 @@ function App() {
         setCombinedMode={setCombinedMode}
         setSearchInput={setSearchInput}
         setAdvancedFilters={setAdvancedFilters}
-        setShowAdvanced={setShowAdvanced}
         setActiveQueryTarget={setActiveQueryTarget}
         setSearchFieldValue={updateSearchFieldValue}
         runSearchWithPolicyRefresh={runSearchWithPolicyRefresh}

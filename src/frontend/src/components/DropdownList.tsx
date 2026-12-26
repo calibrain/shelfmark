@@ -22,6 +22,7 @@ interface DropdownListProps {
   align?: 'left' | 'right' | 'auto';
   widthClassName?: string;
   buttonClassName?: string;
+  optionClassName?: string;
   panelClassName?: string;
   summaryFormatter?: (selected: DropdownListOption[], placeholder: string) => ReactNode;
   keepOpenOnSelect?: boolean;
@@ -42,6 +43,7 @@ export const DropdownList = ({
   align,
   widthClassName,
   buttonClassName,
+  optionClassName = '',
   panelClassName,
   summaryFormatter,
   keepOpenOnSelect,
@@ -119,6 +121,7 @@ export const DropdownList = ({
       positionStrategy={positionStrategy}
       renderTrigger={renderTrigger}
       onOpenChange={onOpenChange}
+      contentKey={options}
     >
       {({ close }) => {
         let lastGroup: string | undefined;
@@ -138,7 +141,7 @@ export const DropdownList = ({
                     type="button"
                     className={`hover-surface flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
                       option.disabled ? 'cursor-not-allowed opacity-50' : ''
-                    }`}
+                    } ${optionClassName}`}
                     onClick={() => handleOptionClick(option, close)}
                     disabled={option.disabled}
                   >

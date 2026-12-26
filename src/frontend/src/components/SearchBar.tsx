@@ -1,12 +1,19 @@
 import type { ComponentType, InputHTMLAttributes, ReactNode } from 'react';
-import { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useSearchMode } from '../contexts/SearchModeContext';
 import { useSearchBarAutocomplete } from '../hooks/searchBar/useSearchBarAutocomplete';
 import { useDismiss } from '../hooks/useDismiss';
 import { useLatestCallback } from '../hooks/useLatestCallback';
 import type { DynamicFieldOption } from '../services/api';
-import type { ContentType, MetadataSearchField, QueryTargetOption, SortOption } from '../types';
+import type {
+  ContentType,
+  MetadataProviderSummary,
+  MetadataSearchField,
+  QueryTargetOption,
+  SearchMode,
+  SortOption,
+} from '../types';
 import { SearchBarAutocompleteSession } from './SearchBarAutocompleteSession';
 import { SearchBarDynamicOptionsSession } from './SearchBarDynamicOptionsSession';
 import { ToggleSwitch } from './shared/ToggleSwitch';
@@ -19,8 +26,14 @@ interface SearchBarProps {
   onChange: (value: string | number | boolean, label?: string) => void;
   onSubmit: () => void;
   isLoading?: boolean;
-  onAdvancedToggle?: () => void;
-  isAdvancedActive?: boolean;
+  isAdmin?: boolean;
+  /** Advanced search settings (search mode + metadata provider) in the options menu (admin only). */
+  onSearchModeChange?: (mode: SearchMode) => void;
+  metadataProviders?: MetadataProviderSummary[];
+  activeMetadataProvider?: string | null;
+  onMetadataProviderChange?: (provider: string) => void;
+  /** Direct-mode filters rendered in the options menu's Filters section. */
+  filtersContent?: ReactNode;
   placeholder?: string;
   inputAriaLabel?: string;
   className?: string;
@@ -66,10 +79,12 @@ const OPTIONS_LAYOUT_CLASSES: Record<
   },
   inline: {
     panel:
-      'animate-fade-in-down flex flex-col gap-4 px-1 pt-2 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-8 sm:gap-y-2',
+      'animate-fade-in-down flex flex-col gap-3 px-1 pt-2 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-8 sm:gap-y-2',
     group: 'flex min-w-0 flex-col gap-2',
-    options: 'flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:gap-2',
-    option: 'max-sm:border-transparent',
+    // Phones: compact 2-column grid chips (same density as the results dropdown) so the
+    // expanded menu fits without scrolling; from sm up: single flex row as before.
+    options: 'grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap',
+    option: '',
   },
 };
 
@@ -137,15 +152,44 @@ const CheckIcon = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
   </svg>
 );
 
+const AdvancedSettingsIcon = () => (
+  <svg
+    className="h-4 w-4 shrink-0"
+    fill="none"
+    viewBox="0 0 24 24"
+    strokeWidth="1.5"
+    stroke="currentColor"
+    aria-hidden="true"
+  >
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
+    />
+  </svg>
+);
+
 const CONTENT_TYPE_OPTIONS: { type: ContentType; label: string; Icon: ComponentType }[] = [
   { type: 'ebook', label: 'Books', Icon: BookIcon },
   { type: 'audiobook', label: 'Audiobooks', Icon: AudiobookIcon },
 ];
 
-const OptionsGroupHeader = ({ label, action }: { label: string; action: ReactNode }) => (
-  <div className="flex min-h-7 items-center justify-between px-1">
-    <span className="text-xs font-medium opacity-60">{label}</span>
-    {action}
+const SEARCH_MODE_OPTIONS: { value: SearchMode; label: string; description: string }[] = [
+  {
+    value: 'universal',
+    label: 'Universal',
+    description: 'Metadata-based search with downloads from all sources. Book and Audiobook support.',
+  },
+  {
+    value: 'direct',
+    label: 'Direct',
+    description: 'Search web sources for books and download directly. Works out of the box.',
+  },
+];
+
+const OptionsGroupHeader = ({ label }: { label: string }) => (
+  <div className="flex min-h-7 items-center px-1">
+    <span className="text-sm font-medium opacity-60">{label}</span>
   </div>
 );
 
@@ -199,8 +243,12 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       onChange,
       onSubmit,
       isLoading = false,
-      onAdvancedToggle,
-      isAdvancedActive = false,
+      isAdmin = false,
+      onSearchModeChange,
+      metadataProviders,
+      activeMetadataProvider,
+      onMetadataProviderChange,
+      filtersContent,
       placeholder,
       inputAriaLabel = 'Search books',
       className = '',
@@ -242,15 +290,47 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const autocompletePanelRef = useRef<HTMLDivElement>(null);
     const optionsPanelId = useId();
     const optionsPanelRef = useRef<HTMLDivElement>(null);
+    const optionsBodyRef = useRef<HTMLDivElement>(null);
     const isPopover = optionsLayout === 'popover';
     const layoutClasses = OPTIONS_LAYOUT_CLASSES[optionsLayout];
     const [isOptionsOpen, setIsOptionsOpen] = useState(false);
-    const closeOptions = () => setIsOptionsOpen(false);
+    const [isSearchSettingsExpanded, setIsSearchSettingsExpanded] = useState(false);
+    const [popoverMaxHeight, setPopoverMaxHeight] = useState<number | null>(null);
+    const closeOptions = () => {
+      setIsOptionsOpen(false);
+      setIsSearchSettingsExpanded(false);
+    };
+
+    // On phones the initial search section sits 18vh down the page. While the
+    // Advanced settings section is expanded in the inline context panel, lift just
+    // that section to the top so the extra controls get the available viewport.
+    // The padding-top transition keeps the shift smooth; desktop is untouched.
+    useLayoutEffect(() => {
+      const section = selectorRef.current?.closest<HTMLElement>('#search-section');
+      if (!section) {
+        return undefined;
+      }
+      section.classList.toggle(
+        'search-advanced-open',
+        isOptionsOpen && !isPopover && isSearchSettingsExpanded,
+      );
+      return () => section.classList.remove('search-advanced-open');
+    }, [isOptionsOpen, isPopover, isSearchSettingsExpanded]);
 
     const hasMultipleContentTypes = !allowedContentTypes || allowedContentTypes.length !== 1;
     const showContentTypeSelector =
       searchMode !== 'direct' && !!onContentTypeChange && hasMultipleContentTypes;
-    const showQueryTargetSelector = showContentTypeSelector || queryTargets.length > 1;
+    // Keep the selector reachable whenever the menu holds something to offer: the
+    // admin settings row and (direct mode) filters must not depend on having a content
+    // or query-target choice, otherwise a single-content-type server would hide the
+    // only route to Search mode / provider settings.
+    const showSearchSettingsSection = isAdmin && Boolean(onSearchModeChange);
+    const hasDirectFilters = searchMode === 'direct' && Boolean(filtersContent);
+    const showQueryTargetSelector =
+      showContentTypeSelector ||
+      queryTargets.length > 1 ||
+      showSearchSettingsSection ||
+      hasDirectFilters;
     const inputPaddingClass = showQueryTargetSelector ? 'pl-3 rounded-r-full' : 'pl-4 rounded-full';
     const searchInputClass = [
       'w-full min-w-0 py-3 border-0 outline-hidden search-input bg-transparent',
@@ -272,11 +352,73 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const combinedToggleAvailable = !!onCombinedModeChange && !isManualTarget;
 
     // The inline panel renders below the bar, outside selectorRef.
-    useDismiss(isOptionsOpen, [selectorRef, optionsPanelRef], closeOptions);
+    useDismiss(
+      isOptionsOpen,
+      [selectorRef, optionsPanelRef],
+      closeOptions,
+      '[data-focus-scope="floating"]',
+    );
     useDismiss(isSelectOpen, [selectPanelRef, selectTriggerRef], () => setIsSelectOpen(false));
     useDismiss(isAutocompleteOpen, [autocompletePanelRef, inputRef], () =>
       setIsAutocompleteOpen(false),
     );
+
+    // Fit the popover menu into the space below the search bar (the start-screen bar sits
+    // mid-page, so a fixed max-height could push the menu off-screen).
+    useLayoutEffect(() => {
+      if (!isPopover || !isOptionsOpen) {
+        return undefined;
+      }
+      const updateMaxHeight = () => {
+        const anchor = selectorRef.current;
+        if (!anchor) {
+          return;
+        }
+        const available = window.innerHeight - anchor.getBoundingClientRect().bottom - 16;
+        setPopoverMaxHeight(Math.max(0, Math.min(608, Math.floor(available))));
+      };
+      updateMaxHeight();
+      window.addEventListener('resize', updateMaxHeight);
+      window.addEventListener('scroll', updateMaxHeight, true);
+      return () => {
+        window.removeEventListener('resize', updateMaxHeight);
+        window.removeEventListener('scroll', updateMaxHeight, true);
+      };
+    }, [isPopover, isOptionsOpen]);
+
+    // Keep the expanded settings visible in the scrolling menu body when the groups above
+    // them change height (e.g. switching content type while Advanced is open). The
+    // Advanced row itself must not move, so we never scroll the body on expand — only
+    // re-pin if the user had already scrolled the body to the bottom.
+    useLayoutEffect(() => {
+      const body =
+        isPopover && isOptionsOpen && isSearchSettingsExpanded ? optionsBodyRef.current : null;
+      if (!body) {
+        return undefined;
+      }
+      let wasAtBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 2;
+      const onScroll = () => {
+        wasAtBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 2;
+      };
+      body.addEventListener('scroll', onScroll, { passive: true });
+      const pinIfAtBottom = () => {
+        if (wasAtBottom) {
+          body.scrollTop = body.scrollHeight;
+        }
+      };
+      if (typeof ResizeObserver === 'undefined') {
+        return () => body.removeEventListener('scroll', onScroll);
+      }
+      const observer = new ResizeObserver(pinIfAtBottom);
+      const content = body.firstElementChild;
+      if (content) {
+        observer.observe(content);
+      }
+      return () => {
+        observer.disconnect();
+        body.removeEventListener('scroll', onScroll);
+      };
+    }, [isPopover, isOptionsOpen, isSearchSettingsExpanded]);
 
     const dynamicEndpoint =
       activeQueryField?.type === 'DynamicSelectSearchField'
@@ -597,100 +739,211 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
         isActive ? activeOptionClasses : 'hover-surface border-(--border-muted) text-(--text)'
       } ${layoutClasses.option}`;
 
-    const optionsButton = onAdvancedToggle ? (
+    const providerOptions = useMemo(
+      () =>
+        (metadataProviders ?? [])
+          .filter((provider) => provider.enabled)
+          .map((provider) => {
+            const details: string[] = [];
+            if (!provider.available) details.push('Not configured');
+            if (provider.requires_auth) details.push('API key required');
+            return {
+              value: provider.name,
+              label: provider.display_name,
+              description: details.length > 0 ? details.join(' • ') : undefined,
+              disabled: !provider.available,
+            };
+          }),
+      [metadataProviders],
+    );
+
+    let metadataProviderLabel = 'Book Metadata Provider';
+    if (combinedMode) {
+      metadataProviderLabel = 'Combined Metadata Provider';
+    } else if (contentType === 'audiobook') {
+      metadataProviderLabel = 'Audiobook Metadata Provider';
+    }
+
+    const activeProviderOption = providerOptions.find(
+      (provider) => provider.value === (activeMetadataProvider ?? ''),
+    );
+    let searchSettingsSummary = 'Direct';
+    if (searchMode === 'universal') {
+      const providerLabel = activeProviderOption?.label ?? activeMetadataProvider ?? null;
+      searchSettingsSummary = providerLabel ? `Universal · ${providerLabel}` : 'Universal';
+    }
+
+    const contentTypeGroup = showContentTypeSelector ? (
+      <div className={layoutClasses.group}>
+        <OptionsGroupHeader label="Content" />
+        <div className={layoutClasses.options}>
+          {CONTENT_TYPE_OPTIONS.map(({ type, label, Icon }) => {
+            const isActive = contentType === type || combinedSelectionActive;
+            return (
+              <button
+                type="button"
+                key={type}
+                onClick={() => handleContentTypeSelect(type)}
+                className={optionClasses(isActive)}
+              >
+                <span className="flex w-4 justify-center">
+                  {isActive ? <CheckIcon /> : <Icon />}
+                </span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {combinedToggleAvailable && (
+          <div className="flex items-center gap-3 px-1 py-1 text-sm font-medium">
+            Combined
+            <ToggleSwitch
+              checked={combinedSelectionActive}
+              onChange={handleCombinedModeToggle}
+              disabled={combinedSelectorLocked}
+              color="emerald"
+              ariaLabel="Combined search"
+            />
+          </div>
+        )}
+      </div>
+    ) : null;
+
+    const searchByGroup =
+      queryTargets.length > 1 ? (
+        <div className={layoutClasses.group}>
+          <OptionsGroupHeader label="Search by" />
+          <div className={layoutClasses.options}>
+            {queryTargets.map((target) => {
+              const isActive = target.key === activeTarget?.key;
+              return (
+                <button
+                  type="button"
+                  key={target.key}
+                  onClick={() => handleQueryTargetSelect(target.key)}
+                  title={target.description || target.label}
+                  aria-label={target.label}
+                  className={optionClasses(isActive)}
+                >
+                  {isActive && <CheckIcon />}
+                  <span className="block truncate">{target.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null;
+
+    const filtersGroup =
+      searchMode === 'direct' && filtersContent ? (
+        <div className={`${layoutClasses.group} @container`}>
+          <OptionsGroupHeader label="Filters" />
+          {filtersContent}
+        </div>
+      ) : null;
+
+    const searchSettingsRow = showSearchSettingsSection ? (
       <button
         type="button"
-        onClick={() => {
-          if (isPopover) {
-            closeOptions();
-          }
-          onAdvancedToggle();
-        }}
-        className={`-mt-1.5 -mr-1 -mb-0.5 flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-medium transition-colors ${
-          isAdvancedActive ? activeOptionClasses : 'hover-surface text-(--text-muted)'
-        }`}
+        onClick={() => setIsSearchSettingsExpanded((prev) => !prev)}
+        aria-expanded={isSearchSettingsExpanded}
+        className="hover-surface flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-xl px-2 text-left text-sm font-medium"
+        style={{ color: 'var(--text)' }}
       >
+        <AdvancedSettingsIcon />
+        <span className="shrink-0 whitespace-nowrap">Advanced</span>
+        <span className="min-w-0 flex-1 truncate text-right text-[11px] font-normal opacity-60">
+          {searchSettingsSummary}
+        </span>
         <svg
-          className="h-3.5 w-3.5"
-          xmlns="http://www.w3.org/2000/svg"
+          className={`h-3 w-3 shrink-0 opacity-50 transition-transform duration-200 ${
+            isSearchSettingsExpanded ? 'rotate-180' : ''
+          }`}
           fill="none"
           viewBox="0 0 24 24"
-          strokeWidth="1.5"
+          strokeWidth="2.5"
           stroke="currentColor"
           aria-hidden="true"
         >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
-          />
+          <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
         </svg>
-        Options
       </button>
     ) : null;
 
-    const optionsPanel = (
-      <div id={optionsPanelId} ref={optionsPanelRef} className={layoutClasses.panel}>
-        {showContentTypeSelector && (
+    const searchSettingsSections =
+      showSearchSettingsSection && isSearchSettingsExpanded ? (
+        <div className="flex min-w-0 animate-fade-in-down flex-col gap-3">
           <div className={layoutClasses.group}>
-            <OptionsGroupHeader label="Content" action={optionsButton} />
+            <OptionsGroupHeader label="Search mode" />
             <div className={layoutClasses.options}>
-              {CONTENT_TYPE_OPTIONS.map(({ type, label, Icon }) => {
-                const isActive = contentType === type || combinedSelectionActive;
+              {SEARCH_MODE_OPTIONS.map(({ value: mode, label, description }) => {
+                const isActive = searchMode === mode;
                 return (
                   <button
                     type="button"
-                    key={type}
-                    onClick={() => handleContentTypeSelect(type)}
-                    className={optionClasses(isActive)}
-                  >
-                    <span className="flex w-4 justify-center">
-                      {isActive ? <CheckIcon /> : <Icon />}
-                    </span>
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {combinedToggleAvailable && (
-              <div className="flex items-center gap-3 px-1 py-1 text-sm font-medium">
-                Combined
-                <ToggleSwitch
-                  checked={combinedSelectionActive}
-                  onChange={handleCombinedModeToggle}
-                  disabled={combinedSelectorLocked}
-                  color="emerald"
-                  ariaLabel="Combined search"
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {queryTargets.length > 1 && (
-          <div className={layoutClasses.group}>
-            <OptionsGroupHeader
-              label="Search by"
-              action={showContentTypeSelector ? null : optionsButton}
-            />
-            <div className={layoutClasses.options}>
-              {queryTargets.map((target) => {
-                const isActive = target.key === activeTarget?.key;
-                return (
-                  <button
-                    type="button"
-                    key={target.key}
-                    onClick={() => handleQueryTargetSelect(target.key)}
-                    title={target.description || target.label}
-                    aria-label={target.label}
+                    key={mode}
+                    onClick={() => {
+                      if (!isActive) onSearchModeChange?.(mode);
+                    }}
+                    title={description}
                     className={optionClasses(isActive)}
                   >
                     {isActive && <CheckIcon />}
-                    <span className="block truncate">{target.label}</span>
+                    <span className="block truncate">{label}</span>
                   </button>
                 );
               })}
             </div>
+          </div>
+
+          {searchMode === 'universal' && providerOptions.length > 0 && (
+            <div className={layoutClasses.group}>
+              <OptionsGroupHeader label={metadataProviderLabel} />
+              <div className={layoutClasses.options}>
+                {providerOptions.map((provider) => {
+                  const isActive = (activeMetadataProvider ?? '') === provider.value;
+                  return (
+                    <button
+                      type="button"
+                      key={provider.value}
+                      onClick={() => {
+                        if (!isActive) onMetadataProviderChange?.(provider.value);
+                      }}
+                      disabled={provider.disabled}
+                      title={provider.description ?? provider.label}
+                      className={optionClasses(isActive)}
+                      style={
+                        provider.disabled ? { cursor: 'not-allowed', opacity: 0.5 } : undefined
+                      }
+                    >
+                      {isActive && <CheckIcon />}
+                      <span className="block truncate">{provider.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null;
+
+    // Inline menu: Content + Search by share one context row on wide screens; Search by
+    // takes the remaining width and wraps its own chips, so changing provider (which
+    // changes the number of targets) never makes the group jump to another row. The
+    // filters and settings blocks always take their own full-width rows below.
+    const inlineOptionsPanel = (
+      <div id={optionsPanelId} ref={optionsPanelRef} className={layoutClasses.panel}>
+        {(contentTypeGroup || searchByGroup) && (
+          <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:gap-8">
+            {contentTypeGroup}
+            {searchByGroup && <div className="min-w-0 flex-1">{searchByGroup}</div>}
+          </div>
+        )}
+        {filtersGroup && <div className="w-full min-w-0 sm:basis-full">{filtersGroup}</div>}
+        {showSearchSettingsSection && (
+          <div className="flex w-full min-w-0 flex-col gap-2 sm:basis-full">
+            {searchSettingsRow}
+            {searchSettingsSections}
           </div>
         )}
       </div>
@@ -748,7 +1001,11 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               <button
                 type="button"
                 onClick={() => {
-                  setIsOptionsOpen((prev) => !prev);
+                  if (isOptionsOpen) {
+                    closeOptions();
+                  } else {
+                    setIsOptionsOpen(true);
+                  }
                   setIsSelectOpen(false);
                   setIsAutocompleteOpen(false);
                 }}
@@ -787,12 +1044,27 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
 
               {isPopover && isOptionsOpen && (
                 <div
-                  className="animate-fade-in-down absolute top-full left-0 z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-(--border-muted) bg-(--bg) shadow-2xl"
+                  id={optionsPanelId}
+                  ref={optionsPanelRef}
                   role="dialog"
                   aria-label="Search context"
+                  className="animate-fade-in-down absolute top-full left-0 z-50 mt-2 flex max-h-[min(38rem,calc(100vh-8rem))] w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-(--border-muted) bg-(--bg) shadow-2xl"
+                  style={popoverMaxHeight ? { maxHeight: popoverMaxHeight } : undefined}
                 >
-                  <div className="max-h-[min(24rem,calc(100vh-8rem))] overflow-y-auto p-3">
-                    {optionsPanel}
+                  <div ref={optionsBodyRef} className="min-h-0 flex-1 overflow-y-auto p-3">
+                    <div className={layoutClasses.panel}>
+                      {contentTypeGroup}
+                      {searchByGroup}
+                      {filtersGroup}
+                      {showSearchSettingsSection && (
+                        <>
+                          {/* Disclosure pattern: the Advanced row stays in place and the
+                              settings expand below it, so it stays under the finger. */}
+                          <div className="py-1">{searchSettingsRow}</div>
+                          {searchSettingsSections}
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -978,7 +1250,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
           )}
         </div>
 
-        {showQueryTargetSelector && !isPopover && isOptionsOpen && optionsPanel}
+        {showQueryTargetSelector && !isPopover && isOptionsOpen && inlineOptionsPanel}
       </>
     );
   },

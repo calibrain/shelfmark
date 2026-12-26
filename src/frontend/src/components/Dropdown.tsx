@@ -6,6 +6,16 @@ import { useDismiss } from '../hooks/useDismiss';
 
 const FIXED_DROPDOWN_Z_INDEX = 1050;
 const DROPDOWN_GAP_PX = 8;
+const PANEL_BORDER_PX = 2;
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const getFocusableElements = (container: HTMLElement | null): HTMLElement[] => {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) => element.getClientRects().length > 0,
+  );
+};
 
 function getPositioningAncestor(element: HTMLElement | null): HTMLElement | null {
   let current = element?.parentElement;
@@ -37,6 +47,8 @@ interface DropdownProps {
   triggerChrome?: 'default' | 'minimal';
   positionStrategy?: 'absolute' | 'fixed';
   onOpenChange?: (isOpen: boolean) => void;
+  /** Identity that changes when the option list is replaced (e.g. loading -> loaded). */
+  contentKey?: unknown;
 }
 
 export const Dropdown = ({
@@ -53,12 +65,18 @@ export const Dropdown = ({
   triggerChrome = 'default',
   positionStrategy = 'absolute',
   onOpenChange,
+  contentKey,
 }: DropdownProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  // Keyboard sessions for portalled panels: focus moves into the option list, Tab stops
+  // at its ends, and focus returns to the trigger when the panel closes.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [keyboardTrigger, setKeyboardTrigger] = useState<HTMLElement | null>(null);
   const [panelDirection, setPanelDirection] = useState<'down' | 'up'>('down');
   const [resolvedAlign, setResolvedAlign] = useState<'left' | 'right'>(
     align === 'right' ? 'right' : 'left',
@@ -92,12 +110,81 @@ export const Dropdown = ({
     });
   };
 
+  const getTriggerElement = useCallback(
+    () =>
+      triggerRef.current?.querySelector<HTMLElement>('button, [role="button"], a[href]') ?? null,
+    [],
+  );
+
   const close = useCallback(() => {
+    if (keyboardOpen) {
+      setKeyboardOpen(false);
+      setKeyboardTrigger(null);
+      // Keyboard sessions hand focus back to the trigger so the next Tab resumes there.
+      keyboardTrigger?.focus();
+    }
     setIsOpen(false);
     onOpenChange?.(false);
-  }, [onOpenChange]);
+  }, [keyboardOpen, keyboardTrigger, onOpenChange]);
 
   useDismiss(isOpen, [containerRef, panelRef], close);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !keyboardOpen) {
+      return;
+    }
+    const panel = panelRef.current;
+    if (!panel || panel.contains(document.activeElement)) {
+      return;
+    }
+    // `contentKey` is the option-list identity: when the list is replaced (loading ->
+    // loaded) its focused row unmounts, activeElement falls to body and this step
+    // restores focus to the first option.
+    getFocusableElements(panel)[0]?.focus();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- contentKey re-runs focus on list replacement
+  }, [contentKey, isOpen, keyboardOpen]);
+
+  // Portalled option lists live at the end of <body>, so Tab has to be bridged at the
+  // list ends: Shift+Tab on the first option and Tab on the last close the list instead
+  // of stranding focus. Options still tab in DOM order (no modal focus trap).
+  useLayoutEffect(() => {
+    if (!isOpen || !keyboardOpen || positionStrategy !== 'fixed') {
+      return undefined;
+    }
+    const handleTabKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || !panelRef.current) {
+        return;
+      }
+      const focusable = getFocusableElements(panelRef.current);
+      if (focusable.length === 0) {
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        const trigger = getTriggerElement();
+        const outside = getFocusableElements(document.body).filter(
+          (element) => !panelRef.current?.contains(element),
+        );
+        const triggerIndex = trigger ? outside.indexOf(trigger) : -1;
+        const next = triggerIndex >= 0 ? outside[triggerIndex + 1] : undefined;
+        setKeyboardOpen(false);
+        setKeyboardTrigger(null);
+        setIsOpen(false);
+        onOpenChange?.(false);
+        (next ?? trigger)?.focus();
+      }
+    };
+    document.addEventListener('keydown', handleTabKey);
+    return () => document.removeEventListener('keydown', handleTabKey);
+  }, [close, getTriggerElement, isOpen, keyboardOpen, onOpenChange, positionStrategy]);
 
   const updatePanelLayout = useCallback(() => {
     if (!triggerRef.current || !panelRef.current) return;
@@ -115,19 +202,39 @@ export const Dropdown = ({
       panelElement.style.removeProperty('width');
     }
 
-    const panelHeight = panelElement.offsetHeight || panelElement.scrollHeight;
+    const bodyElement = scrollBodyRef.current;
+    const clampBody = positionStrategy === 'fixed' && !noScrollLimit && bodyElement !== null;
+    // Measure the unclamped content height so a previous body clamp can never feed
+    // back into the open-direction decision (that would oscillate between sides).
+    const naturalPanelHeight = clampBody
+      ? bodyElement.scrollHeight + PANEL_BORDER_PX
+      : panelElement.offsetHeight || panelElement.scrollHeight;
     const panelWidth = panelElement.offsetWidth || panelElement.scrollWidth;
     const boundaryTop = boundaryRect?.top ?? 0;
     const boundaryRight = boundaryRect?.right ?? window.innerWidth;
     const boundaryBottom = boundaryRect?.bottom ?? window.innerHeight;
     const boundaryLeft = boundaryRect?.left ?? 0;
 
-    // Direction: flip up if not enough space below but enough above
+    // Direction: flip up if it does not fit below and above has room. When neither side
+    // fits the full list, only clamped (fixed) panels fall back to the roomier side —
+    // absolute panels must keep the plain rule so they never open above their
+    // scroll container's origin.
     const spaceBelow = boundaryBottom - rect.bottom - DROPDOWN_GAP_PX;
     const spaceAbove = rect.top - boundaryTop - DROPDOWN_GAP_PX;
-    const shouldOpenUp = spaceBelow < panelHeight && spaceAbove >= panelHeight;
+    const fitsAbove = spaceAbove >= naturalPanelHeight;
+    const roomierAbove = clampBody && spaceAbove > spaceBelow;
+    const shouldOpenUp = spaceBelow < naturalPanelHeight && (fitsAbove || roomierAbove);
     const nextDirection = shouldOpenUp ? 'up' : 'down';
     setPanelDirection((current) => (current === nextDirection ? current : nextDirection));
+
+    // Fixed panels can open where a short viewport has less room than the 256px body cap;
+    // clamp the scrolling body to the chosen side's space (minus the panel border).
+    if (clampBody) {
+      const chosenSpace = shouldOpenUp ? spaceAbove : spaceBelow;
+      const availableHeight = Math.max(0, Math.min(256, chosenSpace - PANEL_BORDER_PX));
+      bodyElement.style.maxHeight = `${availableHeight}px`;
+    }
+    const renderedPanelHeight = panelElement.offsetHeight || naturalPanelHeight;
 
     let nextAlign: 'left' | 'right';
     if (align === 'auto') {
@@ -148,7 +255,9 @@ export const Dropdown = ({
     // Fixed-position panels need explicit viewport coordinates.
     let top: number;
     if (shouldOpenUp) {
-      top = renderTrigger ? rect.top - panelHeight - DROPDOWN_GAP_PX : rect.top - panelHeight + 1;
+      top = renderTrigger
+        ? rect.top - renderedPanelHeight - DROPDOWN_GAP_PX
+        : rect.top - renderedPanelHeight + 1;
     } else {
       top = renderTrigger ? rect.bottom + DROPDOWN_GAP_PX : rect.bottom - 1;
     }
@@ -162,7 +271,7 @@ export const Dropdown = ({
 
     panelElement.style.top = `${top}px`;
     panelElement.style.left = `${left}px`;
-  }, [align, panelClassName, positionStrategy, renderTrigger]);
+  }, [align, noScrollLimit, panelClassName, positionStrategy, renderTrigger]);
 
   useLayoutEffect(() => {
     if (!isOpen) {
@@ -195,9 +304,16 @@ export const Dropdown = ({
     };
   }, [isOpen, updatePanelLayout]);
 
-  const panelChromeClassName = `border ${panelDirection === 'down' ? 'shadow-lg' : ''}`;
+  // Render-prop helper: keeps the ref-reading close handler out of the render path.
+  const childClose = useCallback(() => {
+    close();
+  }, [close]);
+
+  const panelChromeClassName = `border ${panelDirection === 'down' ? 'shadow-lg animate-fade-in-down' : 'animate-fade-in-up'}`;
   const panelContent = (
-    <div className={noScrollLimit ? '' : 'max-h-64 overflow-auto'}>{children({ close })}</div>
+    <div ref={scrollBodyRef} className={noScrollLimit ? '' : 'max-h-64 overflow-auto'}>
+      {children({ close: childClose })}
+    </div>
   );
 
   const absolutePanel =
@@ -248,7 +364,24 @@ export const Dropdown = ({
           {label}
         </label>
       )}
-      <div ref={triggerRef} className="relative">
+      <div
+        ref={triggerRef}
+        className="relative"
+        onClickCapture={(event) => {
+          // Clicks inside the panel (absolute panels render inside this wrapper) must not
+          // start or clear the trigger's keyboard session.
+          const eventTarget = event.target;
+          if (eventTarget instanceof Node && panelRef.current?.contains(eventTarget)) {
+            return;
+          }
+          // Keyboard activation (Enter/Space on a button produces a click with detail 0)
+          // is detected here so both the default trigger and renderTrigger controls start
+          // the keyboard focus session for portalled panels.
+          const keyboard = event.detail === 0 && positionStrategy === 'fixed';
+          setKeyboardOpen(keyboard);
+          setKeyboardTrigger(keyboard ? getTriggerElement() : null);
+        }}
+      >
         {renderTrigger ? (
           renderTrigger({ isOpen, toggle: toggleOpen })
         ) : (

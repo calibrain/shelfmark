@@ -6,6 +6,21 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* Tailwind `hover:` utilities: real hover on pointer devices, plus the short-lived
+   `.is-pressed` class that pressFeedback.ts adds on touch press — so any control that
+   styles its hover state (hover:bg-forest-400, hover:bg-emerald-700, …) also shows that
+   feedback when tapped on a phone, without leaving a stuck hover state behind. */
+@custom-variant hover {
+  @media (hover: hover) {
+    &:hover {
+      @slot;
+    }
+  }
+  &.is-pressed {
+    @slot;
+  }
+}
+
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still
@@ -25,6 +40,10 @@
 
   html {
     scrollbar-gutter: stable;
+    /* No default grey tap highlight: iOS flashes it on touchstart, even while a finger
+       is only scrubbing across buttons. Press feedback comes from the .is-pressed class
+       (touch) and :active (mouse) below. */
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -270,6 +289,17 @@
   }
 }
 
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes fade-out-up {
   from {
     opacity: 1;
@@ -366,6 +396,14 @@
 
   .animate-fade-in-down {
     animation: fade-in-down 0.2s ease-out;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+  }
+
+  .animate-fade-in-up {
+    animation: fade-in-up 0.2s ease-out;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
@@ -510,15 +548,48 @@
       color 0.2s ease;
   }
 
-  .hover-surface:hover {
+  /* Touch screens emulate :hover on tap and it sticks — only apply hover styles where
+     there is a real pointer that can hover. */
+  @media (hover: hover) {
+    .hover-surface:hover {
+      background-color: var(--hover-surface);
+    }
+
+    .hover-action:hover {
+      background-color: var(--hover-action);
+    }
+
+    .hover-row:hover {
+      background-color: var(--hover-row);
+    }
+  }
+
+  /* Press feedback: desktop mouse presses via :active; touch presses via the
+     .is-pressed class that pressFeedback.ts adds on pointerdown (iOS never shows
+     :active reliably). Both only match the control actually pressed — scrubbing
+     across other buttons leaves them alone. Instant press-in, since a 0.2 s fade
+     is invisible on a quick tap. */
+  .hover-surface:active,
+  .hover-surface.is-pressed,
+  .hover-action:active,
+  .hover-action.is-pressed,
+  .hover-row:active,
+  .hover-row.is-pressed {
+    transition-duration: 0.01s;
+  }
+
+  .hover-surface:active,
+  .hover-surface.is-pressed {
     background-color: var(--hover-surface);
   }
 
-  .hover-action:hover {
+  .hover-action:active,
+  .hover-action.is-pressed {
     background-color: var(--hover-action);
   }
 
-  .hover-row:hover {
+  .hover-row:active,
+  .hover-row.is-pressed {
     background-color: var(--hover-row);
   }
 
@@ -671,11 +742,13 @@
     .search-initial-state {
       justify-content: flex-start;
       padding-top: 18vh; /* push the search UI toward the upper third */
+      transition: padding-top 200ms ease-out;
     }
 
-    /* When advanced filters are visible, pull the search bar to the very top */
-    .search-initial-state.search-advanced-visible {
-      padding-top: calc(env(safe-area-inset-top) + 1rem);
+    /* The inline Advanced settings open in normal flow below the bar; lift the initial
+       section under the header while they are expanded so they get the viewport. */
+    .search-initial-state.search-advanced-open {
+      padding-top: 1rem;
     }
 
     .book-card-content {
@@ -768,5 +841,20 @@
       width: 1rem;
       height: 1rem;
     }
+  }
+}
+
+/* Respect users who prefer reduced motion: skip the dropdown/entry fade animations. */
+@media (prefers-reduced-motion: reduce) {
+  .search-initial-state {
+    transition: none;
+  }
+
+  .animate-fade-in-down,
+  .animate-fade-in-up,
+  .animate-fade-out-up,
+  .animate-pop-up,
+  .animate-slide-up {
+    animation: none !important;
   }
 }
