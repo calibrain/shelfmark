@@ -181,7 +181,7 @@
     --color-sky-950: #26204d;
   }
 
-  /* Settings controls/links use Tailwind's sky ramp; keep them Hermes-teal in Midnight
+  /* Settings controls/links use Tailwind's sky ramp; keep them Hermes Agent-teal in Midnight
      while the secondary (Direct/links) ramp stays lavender. */
   [data-theme='midnight'] [data-settings-surface] {
     --color-sky-50: #edfbfc;
