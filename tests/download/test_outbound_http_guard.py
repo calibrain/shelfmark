@@ -56,6 +56,9 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("shelfmark/bypass/browser_relay.py", "socket.socket"): (
         "the relay takes over a connection already made through the configured SOCKS proxy"
     ),
+    ("shelfmark/release_sources/abooklink/nntp.py", "socket.socket"): (
+        "NNTP header lookups are raw TCP, which an HTTP proxy does not carry"
+    ),
     ("shelfmark/release_sources/irc/client.py", "socket.socket"): (
         "IRC is a raw TCP connection, which an HTTP proxy does not carry"
     ),

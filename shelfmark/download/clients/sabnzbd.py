@@ -18,7 +18,13 @@ from shelfmark.download.clients import (
     register_client,
     with_retry,
 )
-from shelfmark.download.clients._coercion import config_text, normalize_http_config_url
+from shelfmark.download.clients._coercion import (
+    config_text,
+    normalize_http_config_url,
+    nzb_filename_from_name,
+    redirect_target_allowed,
+)
+from shelfmark.download.clients._coercion import url_origin as _url_origin
 from shelfmark.download.network import get_session
 
 logger = setup_logger(__name__)
@@ -35,24 +41,9 @@ _SABNZBD_CLIENT_ERRORS = (
 _SabnzbdRequestParam = str | int | float | bool
 _PUBLIC_SUFFIXES = PublicSuffixList()
 _NZB_FETCH_MAX_REDIRECTS = 5
-
-
-def _url_origin(value: str) -> tuple[str, str, int] | None:
-    try:
-        parsed = urlparse(value)
-        port = parsed.port
-    except ValueError:
-        return None
-
-    scheme = parsed.scheme.lower()
-    hostname = (parsed.hostname or "").lower()
-    if scheme not in {"http", "https"} or not hostname:
-        return None
-
-    if port is None:
-        port = 443 if scheme == "https" else 80
-
-    return scheme, hostname, port
+# Inline (source-built NZB) jobs carry this marker in both their upload filename
+# and SABnzbd job name so URL-based find_existing() cannot adopt them by name.
+_INLINE_JOB_MARKER = "[shelfmark-inline]"
 
 
 def _origin_is_trusted(
@@ -228,7 +219,14 @@ class SABnzbdClient(DownloadClient):
         return result
 
     def _api_post_file(
-        self, nzb_content: bytes, filename: str, nzb_name: str, category: str
+        self,
+        nzb_content: bytes,
+        filename: str,
+        nzb_name: str,
+        category: str,
+        password: str | None = None,
+        *,
+        force_priority: bool = False,
     ) -> Any:
         """Upload an NZB file to SABnzbd using addfile.
 
@@ -244,16 +242,69 @@ class SABnzbdClient(DownloadClient):
             "nzbname": nzb_name,
             "cat": category,
         }
+        if force_priority:
+            # Force priority bypasses SABnzbd duplicate rejection for intentional
+            # inline re-downloads, matching NZBGet's DupeMode=FORCE behavior. Do not
+            # apply it to ordinary URL submissions, which keep the client's defaults.
+            request_params["priority"] = 2
+        form_data: dict[str, str] = {}
+        if password:
+            # SABnzbd merges multipart form fields into the API kwargs for addfile
+            # (see the API reference: addfile is POST multipart/form-data and takes
+            # the addurl parameters). Keep the archive password in the body so it
+            # never appears in the request URL or any access log that records one.
+            # The password (like the apikey param) is only confidential on the wire
+            # when the SABnzbd URL is HTTPS; docs/abooklink.md requires HTTPS for
+            # network-reachable clients and allows HTTP only on trusted private networks.
+            form_data["password"] = password
         files = {"name": (filename, nzb_content, "application/x-nzb")}
 
-        response = get_session().post(
-            api_url,
-            params=request_params,
-            files=files,
-            timeout=30,
-        )
-        response.raise_for_status()
-        result = response.json()
+        target_url = api_url
+        configured_origin = _url_origin(api_url)
+        response = None
+        for _ in range(4):
+            try:
+                response = get_session().post(
+                    target_url,
+                    params=request_params,
+                    data=form_data,
+                    files=files,
+                    timeout=30,
+                    allow_redirects=False,
+                )
+            except requests.RequestException as exc:
+                msg = f"SABnzbd upload failed: {exc.__class__.__name__}"
+                raise RuntimeError(msg) from None
+            status_code = response.status_code
+            if isinstance(status_code, int) and status_code in (307, 308):
+                headers = getattr(response, "headers", None) or {}
+                location = headers.get("Location") or headers.get("location")
+                if location:
+                    next_url = urljoin(target_url, str(location))
+                    next_origin = _url_origin(next_url)
+                    if urlparse(target_url).scheme == "https" and (
+                        next_origin is None or next_origin[0] != "https"
+                    ):
+                        msg = "SABnzbd upload failed: refused HTTPS-to-HTTP redirect"
+                        raise RuntimeError(msg)
+                    if not redirect_target_allowed(target_url, next_url, configured_origin):
+                        msg = "SABnzbd upload failed: refused cross-origin redirect"
+                        raise RuntimeError(msg)
+                    target_url = next_url
+                    continue
+            break
+        if response is None:
+            msg = "SABnzbd upload failed: no response"
+            raise RuntimeError(msg)
+        status_code = response.status_code
+        if isinstance(status_code, int) and status_code >= 300:
+            msg = f"SABnzbd upload failed: HTTP {status_code}"
+            raise RuntimeError(msg)
+        try:
+            result = response.json()
+        except ValueError:
+            msg = "SABnzbd returned an unreadable response"
+            raise RuntimeError(msg) from None
 
         if isinstance(result, dict) and result.get("status") is False:
             error = result.get("error", "Unknown error")
@@ -450,6 +501,43 @@ class SABnzbdClient(DownloadClient):
             raise
         else:
             return nzo_id
+
+    def add_nzb_content(
+        self,
+        nzb_content: bytes,
+        name: str,
+        category: str | None = None,
+        *,
+        password: str | None = None,
+    ) -> str:
+        """Add an NZB the source built itself, with its archive password attached.
+
+        Args:
+            nzb_content: Raw NZB bytes.
+            name: Display name for the download.
+            category: Category for organization (uses configured default if not specified)
+            password: Optional archive password, passed to SABnzbd's unpacker.
+
+        Returns:
+            SABnzbd nzo_id.
+
+        """
+        resolved_category = category or self._category
+        inline_name = name.strip()
+        if not inline_name.casefold().startswith(_INLINE_JOB_MARKER.casefold()):
+            inline_name = f"{_INLINE_JOB_MARKER} {inline_name}".strip()
+        nzb_filename = nzb_filename_from_name(inline_name)
+        result = self._api_post_file(
+            nzb_content,
+            nzb_filename,
+            inline_name,
+            resolved_category,
+            password=password,
+            force_priority=True,
+        )
+        nzo_id = self._extract_nzo_id(result)
+        logger.info("Added NZB content to SABnzbd: %s", nzo_id)
+        return nzo_id
 
     def get_status(self, download_id: str) -> DownloadStatus:
         """Get NZB status by nzo_id.
@@ -670,6 +758,8 @@ class SABnzbdClient(DownloadClient):
                 if slot.get("cat", "") != search_category:
                     continue
                 slot_name = slot.get("filename", "")
+                if _INLINE_JOB_MARKER.casefold() in str(slot_name).casefold():
+                    continue
                 if filename.lower() in slot_name.lower():
                     nzo_id = slot.get("nzo_id")
                     if nzo_id:
@@ -684,6 +774,8 @@ class SABnzbdClient(DownloadClient):
                 if slot.get("category", "") != search_category:
                     continue
                 slot_name = slot.get("name", "")
+                if _INLINE_JOB_MARKER.casefold() in str(slot_name).casefold():
+                    continue
                 if filename.lower() in slot_name.lower():
                     nzo_id = slot.get("nzo_id")
                     if nzo_id:

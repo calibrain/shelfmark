@@ -551,6 +551,7 @@ class TestSABnzbdClientAddDownload:
         assert mock_post.call_args.kwargs["params"]["mode"] == "addfile"
         assert mock_post.call_args.kwargs["params"]["cat"] == "books"
         assert mock_post.call_args.kwargs["params"]["nzbname"] == "Test Book"
+        assert "priority" not in mock_post.call_args.kwargs["params"]
         assert mock_post.call_args.kwargs["files"]["name"][0] == "Test Book.nzb.gz"
 
     def test_add_download_no_nzo_id(self, monkeypatch):
@@ -1100,5 +1101,47 @@ class TestSABnzbdClientFindExisting:
             # Even though "download" might match "test_download_1000MB",
             # it should be ignored because it's in the "default" category
             result = client.find_existing("https://example.com/download/Book.nzb")
+
+            assert result is None
+
+    @pytest.mark.parametrize("location", ["queue", "history"])
+    def test_find_existing_skips_marked_inline_jobs(self, location):
+        """URL adoption must not claim an inline (source-built NZB) SABnzbd job."""
+        from shelfmark.download.clients.sabnzbd import SABnzbdClient
+
+        def mock_api_call(mode, params=None):
+            if mode == "queue":
+                slots = []
+                if location == "queue":
+                    slots.append(
+                        {
+                            "nzo_id": "inline-job",
+                            "filename": "Test Book [shelfmark-inline].nzb",
+                            "cat": "books",
+                        }
+                    )
+                return {"queue": {"slots": slots}}
+            if mode == "history":
+                slots = []
+                if location == "history":
+                    slots.append(
+                        {
+                            "nzo_id": "inline-job",
+                            "name": "Test Book [shelfmark-inline]",
+                            "category": "books",
+                            "status": "Completed",
+                        }
+                    )
+                return {"history": {"slots": slots}}
+            return {}
+
+        with patch.object(SABnzbdClient, "__init__", lambda x: None):
+            client = SABnzbdClient()
+            client.url = "http://localhost:8080"
+            client.api_key = "abc123"
+            client._category = "books"
+            client._api_call = mock_api_call
+
+            result = client.find_existing("https://example.com/Test%20Book.nzb")
 
             assert result is None

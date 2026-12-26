@@ -321,6 +321,22 @@ class DownloadClient(ABC):
 
         """
 
+    def add_nzb_content(
+        self,
+        nzb_content: bytes,
+        name: str,
+        category: str | None = None,
+        *,
+        password: str | None = None,
+    ) -> str:
+        """Add a usenet download whose NZB was built in-process.
+
+        The optional archive password is delivered to the client's unpacker.
+        Clients without inline-NZB support reject the request explicitly.
+        """
+        msg = f"{self.name} does not accept NZB content"
+        raise NotImplementedError(msg)
+
     @abstractmethod
     def get_status(self, download_id: str) -> DownloadStatus:
         """Get status of a download.
