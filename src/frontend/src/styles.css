@@ -136,8 +136,8 @@
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
   }
 
-  /* Midnight theme: Hermes-inspired deep navy (#000120) with indigo cards, bright
-     Hermes teal main highlights and lavender secondary (Direct/links) highlights. */
+  /* Midnight theme: Hermes Agent-inspired deep navy (#000120) with indigo cards, bright
+     Hermes Agent teal main highlights and lavender secondary (Direct/links) highlights. */
   [data-theme='midnight'] {
     color-scheme: dark;
     accent-color: var(--color-emerald-500);
@@ -155,7 +155,7 @@
     --scrollbar-thumb: rgba(255, 255, 255, 0.18);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
 
-    /* Main highlight (actions / Universal search): bright Hermes teal */
+    /* Main highlight (actions / Universal search): bright Hermes Agent teal */
     --color-emerald-50: #edfbfc;
     --color-emerald-100: #d2f4f7;
     --color-emerald-200: #a9eaee;

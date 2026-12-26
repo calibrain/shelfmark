@@ -22,7 +22,7 @@ export const THEME_FIELD: SelectFieldConfig = {
   key: '_THEME',
   label: 'Theme',
   description:
-    'Choose your color scheme. Sepia is a warm paper-toned light theme; OLED uses true black for pure-black minimalism; Midnight is a deep-navy theme with bright Hermes teal accents and lavender Direct highlights.',
+    'Choose your color scheme. Sepia is a warm paper-toned light theme; OLED uses true black for pure-black minimalism; Midnight is a deep-navy theme with bright Hermes Agent teal accents and lavender Direct highlights.',
   value: DEFAULT_THEME_PREFERENCE,
   options: [
     { value: 'light', label: 'Light' },
