@@ -856,7 +856,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
 
     const searchSettingsSections =
       showSearchSettingsSection && isSearchSettingsExpanded ? (
-        <>
+        <div className="flex min-w-0 animate-fade-in-down flex-col gap-3">
           <div className={layoutClasses.group}>
             <OptionsGroupHeader label="Search mode" />
             <div className={layoutClasses.options}>
@@ -908,7 +908,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               </div>
             </div>
           )}
-        </>
+        </div>
       ) : null;
 
     // Inline menu: Content + Search by share one context row on wide screens; Search by

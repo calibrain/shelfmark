@@ -309,7 +309,7 @@ export const Dropdown = ({
     close();
   }, [close]);
 
-  const panelChromeClassName = `border ${panelDirection === 'down' ? 'shadow-lg' : ''}`;
+  const panelChromeClassName = `border ${panelDirection === 'down' ? 'shadow-lg animate-fade-in-down' : 'animate-fade-in-up'}`;
   const panelContent = (
     <div ref={scrollBodyRef} className={noScrollLimit ? '' : 'max-h-64 overflow-auto'}>
       {children({ close: childClose })}

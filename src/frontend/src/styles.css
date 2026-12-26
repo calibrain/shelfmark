@@ -289,6 +289,17 @@
   }
 }
 
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes fade-out-up {
   from {
     opacity: 1;
@@ -385,6 +396,14 @@
 
   .animate-fade-in-down {
     animation: fade-in-down 0.2s ease-out;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+  }
+
+  .animate-fade-in-up {
+    animation: fade-in-up 0.2s ease-out;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
@@ -815,5 +834,16 @@
       width: 1rem;
       height: 1rem;
     }
+  }
+}
+
+/* Respect users who prefer reduced motion: skip the dropdown/entry fade animations. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-down,
+  .animate-fade-in-up,
+  .animate-fade-out-up,
+  .animate-pop-up,
+  .animate-slide-up {
+    animation: none !important;
   }
 }
