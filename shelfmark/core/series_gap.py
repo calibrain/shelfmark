@@ -7,11 +7,11 @@ that series at the same position), requested (a request exists in any status), o
 missing. Chosen missing volumes are requested through the path shelf sync uses, so
 automatic downloads, dedup and request policy apply unchanged.
 
-Hardcover answers live in the metadata cache for a day, so the report costs one series
-search and one series fetch per library series the first time and nothing after. Each
-build also runs under a time budget and reports the series it did not get to as
-pending; the caller asks again until nothing is pending. The Hardcover provider's own
-pacing and 429 back-off apply to every call made here.
+Hardcover answers live in the metadata cache for a day. The report searches for each
+library series, falling back to book search if no series hit checks out. Each build runs
+under a time budget and reports the series it did not get to as pending; the caller asks
+again until nothing is pending. The Hardcover provider's own pacing and 429 back-off
+apply to every call made here.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -109,6 +109,7 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
             if not name_key or not entry.series_name:
                 continue
             surname = author_surname(entry.author)
+            compact_author = _author_without_spaces(entry.author)
             groups = by_name.setdefault(name_key, [])
             series = next(
                 (
@@ -117,6 +118,7 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
                     if surname is None
                     or author_surname(group.author) is None
                     or author_surname(group.author) == surname
+                    or _author_without_spaces(group.author) == compact_author
                 ),
                 None,
             )
@@ -201,6 +203,17 @@ def _series_keys(name: str) -> set[str]:
     return {key for key in (series_key(name), series_key(_BRACKETED.sub("", name))) if key}
 
 
+def _author_without_spaces(author: str | None) -> str:
+    return "".join((author or "").casefold().split())
+
+
+def _author_matches(author: str | None, credited: str) -> bool:
+    surname = author_surname(author)
+    if surname is None or surname in tokens(credited):
+        return True
+    return _author_without_spaces(author) == _author_without_spaces(credited)
+
+
 def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
     """Hardcover's series that could be this one, best first, as ``{"id", "name"}`` dicts.
 
@@ -224,7 +237,6 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
         fields=SERIES_SEARCH_FIELDS,
         weights=SERIES_SEARCH_WEIGHTS,
     )
-    surname = author_surname(series.author)
     wanted = _series_keys(series.name) | {series.key}
     bare_words = set(tokens(_BRACKETED.sub("", series.name)))
     exact: list[tuple[int, dict[str, Any]]] = []
@@ -240,7 +252,7 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
         author_name = document.get("author_name")
         if not author_name and isinstance(document.get("author"), dict):
             author_name = document["author"].get("name")
-        if surname and author_name and surname not in tokens(str(author_name)):
+        if author_name and not _author_matches(series.author, str(author_name)):
             continue
         candidate = {"id": series_id, "name": name}
         weight = _int(document.get("primary_books_count")) or _int(document.get("books_count"))
@@ -253,6 +265,25 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
     # sorted() is stable, so equal weights keep Hardcover's own ranking.
     ranked = sorted(exact, key=lambda item: -item[0]) + sorted(partial, key=lambda item: -item[0])
     return [candidate for _weight, candidate in ranked]
+
+
+def _search_series_from_books(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
+    """Find series IDs from books when Hardcover's series search misses the match."""
+    from shelfmark.metadata_providers import MetadataSearchOptions
+
+    if author_surname(series.author) is None:
+        return []
+    query = _BRACKETED.sub("", series.name).strip() or series.name
+    wanted = _series_keys(series.name)
+    candidates: dict[int, dict[str, Any]] = {}
+    # shortcut: one page of book hits; widen the search if canonical series are still missed.
+    for book in provider.search(MetadataSearchOptions(query=query, limit=10)):
+        series_id = _int(book.series_id)
+        if series_id < 1 or not book.series_name or series_key(book.series_name) not in wanted:
+            continue
+        if any(_author_matches(series.author, credited) for credited in book.authors):
+            candidates.setdefault(series_id, {"id": series_id, "name": book.series_name})
+    return list(candidates.values())
 
 
 def _position(value: object) -> float | None:
@@ -285,10 +316,9 @@ def _fetch_volumes(provider: Any, series_id: int) -> list[BookMetadata]:
 
 def _volumes_by_author(volumes: list[BookMetadata], author: str | None) -> bool:
     """True when some volume is credited to the library's author (or none is known)."""
-    surname = author_surname(author)
-    if surname is None:
+    if author_surname(author) is None:
         return True
-    return any(surname in tokens(name) for book in volumes for name in book.authors)
+    return any(_author_matches(author, name) for book in volumes for name in book.authors)
 
 
 def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookMetadata] | None:
@@ -313,39 +343,43 @@ def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookM
 def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listing:
     """Hardcover's listing for ``series``, from the cache or (when ``fetch``) Hardcover."""
     cache = get_metadata_cache()
-    resolution = cache.get(_resolution_key(series))
+    resolution_key = _resolution_key(series)
+    resolution = cache.get(resolution_key)
     if not isinstance(resolution, dict):
         if not fetch:
             return Listing(pending=True)
-        candidates = _search_series(provider, series)
-        if not candidates:
-            cache.set(_resolution_key(series), {"id": None}, UNRESOLVED_CACHE_TTL)
-            return Listing(message="Not found on Hardcover")
-        message: str | None = None
+        empty_message: str | None = None
         refused: str | None = None
-        for found in candidates[:MAX_CANDIDATES]:
-            volumes = _cached_volumes(provider, found["id"], fetch=True) or []
-            if not volumes:
-                message = message or f"Hardcover listed no released volumes for '{found['name']}'"
-                continue
-            if not _volumes_by_author(volumes, series.author):
-                credited = next(
-                    (book.authors[0] for book in volumes if book.authors), "another author"
-                )
-                refused = (
-                    refused
-                    or f"Hardcover's '{found['name']}' is by {credited}, not {series.author}"
-                )
-                continue
-            cache.set(_resolution_key(series), dict(found), VOLUME_CACHE_TTL)
-            return Listing(series=HardcoverSeries(found["id"], found["name"], volumes))
-        # Only a refusal is remembered: an empty answer is more often a failed call than an
-        # empty series, and a stale "no volumes" would hide the series for the cache's life.
-        if refused:
-            cache.set(
-                _resolution_key(series), {"id": None, "message": refused}, UNRESOLVED_CACHE_TTL
-            )
-            return Listing(message=refused)
+        tried: set[int] = set()
+        for search in (_search_series, _search_series_from_books):
+            candidates = [
+                candidate for candidate in search(provider, series) if candidate["id"] not in tried
+            ]
+            for found in candidates[:MAX_CANDIDATES]:
+                series_id = found["id"]
+                name = found["name"]
+                tried.add(series_id)
+                volumes = _cached_volumes(provider, series_id, fetch=True) or []
+                if not volumes:
+                    empty_message = (
+                        empty_message or f"Hardcover listed no released volumes for '{name}'"
+                    )
+                    continue
+                if not _volumes_by_author(volumes, series.author):
+                    credited = next(
+                        (book.authors[0] for book in volumes if book.authors), "another author"
+                    )
+                    refused = (
+                        refused or f"Hardcover's '{name}' is by {credited}, not {series.author}"
+                    )
+                    continue
+                cache.set(resolution_key, dict(found), VOLUME_CACHE_TTL)
+                return Listing(series=HardcoverSeries(series_id, name, volumes))
+        # A rejected candidate does not rule out one whose volumes could not be fetched.
+        if empty_message is not None:
+            return Listing(message=refused or empty_message)
+        message = refused or "Not found on Hardcover"
+        cache.set(resolution_key, {"id": None, "message": message}, UNRESOLVED_CACHE_TTL)
         return Listing(message=message)
 
     series_id = _int(resolution.get("id"))
@@ -419,6 +453,22 @@ def volume_status(
     holding = library_index.match_entries(book, entries)
     if holding == "owned" or book.series_position in positions:
         return "owned"
+    search_author = _author_of(book)
+    # Hardcover can drop initials from the search author.
+    author = (book.authors[0] if book.authors else "") or search_author
+    compact_author = _author_without_spaces(author)
+    if compact_author:
+        for entry in entries:
+            shelf_author = entry.author
+            if (
+                shelf_author
+                and shelf_author != search_author
+                and _author_without_spaces(shelf_author) == compact_author
+            ):
+                shelf_book = replace(book, search_author=shelf_author)
+                holding = library_index.match_entries(shelf_book, [entry]) or holding
+                if holding == "owned":
+                    return "owned"
     if holding == "collection":
         return "collection"
     if _is_requested(requested, book, content_type):
