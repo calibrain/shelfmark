@@ -587,6 +587,70 @@ export const ReleaseCell = ({
       );
     }
 
+    case 'list_issue_counts': {
+      // Anna's Archive: how many lists hold the file, and how many file issues were reported
+      const lists = toNumberValue(release.extra?.lists) ?? 0;
+      const issues = toNumberValue(release.extra?.reports) ?? 0;
+      if (lists <= 0 && issues <= 0) {
+        if (compact) return null;
+        return <div className={`flex items-center ${alignClass}`} />;
+      }
+
+      const listsLabel = `On ${lists} ${lists === 1 ? 'list' : 'lists'}`;
+      const issuesLabel = `${issues} reported file ${issues === 1 ? 'issue' : 'issues'}`;
+      const counts = (
+        <>
+          {lists > 0 && (
+            <Tooltip content={listsLabel} position="top">
+              <span className="inline-flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
+                <svg
+                  className="h-3.5 w-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    fillRule="evenodd"
+                    clipRule="evenodd"
+                    d="M6.32 2.577a49.255 49.255 0 0 1 11.36 0c1.497.174 2.57 1.46 2.57 2.93V21a.75.75 0 0 1-1.085.67L12 18.089l-7.165 3.583A.75.75 0 0 1 3.75 21V5.507c0-1.47 1.073-2.756 2.57-2.93Z"
+                  />
+                </svg>
+                <span aria-hidden="true">{lists}</span>
+                <span className="sr-only">{listsLabel}</span>
+              </span>
+            </Tooltip>
+          )}
+          {issues > 0 && (
+            <Tooltip content={issuesLabel} position="top">
+              <span className="inline-flex items-center gap-0.5 text-red-600 dark:text-red-400">
+                <svg
+                  className="h-3.5 w-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    fillRule="evenodd"
+                    clipRule="evenodd"
+                    d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.5-2.599 4.5H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003ZM12 8.25a.75.75 0 0 1 .75.75v3.75a.75.75 0 0 1-1.5 0V9a.75.75 0 0 1 .75-.75Zm0 8.25a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Z"
+                  />
+                </svg>
+                <span aria-hidden="true">{issues}</span>
+                <span className="sr-only">{issuesLabel}</span>
+              </span>
+            </Tooltip>
+          )}
+        </>
+      );
+
+      if (compact) {
+        return <span className="inline-flex items-center gap-2">{counts}</span>;
+      }
+      return (
+        <div className={`flex items-center gap-2 ${alignClass} text-xs font-medium`}>{counts}</div>
+      );
+    }
+
     case 'number':
       if (compact) {
         return <span>{displayValue}</span>;
