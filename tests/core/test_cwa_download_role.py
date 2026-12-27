@@ -347,3 +347,52 @@ def test_a_session_survives_when_the_local_name_differs(app, user_db, local_user
     assert _login(client, "reader").status_code == 200
     assert user_db.get_user(username=stored_name)["auth_source"] == "cwa"
     assert _signed_in(client)
+
+
+@pytest.mark.parametrize("allowed_first", [True, False])
+def test_a_refused_account_cannot_take_an_allowed_accounts_user(
+    user_db, role_required, allowed_first
+):
+    rows = [("boss", 1, "x@example.invalid"), ("opds", 0, "x@example.invalid")]
+
+    for _ in range(2):
+        sync_cwa_users_from_rows(user_db, rows if allowed_first else rows[::-1])
+
+    assert [(u["username"], u["role"]) for u in user_db.list_users()] == [("boss", "admin")]
+
+
+def test_two_refused_accounts_sharing_an_email_keep_their_own_users(user_db, role_required):
+    user_db.create_user(username="opds", auth_source="cwa", email="x@example.invalid")
+
+    sync_cwa_users_from_rows(
+        user_db, [("opds2", 0, "x@example.invalid"), ("opds", 0, "x@example.invalid")]
+    )
+
+    assert [u["username"] for u in user_db.list_users()] == ["opds"]
+
+
+def test_sync_clears_a_refused_users_removed_email(user_db, role_required):
+    user = user_db.create_user(username="opds", auth_source="cwa", email="old@example.invalid")
+
+    sync_cwa_users_from_rows(user_db, [("opds", 0, "")])
+
+    assert user_db.get_user(user_id=user["id"])["email"] is None
+
+
+def test_an_unreadable_wal_does_not_keep_a_removed_role(tmp_path, role_required):
+    path = tmp_path / "app.db"
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE user (name TEXT, role INTEGER)")
+        writer.execute("INSERT INTO user VALUES ('reader', 2)")
+        writer.commit()
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        writer.execute("UPDATE user SET role = 0")
+        writer.commit()
+        wal = tmp_path / "app.db-wal"
+        wal.chmod(0)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                cwa_user_sync.cwa_session_may_continue(path, "reader")
+        finally:
+            wal.chmod(0o600)

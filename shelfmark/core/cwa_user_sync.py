@@ -13,7 +13,7 @@ from shelfmark.core.auth_modes import AUTH_SOURCE_CWA, normalize_auth_source
 from shelfmark.core.config import config as app_config
 from shelfmark.core.external_user_linking import (
     find_existing_alias_user,
-    find_external_user_match,
+    find_unique_user_by_email,
     resolve_update_username,
     upsert_external_user,
 )
@@ -76,7 +76,9 @@ def _is_mounted_alone(db_path: Path) -> bool:
     return False
 
 
-def connect_cwa_db(db_path: str | os.PathLike[str] | Path) -> sqlite3.Connection:
+def connect_cwa_db(
+    db_path: str | os.PathLike[str] | Path, *, require_current: bool = False
+) -> sqlite3.Connection:
     """Open Calibre-Web's app.db read-only, including writes still in its WAL.
 
     Calibre-Web Automated keeps app.db in WAL mode, so a password change or a
@@ -117,6 +119,8 @@ def connect_cwa_db(db_path: str | os.PathLike[str] | Path) -> sqlite3.Connection
         if conn is not None:
             conn.close()
         if path.with_name(f"{path.name}-wal").exists():
+            if require_current:
+                raise
             _warn_stale_read(
                 "CWA database %s cannot be read in place (%s); using an immutable "
                 "snapshot, which misses account changes still in app.db-wal.",
@@ -168,7 +172,7 @@ def cwa_session_may_continue(db_path: Path | None, cwa_username: str) -> bool:
     if _may_sign_in_until.get(key, 0.0) > now:
         return True
 
-    conn = connect_cwa_db(db_path)
+    conn = connect_cwa_db(db_path, require_current=True)
     try:
         row = conn.execute("SELECT role FROM user WHERE name = ?", (cwa_username,)).fetchone()
     finally:
@@ -246,52 +250,60 @@ def upsert_cwa_user(
 
 
 def _keep_refused_cwa_user(
-    user_db: UserDB, username: str, email: str | None, cwa_names: set[str]
+    user_db: UserDB,
+    username: str,
+    email: str | None,
+    *,
+    cwa_names: set[str],
+    claimed_ids: set[int],
 ) -> int | None:
     """Return the id of the Shelfmark user a refused CWA account already has, if any.
 
     The user keeps its settings and requests in case the account gets the role back, but not
-    an admin role. Its username and email follow the account, as for any other, so it can
-    still be matched after later changes. A user of another auth source with the same email is not linked.
+    an admin role. Its username and email follow the account, as for any other. A user that
+    another account owns is never linked: one already claimed in this sync, one named after
+    another account, or one of another auth source.
     """
-    user, _ = find_external_user_match(
-        user_db,
-        auth_source=AUTH_SOURCE_CWA,
-        username=username,
-        email=email,
-        allow_email_link=True,
-    )
-    if (
-        user is None
-        or normalize_auth_source(user.get("auth_source"), user.get("oidc_subject"))
-        != AUTH_SOURCE_CWA
-    ):
+    taken = (cwa_names - {username}) | {
+        str(user.get("username") or "")
+        for user in user_db.list_users()
+        if int(user.get("id") or 0) in claimed_ids
+    }
+
+    def is_free(candidate: dict[str, Any] | None) -> bool:
+        return (
+            candidate is not None
+            and str(candidate.get("username") or "") not in taken
+            and normalize_auth_source(candidate.get("auth_source"), candidate.get("oidc_subject"))
+            == AUTH_SOURCE_CWA
+        )
+
+    user = user_db.get_user(username=username)
+    if not is_free(user):
+        user = find_unique_user_by_email(user_db, email)
+    if not is_free(user):
         # A local user holds the name, so the account may be stored under an alias.
         user = find_existing_alias_user(
             user_db,
             auth_source=AUTH_SOURCE_CWA,
             alias_base=f"{username}{_CWA_ALIAS_SUFFIX}",
-            real_names=cwa_names,
+            real_names=taken,
         )
     if user is None:
         return None
     user_id = int(user["id"])
-    updates: dict[str, Any] = {}
-    followed_name = resolve_update_username(
-        user_db,
-        current_user=user,
-        requested_username=username,
-        strategy="alias",
-        alias_suffix=_CWA_ALIAS_SUFFIX,
+    user_db.update_user(
+        user_id,
+        username=resolve_update_username(
+            user_db,
+            current_user=user,
+            requested_username=username,
+            strategy="alias" if email else "takeover",
+            alias_suffix=_CWA_ALIAS_SUFFIX,
+        ),
+        email=email,
+        role="user",
     )
-    if followed_name != user.get("username"):
-        updates["username"] = followed_name
-    if user.get("role") != "user":
-        updates["role"] = "user"
-    if email and user.get("email") != email:
-        updates["email"] = email
-    if updates:
-        user_db.update_user(user_id, **updates)
     return user_id
 
 
@@ -302,7 +314,8 @@ def sync_cwa_users_from_rows(
     """Sync CWA users from raw `(name, role_flags, email)` rows.
 
     Accounts that may not sign in are counted as skipped: no user is created for them, and
-    one they already have is kept. Users whose CWA account is gone are deleted.
+    one they already have is kept. They are handled after all other accounts, so they cannot
+    take a user one of those owns. Users whose CWA account is gone are deleted.
     """
     created = 0
     updated = 0
@@ -310,18 +323,14 @@ def sync_cwa_users_from_rows(
     active_cwa_user_ids: set[int] = set()
     rows = list(rows)
     cwa_names = {str(row[0] or "").strip() for row in rows}
+    refused: list[tuple[str, str | None]] = []
     for username, role_flags, email in rows:
         normalized_username = str(username or "").strip()
         if not normalized_username:
             continue
 
         if not cwa_role_may_sign_in(role_flags):
-            skipped += 1
-            kept_id = _keep_refused_cwa_user(
-                user_db, normalized_username, _normalize_email(email), cwa_names
-            )
-            if kept_id is not None:
-                active_cwa_user_ids.add(kept_id)
+            refused.append((normalized_username, _normalize_email(email)))
             continue
 
         role = "admin" if cwa_role_is_admin(role_flags) else "user"
@@ -337,6 +346,18 @@ def sync_cwa_users_from_rows(
             created += 1
         else:
             updated += 1
+
+    for refused_username, refused_email in refused:
+        skipped += 1
+        kept_id = _keep_refused_cwa_user(
+            user_db,
+            refused_username,
+            refused_email,
+            cwa_names=cwa_names,
+            claimed_ids=active_cwa_user_ids,
+        )
+        if kept_id is not None:
+            active_cwa_user_ids.add(kept_id)
 
     deleted = 0
     for existing_user in user_db.list_users():

@@ -16,6 +16,7 @@ from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
 from shelfmark.core.cwa_user_sync import (
     connect_cwa_db,
+    cwa_download_role_required,
     cwa_role_is_admin,
     cwa_role_may_sign_in,
     disconnect_changed_users,
@@ -299,7 +300,7 @@ def register_auth_routes(
                     return jsonify({"error": "Database configuration error"}), 500
 
                 try:
-                    conn = connect_cwa_db(cwa_db_path)
+                    conn = connect_cwa_db(cwa_db_path, require_current=cwa_download_role_required())
                     cur = conn.cursor()
                     cur.execute(
                         "SELECT password, role, email FROM user WHERE name = ?", (username,)
