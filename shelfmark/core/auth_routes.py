@@ -306,6 +306,8 @@ def register_auth_routes(
                         "SELECT password, role, email FROM user WHERE name = ?", (username,)
                     )
                     row = cur.fetchone()
+                    cur.execute("SELECT name FROM user WHERE name != ?", (username,))
+                    other_names = {str(other[0] or "").strip() for other in cur.fetchall()}
                     conn.close()
 
                     # Check if user exists and password is correct
@@ -340,6 +342,7 @@ def register_auth_routes(
                                 cwa_email=cwa_email,
                                 role=role,
                                 context="cwa_login",
+                                other_names=other_names,
                             )
 
                     # Successful authentication - create session and clear failed attempts

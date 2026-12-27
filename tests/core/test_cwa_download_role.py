@@ -380,6 +380,38 @@ def test_sync_clears_a_refused_users_removed_email(user_db, role_required):
     assert user_db.get_user(user_id=user["id"])["email"] is None
 
 
+@pytest.mark.parametrize("allowed_first", [True, False])
+@pytest.mark.parametrize("opds_role", [0, 2])
+def test_a_moved_email_does_not_hand_one_accounts_user_to_another(
+    user_db, role_required, opds_role, allowed_first
+):
+    opds = user_db.create_user(username="opds", auth_source="cwa", email="x@example.invalid")
+    rows = [("reader", 2, "x@example.invalid"), ("opds", opds_role, "")]
+
+    sync_cwa_users_from_rows(user_db, rows if allowed_first else rows[::-1])
+
+    assert user_db.get_user(user_id=opds["id"])["username"] == "opds"
+    assert user_db.get_user(user_id=opds["id"])["email"] is None
+    assert user_db.get_user(username="reader")["id"] != opds["id"]
+
+
+def test_login_does_not_take_another_accounts_user_by_email(app, user_db):
+    other = user_db.create_user(username="opds", auth_source="cwa", email="reader@example.invalid")
+
+    assert _login(app.test_client(), "reader").status_code == 200
+
+    assert user_db.get_user(user_id=other["id"])["username"] == "opds"
+    assert user_db.get_user(username="reader")["id"] != other["id"]
+
+
+def test_login_still_follows_a_renamed_account_by_email(app, user_db):
+    old = user_db.create_user(username="oldname", auth_source="cwa", email="reader@example.invalid")
+
+    assert _login(app.test_client(), "reader").status_code == 200
+
+    assert user_db.get_user(username="reader")["id"] == old["id"]
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root is not bound by file permissions")
 def test_an_unreadable_wal_does_not_keep_a_removed_role(tmp_path, role_required):
     path = tmp_path / "app.db"

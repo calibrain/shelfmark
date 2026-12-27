@@ -21,7 +21,7 @@ from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Collection, Iterable, Iterator
 
     from shelfmark.api.websocket import WebSocketManager
     from shelfmark.core.user_db import UserDB
@@ -227,8 +227,13 @@ def upsert_cwa_user(
     cwa_email: str | None,
     role: str,
     context: str | None = None,
+    other_names: Collection[str] = (),
 ) -> tuple[dict[str, Any], str]:
-    """Create/update a CWA-backed user with collision-safe matching."""
+    """Create/update a CWA-backed user with collision-safe matching.
+
+    ``other_names`` are the other Calibre-Web usernames; a shared or moved email does not
+    take the user one of them already has.
+    """
     normalized_email = _normalize_email(cwa_email)
     collision_strategy = "alias" if normalized_email else "takeover"
     user, action = upsert_external_user(
@@ -242,6 +247,7 @@ def upsert_cwa_user(
         collision_strategy=collision_strategy,
         alias_suffix=_CWA_ALIAS_SUFFIX,
         context=context,
+        other_names=other_names,
     )
     if user is None:
         msg = "Unexpected CWA user sync result: no user returned"
@@ -340,6 +346,7 @@ def sync_cwa_users_from_rows(
             cwa_email=_normalize_email(email),
             role=role,
             context="cwa_manual_sync",
+            other_names=cwa_names - {normalized_username},
         )
         active_cwa_user_ids.add(int(user["id"]))
         if action == "created":

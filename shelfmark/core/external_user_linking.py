@@ -86,8 +86,13 @@ def find_external_user_match(
     subject_field: str | None = None,
     subject: str | None = None,
     allow_email_link: bool = False,
+    other_names: Collection[str] = (),
 ) -> tuple[dict[str, Any] | None, MatchReason | None]:
-    """Find an existing local user that should be linked to an external identity."""
+    """Find an existing local user that should be linked to an external identity.
+
+    ``other_names`` are the external usernames of other current accounts. A user of this
+    auth source stored under one of them is that account's, so an email cannot link it.
+    """
     normalized_username = _normalize_username(username)
     normalized_email = _normalize_email(email)
 
@@ -108,9 +113,15 @@ def find_external_user_match(
         return by_username, "existing_source_username_match"
 
     if allow_email_link:
-        return find_unique_user_by_email(
-            user_db, normalized_email, subject_field
-        ), "unique_email_match"
+        by_email = find_unique_user_by_email(user_db, normalized_email, subject_field)
+        if (
+            by_email
+            and str(by_email.get("username") or "") in other_names
+            and normalize_auth_source(by_email.get("auth_source"), by_email.get("oidc_subject"))
+            == auth_source
+        ):
+            return None, None
+        return by_email, "unique_email_match"
     return None, None
 
 
@@ -301,6 +312,7 @@ def upsert_external_user(
     collision_strategy: CollisionStrategy = "takeover",
     alias_suffix: str | None = None,
     context: str | None = None,
+    other_names: Collection[str] = (),
 ) -> tuple[dict[str, Any] | None, str]:
     """Create/update a user from an external auth identity.
 
@@ -328,6 +340,7 @@ def upsert_external_user(
         subject_field=subject_field,
         subject=subject,
         allow_email_link=allow_email_link,
+        other_names=other_names,
     )
     resolved_alias_suffix = alias_suffix or f"__{auth_source}"
     update_username: str | object = UNSET
