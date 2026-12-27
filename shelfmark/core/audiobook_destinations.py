@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from shelfmark.core.config import config
+import shelfmark.core.config as core_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.utils import is_audiobook
 
@@ -53,7 +53,7 @@ def validate_audiobook_destinations(value: object) -> list[dict[str, str]]:
 
 def get_audiobook_destinations() -> list[dict[str, str]]:
     """Return global destinations; user overrides must not expand this allowlist."""
-    return validate_audiobook_destinations(config.get("AUDIOBOOK_DESTINATIONS", []))
+    return validate_audiobook_destinations(core_config.config.get("AUDIOBOOK_DESTINATIONS", []))
 
 
 def public_audiobook_destinations() -> list[dict[str, str]]:
