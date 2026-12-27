@@ -114,7 +114,7 @@ def test_fetch_and_cache_closes_the_final_response_on_every_exit(
 ) -> None:
     cache = ImageCacheService(tmp_path)
     monkeypatch.setattr("shelfmark.core.image_cache.MAX_IMAGE_SIZE", 100)
-    monkeypatch.setattr(cache, "_prepare_safe_url", lambda url: url)
+    monkeypatch.setattr(cache, "_prepare_safe_url", lambda url, _trusted=None: url)
     monkeypatch.setattr(_shared_session(), "get", lambda *_a, **_k: response)
 
     cache.fetch_and_cache("cover-close", "https://example.com/cover.png")

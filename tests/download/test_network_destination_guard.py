@@ -222,6 +222,22 @@ def test_cover_fetch_refuses_a_name_that_changes_its_answer(
     assert internal_service.hits == []
 
 
+def test_image_fetch_reaches_a_private_address_only_on_the_trusted_origin(
+    monkeypatch, internal_service, tmp_path
+):
+    """The identity provider may be on the LAN; anything else there stays out of reach."""
+    _answer_names_with(monkeypatch, {"idp.example": "127.0.0.1"})
+    cache = image_cache.ImageCacheService(tmp_path)
+    base = f"http://idp.example:{internal_service.port}"
+
+    cache.fetch_and_cache("other-port", f"{base}/a", trusted_url="http://idp.example/discovery")
+    cache.fetch_and_cache("no-trust", f"{base}/b")
+    assert internal_service.hits == []
+
+    cache.fetch_and_cache("trusted", f"{base}/c", trusted_url=f"{base}/discovery")
+    assert len(internal_service.hits) == 1
+
+
 def test_torrent_fetch_refuses_a_name_that_changes_its_answer(monkeypatch, internal_service):
     _answer_names_with(monkeypatch, {"evil.example": "127.0.0.1"})
     monkeypatch.setattr(torrent_utils, "_resolve_host_addresses", lambda _host: ["93.184.216.34"])

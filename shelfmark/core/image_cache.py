@@ -13,7 +13,11 @@ import requests
 
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_int
-from shelfmark.download.network import get_public_session, hostname_resolves_publicly
+from shelfmark.download.network import (
+    get_public_session,
+    get_session,
+    hostname_resolves_publicly,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -93,6 +97,21 @@ def raster_content_type(data: bytes) -> str | None:
     """Return the content type of JPEG, PNG, GIF or WebP data, or None for anything else."""
     detected = _detect_image_type(data)
     return detected[0] if detected else None
+
+
+def _same_origin(url: str, trusted_url: str | None) -> bool:
+    """Return True when ``url`` has the scheme, host and port of ``trusted_url``."""
+    if not trusted_url:
+        return False
+    default_ports = {"http": 80, "https": 443}
+    try:
+        origins = [
+            (parsed.scheme, parsed.hostname, parsed.port or default_ports.get(parsed.scheme))
+            for parsed in (urlparse(url), urlparse(trusted_url))
+        ]
+    except ValueError:
+        return False
+    return bool(origins[0][1]) and origins[0] == origins[1]
 
 
 class ImageCacheService:
@@ -509,8 +528,12 @@ class ImageCacheService:
             }
 
     @staticmethod
-    def _prepare_safe_url(url: str) -> str | None:
-        """Prepare and validate a URL before fetching it."""
+    def _prepare_safe_url(url: str, trusted_url: str | None = None) -> str | None:
+        """Prepare and validate a URL before fetching it.
+
+        ``trusted_url`` names a server the operator configured. A URL on its origin may
+        resolve to a private address.
+        """
         if "\\" in url or any(ord(char) < 32 for char in url):
             return None
 
@@ -541,7 +564,9 @@ class ImageCacheService:
 
         # With a proxy set, the proxy resolves the name again when it connects, so this
         # check only holds as far as the proxy's DNS agrees with Shelfmark's (#1687).
-        if not hostname_resolves_publicly(hostname, use_custom_dns=True):
+        if not _same_origin(prepared_url, trusted_url) and not hostname_resolves_publicly(
+            hostname, use_custom_dns=True
+        ):
             return None
 
         return prepared_url
@@ -551,15 +576,19 @@ class ImageCacheService:
         """Check that a URL is safe to fetch (no SSRF to internal resources)."""
         return ImageCacheService._prepare_safe_url(url) is not None
 
-    def _fetch_safe_response(self, url: str) -> requests.Response | None:
+    def _fetch_safe_response(
+        self, url: str, trusted_url: str | None = None
+    ) -> requests.Response | None:
         """Fetch a URL after validating the initial URL and each redirect."""
-        current_url = self._prepare_safe_url(url)
+        current_url = self._prepare_safe_url(url, trusted_url)
         if not current_url:
             logger.warning("Blocked request to disallowed URL: %s", url)
             return None
 
         for _ in range(MAX_REDIRECTS + 1):
-            response = get_public_session().get(
+            trusted = _same_origin(current_url, trusted_url)
+            session = get_session() if trusted else get_public_session()
+            response = session.get(
                 current_url,
                 timeout=(5, 10),
                 headers=FETCH_HEADERS,
@@ -576,7 +605,7 @@ class ImageCacheService:
                 return None
 
             redirect_url = urljoin(current_url, location)
-            next_url = self._prepare_safe_url(redirect_url)
+            next_url = self._prepare_safe_url(redirect_url, trusted_url)
             if not next_url:
                 logger.warning("Blocked redirect to disallowed URL: %s", redirect_url)
                 return None
@@ -584,12 +613,15 @@ class ImageCacheService:
 
         return None
 
-    def fetch_and_cache(self, cache_id: str, url: str) -> tuple[bytes, str] | None:
+    def fetch_and_cache(
+        self, cache_id: str, url: str, *, trusted_url: str | None = None
+    ) -> tuple[bytes, str] | None:
         """Fetch an image from URL and cache it.
 
         Args:
             cache_id: Cache key
             url: URL to fetch from
+            trusted_url: A server the operator configured, which may be on a private network
 
         Returns:
             Tuple of (image_data, content_type) or None on failure
@@ -598,7 +630,7 @@ class ImageCacheService:
         cached_data: tuple[bytes, str] | None = None
         response: requests.Response | None = None
         try:
-            response = self._fetch_safe_response(url)
+            response = self._fetch_safe_response(url, trusted_url)
             if response is None:
                 return None
             response.raise_for_status()

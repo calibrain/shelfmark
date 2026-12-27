@@ -1,7 +1,8 @@
 """Serve users' avatar pictures.
 
 The picture's address comes from the identity provider. The page may only load images from
-Shelfmark itself, so the server fetches it, with the same checks as a book cover.
+Shelfmark itself, so the server fetches it, with the same checks as a book cover, except
+that the identity provider's own server may be on a private network.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from flask import Flask, Response, jsonify, session
 
+from shelfmark.core.config import config as app_config
 from shelfmark.core.image_cache import cover_cache_key, get_image_cache, raster_content_type
 
 if TYPE_CHECKING:
@@ -53,8 +55,11 @@ def register_avatar_routes(
             return missing
 
         cache = get_image_cache()
-        key = cover_cache_key(url)
-        image = cache.get(key) or cache.fetch_and_cache(key, url)
+        # Apart from the cover entries, so the cover proxy, which any signed-in user can
+        # ask for any URL, never serves a picture fetched from a private address.
+        key = f"avatar-{cover_cache_key(url)}"
+        issuer = str(app_config.get("OIDC_DISCOVERY_URL", "") or "")
+        image = cache.get(key) or cache.fetch_and_cache(key, url, trusted_url=issuer)
         if image is None:
             return missing
 

@@ -50,7 +50,7 @@ def cover_client(main_module, tmp_path):
     images: dict[str, bytes] = {}
     fetched: list[str] = []
 
-    def fake_fetch(_self, url: str):
+    def fake_fetch(_self, url: str, _trusted_url: str | None = None):
         fetched.append(url)
         data = images.get(url)
         if data is None:
