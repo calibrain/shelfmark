@@ -71,6 +71,11 @@ as context, so a search for the main title alone still matches. BookOrbit's Hard
 not used: it holds Hardcover's slug, not the numeric id Shelfmark matches on. A book that
 BookOrbit lists without authors can still match by ISBN, but not by title and author.
 
+The book's first series and its number there are read as well. A searched title that ends in
+them ("The Jasmine Throne (The Burning Kingdoms, Book 1)") matches the book BookOrbit files at
+that number, and the [series gap report](hardcover-sync.md#series-gaps) lists BookOrbit's
+series. A number that BookOrbit files as a chapter or an issue is not read as a volume.
+
 A book BookOrbit marks as missing (its files can no longer be found) does not count as owned.
 If every book is missing, the storage is far more likely unavailable than the library empty,
 so the read counts as failed. The last good index then keeps answering, so a book added to

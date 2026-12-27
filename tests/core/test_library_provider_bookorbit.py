@@ -176,6 +176,75 @@ def test_an_empty_card_maps_to_an_empty_entry() -> None:
     assert (entry.tokens, entry.isbns, entry.asins, entry.external_ids) == (frozenset(),) * 4
 
 
+def test_a_card_carries_its_id_title_first_author_and_place_in_its_series() -> None:
+    entry = bookorbit._card_to_entry(
+        _card(
+            "Alex Cross 02: Kiss the Girls",
+            ["James Patterson", "Andrew Gross"],
+            id=42,
+            seriesName="Alex Cross",
+            seriesIndex="2",
+        )
+    )
+
+    assert (entry.item_id, entry.title, entry.author) == (
+        "42",
+        "Alex Cross 02: Kiss the Girls",
+        "James Patterson",
+    )
+    assert (entry.series_name, entry.series_index) == ("Alex Cross", 2.0)
+
+
+def test_a_card_without_authors_or_a_series_names_neither() -> None:
+    entry = bookorbit._card_to_entry(_card("Dune", []))
+
+    assert (entry.author, entry.series_name, entry.series_index) == (None, None, None)
+
+
+def test_a_series_membership_alone_gives_the_series_and_the_number() -> None:
+    entry = bookorbit._card_to_entry(
+        _card(
+            seriesMemberships=[
+                {"seriesId": 1, "seriesName": "Slough House", "seriesIndex": "2.5"},
+                {"seriesId": 2, "seriesName": "Spy Shorts", "seriesIndex": "7"},
+            ]
+        )
+    )
+
+    assert (entry.series_name, entry.series_index) == ("Slough House", 2.5)
+
+
+@pytest.mark.parametrize(
+    "position",
+    [
+        {"seriesIndex": None},
+        {"seriesIndex": ""},
+        {"seriesIndex": "seven"},
+        # A chapter's or an issue's number does not count volumes.
+        {"seriesIndex": "7", "seriesUnit": "chapter"},
+        {"seriesIndex": "7", "seriesUnit": "issue"},
+    ],
+)
+def test_a_series_without_a_volume_number_keeps_its_name_only(position: dict[str, Any]) -> None:
+    entry = bookorbit._card_to_entry(_card(seriesName="Dungeon Crawler Carl", **position))
+
+    assert (entry.series_name, entry.series_index) == ("Dungeon Crawler Carl", None)
+
+
+def test_a_searched_title_that_ends_in_its_series_and_volume_matches_that_volume() -> None:
+    searched = "The Jasmine Throne (The Burning Kingdoms, Book 1)"
+
+    def card(**position: Any) -> dict[str, Any]:
+        return _card(
+            "The Jasmine Throne", ["Tasha Suri"], seriesName="The Burning Kingdoms", **position
+        )
+
+    assert _owned(card(seriesIndex="1"), searched, "Tasha Suri") == "owned"
+    assert _owned(card(seriesIndex="1", seriesUnit="volume"), searched, "Tasha Suri") == "owned"
+    assert _owned(card(seriesIndex="2"), searched, "Tasha Suri") is None
+    assert _owned(card(seriesIndex="1", seriesUnit="chapter"), searched, "Tasha Suri") is None
+
+
 def test_the_hardcover_slug_is_never_an_external_id() -> None:
     # BookOrbit stores Hardcover's slug, which is all digits for a book titled "1984".
     # Read as Shelfmark's numeric Hardcover id it would name an unrelated book.

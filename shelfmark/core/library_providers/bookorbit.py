@@ -36,6 +36,10 @@ _EBOOK_FORMATS = frozenset(
 # The roles of the files that are the book itself. Covers, metadata sidecars and
 # supplements (a PDF or a video that comes with an audiobook) do not make it owned.
 _CONTENT_ROLES = frozenset({"content", "primary"})
+# What a position in a series counts when it is not a volume (BookOrbit's series unit).
+_NON_VOLUME_UNITS = frozenset({"chapter", "issue"})
+# The server sends a position as text ("9", "2.5"), or null.
+_SERIES_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 _QUERY_BODY: dict[str, Any] = {
     "sort": [{"field": "addedAt", "dir": "asc"}],
@@ -181,6 +185,26 @@ def _strings(values: object) -> list[str]:
     return [value for value in values if isinstance(value, str) and value.strip()]
 
 
+def _series_position(card: Mapping[str, Any]) -> tuple[str | None, float | None]:
+    """The book's first series and its volume number there, as BookOrbit files it."""
+    places = [(card.get("seriesName"), card.get("seriesIndex"), card.get("seriesUnit"))]
+    places += [
+        (m.get("seriesName"), m.get("seriesIndex"), m.get("unit"))
+        for m in card.get("seriesMemberships") or ()
+        if isinstance(m, dict)
+    ]
+    for name, number, unit in places:
+        if not isinstance(name, str) or not name.strip():
+            continue
+        # A chapter's or an issue's number does not count volumes: read as one, it
+        # would make "Book 7" owned by whoever holds chapter 7.
+        position = str(number)
+        if unit in _NON_VOLUME_UNITS or not _SERIES_NUMBER.fullmatch(position):
+            return name.strip(), None
+        return name.strip(), float(position)
+    return None, None
+
+
 def _card_to_entry(card: Mapping[str, Any]) -> LibraryEntry:
     title = str(card.get("title") or "")
     memberships = card.get("seriesMemberships")
@@ -188,12 +212,14 @@ def _card_to_entry(card: Mapping[str, Any]) -> LibraryEntry:
         [card.get("seriesName")]
         + [m.get("seriesName") for m in memberships or () if isinstance(m, dict)]
     )
+    authors = _strings(card.get("authors"))
+    series_name, series_index = _series_position(card)
 
     title_tok = set(tokens(_NUMBERED_PARENTHETICAL.sub(" ", title)))
     # The subtitle is context, not title: a search for the main title alone must still
     # match, and the subtitle's words must not read as naming a different work.
     context_tok: set[str] = set()
-    for text in [*_strings(card.get("authors")), *series_names, str(card.get("subtitle") or "")]:
+    for text in [*authors, *series_names, str(card.get("subtitle") or "")]:
         context_tok |= set(tokens(text))
     if series_names and (label := _SERIES_LABEL.match(title)):
         context_tok |= set(tokens(label.group("label")))
@@ -207,6 +233,11 @@ def _card_to_entry(card: Mapping[str, Any]) -> LibraryEntry:
         frozenset(),
         frozenset(title_tok),
         frozenset(context_tok),
+        item_id=str(card.get("id") or ""),
+        title=title,
+        author=authors[0].strip() if authors else None,
+        series_name=series_name,
+        series_index=series_index,
     )
 
 
