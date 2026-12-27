@@ -348,7 +348,11 @@ export function useReleaseSearchSession(
         } else {
           // The cache is read as the book's default results, so a typed search for a tab
           // that was not opened is not stored: reopening the book would show it there.
-          if (!background || !currentManualQuery || activeTabRef.current === tabName) {
+          // A book added by manual entry starts with its query filled in, which is its default.
+          const isTypedSearch =
+            Boolean(currentManualQuery) &&
+            !(defaultShowManualQuery && currentManualQuery === defaultManualQuery.trim());
+          if (!background || !isTypedSearch || activeTabRef.current === tabName) {
             setCachedReleases(cacheBook, tabName, contentType, response);
           }
           setReleasesBySource((prev) => ({ ...prev, [tabName]: response }));
@@ -388,6 +392,8 @@ export function useReleaseSearchSession(
       languageFilter,
       loadingBySource,
       manualQuery,
+      defaultManualQuery,
+      defaultShowManualQuery,
       releasesBySource,
     ],
   );
