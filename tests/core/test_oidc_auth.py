@@ -207,6 +207,54 @@ class TestExtractUserInfo:
         assert info["display_name"] == "Real Name"
 
 
+class TestParseAvatarUrl:
+    """Tests for accepting or refusing an avatar claim's value."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://img.example.com/a.png",
+            "http://img.example.com:8080/a.png?s=64",
+            "https://[2001:db8::1]:443/a.png",
+            "https://img.example.com/\u00e9.png",
+        ],
+    )
+    def test_accepts_http_urls(self, url):
+        from shelfmark.core.oidc_auth import parse_avatar_url
+
+        assert parse_avatar_url(f" {url} ") == url
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            42,
+            ["https://img.example.com/a.png"],
+            "",
+            "   ",
+            "/media/a.png",
+            "//img.example.com/a.png",
+            "https://",
+            "https://[broken/a.png",
+            "https://img.example.com:invalid/a.png",
+            "https://img example.com/a.png",
+            "https://img.example.com/a\n.png",
+            "https://img.example.com/\ud800.png",
+            "https://user:pw@img.example.com/a.png",
+            "https://user@img.example.com/a.png",
+            "https://img.example.com\\@evil.example/a.png",
+            "javascript:alert(1)",
+            "data:image/svg+xml;base64,PHN2Zy8+",
+            "file:///etc/passwd",
+            "https://img.example.com/" + "a" * 2048,
+        ],
+    )
+    def test_refuses_anything_else(self, value):
+        from shelfmark.core.oidc_auth import parse_avatar_url
+
+        assert parse_avatar_url(value) is None
+
+
 class TestProvisionOIDCUser:
     """Tests for creating/updating users from OIDC claims."""
 
@@ -374,3 +422,46 @@ class TestProvisionOIDCUser:
 
         original = user_db.get_user(username="localuser")
         assert original["oidc_subject"] is None
+
+
+class TestAvatarFollowsTheIdentity:
+    """A saved avatar belongs to the identity that sent it, not to the Shelfmark account."""
+
+    AVATAR = "https://img.example.com/old.png"
+
+    @pytest.fixture
+    def user(self, user_db):
+        return user_db.create_user(
+            username="alice",
+            email="alice@example.com",
+            oidc_subject="old-sub",
+            auth_source="oidc",
+            avatar_url=self.AVATAR,
+        )
+
+    def _login(self, user_db, subject, **info):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"oidc_subject": subject, "username": "alice", "email": "alice@example.com"}
+        return provision_oidc_user(user_db, {**claims, **info}, allow_email_link=True)
+
+    def test_kept_for_the_same_identity_when_the_avatar_is_unknown(self, user_db, user):
+        assert self._login(user_db, "old-sub")["avatar_url"] == self.AVATAR
+
+    def test_cleared_when_another_subject_takes_the_account(self, user_db, user):
+        linked = self._login(user_db, "new-sub")
+        assert (linked["id"], linked["oidc_subject"]) == (user["id"], "new-sub")
+        assert linked["avatar_url"] is None
+
+    def test_replaced_when_the_new_subject_sends_one(self, user_db, user):
+        new = "https://img.example.com/new.png"
+        assert self._login(user_db, "new-sub", avatar_url=new)["avatar_url"] == new
+
+    def test_cleared_when_a_proxy_login_takes_the_account(self, user_db, user):
+        from shelfmark.core.external_user_linking import upsert_external_user
+
+        linked, _ = upsert_external_user(
+            user_db, auth_source="proxy", username="alice", role="user"
+        )
+        assert linked["id"] == user["id"]
+        assert linked["avatar_url"] is None

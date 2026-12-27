@@ -978,3 +978,15 @@ def test_users_me_secret_rejects_anything_but_a_visible_password_field(app, user
     for resp in (plain_field, unknown, hidden_section, anonymous):
         assert "alice-token-value" not in resp.get_data(as_text=True)
         assert "/books/alice" not in resp.get_data(as_text=True)
+
+
+def test_users_me_leaves_out_the_avatar_url(app, user_db):
+    user = user_db.create_user(username="alice", avatar_url="https://img.example.com/a.png")
+    client = _authed_client_for_user(app, user)
+
+    with patch("shelfmark.core.self_user_routes.load_active_auth_mode", return_value="builtin"):
+        resp = client.get("/api/users/me/edit-context")
+
+    assert resp.status_code == 200
+    assert resp.json["user"]["username"] == "alice"
+    assert "avatar_url" not in resp.json["user"]
