@@ -93,6 +93,17 @@ class LibrarySeries:
     # Content type -> positions held. A format is collected when its key is present,
     # even with no positions (the library filed the books without numbering them).
     positions: dict[str, set[float]] = field(default_factory=dict)
+    other_credits: set[str] = field(default_factory=set)
+
+    def matches_author(self, credited: str) -> bool:
+        if not self.author:
+            return True
+        names = self.other_credits | {self.author}
+        compact = _author_without_spaces(credited)
+        if any(_author_without_spaces(name) == compact for name in names):
+            return True
+        # A shared initial must not link two conflicting full names.
+        return all(_author_matches(name, credited) for name in names)
 
 
 def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[LibrarySeries]:
@@ -102,39 +113,50 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
     authors' positions under one of them and could show a missing volume as owned. An entry
     whose author is unknown joins the first series of that name.
     """
-    by_name: dict[str, list[LibrarySeries]] = {}
+    # Combine spacing variants first. "Sable Fox" links "SableFox" to "Sable K. Fox"
+    # even when the library returns the linking spelling last.
+    by_name: dict[str, dict[str, LibrarySeries]] = {}
     for content_type in FORMATS:
         for entry in entries_by_type.get(content_type, ()):
             name_key = series_key(entry.series_name)
             if not name_key or not entry.series_name:
                 continue
-            surname = author_surname(entry.author)
             compact_author = _author_without_spaces(entry.author)
-            groups = by_name.setdefault(name_key, [])
-            series = next(
-                (
-                    group
-                    for group in groups
-                    if surname is None
-                    or author_surname(group.author) is None
-                    or author_surname(group.author) == surname
-                    or _author_without_spaces(group.author) == compact_author
-                ),
-                None,
-            )
+            by_author = by_name.setdefault(name_key, {})
+            series = by_author.get(compact_author)
             if series is None:
-                key = f"{name_key}|{surname}" if groups else name_key
-                series = LibrarySeries(key, entry.series_name.strip(), entry.author)
-                groups.append(series)
-            elif series.author is None and entry.author:
+                series = LibrarySeries(name_key, entry.series_name.strip(), entry.author)
+                by_author[compact_author] = series
+            elif entry.author != series.author and len(tokens(entry.author)) > len(
+                tokens(series.author)
+            ):
                 series.author = entry.author
             held = series.positions.setdefault(content_type, set())
             if entry.series_index is not None:
                 held.add(float(entry.series_index))
-    return sorted(
-        (series for groups in by_name.values() for series in groups),
-        key=lambda series: (series.name.casefold(), series.key),
-    )
+
+    result: list[LibrarySeries] = []
+    for by_author in by_name.values():
+        groups: list[LibrarySeries] = []
+        for compact_author, series in by_author.items():
+            group = next(
+                (g for g in groups if not series.author or g.matches_author(series.author)),
+                None,
+            )
+            if group is None:
+                if groups:
+                    series.key += f"|{compact_author}"
+                groups.append(series)
+                continue
+            if series.author:
+                if group.author:
+                    group.other_credits.add(series.author)
+                else:
+                    group.author = series.author
+            for content_type, positions in series.positions.items():
+                group.positions.setdefault(content_type, set()).update(positions)
+        result.extend(groups)
+    return sorted(result, key=lambda series: (series.name.casefold(), series.key))
 
 
 @dataclass
@@ -177,7 +199,8 @@ def clear_cache() -> int:
 
 
 def _resolution_key(series: LibrarySeries) -> str:
-    return f"{_CACHE_PREFIX}resolve:{series.key}|{author_surname(series.author) or ''}"
+    authors = sorted(series.other_credits | {series.author or ""})
+    return f"{_CACHE_PREFIX}resolve:{series.key}|{authors!r}"
 
 
 def _volumes_key(series_id: int) -> str:
@@ -207,11 +230,29 @@ def _author_without_spaces(author: str | None) -> str:
     return "".join((author or "").casefold().split())
 
 
-def _author_matches(author: str | None, credited: str) -> bool:
+def _given_names(author: str, surname: str) -> list[str]:
+    family, comma, given = author.partition(",")
+    if comma:
+        return tokens(given)
+    words = tokens(family)
+    while words and words[-1] != surname:  # Skip suffixes such as "III".
+        words.pop()
+    return words[:-1]
+
+
+def _author_matches(author: str, credited: str) -> bool:
     surname = author_surname(author)
-    if surname is None or surname in tokens(credited):
+    if surname is None:
         return True
-    return _author_without_spaces(author) == _author_without_spaces(credited)
+    if surname != author_surname(credited):
+        return False
+    # Compare the names both credits supply, allowing initials and omitted middle names.
+    return all(
+        left == right or (left[0] == right[0] and min(len(left), len(right)) == 1)
+        for left, right in zip(
+            _given_names(author, surname), _given_names(credited, surname), strict=False
+        )
+    )
 
 
 def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
@@ -252,7 +293,7 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
         author_name = document.get("author_name")
         if not author_name and isinstance(document.get("author"), dict):
             author_name = document["author"].get("name")
-        if author_name and not _author_matches(series.author, str(author_name)):
+        if author_name and not series.matches_author(str(author_name)):
             continue
         candidate = {"id": series_id, "name": name}
         weight = _int(document.get("primary_books_count")) or _int(document.get("books_count"))
@@ -281,7 +322,7 @@ def _search_series_from_books(provider: Any, series: LibrarySeries) -> list[dict
         series_id = _int(book.series_id)
         if series_id < 1 or not book.series_name or series_key(book.series_name) not in wanted:
             continue
-        if any(_author_matches(series.author, credited) for credited in book.authors):
+        if any(series.matches_author(credited) for credited in book.authors):
             candidates.setdefault(series_id, {"id": series_id, "name": book.series_name})
     return list(candidates.values())
 
@@ -314,11 +355,11 @@ def _fetch_volumes(provider: Any, series_id: int) -> list[BookMetadata]:
     return volumes
 
 
-def _volumes_by_author(volumes: list[BookMetadata], author: str | None) -> bool:
+def _volumes_by_author(volumes: list[BookMetadata], series: LibrarySeries) -> bool:
     """True when some volume is credited to the library's author (or none is known)."""
-    if author_surname(author) is None:
+    if author_surname(series.author) is None:
         return True
-    return any(_author_matches(author, name) for book in volumes for name in book.authors)
+    return any(series.matches_author(name) for book in volumes for name in book.authors)
 
 
 def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookMetadata] | None:
@@ -365,7 +406,7 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
                         empty_message or f"Hardcover listed no released volumes for '{name}'"
                     )
                     continue
-                if not _volumes_by_author(volumes, series.author):
+                if not _volumes_by_author(volumes, series):
                     credited = next(
                         (book.authors[0] for book in volumes if book.authors), "another author"
                     )

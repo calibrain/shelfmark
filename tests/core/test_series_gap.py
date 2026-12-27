@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import permutations
 from types import SimpleNamespace
 from typing import Any
 
@@ -224,6 +225,35 @@ class TestLibrarySeries:
         (series,) = series_gap.library_series(entries)
 
         assert series.positions == {"ebook": {1.0, 2.0}, "audiobook": {2.0}}
+
+    @pytest.mark.parametrize(
+        "authors", list(permutations(("SableFox", "Sable K. Fox", "Sable Fox")))
+    )
+    def test_linked_author_spellings_group_in_any_order(self, authors: tuple[str, ...]) -> None:
+        entries = [
+            _entry("Book", author=author, series="Woodland Tales", index=index)
+            for index, author in enumerate(authors, 1)
+        ]
+
+        (series,) = series_gap.library_series({"ebook": entries[:2], "audiobook": entries[2:]})
+
+        assert series.positions == {"ebook": {1.0, 2.0}, "audiobook": {3.0}}
+        assert all(series.matches_author(author) for author in authors)
+
+    def test_conflicting_given_names_do_not_pool_positions(self) -> None:
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=index)
+            for index, author in enumerate(("John Smith", "Jane Smith", "Jill Smith"), 1)
+        ]
+
+        groups = series_gap.library_series({"ebook": entries})
+
+        assert len({group.key for group in groups}) == 3
+        assert {group.author: group.positions["ebook"] for group in groups} == {
+            "John Smith": {1.0},
+            "Jane Smith": {2.0},
+            "Jill Smith": {3.0},
+        }
 
     def test_an_entry_without_a_series_is_not_a_series(self) -> None:
         assert series_gap.library_series({"ebook": [_entry("Lone Book", series=None)]}) == []
@@ -493,6 +523,54 @@ class TestBuildReport:
 
         series_gap.build_report(user_db, hardcover)
         assert hardcover.searches == ["Legacy"]  # the refusal is cached too
+
+    @pytest.mark.parametrize(
+        ("author", "credited"),
+        [
+            ("John Smith", "Jane Smith"),
+            ("Smith, John", "Jane Smith"),
+            ("John Smith", "Smith, Jane"),
+            ("J. R. R. Tolkien", "John Michael Reuel Tolkien"),
+        ],
+    )
+    def test_book_fallback_rejects_conflicting_given_names(self, author, credited) -> None:
+        series = series_gap.LibrarySeries("legacy", "Legacy", author)
+        book = _volume(1, "Book", 1, series="Legacy", author=credited)
+        provider = _Hardcover(hits={}, book_hits=[book], volumes={77: [book]})
+
+        assert series_gap.lookup(provider, series).series is None
+        assert provider.fetches == []
+
+    def test_book_fallback_accepts_compatible_initials_but_checks_the_volumes(self) -> None:
+        series = series_gap.LibrarySeries("legacy", "Legacy", "J. R. R. Tolkien")
+        full_name = "John Ronald Reuel Tolkien"
+        wrong = _volume(1, "Other", 1, series="Legacy", author="James T. Tolkien", series_id=1)
+        right = _volume(2, "Book", 1, series="Legacy", author=full_name, series_id=2)
+        provider = _Hardcover(
+            hits={},
+            book_hits=[
+                _volume(1, "Other", 1, series="Legacy", author=full_name, series_id=1),
+                right,
+            ],
+            volumes={1: [wrong], 2: [right]},
+        )
+
+        listing = series_gap.lookup(provider, series)
+
+        assert listing.series is not None and listing.series.id == 2
+
+    def test_cached_series_is_separate_for_authors_with_the_same_surname(self) -> None:
+        book = _volume(1, "Book", 1, series="Legacy", author="John Smith")
+        provider = _Hardcover(
+            hits={"Legacy": [{"id": 77, "name": "Legacy", "author_name": "John Smith"}]},
+            volumes={77: [book]},
+        )
+        john = series_gap.LibrarySeries("legacy", "Legacy", "John Smith")
+        jane = series_gap.LibrarySeries("legacy", "Legacy", "Jane Smith")
+
+        assert series_gap.lookup(provider, john).series is not None
+        assert series_gap.lookup(provider, jane, fetch=False).pending
+        assert series_gap.lookup(provider, jane).series is None
 
     def test_a_series_name_holding_the_librarys_words_is_taken_when_nothing_exact(
         self, libraries, user_db
