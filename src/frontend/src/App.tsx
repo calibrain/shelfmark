@@ -557,6 +557,7 @@ function App() {
     setBooks([]);
     setSelectedBook(null);
     setReleaseBook(null);
+    setAudiobookDestinationId('');
     setActiveResultsSort('');
     clearTracking();
   }, [clearTracking, setBooks]);
@@ -1843,12 +1844,14 @@ function App() {
         });
         setCombinedState(null);
         setReleaseBook(null);
+        setAudiobookDestinationId('');
         return;
       }
 
       await executeCombinedAction(releaseBook, nextCombinedState);
       setCombinedState(null);
       setReleaseBook(null);
+      setAudiobookDestinationId('');
     },
     [
       combinedState,
@@ -1995,6 +1998,7 @@ function App() {
         await refreshActivitySnapshot();
         showToast(`Request approved: ${book.title || 'Untitled'}`, 'success');
         setFulfillingRequest(null);
+        setAudiobookDestinationId('');
         await fetchStatus();
       } catch (error) {
         console.error('Browse fulfil failed:', error);
@@ -2485,6 +2489,7 @@ function App() {
       provider_id: manualId,
       search_title: trimmed,
     };
+    setAudiobookDestinationId('');
     setReleaseBook(syntheticBook);
   }, [searchInput]);
 
