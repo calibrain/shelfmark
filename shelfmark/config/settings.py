@@ -553,6 +553,7 @@ def general_settings() -> list[SettingsField]:
         ),
         PasswordField(
             key="BOOKORBIT_API_KEY",
+            bound_to=("BOOKORBIT_URL",),
             label="BookOrbit API Key",
             description=(
                 "A read-only API key from BookOrbit 3.8.0 or later (Settings > You > API keys). "
@@ -561,6 +562,7 @@ def general_settings() -> list[SettingsField]:
         ),
         ActionButton(
             key="test_bookorbit_library",
+            sends=("BOOKORBIT_API_KEY",),
             label="Test BookOrbit library",
             description="Check that Shelfmark can reach BookOrbit and count its ebooks and audiobooks.",
             callback=_test_bookorbit_library,

@@ -109,6 +109,28 @@ def test_cross_format_preview_to_a_new_address_without_the_token_is_blocked(monk
     assert calls == []
 
 
+def test_bookorbit_test_to_a_new_address_without_the_key_is_blocked(monkeypatch):
+    """The BookOrbit Test reads the form's URL, so it must not send the saved key there."""
+    from shelfmark.core.library_providers import bookorbit
+
+    _stored_config(
+        monkeypatch,
+        {"BOOKORBIT_URL": "http://bookorbit.example:3000", "BOOKORBIT_API_KEY": "saved-key"},
+    )
+    opened: list[tuple[str, str]] = []
+    monkeypatch.setattr(bookorbit, "_session", lambda url, key: opened.append((url, key)))
+
+    result = execute_action(
+        "general",
+        "test_bookorbit_library",
+        {"BOOKORBIT_URL": "http://other.example:3000", "BOOKORBIT_API_KEY": ""},
+    )
+
+    assert result["success"] is False
+    assert "Enter it again" in result["message"]
+    assert opened == []
+
+
 @pytest.mark.parametrize("secret_value", MISSING_SECRET_VALUES)
 def test_blank_or_non_text_api_key_is_treated_as_missing(monkeypatch, secret_value):
     """A whitespace-only or non-string key is discarded by the callback, so it is missing."""
@@ -604,6 +626,7 @@ def test_the_bound_secrets_and_their_addresses():
 
     assert bound == {
         "AUDIOBOOKSHELF_TOKEN": ("AUDIOBOOKSHELF_URL",),
+        "BOOKORBIT_API_KEY": ("BOOKORBIT_URL",),
         "OIDC_CLIENT_SECRET": ("OIDC_DISCOVERY_URL",),
         "BOOKLORE_PASSWORD": ("BOOKLORE_HOST",),
         "EMAIL_SMTP_PASSWORD": (
