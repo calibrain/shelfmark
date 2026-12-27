@@ -914,6 +914,7 @@ export interface AdminUser {
   username: string;
   email: string | null;
   display_name: string | null;
+  avatar_path?: string | null;
   role: string;
   auth_source: AdminAuthSource;
   is_active: boolean;

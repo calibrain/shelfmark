@@ -89,6 +89,12 @@ def _detect_image_type(data: bytes) -> tuple[str, str] | None:
     return None
 
 
+def raster_content_type(data: bytes) -> str | None:
+    """Return the content type of JPEG, PNG, GIF or WebP data, or None for anything else."""
+    detected = _detect_image_type(data)
+    return detected[0] if detected else None
+
+
 class ImageCacheService:
     """Persistent image cache with LRU eviction and TTL support."""
 

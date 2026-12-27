@@ -58,6 +58,7 @@ from shelfmark.core.auth_routes import (  # noqa: F401
     record_failed_login,
     register_auth_routes,
 )
+from shelfmark.core.avatar_routes import register_avatar_routes
 from shelfmark.core.config import config as app_config
 from shelfmark.core.download_history_service import DownloadHistoryService
 from shelfmark.core.download_recording import register_download_recording
@@ -637,6 +638,9 @@ register_metadata_routes(
     resolve_auth_mode=_resolve_auth_mode_for_routes,
     attach_library_ownership=_attach_library_ownership,
 )
+
+if user_db is not None:
+    register_avatar_routes(app, user_db, login_required=login_required)
 
 
 register_release_routes(

@@ -20,6 +20,7 @@ interface UseAuthReturn {
   authMode: string;
   username: string | null;
   displayName: string | null;
+  avatarPath: string | null;
   oidcButtonLabel: string | null;
   hideLocalAuth: boolean;
   oidcAutoRedirect: boolean;
@@ -45,6 +46,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
   const [authMode, setAuthMode] = useState('none');
   const [username, setUsername] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
+  const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [oidcButtonLabel, setOidcButtonLabel] = useState<string | null>(null);
   const [hideLocalAuth, setHideLocalAuth] = useState(false);
   const [oidcAutoRedirect, setOidcAutoRedirect] = useState(false);
@@ -58,6 +60,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
     setAuthMode(response.auth_mode || 'none');
     setUsername(response.username || null);
     setDisplayName(response.display_name || null);
+    setAvatarPath(response.avatar_path || null);
     setOidcButtonLabel(response.oidc_button_label || null);
     setHideLocalAuth(response.hide_local_auth || false);
     setOidcAutoRedirect(response.oidc_auto_redirect || false);
@@ -189,6 +192,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
     authMode,
     username,
     displayName,
+    avatarPath,
     oidcButtonLabel,
     hideLocalAuth,
     oidcAutoRedirect,

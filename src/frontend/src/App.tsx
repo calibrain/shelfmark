@@ -301,6 +301,7 @@ function App() {
     authMode,
     username,
     displayName,
+    avatarPath,
     oidcButtonLabel,
     hideLocalAuth,
     oidcAutoRedirect,
@@ -2528,6 +2529,7 @@ function App() {
           canAccessSettings={isAuthenticated}
           username={username}
           displayName={displayName}
+          avatarPath={avatarPath}
           actingAsUser={effectiveActingAsUser}
           onActingAsUserChange={setActingAsUser}
           adminUsers={availableActingAsUsers}

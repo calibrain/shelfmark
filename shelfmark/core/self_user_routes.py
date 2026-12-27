@@ -21,6 +21,7 @@ from shelfmark.core.auth_modes import (
     load_active_auth_mode,
     normalize_auth_source,
 )
+from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.session_auth import SESSION_NONCE_KEY, stamp_session_nonce
@@ -109,6 +110,7 @@ def _serialize_self_user(user: Mapping[str, Any], auth_mode: str) -> dict[str, A
     payload = dict(user)
     payload.pop("password_hash", None)
     payload.pop(SESSION_NONCE_KEY, None)
+    payload["avatar_path"] = avatar_path(payload)
     payload.pop("avatar_url", None)
     payload["auth_source"] = normalize_auth_source(
         payload.get("auth_source"),

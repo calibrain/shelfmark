@@ -16,6 +16,7 @@ import { isRecord } from '../utils/objectHelpers';
 import { DropdownList } from './DropdownList';
 import type { SearchBarHandle } from './SearchBar';
 import { SearchBar } from './SearchBar';
+import { UserAvatar } from './shared/UserAvatar';
 
 interface HeaderHandle {
   submitSearch: () => void;
@@ -44,6 +45,7 @@ interface HeaderProps {
   isAuthenticated?: boolean;
   username?: string | null;
   displayName?: string | null;
+  avatarPath?: string | null;
   actingAsUser?: ActingAsUserSelection | null;
   onActingAsUserChange?: (user: ActingAsUserSelection | null) => void;
   adminUsers?: ActingAsUserSelection[];
@@ -114,6 +116,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       isAuthenticated = false,
       username,
       displayName,
+      avatarPath,
       actingAsUser = null,
       onActingAsUserChange,
       adminUsers = EMPTY_ADMIN_USERS,
@@ -591,12 +594,12 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                 {authRequired && isAuthenticated && username && (
                   <div className="border-t" style={{ borderColor: 'var(--border-muted)' }}>
                     <div className="flex items-center gap-2.5 px-4 py-3">
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold uppercase"
+                      <UserAvatar
+                        path={avatarPath}
+                        initials={(displayName || username).slice(0, 2)}
+                        className="h-7 w-7 text-[11px] font-semibold uppercase"
                         style={{ backgroundColor: 'var(--hover-surface)', color: 'var(--text)' }}
-                      >
-                        {(displayName || username).slice(0, 2)}
-                      </span>
+                      />
                       <div className="min-w-0 flex-1 truncate text-sm font-medium">
                         {displayName || username}
                       </div>
