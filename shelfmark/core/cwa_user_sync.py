@@ -14,6 +14,7 @@ from shelfmark.core.config import config as app_config
 from shelfmark.core.external_user_linking import (
     find_existing_alias_user,
     find_unique_user_by_email,
+    is_stored_for,
     resolve_update_username,
     upsert_external_user,
 )
@@ -277,6 +278,7 @@ def _keep_refused_cwa_user(
     }
 
     def is_free(candidate: dict[str, Any] | None) -> bool:
+        """Return True when the user is a CWA user that no other account owns."""
         return (
             candidate is not None
             and str(candidate.get("username") or "") not in taken
@@ -287,6 +289,10 @@ def _keep_refused_cwa_user(
     user = user_db.get_user(username=username)
     if not is_free(user):
         user = find_unique_user_by_email(user_db, email)
+        if user is not None and is_stored_for(
+            str(user.get("username") or ""), cwa_names - {username}, _CWA_ALIAS_SUFFIX
+        ):
+            user = None
     if not is_free(user):
         # A local user holds the name, so the account may be stored under an alias.
         user = find_existing_alias_user(

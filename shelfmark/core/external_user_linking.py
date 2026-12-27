@@ -77,6 +77,12 @@ def find_unique_user_by_email(
     return matches[0] if len(matches) == 1 else None
 
 
+def is_stored_for(username: str, names: Collection[str], alias_suffix: str) -> bool:
+    """Return True when ``username`` is one of ``names`` or a collision alias of one."""
+    base = re.sub(rf"{re.escape(alias_suffix)}(?:_\d+)?$", "", username)
+    return username in names or base in names
+
+
 def find_external_user_match(
     user_db: UserDB,
     *,
@@ -87,11 +93,13 @@ def find_external_user_match(
     subject: str | None = None,
     allow_email_link: bool = False,
     other_names: Collection[str] = (),
+    alias_suffix: str | None = None,
 ) -> tuple[dict[str, Any] | None, MatchReason | None]:
     """Find an existing local user that should be linked to an external identity.
 
     ``other_names`` are the external usernames of other current accounts. A user of this
-    auth source stored under one of them is that account's, so an email cannot link it.
+    auth source stored under one of them, or under an alias of one, is that account's, so
+    an email cannot link it.
     """
     normalized_username = _normalize_username(username)
     normalized_email = _normalize_email(email)
@@ -116,7 +124,11 @@ def find_external_user_match(
         by_email = find_unique_user_by_email(user_db, normalized_email, subject_field)
         if (
             by_email
-            and str(by_email.get("username") or "") in other_names
+            and is_stored_for(
+                str(by_email.get("username") or ""),
+                other_names,
+                alias_suffix or f"__{auth_source}",
+            )
             and normalize_auth_source(by_email.get("auth_source"), by_email.get("oidc_subject"))
             == auth_source
         ):
@@ -235,7 +247,12 @@ def _resolve_create_username(
     requested_username: str,
     strategy: CollisionStrategy,
     alias_suffix: str,
+    real_names: Collection[str] = (),
 ) -> tuple[str | None, dict[str, Any] | None, str]:
+    """Pick the username for a new user, or the existing user to use instead.
+
+    ``real_names`` are other current external usernames, which are never reused as aliases.
+    """
     existing = user_db.get_user(username=requested_username)
     if not existing:
         return requested_username, None, "new_username_available"
@@ -255,6 +272,7 @@ def _resolve_create_username(
         user_db,
         auth_source=auth_source,
         alias_base=alias_base,
+        real_names=real_names,
     )
     if alias_existing is not None:
         return None, alias_existing, "reuse_existing_alias"
@@ -341,6 +359,7 @@ def upsert_external_user(
         subject=subject,
         allow_email_link=allow_email_link,
         other_names=other_names,
+        alias_suffix=alias_suffix,
     )
     resolved_alias_suffix = alias_suffix or f"__{auth_source}"
     update_username: str | object = UNSET
@@ -399,6 +418,7 @@ def upsert_external_user(
         requested_username=normalized_username,
         strategy=collision_strategy,
         alias_suffix=resolved_alias_suffix,
+        real_names=other_names,
     )
     if takeover_target is not None:
         _clear_previous_avatar(updates, takeover_target)

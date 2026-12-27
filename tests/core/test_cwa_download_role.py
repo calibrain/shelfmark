@@ -395,6 +395,75 @@ def test_a_moved_email_does_not_hand_one_accounts_user_to_another(
     assert user_db.get_user(username="reader")["id"] != opds["id"]
 
 
+@pytest.mark.parametrize("allowed_first", [True, False])
+@pytest.mark.parametrize("opds_role", [0, 2])
+def test_a_moved_email_does_not_hand_over_an_aliased_user(
+    user_db, role_required, opds_role, allowed_first
+):
+    """An account stored under an alias keeps its user when its old email moves on."""
+    user_db.create_user(username="opds", auth_source="builtin")
+    alias = user_db.create_user(username="opds__cwa", auth_source="cwa", email="x@example.invalid")
+    rows = [("reader", 2, "x@example.invalid"), ("opds", opds_role, "new@example.invalid")]
+
+    sync_cwa_users_from_rows(user_db, rows if allowed_first else rows[::-1])
+
+    assert user_db.get_user(user_id=alias["id"])["username"] == "opds__cwa"
+    assert user_db.get_user(user_id=alias["id"])["email"] == "new@example.invalid"
+    assert user_db.get_user(username="reader")["id"] != alias["id"]
+
+
+def test_a_refused_account_does_not_take_an_aliased_user_by_email(user_db, role_required):
+    """A shared email does not link one refused account to another's alias."""
+    user_db.create_user(username="opds", auth_source="builtin")
+    alias = user_db.create_user(username="opds__cwa", auth_source="cwa", email="x@example.invalid")
+
+    sync_cwa_users_from_rows(
+        user_db, [("other", 0, "x@example.invalid"), ("opds", 0, "x@example.invalid")]
+    )
+
+    assert user_db.get_user(user_id=alias["id"])["username"] == "opds__cwa"
+
+
+def test_login_does_not_take_an_aliased_user_by_email(app, user_db):
+    """Sign-in does not rename another account's alias to follow an email."""
+    user_db.create_user(username="opds", auth_source="builtin")
+    alias = user_db.create_user(
+        username="opds__cwa", auth_source="cwa", email="reader@example.invalid"
+    )
+
+    assert _login(app.test_client(), "reader").status_code == 200
+
+    assert user_db.get_user(user_id=alias["id"])["username"] == "opds__cwa"
+    assert user_db.get_user(username="reader")["id"] != alias["id"]
+
+
+@pytest.mark.parametrize("sync", [True, False])
+def test_an_alias_lookup_skips_a_real_account_with_that_name(
+    app, user_db, cwa_db, role_required, sync
+):
+    """A real `reader__cwa` account is not reused as the alias of `reader`."""
+    with closing(sqlite3.connect(cwa_db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO user VALUES (?, ?, ?, ?)",
+            ("reader__cwa", "", 2, "real@example.invalid"),
+        )
+    user_db.create_user(username="reader", auth_source="builtin")
+    real = user_db.create_user(
+        username="reader__cwa", auth_source="cwa", email="real@example.invalid"
+    )
+
+    if sync:
+        sync_cwa_users_from_rows(
+            user_db,
+            [("reader", 2, "reader@example.invalid"), ("reader__cwa", 2, "real@example.invalid")],
+        )
+    else:
+        assert _login(app.test_client(), "reader").status_code == 200
+
+    assert user_db.get_user(user_id=real["id"])["email"] == "real@example.invalid"
+    assert user_db.get_user(username="reader__cwa_1")["email"] == "reader@example.invalid"
+
+
 def test_login_does_not_take_another_accounts_user_by_email(app, user_db):
     other = user_db.create_user(username="opds", auth_source="cwa", email="reader@example.invalid")
 
