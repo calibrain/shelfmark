@@ -8,6 +8,7 @@ Each way an account gets in is covered: the login route, a session that already 
 from __future__ import annotations
 
 import importlib
+import os
 import sqlite3
 from contextlib import closing
 from unittest.mock import patch
@@ -379,6 +380,7 @@ def test_sync_clears_a_refused_users_removed_email(user_db, role_required):
     assert user_db.get_user(user_id=user["id"])["email"] is None
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root is not bound by file permissions")
 def test_an_unreadable_wal_does_not_keep_a_removed_role(tmp_path, role_required):
     path = tmp_path / "app.db"
     with closing(sqlite3.connect(path)) as writer:
