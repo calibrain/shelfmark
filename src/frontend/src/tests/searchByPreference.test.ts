@@ -4,6 +4,7 @@ import {
   clearSearchByScopes,
   getSearchByPreference,
   getSearchByScopes,
+  migrateLegacySearchByScope,
   removeSearchByScopePreference,
   resolveSearchByScope,
   setSearchByPreference,
@@ -171,6 +172,60 @@ describe('per-scope searchBy memory', () => {
     setSearchByScopePreference('audiobook:openlibrary', 'author');
     removeSearchByScopePreference('audiobook:hardcover');
     expect(getSearchByScopes()).toEqual({ 'audiobook:openlibrary': 'author' });
+  });
+});
+
+describe('migrateLegacySearchByScope', () => {
+  const base = {
+    scopes: {},
+    scope: 'ebook:hardcover',
+    legacyTarget: 'title',
+    availableTargets: ['general', 'title', 'author'],
+    configLoaded: true,
+    scopeConfigResolved: true,
+  };
+
+  it('migrates a valid legacy target once config and fields resolve', () => {
+    expect(migrateLegacySearchByScope(base)).toEqual({ 'ebook:hardcover': 'title' });
+  });
+
+  it('waits for loaded configuration before consuming the legacy target', () => {
+    expect(migrateLegacySearchByScope({ ...base, configLoaded: false })).toBeNull();
+  });
+
+  it('waits for resolved scope fields before consuming the legacy target', () => {
+    expect(migrateLegacySearchByScope({ ...base, scopeConfigResolved: false })).toBeNull();
+  });
+
+  it('does not replace existing scoped choices', () => {
+    expect(
+      migrateLegacySearchByScope({
+        ...base,
+        scopes: { 'ebook:hardcover': 'author' },
+      }),
+    ).toBeNull();
+  });
+
+  it('skips legacy targets the resolved scope does not support', () => {
+    expect(
+      migrateLegacySearchByScope({ ...base, availableTargets: ['general', 'author'] }),
+    ).toBeNull();
+  });
+
+  it('still migrates Direct scope choices', () => {
+    expect(
+      migrateLegacySearchByScope({
+        ...base,
+        scope: 'direct',
+        availableTargets: ['general', 'isbn', 'author', 'title'],
+      }),
+    ).toEqual({ direct: 'title' });
+  });
+
+  it('returns null when there is no legacy target or scope', () => {
+    expect(migrateLegacySearchByScope({ ...base, legacyTarget: null })).toBeNull();
+    expect(migrateLegacySearchByScope({ ...base, scope: null })).toBeNull();
+    expect(migrateLegacySearchByScope({ ...base, scope: '' })).toBeNull();
   });
 });
 

@@ -75,6 +75,35 @@ export const setSearchByScopePreference = (scope: string, value: string): void =
   }
 };
 
+/**
+ * The pre-scope single-value Search By choice is migrated into the first scope whose
+ * configuration and search fields have resolved. Waiting for both prevents a temporary
+ * Direct loading state from claiming the legacy choice before Universal config arrives.
+ */
+export const migrateLegacySearchByScope = ({
+  scopes,
+  scope,
+  legacyTarget,
+  availableTargets,
+  configLoaded,
+  scopeConfigResolved,
+}: {
+  scopes: SearchByScopes;
+  scope: string | null;
+  legacyTarget: string | null;
+  availableTargets: readonly string[];
+  configLoaded: boolean;
+  scopeConfigResolved: boolean;
+}): SearchByScopes | null => {
+  if (!configLoaded || !scopeConfigResolved || !scope || !legacyTarget) {
+    return null;
+  }
+  if (Object.keys(scopes).length > 0 || !availableTargets.includes(legacyTarget)) {
+    return null;
+  }
+  return { [scope]: legacyTarget };
+};
+
 export const removeSearchByScopePreference = (scope: string): void => {
   try {
     const scopes = getSearchByScopes();

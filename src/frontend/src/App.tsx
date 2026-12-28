@@ -126,6 +126,7 @@ import {
   clearSearchByScopes,
   getSearchByPreference,
   getSearchByScopes,
+  migrateLegacySearchByScope,
   resolveSearchByScope,
   setSearchByPreference,
   setSearchByScopePreference,
@@ -1060,12 +1061,12 @@ function App() {
         const nextEffectiveCombinedMode =
           nextCombinedModeAllowed && (combinedMode || cfg.force_combined_search);
         const pendingProviderByKey = pendingProviderByKeyRef.current;
-        const configuredProvider =
+        let configuredProvider =
           pendingProviderByKey.METADATA_PROVIDER ?? metadataProviderState.configured_provider;
-        const configuredAudiobookProvider =
+        let configuredAudiobookProvider =
           pendingProviderByKey.METADATA_PROVIDER_AUDIOBOOK ??
           metadataProviderState.configured_provider_audiobook;
-        const configuredCombinedProvider =
+        let configuredCombinedProvider =
           pendingProviderByKey.METADATA_PROVIDER_COMBINED ??
           metadataProviderState.configured_provider_combined;
         const activeConfiguredProvider =
@@ -1099,6 +1100,18 @@ function App() {
           ) {
             return;
           }
+          // A provider selection can arrive while the metadata config is loading;
+          // use the latest pending values so this older reload cannot revert it.
+          const latestPendingProviderByKey = pendingProviderByKeyRef.current;
+          configuredProvider =
+            latestPendingProviderByKey.METADATA_PROVIDER ??
+            metadataProviderState.configured_provider;
+          configuredAudiobookProvider =
+            latestPendingProviderByKey.METADATA_PROVIDER_AUDIOBOOK ??
+            metadataProviderState.configured_provider_audiobook;
+          configuredCombinedProvider =
+            latestPendingProviderByKey.METADATA_PROVIDER_COMBINED ??
+            metadataProviderState.configured_provider_combined;
         }
 
         // The server value is the last confirmed mode; optimistic UI state below must not
@@ -2353,22 +2366,39 @@ function App() {
   );
 
   useDependencyEffect(() => {
-    if (legacyQueryTargetMigratedRef.current || !searchByScope || !scopeConfigResolved) {
+    if (
+      legacyQueryTargetMigratedRef.current ||
+      config === null ||
+      !searchByScope ||
+      !scopeConfigResolved
+    ) {
       return;
     }
     legacyQueryTargetMigratedRef.current = true;
-    if (!legacyQueryTarget || Object.keys(scopedQueryTargets).length > 0) {
-      return;
-    }
-    if (!queryTargets.some((target) => target.key === legacyQueryTarget)) {
+    const migratedScopes = migrateLegacySearchByScope({
+      scopes: scopedQueryTargets,
+      scope: searchByScope,
+      legacyTarget: legacyQueryTarget,
+      availableTargets: queryTargets.map((target) => target.key),
+      configLoaded: config !== null,
+      scopeConfigResolved,
+    });
+    if (!migratedScopes || !legacyQueryTarget) {
       return;
     }
     // Seed the first resolved scope with the legacy pre-scope choice so selecting a
     // target in another provider later cannot erase this provider's remembered target.
     // oxlint-disable-next-line react/set-state-in-effect
-    setScopedQueryTargets({ [searchByScope]: legacyQueryTarget });
+    setScopedQueryTargets(migratedScopes);
     setSearchByScopePreference(searchByScope, legacyQueryTarget);
-  }, [legacyQueryTarget, queryTargets, scopeConfigResolved, scopedQueryTargets, searchByScope]);
+  }, [
+    config,
+    legacyQueryTarget,
+    queryTargets,
+    scopeConfigResolved,
+    scopedQueryTargets,
+    searchByScope,
+  ]);
 
   // Remember a Search By choice for the current provider scope (in memory + localStorage)
   // so each provider keeps its own target across switches and reloads.
