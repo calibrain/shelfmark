@@ -626,6 +626,10 @@ def _set_runtime_dns_state(servers: list[str], doh_server: str) -> None:
 
 def _get_configured_aa_url() -> str:
     """Return the configured AA base URL normalized for runtime use."""
+    from shelfmark.core.mirrors import is_aa_enabled
+
+    if not is_aa_enabled():
+        return "auto"
     configured_url = normalize_http_url(
         normalize_optional_text(app_config.get("AA_BASE_URL", "auto")),
         default_scheme="https",
