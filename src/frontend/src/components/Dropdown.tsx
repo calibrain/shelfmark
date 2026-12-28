@@ -152,9 +152,18 @@ export const Dropdown = ({
     if (!panel || panel.contains(document.activeElement)) {
       return;
     }
+    const activeElement = document.activeElement;
+    const focusBelongsToDropdown =
+      activeElement === null ||
+      activeElement === document.body ||
+      containerRef.current?.contains(activeElement);
+    if (!focusBelongsToDropdown) {
+      return;
+    }
     // `contentKey` is the option-list identity: when the list is replaced (loading ->
     // loaded) its focused row unmounts, activeElement falls to body and this step
-    // restores focus to the first option.
+    // restores focus to the first option. Focus that moved to another control after
+    // Tab is left alone.
     getFocusableElements(panel)[0]?.focus();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- contentKey re-runs focus on list replacement
   }, [contentKey, isOpen, keyboardOpen]);

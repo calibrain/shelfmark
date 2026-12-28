@@ -665,6 +665,9 @@ function App() {
   const [activeQueryTarget, setActiveQueryTarget] = useState(
     () => getSearchByPreference() || 'general',
   );
+  // The pre-scope legacy preference; migrated into the first scope whose fields resolve.
+  const [legacyQueryTarget] = useState(() => getSearchByPreference());
+  const legacyQueryTargetMigratedRef = useRef(false);
   // Per-provider Search By memory (scope -> target). Each provider (and Direct mode)
   // keeps its own target so a provider switch never inherits an unsupported target.
   const [scopedQueryTargets, setScopedQueryTargets] = useState<Record<string, string>>(() =>
@@ -2349,6 +2352,24 @@ function App() {
     [effectiveSearchMode, activeSearchFields, manualSearchAllowed],
   );
 
+  useDependencyEffect(() => {
+    if (legacyQueryTargetMigratedRef.current || !searchByScope || !scopeConfigResolved) {
+      return;
+    }
+    legacyQueryTargetMigratedRef.current = true;
+    if (!legacyQueryTarget || Object.keys(scopedQueryTargets).length > 0) {
+      return;
+    }
+    if (!queryTargets.some((target) => target.key === legacyQueryTarget)) {
+      return;
+    }
+    // Seed the first resolved scope with the legacy pre-scope choice so selecting a
+    // target in another provider later cannot erase this provider's remembered target.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setScopedQueryTargets({ [searchByScope]: legacyQueryTarget });
+    setSearchByScopePreference(searchByScope, legacyQueryTarget);
+  }, [legacyQueryTarget, queryTargets, scopeConfigResolved, scopedQueryTargets, searchByScope]);
+
   // Remember a Search By choice for the current provider scope (in memory + localStorage)
   // so each provider keeps its own target across switches and reloads.
   const rememberQueryTargetForScope = useCallback(
@@ -2587,9 +2608,9 @@ function App() {
         authGeneration === authSessionGenerationRef.current &&
         getAuthIdentity() === authIdentity;
       if (authIsAdmin && isAuthenticated && username) {
-        try {
-          let adminUserId = adminSelfUserIdRef.current;
-          if (adminUserId === null) {
+        let adminUserId = adminSelfUserIdRef.current;
+        if (adminUserId === null) {
+          try {
             const users = await getAdminUsers();
             if (!isSameSession()) {
               return;
@@ -2599,19 +2620,19 @@ function App() {
               adminUserId = selfUser.id;
               adminSelfUserIdRef.current = selfUser.id;
             }
-          }
-          if (adminUserId !== null) {
+          } catch (error) {
             if (!isSameSession()) {
               return;
             }
-            await updateAdminUser(adminUserId, { settings });
-            return;
+            console.error('Admin user lookup failed:', error);
           }
-        } catch (error) {
+        }
+        if (adminUserId !== null) {
           if (!isSameSession()) {
             return;
           }
-          console.error('Admin self-settings save failed:', error);
+          await updateAdminUser(adminUserId, { settings });
+          return;
         }
       }
       if (!isSameSession()) {
