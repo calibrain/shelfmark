@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { Book, ButtonStateInfo } from '../../types';
 import { getDownloadsCount } from '../../types';
 import { bookSupportsTargets } from '../../utils/bookTargetLoader';
@@ -11,7 +12,7 @@ import { BookTargetDropdown } from '../BookTargetDropdown';
 import { DisplayFieldBadges, DisplayFieldIcon, LibraryBadges, RequestedBadges } from '../shared';
 
 const SkeletonLoader = () => (
-  <div className="h-full w-full animate-pulse bg-linear-to-r from-gray-300 via-gray-200 to-gray-300 dark:from-gray-700 dark:via-gray-600 dark:to-gray-700" />
+  <div className="h-full w-full animate-pulse skeleton-shimmer" />
 );
 
 interface CompactViewProps {
@@ -46,6 +47,8 @@ export const CompactView = ({
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const hoverCapable = useMediaQuery('(hover: hover)');
+  const showControls = isHovered || dropdownOpen || isLoadingDetails || !hoverCapable;
   const targetProvider = book.provider;
   const targetBookId = book.provider_id;
   const microphoneField = book.display_fields?.find((field) => field.icon === 'microphone');
@@ -86,7 +89,11 @@ export const CompactView = ({
         animationDelay: `${animationDelay}ms`,
         animationFillMode: 'both',
       }}
-      onMouseEnter={() => setIsHovered(true)}
+      onMouseEnter={() => {
+        if (window.matchMedia('(hover: hover)').matches) {
+          setIsHovered(true);
+        }
+      }}
       onMouseLeave={() => setIsHovered(false)}
     >
       <div className="relative h-full w-[120px] shrink-0">
@@ -153,8 +160,8 @@ export const CompactView = ({
           <div
             className="absolute right-2 bottom-2 z-10 flex flex-col gap-1.5 transition-all duration-300"
             style={{
-              opacity: isHovered || dropdownOpen || isLoadingDetails ? 1 : 0,
-              pointerEvents: isHovered || dropdownOpen || isLoadingDetails ? 'auto' : 'none',
+              opacity: showControls ? 1 : 0,
+              pointerEvents: showControls ? 'auto' : 'none',
             }}
           >
             {bookSupportsTargets(book) && targetProvider && targetBookId && (

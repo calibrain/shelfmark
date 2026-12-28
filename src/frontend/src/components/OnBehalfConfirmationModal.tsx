@@ -30,7 +30,7 @@ export const OnBehalfConfirmationModal = ({
     setTimeout(() => {
       onClose();
       setIsClosing(false);
-    }, 150);
+    }, 180);
   }, [isSubmitting, onClose]);
 
   useBodyScrollLock(isOpen);
@@ -63,14 +63,14 @@ export const OnBehalfConfirmationModal = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close download confirmation"
       />
 
       <div
-        className={`relative w-full max-w-lg rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative w-full max-w-lg rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
@@ -84,7 +84,7 @@ export const OnBehalfConfirmationModal = ({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-lg p-1.5 transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Close download confirmation"
             disabled={isSubmitting}
           >
@@ -106,7 +106,7 @@ export const OnBehalfConfirmationModal = ({
             settings.
           </p>
           <div className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-3">
-            <p className="text-xs tracking-wide uppercase opacity-60">Title</p>
+            <p className="text-xs tracking-wide uppercase opacity-70">Title</p>
             <p className="mt-1 text-sm font-medium wrap-break-word">{itemTitle}</p>
           </div>
         </div>
@@ -116,7 +116,7 @@ export const OnBehalfConfirmationModal = ({
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
           >
             Cancel
           </button>
@@ -126,7 +126,7 @@ export const OnBehalfConfirmationModal = ({
               void submit();
             }}
             disabled={confirmDisabled}
-            className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? 'Queuing...' : 'Confirm'}
           </button>

@@ -249,7 +249,7 @@ export const ResultsSection = ({
       ) : (
         <div
           id="results-grid"
-          className={`grid gap-8 ${!isDesktop ? GRID_CLASSES.mobile : GRID_CLASSES[viewMode]}`}
+          className={`grid gap-3 sm:gap-5 ${!isDesktop ? GRID_CLASSES.mobile : GRID_CLASSES[viewMode]}`}
         >
           {books.map((book, index) => {
             const shouldUseCardLayout = isDesktop && viewMode === 'card';
@@ -399,7 +399,7 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
       )}
     >
       {({ close }) => (
-        <div role="listbox" aria-label="Sort results">
+        <div role="listbox" aria-label="Sort results" className="p-1">
           {sortOptions.map((option) => {
             const isSelected = option.value === selected.value;
             let selectedClassName = '';
@@ -413,7 +413,7 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
               <button
                 type="button"
                 key={option.value || 'default'}
-                className={`hover-surface flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-base ${selectedClassName}`}
+                className={`hover-surface flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${selectedClassName}`}
                 onClick={() => {
                   onChange(option.value);
                   close();

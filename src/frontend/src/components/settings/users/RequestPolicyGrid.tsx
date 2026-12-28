@@ -151,16 +151,16 @@ export const RequestPolicyGrid = ({
             type="button"
             onClick={onClearOverrides}
             disabled={clearOverridesDisabled}
-            className="rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-1.5 text-xs font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold transition-none hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
           >
             Clear all overrides
           </button>
         </div>
       )}
 
-      <div className="rounded-lg border border-(--border-muted)">
+      <div className="overflow-hidden rounded-xl border border-(--border-muted)">
         {/* Header */}
-        <div className="hidden gap-3 rounded-t-lg border-b border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-xs font-medium opacity-60 sm:grid sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="hidden gap-3 border-b border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-xs font-medium opacity-60 sm:grid sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
           <span>Source</span>
           <span>Ebook</span>
           <span>Audiobook</span>
@@ -178,7 +178,7 @@ export const RequestPolicyGrid = ({
             const isDisabled = Boolean(defaultModeDisabled?.[contentType]);
 
             const mobileLabel = (
-              <span className="mr-2 text-xs font-medium opacity-50 sm:hidden">
+              <span className="w-20 shrink-0 text-xs font-medium opacity-50 sm:hidden">
                 {contentType === 'ebook' ? 'Ebook:' : 'Audiobook:'}
               </span>
             );
@@ -187,13 +187,13 @@ export const RequestPolicyGrid = ({
               <div key={contentType} className="flex items-center gap-1.5">
                 {mobileLabel}
                 {isDisabled ? (
-                  <div className="w-full cursor-not-allowed rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-2 text-sm opacity-60">
+                  <div className="flex min-h-11 w-full cursor-not-allowed items-center rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60 md:min-h-0">
                     {REQUEST_POLICY_MODE_LABELS[mode]}
                   </div>
                 ) : (
                   <div
                     className={`min-w-0 flex-1 ${
-                      isOverridden ? 'rounded-lg ring-1 ring-sky-500/40' : ''
+                      isOverridden ? 'rounded-xl ring-1 ring-sky-500/40' : ''
                     }`}
                   >
                     <DropdownList
@@ -207,6 +207,8 @@ export const RequestPolicyGrid = ({
                         onDefaultModeChange(contentType, nextMode);
                       }}
                       widthClassName="w-full"
+                      detachedPanel
+                      positionStrategy="fixed"
                     />
                   </div>
                 )}
@@ -215,7 +217,7 @@ export const RequestPolicyGrid = ({
                     type="button"
                     onClick={() => onDefaultModeReset(contentType)}
                     disabled={isDisabled}
-                    className="shrink-0 text-xs text-sky-500 transition-colors hover:text-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="shrink-0 text-xs text-sky-600 transition-colors hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400 dark:hover:text-sky-300"
                   >
                     Reset
                   </button>
@@ -254,7 +256,7 @@ export const RequestPolicyGrid = ({
                 const isOverridden = Boolean(explicitRule);
 
                 const mobileLabel = (
-                  <span className="mr-2 text-xs font-medium opacity-50 sm:hidden">
+                  <span className="w-20 shrink-0 text-xs font-medium opacity-50 sm:hidden">
                     {contentType === 'ebook' ? 'Ebook:' : 'Audiobook:'}
                   </span>
                 );
@@ -308,11 +310,11 @@ export const RequestPolicyGrid = ({
                     {mobileLabel}
                     <div
                       className={`min-w-0 flex-1 ${
-                        isOverridden ? 'rounded-lg ring-1 ring-sky-500/40' : ''
+                        isOverridden ? 'rounded-xl ring-1 ring-sky-500/40' : ''
                       }`}
                     >
                       {rulesDisabled ? (
-                        <div className="w-full cursor-not-allowed rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60">
+                        <div className="flex min-h-11 w-full cursor-not-allowed items-center rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60 md:min-h-0">
                           {REQUEST_POLICY_MODE_LABELS[effectiveMode]}
                         </div>
                       ) : (
@@ -327,6 +329,8 @@ export const RequestPolicyGrid = ({
                             updateCellRule(sourceRow.source, contentType, nextMode);
                           }}
                           widthClassName="w-full"
+                          positionStrategy="fixed"
+                          detachedPanel
                         />
                       )}
                     </div>
@@ -334,7 +338,7 @@ export const RequestPolicyGrid = ({
                       <button
                         type="button"
                         onClick={() => resetCellRule(sourceRow.source, contentType)}
-                        className="shrink-0 text-xs text-sky-500 transition-colors hover:text-sky-400"
+                        className="shrink-0 text-xs text-sky-600 transition-colors hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
                         aria-label={`Reset ${sourceRow.displayName} ${contentType} override`}
                       >
                         Reset

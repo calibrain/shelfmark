@@ -25,6 +25,7 @@ export const useContentTypePreferences = (
   setContentType: Dispatch<SetStateAction<ContentType>>;
   combinedMode: boolean;
   setCombinedMode: Dispatch<SetStateAction<boolean>>;
+  restoreCombinedMode: (previousContentType: ContentType, previousCombinedMode: boolean) => void;
 } => {
   // Both values live in one state object so each setter can derive the other
   // from a pure updater instead of mirroring it into a ref during render.
@@ -48,6 +49,22 @@ export const useContentTypePreferences = (
       source: 'chosen',
     }));
   }, []);
+
+  const restoreCombinedMode = useCallback(
+    (previousContentType: ContentType, previousCombinedMode: boolean) => {
+      setPreference((current) => {
+        if (
+          current.contentType !== previousContentType ||
+          current.combinedMode ||
+          previousCombinedMode === current.combinedMode
+        ) {
+          return current;
+        }
+        return { ...current, combinedMode: previousCombinedMode };
+      });
+    },
+    [],
+  );
 
   // The config arrives after the first render, so the configured default is applied here.
   // It only lands while nothing has chosen a tab, which leaves a deep-linked content type
@@ -79,5 +96,6 @@ export const useContentTypePreferences = (
     setContentType,
     combinedMode,
     setCombinedMode,
+    restoreCombinedMode,
   };
 };

@@ -7,8 +7,8 @@ interface ToggleSwitchProps {
 }
 
 const colorClasses = {
-  sky: { active: 'bg-sky-600', ring: 'focus:ring-sky-500/50' },
-  emerald: { active: 'bg-emerald-600', ring: 'focus:ring-emerald-500/50' },
+  sky: { active: 'bg-sky-700', ring: 'focus-visible:ring-sky-500/50' },
+  emerald: { active: 'bg-emerald-700', ring: 'focus-visible:ring-emerald-500/50' },
 };
 
 export const ToggleSwitch = ({
@@ -28,7 +28,7 @@ export const ToggleSwitch = ({
       aria-label={ariaLabel}
       onClick={() => !disabled && onChange(!checked)}
       disabled={disabled}
-      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-200 focus:ring-2 focus:outline-hidden ${ring} disabled:cursor-not-allowed disabled:opacity-60 ${checked ? active : 'bg-gray-300 dark:bg-gray-600'}`}
+      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-none after:absolute after:-inset-x-2.5 after:-inset-y-2.5 after:content-[''] focus:outline-hidden focus-visible:ring-2 ${ring} disabled:cursor-not-allowed disabled:opacity-60 ${checked ? active : 'bg-(--text)/25'}`}
     >
       <span
         className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${checked ? 'translate-x-6' : 'translate-x-1'}`}

@@ -110,7 +110,7 @@ function RequestConfirmationModalSession({
     setIsClosing(true);
     window.setTimeout(() => {
       onClose();
-    }, 150);
+    }, 180);
   }, [isSubmitting, onClose]);
 
   useBodyScrollLock(Boolean(payload));
@@ -209,14 +209,14 @@ function RequestConfirmationModalSession({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close request confirmation"
       />
 
       <div
-        className={`relative w-full max-w-xl rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative w-full max-w-xl rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
@@ -230,7 +230,7 @@ function RequestConfirmationModalSession({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-lg p-1.5 transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Close request confirmation"
             disabled={isSubmitting}
           >
@@ -249,7 +249,7 @@ function RequestConfirmationModalSession({
         <div className="space-y-4 px-6 py-5">
           <div className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-4">
             <div className="flex gap-4">
-              <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg border border-(--border-muted) bg-(--bg)">
+              <div className="h-24 w-16 shrink-0 overflow-hidden rounded-xl border border-(--border-muted) bg-(--bg)">
                 {coverPreview ? (
                   <img
                     src={coverPreview}
@@ -322,7 +322,7 @@ function RequestConfirmationModalSession({
                 onChange={(event) => setNote(truncateRequestNote(event.target.value))}
                 maxLength={MAX_REQUEST_NOTE_LENGTH}
                 rows={4}
-                className="min-h-[96px] w-full resize-y rounded-lg border border-(--border-muted) bg-(--bg) px-3 py-2 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden"
+                className="min-h-[96px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-3 py-2 text-base focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden md:text-sm"
                 placeholder="Add context for admins reviewing this request..."
                 disabled={isSubmitting}
               />
@@ -338,7 +338,7 @@ function RequestConfirmationModalSession({
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
           >
             Cancel
           </button>
@@ -348,7 +348,7 @@ function RequestConfirmationModalSession({
               void submit();
             }}
             disabled={confirmDisabled}
-            className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? (
               <>

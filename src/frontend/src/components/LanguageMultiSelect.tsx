@@ -14,6 +14,12 @@ interface LanguageMultiSelectProps {
   defaultLanguageCodes: string[];
   label?: string;
   placeholder?: string;
+  positionStrategy?: 'absolute' | 'fixed';
+  inline?: boolean;
+  detachedPanel?: boolean;
+  maxMenuHeight?: number;
+  buttonClassName?: string;
+  optionClassName?: string;
 }
 
 export const LanguageMultiSelect = ({
@@ -23,6 +29,12 @@ export const LanguageMultiSelect = ({
   defaultLanguageCodes,
   label,
   placeholder,
+  positionStrategy,
+  inline,
+  detachedPanel,
+  maxMenuHeight,
+  buttonClassName,
+  optionClassName,
 }: LanguageMultiSelectProps) => {
   const defaultCodeSet = new Set(defaultLanguageCodes);
 
@@ -122,6 +134,12 @@ export const LanguageMultiSelect = ({
       placeholder={placeholder}
       summaryFormatter={summaryFormatter}
       keepOpenOnSelect
+      positionStrategy={positionStrategy}
+      inline={inline}
+      detachedPanel={detachedPanel}
+      maxMenuHeight={maxMenuHeight}
+      buttonClassName={buttonClassName}
+      optionClassName={optionClassName}
     />
   );
 };

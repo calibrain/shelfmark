@@ -15,8 +15,6 @@ import { getEffectiveMetadataSort } from '@/utils/metadataSort';
 import type { ParsedUrlSearch } from '@/utils/parseUrlSearchParams';
 import { findQueryTarget } from '@/utils/queryTargets';
 
-const ADVANCED_FILTER_VISIBILITY_KEYS = ['content', 'lang', 'formats'] as const;
-
 interface UrlSearchBootstrapMountProps {
   parsedParams: ParsedUrlSearch;
   config: AppConfig;
@@ -31,7 +29,6 @@ interface UrlSearchBootstrapMountProps {
   setCombinedMode: (value: boolean) => void;
   setSearchInput: (value: string) => void;
   setAdvancedFilters: Dispatch<SetStateAction<AdvancedFilterState>>;
-  setShowAdvanced: (value: boolean) => void;
   setActiveQueryTarget: (value: string) => void;
   setSearchFieldValue: (key: string, value: string | number | boolean, label?: string) => void;
   runSearchWithPolicyRefresh: (opts: {
@@ -58,7 +55,6 @@ export const UrlSearchBootstrapMount = ({
   setCombinedMode,
   setSearchInput,
   setAdvancedFilters,
-  setShowAdvanced,
   setActiveQueryTarget,
   setSearchFieldValue,
   runSearchWithPolicyRefresh,
@@ -167,14 +163,6 @@ export const UrlSearchBootstrapMount = ({
           ? { sort: resolvedUrlMetadataSort }
           : {}),
       }));
-
-      const hasAdvancedValues = ADVANCED_FILTER_VISIBILITY_KEYS.some((key) => {
-        const value = parsedParams.advancedFilters[key];
-        return Array.isArray(value) ? value.length > 0 : Boolean(value);
-      });
-      if (hasAdvancedValues) {
-        setShowAdvanced(true);
-      }
     }
 
     const mergedFilters: AdvancedFilterState = {
@@ -187,7 +175,6 @@ export const UrlSearchBootstrapMount = ({
 
     const query = buildSearchQuery({
       searchInput: nextQueryTarget === 'general' ? targetQueryValue : '',
-      showAdvanced: true,
       advancedFilters: {
         ...mergedFilters,
         isbn: nextQueryTarget === 'isbn' ? targetQueryValue : '',

@@ -23,8 +23,7 @@ interface PackReviewPanelProps {
 }
 
 const inputClassName =
-  'w-full rounded-md border border-(--border-muted) bg-(--bg) px-2 py-1 text-sm text-(--text) focus:border-emerald-500 focus:outline-none';
-
+  'w-full rounded-xl border border-(--border-muted) bg-(--bg) px-2 py-1 text-base text-(--text) md:text-sm focus:border-emerald-500 focus:outline-none';
 export const PackReviewPanel = ({
   release,
   plan,
@@ -73,7 +72,7 @@ export const PackReviewPanel = ({
         </p>
       </div>
 
-      <div className="flex items-center justify-between rounded-lg border border-(--border-muted) px-3 py-2">
+      <div className="flex items-center justify-between rounded-xl border border-(--border-muted) px-3 py-2">
         <div>
           <p className="text-sm font-medium text-(--text)">Treat as a single book</p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -156,7 +155,7 @@ export const PackReviewPanel = ({
                 <button
                   type="button"
                   onClick={() => setExpandedFiles(expandedFiles === index ? null : index)}
-                  className="hover-surface rounded-md px-2 py-1 text-right text-sm text-zinc-500 transition-colors dark:text-zinc-400"
+                  className="hover-surface rounded-lg px-2 py-1 text-right text-sm text-zinc-500 transition-colors dark:text-zinc-400"
                   aria-expanded={expandedFiles === index}
                 >
                   {partiallyIgnored ? (
@@ -182,10 +181,10 @@ export const PackReviewPanel = ({
                 Skip this book
               </div>
               {expandedFiles === index && (
-                <ul className="mt-2 max-h-40 overflow-y-auto rounded-md bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
+                <ul className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
                   {book.files.map((file) => (
                     <li key={file}>
-                      <div className="flex items-center gap-2 py-0.5">
+                      <div className="flex items-center gap-2 py-2">
                         <ToggleSwitch
                           checked={!userIgnored.has(file)}
                           onChange={() => toggleFile(file)}
@@ -218,7 +217,7 @@ export const PackReviewPanel = ({
             format)
           </button>
           {showIgnored && (
-            <ul className="mt-2 max-h-32 overflow-y-auto rounded-md bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
+            <ul className="mt-2 max-h-32 overflow-y-auto rounded-lg bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
               {plan.ignored.map((file) => (
                 <li key={file}>{file}</li>
               ))}
@@ -232,7 +231,7 @@ export const PackReviewPanel = ({
           type="button"
           onClick={onBack}
           disabled={isSubmitting}
-          className="hover-surface rounded-lg px-3 py-1.5 text-sm font-medium text-(--text) transition-colors disabled:opacity-50"
+          className="hover-surface rounded-xl px-3 py-1.5 text-sm font-medium text-(--text) transition-colors disabled:opacity-50"
         >
           &larr; Back
         </button>
@@ -240,7 +239,7 @@ export const PackReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(singleBook ? null : payloadBooks, [...userIgnored])}
           disabled={!canConfirm}
-          className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting ? 'Queuing…' : confirmLabel}
         </button>

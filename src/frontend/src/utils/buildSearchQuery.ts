@@ -3,7 +3,6 @@ import { getLanguageFilterValues } from './languageFilters';
 
 interface BuildSearchQueryOptions {
   searchInput: string;
-  showAdvanced: boolean;
   advancedFilters: AdvancedFilterState;
   bookLanguages: Language[];
   defaultLanguage: string[];
@@ -12,7 +11,6 @@ interface BuildSearchQueryOptions {
 
 export const buildSearchQuery = ({
   searchInput,
-  showAdvanced: _showAdvanced,
   advancedFilters,
   bookLanguages,
   defaultLanguage,

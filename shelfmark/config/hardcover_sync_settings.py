@@ -346,5 +346,6 @@ def hardcover_sync_settings() -> list[SettingsField]:
                 "auto-download for all pending Hardcover requests."
             ),
             callback=_sync_now,
+            style="primary",
         ),
     ]
