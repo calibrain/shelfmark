@@ -105,6 +105,23 @@ def _ebook(
     return _ebooks(rows)[0]
 
 
+def _abs_ebook(
+    item_id: str, title: str, author: str, *, tags: list[str] | None = None
+) -> LibraryEntry:
+    return audiobookshelf._item_to_entry(
+        {
+            "id": item_id,
+            "relPath": f"{author}/{title}",
+            "media": {
+                "metadata": {"title": title, "authorName": author},
+                "tags": list(tags or []),
+                "numAudioFiles": 0,
+                "ebookFormat": "epub",
+            },
+        }
+    )
+
+
 def _pair_ids(pairs: list[cross_format.Pair]) -> set[tuple[str, str]]:
     return {(pair.ebook.item_id, pair.audiobook.item_id) for pair in pairs}
 
@@ -629,3 +646,37 @@ def test_an_unreadable_library_raises_rather_than_stripping_every_tag(
         cross_format.sync_audiobookshelf_tags(dry_run=False)
 
     assert fake.writes == []
+
+
+def test_an_ebook_held_in_audiobookshelf_is_not_paired_as_an_audiobook() -> None:
+    rows = _CalibreRows()
+    rows.add(1, "Dune", "Frank Herbert")
+    rows.add(2, "The Martian", "Andy Weir")
+    shelf = [
+        _audiobook("li_dune", "Dune", "Frank Herbert"),
+        _abs_ebook("li_martian_ebook", "The Martian", "Andy Weir"),
+    ]
+    _register_libraries(_ebooks(rows), shelf)
+
+    report = cross_format.pairs_report()
+
+    assert report["audiobooks_indexed"] == 1
+    assert report["by_audiobookshelf_id"] == {
+        "li_dune": [{"id": "1", "title": "Dune", "author": "Frank Herbert"}]
+    }
+
+
+def test_the_tag_sync_leaves_an_ebook_held_in_audiobookshelf_alone() -> None:
+    rows = _CalibreRows()
+    rows.add(1, "Dune", "Frank Herbert")
+    shelf = [
+        _audiobook("li_dune", "Dune", "Frank Herbert"),
+        _abs_ebook("li_martian_ebook", "The Martian", "Andy Weir", tags=[_TAG]),
+    ]
+    _register_libraries(_ebooks(rows), shelf)
+
+    summary = cross_format.sync_audiobookshelf_tags(dry_run=True)
+
+    assert summary["audiobooks_indexed"] == 1
+    assert summary["added"] == [{"id": "li_dune", "title": "Dune"}]
+    assert summary["removed"] == []

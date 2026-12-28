@@ -545,3 +545,129 @@ def test_a_series_and_volume_match_when_only_the_series_field_names_the_series()
     searching = _searching("This Inevitable Ruin: Dungeon Crawler Carl, Book 7", "Matt Dinniman")
 
     assert library_index.match_entries(searching, [entry]) == "owned"
+
+
+def _held_item(title: str, author: str, **media: Any) -> dict[str, Any]:
+    return {
+        "id": f"li_{title.lower().replace(' ', '_')}",
+        "relPath": f"{author}/{title}",
+        "media": {"metadata": {"title": title, "authorName": author}, **media},
+    }
+
+
+@pytest.mark.parametrize(
+    ("media", "expected"),
+    [
+        ({"numAudioFiles": 3}, {"audiobook"}),
+        ({"numAudioFiles": 0, "ebookFormat": "epub"}, {"ebook"}),
+        ({"numAudioFiles": 2, "ebookFormat": "pdf"}, {"audiobook", "ebook"}),
+        ({"audioFiles": [{"ino": 1}]}, {"audiobook"}),
+        ({"ebookFile": {"ino": 1}}, {"ebook"}),
+        ({}, {"audiobook"}),
+    ],
+    ids=["audio-count", "ebook-format", "both", "audio-files", "ebook-file", "no-marker"],
+)
+def test_an_item_is_held_as_the_formats_it_carries(
+    media: dict[str, Any], expected: set[str]
+) -> None:
+    entry = audiobookshelf._item_to_entry(_held_item("Dune", "Frank Herbert", **media))
+
+    assert entry.content_types == expected
+
+
+def test_audiobookshelf_answers_for_both_formats(config: dict[str, Any]) -> None:
+    assert audiobookshelf.AudiobookshelfLibrary().content_types == {"audiobook", "ebook"}
+
+
+def test_fetch_keeps_each_items_formats_across_libraries(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update(
+        LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED=True,
+        AUDIOBOOKSHELF_URL="http://abs",
+        AUDIOBOOKSHELF_TOKEN="t",
+    )
+
+    class _TwoLibraries(_Session):
+        def get(
+            self, url: str, params: dict[str, Any] | None = None, timeout: int = 0
+        ) -> _Response:
+            self.calls.append((url, dict(params or {})))
+            if url.endswith("/api/libraries"):
+                return _Response(
+                    {
+                        "libraries": [
+                            {
+                                "id": "audio",
+                                "mediaType": "book",
+                                "settings": {"audiobooksOnly": True},
+                            },
+                            {"id": "ebooks", "mediaType": "book"},
+                        ]
+                    }
+                )
+            if "/libraries/audio/items" in url:
+                return _Response(
+                    {
+                        "results": [_held_item("Dune", "Frank Herbert", numAudioFiles=1)],
+                        "total": 1,
+                    }
+                )
+            return _Response(
+                {
+                    "results": [
+                        _held_item("The Martian", "Andy Weir", numAudioFiles=0, ebookFormat="epub")
+                    ],
+                    "total": 1,
+                }
+            )
+
+    monkeypatch.setattr(audiobookshelf, "_session", lambda url, token: _TwoLibraries([], {}))
+
+    entries = audiobookshelf._fetch_library_entries("http://abs", "token", [])
+
+    assert {entry.title: entry.content_types for entry in entries} == {
+        "Dune": frozenset({"audiobook"}),
+        "The Martian": frozenset({"ebook"}),
+    }
+
+
+def test_the_ownership_check_reports_each_format_the_shelf_holds(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update(
+        LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED=True,
+        AUDIOBOOKSHELF_URL="http://abs",
+        AUDIOBOOKSHELF_TOKEN="t",
+    )
+    entries = [
+        audiobookshelf._item_to_entry(_held_item("Dune", "Frank Herbert", numAudioFiles=1)),
+        audiobookshelf._item_to_entry(
+            _held_item("The Martian", "Andy Weir", numAudioFiles=0, ebookFormat="epub")
+        ),
+        audiobookshelf._item_to_entry(
+            _held_item("Project Hail Mary", "Andy Weir", numAudioFiles=1, ebookFormat="epub")
+        ),
+    ]
+    provider = audiobookshelf.AudiobookshelfLibrary()
+    monkeypatch.setattr(provider, "fetch_entries", lambda: list(entries))
+    monkeypatch.setattr(library_index, "all_providers", lambda overrides=None: [provider])
+
+    assert library_index.enabled_content_types() == ["ebook", "audiobook"]
+    assert library_index.ownership(_searching("Dune", "Frank Herbert")) == {
+        "ebook": None,
+        "audiobook": "owned",
+    }
+    assert library_index.ownership(_searching("The Martian", "Andy Weir")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+    assert library_index.ownership(_searching("Project Hail Mary", "Andy Weir")) == {
+        "ebook": "owned",
+        "audiobook": "owned",
+    }
+    assert [entry.title for entry in library_index.entries_for_content_type("ebook")] == [
+        "The Martian",
+        "Project Hail Mary",
+    ]
+    assert library_index.is_in_library(_searching("Dune", "Frank Herbert"), "ebook") is False

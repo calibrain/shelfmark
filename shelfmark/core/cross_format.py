@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from shelfmark.core import library_index
 from shelfmark.core.config import config as app_config
 from shelfmark.core.library_index import LibraryUnavailableError
-from shelfmark.core.library_providers import all_providers, setting
+from shelfmark.core.library_providers import all_providers, holds_content_type, setting
 from shelfmark.core.library_providers.audiobookshelf import (
     FORBIDDEN_MESSAGE,
     AudiobookshelfForbiddenError,
@@ -107,7 +107,12 @@ def tagging_enabled() -> bool:
 def _libraries(
     overrides: Mapping[str, Any] | None = None,
 ) -> tuple[list[LibraryEntry], list[LibraryEntry]]:
-    """Both indexes, strictly: an unreadable library raises rather than reading as empty."""
+    """Both sides' indexes, strictly: an unreadable library raises rather than reading as empty.
+
+    The Audiobookshelf side keeps only its audiobook entries: a server that also holds
+    ebooks lists them as items too, and one of those is not the recording a tag on an
+    audiobook claims. Calibre is the ebook side.
+    """
     providers = {p.name: p for p in all_providers(overrides) if p.is_enabled()}
     calibre = providers.get("calibre")
     audiobookshelf = providers.get("audiobookshelf")
@@ -117,11 +122,14 @@ def _libraries(
         # Unsaved form values: the shared index is keyed by provider name, not by the
         # configuration behind it, so reading through it would answer for the saved
         # libraries and could replace their cached entries with the form's.
-        return _read_uncached(calibre), _read_uncached(audiobookshelf)
-    return (
-        library_index.entries_for_provider(calibre, strict=True),
-        library_index.entries_for_provider(audiobookshelf, strict=True),
-    )
+        ebooks, shelf_items = _read_uncached(calibre), _read_uncached(audiobookshelf)
+    else:
+        ebooks, shelf_items = (
+            library_index.entries_for_provider(calibre, strict=True),
+            library_index.entries_for_provider(audiobookshelf, strict=True),
+        )
+    audiobooks = [entry for entry in shelf_items if holds_content_type(entry, "audiobook")]
+    return ebooks, audiobooks
 
 
 def _read_uncached(provider: LibraryProvider) -> list[LibraryEntry]:

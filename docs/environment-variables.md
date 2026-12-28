@@ -311,7 +311,7 @@ Consecutive failed Tor watchdog probes before the container is reset. 2 tolerate
 | `AUDIOBOOK_LIBRARY_URL` | Adds a separate navigation button for your audiobook library (Audiobookshelf, Plex, etc). When both URLs are set, icons are shown instead of text. | string | _none_ |
 | `LIBRARY_CHECK_CALIBRE_ENABLED` | Read the Calibre metadata.db and mark search results you already own, so you do not download a second copy. Read only, nothing is written to the library. | boolean | `false` |
 | `CALIBRE_LIBRARY_DB_PATH` | Path to metadata.db as seen from inside the Shelfmark container. Mount the Calibre library folder read-only, e.g. /path/to/calibre-library:/calibre-library:ro. | string | `/calibre-library/metadata.db` |
-| `LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED` | Ask your Audiobookshelf server which audiobooks you already own, so synced and automatic downloads skip them. Read only, nothing is written to Audiobookshelf. | boolean | `false` |
+| `LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED` | Ask your Audiobookshelf server which audiobooks and ebooks you already own, so synced and automatic downloads skip them. Each item counts as the formats it actually holds. Read only, nothing is written to Audiobookshelf. | boolean | `false` |
 | `AUDIOBOOKSHELF_URL` | Base URL reachable from the Shelfmark container (not the public URL). Often the host LAN IP, e.g. http://10.0.0.91:13378. | string | _none_ |
 | `AUDIOBOOKSHELF_TOKEN` | API token from Audiobookshelf (Settings > Users > your user > API Token). | string (secret) | _none_ |
 | `AUDIOBOOKSHELF_LIBRARY_IDS` | Comma-separated library IDs to check. Leave blank for all book libraries. | string | _none_ |
@@ -370,9 +370,9 @@ Path to metadata.db as seen from inside the Shelfmark container. Mount the Calib
 
 #### `LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED`
 
-**Mark audiobooks already in your Audiobookshelf library**
+**Mark books already in your Audiobookshelf library**
 
-Ask your Audiobookshelf server which audiobooks you already own, so synced and automatic downloads skip them. Read only, nothing is written to Audiobookshelf.
+Ask your Audiobookshelf server which audiobooks and ebooks you already own, so synced and automatic downloads skip them. Each item counts as the formats it actually holds. Read only, nothing is written to Audiobookshelf.
 
 - **Type:** boolean
 - **Default:** `false`

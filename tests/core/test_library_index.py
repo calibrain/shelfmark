@@ -343,6 +343,28 @@ def test_connection_reports_the_count_and_primes_the_cache(providers: list[_Prov
     assert provider.fetches == 1
 
 
+def test_connection_reports_the_formats_when_a_library_holds_more_than_one(
+    providers: list[_Provider],
+) -> None:
+    provider = _Provider(
+        "shelf",
+        {"ebook", "audiobook"},
+        [
+            replace(_entry("dune"), content_types=frozenset({"ebook"})),
+            replace(_entry("martian"), content_types=frozenset({"audiobook"})),
+            replace(_entry("hailmary"), content_types=frozenset({"ebook", "audiobook"})),
+        ],
+    )
+    providers.append(provider)
+
+    result = library_index.test_connection("shelf", None)
+
+    assert result == {
+        "success": True,
+        "message": "Shelf (test): indexed 3 item(s) (2 ebook, 2 audiobook).",
+    }
+
+
 def test_connection_reports_provider_errors(providers: list[_Provider]) -> None:
     providers.append(_Provider("ebook", {"ebook"}, error=OSError("no such file")))
 
@@ -414,6 +436,44 @@ def test_ownership_covers_both_formats_when_both_libraries_are_enabled(providers
     assert library_index.ownership(_book(isbn_13="9780593820247")) == {
         "ebook": None,
         "audiobook": "owned",
+    }
+
+
+def test_one_library_can_hold_both_formats_and_answers_each_by_its_own_entry(providers):
+    ebook = replace(
+        _entry("dune", isbns=isbn_variants("9780441013593")),
+        item_id="dune",
+        content_types=frozenset({"ebook"}),
+    )
+    audiobook = replace(
+        _entry("martian", isbns=isbn_variants("9780553418026")),
+        item_id="martian",
+        content_types=frozenset({"audiobook"}),
+    )
+    both = replace(
+        _entry("hailmary", isbns=isbn_variants("9780593135204")),
+        item_id="hailmary",
+        content_types=frozenset({"ebook", "audiobook"}),
+    )
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [ebook, audiobook, both]))
+
+    assert library_index.enabled_content_types() == ["ebook", "audiobook"]
+    assert library_index.ownership(_book(isbn_13="9780441013593")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+    assert library_index.ownership(_book(isbn_13="9780553418026")) == {
+        "ebook": None,
+        "audiobook": "owned",
+    }
+    assert library_index.ownership(_book(isbn_13="9780593135204")) == {
+        "ebook": "owned",
+        "audiobook": "owned",
+    }
+    assert library_index.is_in_library(_book(isbn_13="9780441013593"), "audiobook") is False
+    assert {entry.item_id for entry in library_index.entries_for_content_type("ebook")} == {
+        "hailmary",
+        "dune",
     }
 
 

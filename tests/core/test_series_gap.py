@@ -26,6 +26,7 @@ def _entry(
     series: str | None = DCC,
     index: float | None = None,
     external_ids: frozenset[tuple[str, str]] = frozenset(),
+    content_types: frozenset[str] = frozenset(),
 ) -> LibraryEntry:
     title_tok = set(tokens(title))
     context = set(tokens(author)) | set(tokens(series))
@@ -39,6 +40,7 @@ def _entry(
         series_name=series,
         series_index=index,
         author=author,
+        content_types=content_types,
     )
 
 
@@ -101,10 +103,17 @@ class _Hardcover:
 
 
 class _Library:
-    def __init__(self, name: str, content_type: str, entries: list[LibraryEntry]) -> None:
+    def __init__(
+        self,
+        name: str,
+        content_type: str,
+        entries: list[LibraryEntry],
+        *,
+        content_types: frozenset[str] | None = None,
+    ) -> None:
         self.name = name
         self.display_name = name.title()
-        self.content_types = frozenset({content_type})
+        self.content_types = content_types or frozenset({content_type})
         self.entries = entries
 
     def is_enabled(self) -> bool:
@@ -262,6 +271,40 @@ class TestBuildReport:
         }
         assert [v["title"] for v in row["volumes"]][2] == "Backstage at the Pinnacle"
         assert row["volumes"][0]["provider_id"] == "1"
+
+    def test_a_shelf_holding_both_formats_marks_each_volume_by_its_own_format(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(
+            _Library(
+                "abs",
+                "audiobook",
+                [
+                    _entry("Dungeon Crawler Carl", index=1, content_types=frozenset({"ebook"})),
+                    _entry(
+                        "Carl's Doomsday Scenario", index=2, content_types=frozenset({"audiobook"})
+                    ),
+                ],
+                content_types=frozenset({"ebook", "audiobook"}),
+            )
+        )
+        hardcover = _Hardcover()
+
+        report = series_gap.build_report(user_db, hardcover)
+
+        assert report["formats"] == ["ebook", "audiobook"]
+        assert _statuses(report, "ebook") == {
+            1.0: "owned",
+            2.0: "missing",
+            2.5: "missing",
+            3.0: "missing",
+        }
+        assert _statuses(report, "audiobook") == {
+            1.0: "missing",
+            2.0: "owned",
+            2.5: "missing",
+            3.0: "missing",
+        }
 
     def test_a_volume_held_at_its_position_under_another_title_is_owned(
         self, libraries, user_db

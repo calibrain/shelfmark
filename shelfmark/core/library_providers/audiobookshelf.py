@@ -4,6 +4,11 @@ Fetches the libraries of an Audiobookshelf (ABS) server over its REST API, with 
 author, ISBN and ASIN per item. ABS metadata is often messy (titles are raw folder
 names, the author is frequently empty), so each item is tokenized from title, author and
 folder path.
+
+An item is held as an audiobook when it has audio files and as an ebook when it has an
+ebook file - one item can carry both, and a server can keep its audiobooks and ebooks in
+separate libraries. Each entry therefore records the formats it holds, so the ownership
+check, series gaps and automatic downloads answer per format.
 """
 
 from __future__ import annotations
@@ -76,6 +81,41 @@ def _parse_series_name(value: object) -> tuple[str | None, float | None]:
     return name or None, position
 
 
+def _count(value: object) -> int:
+    """A count from a server payload; anything that is not a number is zero."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except TypeError, ValueError:
+        return 0
+
+
+def _item_content_types(media: dict[str, Any]) -> frozenset[str]:
+    """The formats one Audiobookshelf item is held as.
+
+    The item list carries ``numAudioFiles`` and ``ebookFormat``; a single-item read
+    carries ``audioFiles`` and ``ebookFile`` instead, so either spelling counts. An item
+    with neither marker (an older server, a sparse fixture) is taken as an audiobook:
+    that is all Shelfmark read from Audiobookshelf before ebooks were supported, and a
+    wrong guess there would hide a book the user owns.
+    """
+    has_audio = (
+        _count(media.get("numAudioFiles")) > 0
+        or bool(media.get("audioFiles"))
+        or _count(media.get("numTracks")) > 0
+    )
+    has_ebook = (
+        bool(media.get("ebookFormat"))
+        or bool(media.get("ebookFile"))
+        or _count(media.get("numEbooks")) > 0
+    )
+    types = frozenset(
+        name for name, held in (("audiobook", has_audio), ("ebook", has_ebook)) if held
+    )
+    return types or frozenset({"audiobook"})
+
+
 def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
     media = item.get("media") or {}
     meta = media.get("metadata") or {}
@@ -119,6 +159,7 @@ def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
         tags=item_tags,
         series_name=series_name,
         series_index=series_index,
+        content_types=_item_content_types(media),
     )
 
 
@@ -254,11 +295,11 @@ class AudiobookshelfTagClient:
 
 
 class AudiobookshelfLibrary:
-    """Audiobook ownership via the Audiobookshelf REST API."""
+    """Audiobook and ebook ownership via the Audiobookshelf REST API."""
 
     name = "audiobookshelf"
     display_name = "Audiobookshelf"
-    content_types = frozenset({"audiobook"})
+    content_types = frozenset({"audiobook", "ebook"})
 
     def __init__(self, overrides: Mapping[str, Any] | None = None) -> None:
         self._overrides = overrides

@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from shelfmark.core.library_providers import all_providers
+from shelfmark.core.library_providers import all_providers, holds_content_type
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.text_match import (
     PACKAGING_MARKERS,
@@ -162,15 +162,24 @@ def enabled_content_types() -> list[str]:
     ]
 
 
+def _of_content_type(entries: list[LibraryEntry], content_type: str | None) -> list[LibraryEntry]:
+    """The entries held as ``content_type``, or all of them when no type is named."""
+    if content_type is None:
+        return entries
+    return [entry for entry in entries if holds_content_type(entry, content_type)]
+
+
 def entries_for_content_type(content_type: str, *, strict: bool = False) -> list[LibraryEntry]:
     """Every enabled library's entries for ``content_type``, concatenated.
 
-    Same caching and fail-open rules as ``is_in_library``; ``strict`` raises
+    A library may hold both formats, and one item both at once (an Audiobookshelf item
+    with audio files and an ebook file), so each entry keeps only the formats it is
+    held as. Same caching and fail-open rules as ``is_in_library``; ``strict`` raises
     LibraryUnavailableError instead of answering from nothing.
     """
     entries: list[LibraryEntry] = []
     for provider in _enabled_providers(content_type):
-        entries.extend(_entries_for(provider, strict=strict))
+        entries.extend(_of_content_type(_entries_for(provider, strict=strict), content_type))
     return entries
 
 
@@ -379,7 +388,9 @@ def is_in_library(
     counts as not holding the book, unless ``strict``, which raises LibraryUnavailableError.
     """
     return any(
-        book_matches_entries(book, _entries_for(provider, strict=strict))
+        book_matches_entries(
+            book, _of_content_type(_entries_for(provider, strict=strict), content_type)
+        )
         for provider in _enabled_providers(content_type)
     )
 
@@ -387,7 +398,8 @@ def is_in_library(
 def _holding(book: BookMetadata, content_type: str) -> str | None:
     """Strongest holding across the enabled libraries for one content type."""
     kinds = {
-        match_entries(book, _entries_for(provider)) for provider in _enabled_providers(content_type)
+        match_entries(book, _of_content_type(_entries_for(provider), content_type))
+        for provider in _enabled_providers(content_type)
     }
     if "owned" in kinds:
         return "owned"
@@ -422,4 +434,28 @@ def test_connection(provider_name: str, current_values: Mapping[str, Any] | None
     except Exception as exc:  # noqa: BLE001 - surface any error to the user
         return {"success": False, "message": f"{provider.describe()}: {exc}"}
     _store(provider.name, entries, fingerprint)
-    return {"success": True, "message": f"{provider.describe()}: indexed {len(entries)} item(s)."}
+    return {
+        "success": True,
+        "message": (
+            f"{provider.describe()}: indexed {len(entries)} item(s)"
+            f"{_format_breakdown(provider, entries)}."
+        ),
+    }
+
+
+def _format_breakdown(provider: LibraryProvider, entries: list[LibraryEntry]) -> str:
+    """Per-format counts for a library that answers for more than one content type."""
+    types = [
+        content_type
+        for content_type in ("ebook", "audiobook")
+        if content_type in provider.content_types
+    ]
+    if len(types) < 2:
+        return ""
+    counts = {
+        content_type: sum(1 for entry in entries if holds_content_type(entry, content_type))
+        for content_type in types
+    }
+    return (
+        " (" + ", ".join(f"{counts[content_type]} {content_type}" for content_type in types) + ")"
+    )
