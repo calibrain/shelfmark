@@ -141,6 +141,7 @@
 
     /* Modern UI alias tokens */
     --bg: var(--background-color);
+    --pinned-panel-bg: var(--bg-soft);
     --text: var(--text-color);
     --border-muted: var(--border-color);
     --bg-soft: var(--card-background);
@@ -198,7 +199,7 @@
   }
 
   /* True Black theme: true-black background with near-black surfaces and subtle hairline
-     borders — minimal, high-contrast and power-friendly on OLED screens. */
+       borders — minimal, high-contrast and power-friendly on OLED screens. */
   [data-theme='oled'] {
     color-scheme: dark;
 
@@ -206,6 +207,7 @@
     --text-color: #f2f2f2;
     --heading-color: #ffffff;
     --card-background: #0a0a0a;
+    --pinned-panel-bg: #000000;
     --border-color: #262626;
     --input-background: #0f0f0f;
     --skeleton-base: #1a1a1a;

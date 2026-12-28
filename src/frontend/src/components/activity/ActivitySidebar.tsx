@@ -1645,7 +1645,7 @@ export const ActivitySidebar = ({
 
     return (
       <aside
-        className="fixed right-0 z-30 hidden w-96 flex-col overflow-hidden rounded-2xl border border-(--border-muted) bg-(--bg-soft) shadow-lg lg:flex"
+        className="fixed right-0 z-30 hidden w-96 flex-col overflow-hidden rounded-2xl border border-(--border-muted) bg-(--pinned-panel-bg) shadow-lg lg:flex"
         style={{
           top: `${pinnedTopOffset}px`,
           height: `calc(100dvh - ${pinnedTopOffset}px - 0.75rem)`,
