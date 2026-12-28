@@ -50,6 +50,17 @@ describe('requestPayload utilities', () => {
     expect(isSourceBackedRequestPayload(payload)).toBe(true);
   });
 
+  it('preserves the book page URL in direct downloads and release requests', () => {
+    const book = {
+      ...baseBook,
+      id: 'oceanofpdf:abc',
+      source_url: 'https://ocean.example/books/example-title/',
+    };
+
+    expect(buildReleaseDataFromDirectBook(book).source_url).toBe(book.source_url);
+    expect(buildDirectRequestPayload(book).release_data?.source_url).toBe(book.source_url);
+  });
+
   it('builds metadata book + release payload fragments', () => {
     const bookData = buildMetadataBookRequestData(baseBook, 'ebook');
     const releaseData = buildReleaseDataFromMetadataRelease(baseBook, baseRelease, 'ebook');

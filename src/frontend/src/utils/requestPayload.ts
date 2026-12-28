@@ -112,6 +112,7 @@ export const buildReleaseDataFromDirectBook = (book: Book) => {
   return {
     source,
     source_id: book.id,
+    source_url: book.source_url,
     title: book.title || 'Unknown title',
     author: book.author,
     year: book.year,
