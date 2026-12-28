@@ -14,7 +14,7 @@ const THEME_BACKGROUNDS: Record<EffectiveTheme, string> = {
   sepia: '#e8ddcc',
   dark: '#121212',
   oled: '#000000',
-  midnight: '#000120',
+  midnight: '#070b1e',
 };
 
 export const THEME_FIELD: SelectFieldConfig = {
@@ -22,7 +22,7 @@ export const THEME_FIELD: SelectFieldConfig = {
   key: '_THEME',
   label: 'Theme',
   description:
-    'Choose your color scheme. Sepia is a warm paper-toned light theme; True Black uses a pure-black background for minimalism; Midnight is a deep-navy theme that shares the Shelfmark logo accent palette.',
+    'Choose your color scheme. Sepia is a warm paper-toned light theme; True Black uses a pure-black background for minimalism; Midnight is a layered ink-navy theme that shares the Shelfmark logo accent palette.',
   value: DEFAULT_THEME_PREFERENCE,
   options: [
     { value: 'light', label: 'Light' },

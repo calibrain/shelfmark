@@ -1677,7 +1677,7 @@ export const ActivitySidebar = ({
             ? 'translate-x-0 shadow-2xl sm:right-3'
             : 'pointer-events-none translate-x-[calc(100%+1rem)] shadow-none sm:right-0'
         }`}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         aria-hidden={!isOpen}
         onTouchStartCapture={handleCloseSwipeStart}
         onTouchMoveCapture={handleCloseSwipeMove}

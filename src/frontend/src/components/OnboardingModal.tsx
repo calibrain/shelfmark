@@ -349,7 +349,7 @@ const OnboardingModalSession = ({
           role="dialog"
           aria-modal="true"
           aria-label="Setup Wizard"
-          style={{ background: 'var(--bg)' }}
+          style={{ background: 'var(--panel-bg)' }}
         >
           <div className="flex items-center gap-3">
             <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24">
@@ -392,7 +392,7 @@ const OnboardingModalSession = ({
           role="dialog"
           aria-modal="true"
           aria-label="Setup Wizard"
-          style={{ background: 'var(--bg)' }}
+          style={{ background: 'var(--panel-bg)' }}
         >
           <div className="space-y-4 text-center">
             <div className="text-red-500">
@@ -440,7 +440,7 @@ const OnboardingModalSession = ({
       <div
         className={`relative flex max-h-[min(85vh,750px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-label="Setup Wizard"

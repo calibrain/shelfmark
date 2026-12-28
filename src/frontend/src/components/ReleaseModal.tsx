@@ -1831,7 +1831,7 @@ const ReleaseModalSession = ({
         aria-modal="true"
         aria-labelledby={titleId}
       >
-        <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
+        <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--panel-bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
           {/* Header */}
           <header className="flex items-start gap-3 border-b border-(--border-muted) px-4 py-3 sm:px-5 sm:py-4">
             {/* Mobile: static thumbnail always visible */}
@@ -1854,7 +1854,7 @@ const ReleaseModalSession = ({
                   />
                 ) : (
                   <div
-                    className="flex items-center justify-center rounded-sm border border-dashed border-(--border-muted) bg-(--bg)/60 text-[7px] text-zinc-500"
+                    className="flex items-center justify-center rounded-sm border border-dashed border-(--border-muted) bg-(--panel-bg)/60 text-[7px] text-zinc-500"
                     style={{
                       width: book.cover_aspect === 'square' ? 68 : 46,
                       height: 68,
@@ -1896,7 +1896,7 @@ const ReleaseModalSession = ({
                     />
                   ) : (
                     <div
-                      className="flex items-center justify-center rounded-sm border border-dashed border-(--border-muted) bg-(--bg)/60 text-[7px] text-zinc-500"
+                      className="flex items-center justify-center rounded-sm border border-dashed border-(--border-muted) bg-(--panel-bg)/60 text-[7px] text-zinc-500"
                       style={{
                         width: book.cover_aspect === 'square' ? 68 : 46,
                         height: 68,
@@ -1967,7 +1967,7 @@ const ReleaseModalSession = ({
                   />
                 ) : (
                   <div
-                    className={`hidden shrink-0 items-center justify-center rounded-lg border border-dashed border-(--border-muted) bg-(--bg)/60 text-[10px] text-zinc-500 sm:flex ${coverSizeClassName}`}
+                    className={`hidden shrink-0 items-center justify-center rounded-lg border border-dashed border-(--border-muted) bg-(--panel-bg)/60 text-[10px] text-zinc-500 sm:flex ${coverSizeClassName}`}
                   >
                     No cover
                   </div>
@@ -2198,7 +2198,7 @@ const ReleaseModalSession = ({
             )}
 
             {/* Source tabs + filters - sticky within scroll container */}
-            <div className="sticky top-0 z-10 border-b border-(--border-muted) bg-(--bg)">
+            <div className="sticky top-0 z-10 border-b border-(--border-muted) bg-(--panel-bg)">
               {sourcesLoading && (
                 <div className="flex gap-1 px-5 py-2">
                   <div className="skeleton-shimmer h-10 w-32 animate-pulse rounded-sm" />
@@ -2748,7 +2748,7 @@ const ReleaseModalSession = ({
             {/* Manual query panel (below source tabs) */}
             <div className={`sheet-advanced-panel ${showManualQuery ? 'is-open' : ''}`}>
               <div className="sheet-advanced-panel-inner">
-                <div className="border-b border-(--border-muted) bg-(--bg) px-5 py-3">
+                <div className="border-b border-(--border-muted) bg-(--panel-bg) px-5 py-3">
                   <form
                     className="flex items-center gap-2"
                     onSubmit={(e) => {
@@ -2768,7 +2768,7 @@ const ReleaseModalSession = ({
                       }}
                       placeholder="Type a custom search query (overrides all sources)"
                       aria-label="Custom search query"
-                      className="w-full rounded-xl border border-(--border-muted) bg-(--bg) px-3 py-2 text-base text-(--text) md:text-sm"
+                      className="w-full rounded-xl border border-(--border-muted) bg-(--panel-bg) px-3 py-2 text-base text-(--text) md:text-sm"
                     />
                     <button
                       type="submit"
@@ -2975,7 +2975,7 @@ const ReleaseModalSession = ({
 
           {/* Combined mode footer */}
           {isCombinedMode && (
-            <div className="border-t border-(--border-muted) bg-(--bg) px-5 py-4">
+            <div className="border-t border-(--border-muted) bg-(--panel-bg) px-5 py-4">
               <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                 {/* Phase indicators with live selection chips */}
                 <div className="flex min-w-0 flex-col items-start gap-1 text-sm sm:flex-row sm:items-center sm:gap-3">

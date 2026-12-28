@@ -1213,7 +1213,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                   ref={optionsPanelRef}
                   role="dialog"
                   aria-label="Search context"
-                  className="dropdown-panel-enter absolute top-full left-0 z-50 mt-2 flex max-h-[min(38rem,calc(100vh-8rem))] w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-(--border-muted) bg-(--bg) shadow-2xl"
+                  className="dropdown-panel-enter absolute top-full left-0 z-50 mt-2 flex max-h-[min(38rem,calc(100vh-8rem))] w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-(--border-muted) bg-(--panel-bg) shadow-2xl"
                   style={popoverMaxHeight !== null ? { maxHeight: popoverMaxHeight } : undefined}
                 >
                   <div ref={optionsBodyRef} className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -1289,7 +1289,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
             <div
               ref={selectPanelRef}
               className="dropdown-panel-enter absolute top-full right-0 left-0 z-50 mt-2 overflow-hidden rounded-xl border shadow-lg sm:mt-1"
-              style={{ background: 'var(--bg)', borderColor: 'var(--border-muted)' }}
+              style={{ background: 'var(--panel-bg)', borderColor: 'var(--border-muted)' }}
               role="listbox"
               aria-label={effectiveInputAriaLabel}
             >
@@ -1352,7 +1352,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
             <div
               ref={autocompletePanelRef}
               className="dropdown-panel-enter absolute top-full right-0 left-0 z-50 mt-2 overflow-hidden rounded-xl border shadow-lg sm:mt-1"
-              style={{ background: 'var(--bg)', borderColor: 'var(--border-muted)' }}
+              style={{ background: 'var(--panel-bg)', borderColor: 'var(--border-muted)' }}
               role="listbox"
               aria-label={`${effectiveInputAriaLabel} suggestions`}
             >

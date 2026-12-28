@@ -327,7 +327,7 @@ const SelfSettingsModalSession = ({
       <div
         className={`relative flex h-[85vh] max-h-[750px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

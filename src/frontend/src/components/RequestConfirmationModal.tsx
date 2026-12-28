@@ -218,7 +218,7 @@ function RequestConfirmationModalSession({
       <div
         className={`relative w-full max-w-xl rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

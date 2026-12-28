@@ -141,6 +141,7 @@
 
     /* Modern UI alias tokens */
     --bg: var(--background-color);
+    --panel-bg: var(--bg);
     --pinned-panel-bg: var(--bg-soft);
     --text: var(--text-color);
     --border-muted: var(--border-color);
@@ -220,26 +221,29 @@
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
   }
 
-  /* Midnight theme: Hermes Agent-inspired deep navy (#000120) with slate-violet cards
-     (#26263e, sampled from the Hermes desktop surface). Accent ramps inherit the shared
-     Shelfmark logo palette from :root. */
+  /* Midnight theme: professional dark ink-navy with layered slate surfaces. Inspired by
+     Linear/Raycast dark systems: nearly-neutral canvas, calm surface steps, translucent
+     hairline borders and restrained contrast. Accent ramps inherit the Shelfmark logo
+     palette from :root. */
   [data-theme='midnight'] {
     color-scheme: dark;
 
-    --background-color: #000120;
-    --text-color: #e7e7f5;
+    --background-color: #070b1e;
+    --panel-bg: var(--bg);
+    --pinned-panel-bg: var(--bg);
+    --text-color: #eceffb;
     --heading-color: #ffffff;
-    --card-background: #26263e;
-    --border-color: #3a3a58;
-    --input-background: #151538;
-    --skeleton-base: #151538;
-    --skeleton-highlight: #30305a;
-    --loading-overlay: rgba(0, 1, 32, 0.78);
-    --hover-surface: rgba(255, 255, 255, 0.06);
-    --hover-action: rgba(255, 255, 255, 0.11);
-    --hover-row: rgba(255, 255, 255, 0.07);
-    --scrollbar-thumb: rgba(255, 255, 255, 0.18);
-    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+    --card-background: #121832;
+    --border-color: rgba(255, 255, 255, 0.12);
+    --input-background: #0b1026;
+    --skeleton-base: #121832;
+    --skeleton-highlight: #1e2748;
+    --loading-overlay: rgba(4, 7, 20, 0.82);
+    --hover-surface: rgba(255, 255, 255, 0.055);
+    --hover-action: rgba(255, 255, 255, 0.095);
+    --hover-row: rgba(255, 255, 255, 0.065);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
   }
 
   /* Sepia theme: warm aged-paper palette — clearly darker than the white Light theme. */
@@ -1208,4 +1212,27 @@
   [contenteditable='true'] {
     font-size: max(16px, 1rem) !important;
   }
+}
+
+/* Midnight open panels share the page surface, so layer a soft dark shadow with a
+   subtle inset top highlight to keep modals, drawers and dropdowns legible without
+   looking heavy (Raycast-style depth on dark glass). */
+[data-theme='midnight'] .shadow-2xl {
+  --tw-shadow:
+    0 24px 64px -16px rgb(0 0 0 / 0.8), 0 8px 24px -12px rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --tw-shadow-colored:
+    0 24px 64px -16px var(--tw-shadow-color), 0 8px 24px -12px var(--tw-shadow-color),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  box-shadow: var(--tw-shadow);
+}
+
+[data-theme='midnight'] .shadow-lg {
+  --tw-shadow:
+    0 16px 40px -12px rgb(0 0 0 / 0.72), 0 6px 18px -8px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --tw-shadow-colored:
+    0 16px 40px -12px var(--tw-shadow-color), 0 6px 18px -8px var(--tw-shadow-color),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+  box-shadow: var(--tw-shadow);
 }

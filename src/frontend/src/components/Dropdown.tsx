@@ -371,7 +371,7 @@ export const Dropdown = ({
         data-focus-scope="floating"
         className={`dropdown-panel-enter absolute ${resolvedAlign === 'right' ? 'right-0' : 'left-0'} ${panelOffsetClassName} z-50 ${panelChromeClassName} ${panelClassName || widthClassName}`}
         style={{
-          background: 'var(--bg)',
+          background: 'var(--panel-bg)',
           borderColor: 'var(--border-muted)',
           borderRadius: panelBorderRadius,
         }}
@@ -393,7 +393,7 @@ export const Dropdown = ({
               top: 0,
               left: 0,
               zIndex: FIXED_DROPDOWN_Z_INDEX,
-              background: 'var(--bg)',
+              background: 'var(--panel-bg)',
               borderColor: 'var(--border-muted)',
               borderRadius: panelBorderRadius,
             }}
@@ -410,7 +410,7 @@ export const Dropdown = ({
         ref={panelRef}
         className={`dropdown-panel-enter mt-1 overflow-hidden border shadow-lg ${panelClassName || 'w-full'}`}
         style={{
-          background: 'var(--bg)',
+          background: 'var(--panel-bg)',
           borderColor: 'var(--border-muted)',
           borderRadius: panelBorderRadius,
         }}

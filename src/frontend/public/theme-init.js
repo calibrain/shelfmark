@@ -20,7 +20,7 @@
     sepia: { bg: '#e8ddcc', fg: '#342c24' },
     dark: { bg: '#121212', fg: '#fff' },
     oled: { bg: '#000000', fg: '#f2f2f2' },
-    midnight: { bg: '#000120', fg: '#e7e7f5' },
+    midnight: { bg: '#070b1e', fg: '#eceffb' },
   };
   var colors = palettes[effective] || palettes.light;
 

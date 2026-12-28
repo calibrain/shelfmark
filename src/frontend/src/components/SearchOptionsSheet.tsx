@@ -541,7 +541,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
               finishClose();
             }
           }}
-          className={`sheet-max-height fixed inset-x-0 bottom-0 isolate flex flex-col overflow-hidden rounded-t-2xl border-t border-(--border-muted) bg-(--bg) shadow-2xl ${sheetStateClass}`}
+          className={`sheet-max-height fixed inset-x-0 bottom-0 isolate flex flex-col overflow-hidden rounded-t-2xl border-t border-(--border-muted) bg-(--panel-bg) shadow-2xl ${sheetStateClass}`}
         >
           <div className="shrink-0 px-5 pt-2 pb-3" data-sheet-header>
             <div aria-hidden="true" className="mx-auto mb-2 h-1 w-10 rounded-full bg-(--text)/25" />

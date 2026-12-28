@@ -686,9 +686,9 @@ const SettingsModalSession = ({
           aria-label="Close settings"
         />
         <div
-          className="relative rounded-2xl bg-(--bg) p-8 shadow-2xl"
+          className="relative rounded-2xl bg-(--panel-bg) p-8 shadow-2xl"
           {...dialogFocus}
-          style={{ background: 'var(--bg)' }}
+          style={{ background: 'var(--panel-bg)' }}
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
@@ -730,9 +730,9 @@ const SettingsModalSession = ({
           aria-label="Close settings"
         />
         <div
-          className="relative max-w-md rounded-2xl bg-(--bg) p-8 shadow-2xl"
+          className="relative max-w-md rounded-2xl bg-(--panel-bg) p-8 shadow-2xl"
           {...dialogFocus}
-          style={{ background: 'var(--bg)' }}
+          style={{ background: 'var(--panel-bg)' }}
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
@@ -776,7 +776,7 @@ const SettingsModalSession = ({
           data-settings-surface
           className={`fixed inset-0 z-50 flex touch-pan-y touch-pinch-zoom flex-col ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
           {...dialogFocus}
-          style={{ background: 'var(--bg)' }}
+          style={{ background: 'var(--panel-bg)' }}
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
@@ -807,7 +807,7 @@ const SettingsModalSession = ({
               className={`absolute inset-0 z-10 flex min-h-0 touch-pan-y touch-pinch-zoom flex-col ${
                 isDetailBackClosing ? 'settings-detail-exit' : 'settings-detail-enter'
               }`}
-              style={{ background: 'var(--bg)' }}
+              style={{ background: 'var(--panel-bg)' }}
               onTouchStart={handleDetailTouchStart}
               onTouchMove={handleDetailTouchMove}
               onTouchEnd={handleDetailTouchEnd}
@@ -853,7 +853,7 @@ const SettingsModalSession = ({
       <div
         className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"

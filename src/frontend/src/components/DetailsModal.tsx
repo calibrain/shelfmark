@@ -351,7 +351,7 @@ export const DetailsModal = ({
       : [];
   const extendedInfoEntries = [[publisherInfo.label, publisherInfo.value], ...additionalInfo];
   const infoCardClass =
-    'rounded-xl border border-(--border-muted) px-4 py-3 text-sm bg-(--bg-soft) sm:bg-(--bg)';
+    'rounded-xl border border-(--border-muted) px-4 py-3 text-sm bg-(--bg-soft) sm:bg-(--panel-bg)';
   const infoLabelClass = 'text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400';
   const infoValueClass = 'text-gray-900 dark:text-gray-100';
 
@@ -388,8 +388,8 @@ export const DetailsModal = ({
         aria-modal="true"
         aria-labelledby={titleId}
       >
-        <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
-          <header className="flex items-start gap-4 border-b border-(--border-muted) bg-(--bg) px-5 py-4">
+        <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--panel-bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
+          <header className="flex items-start gap-4 border-b border-(--border-muted) bg-(--panel-bg) px-5 py-4">
             <div className="flex-1 space-y-1">
               <p className="text-xs tracking-wide text-gray-500 uppercase dark:text-gray-400">
                 Book
@@ -438,7 +438,7 @@ export const DetailsModal = ({
                   </div>
                 ) : (
                   <div
-                    className="flex w-full items-center justify-center rounded-xl border border-dashed border-(--border-muted) bg-(--bg)/60 p-6 text-sm text-gray-500 lg:h-full lg:max-w-none"
+                    className="flex w-full items-center justify-center rounded-xl border border-dashed border-(--border-muted) bg-(--panel-bg)/60 p-6 text-sm text-gray-500 lg:h-full lg:max-w-none"
                     style={{ maxHeight: artworkMaxHeight, maxWidth: artworkMaxWidth }}
                   >
                     No cover
@@ -608,7 +608,7 @@ export const DetailsModal = ({
             </div>
           </div>
 
-          <footer className="border-t border-(--border-muted) bg-(--bg) px-5 py-4">
+          <footer className="border-t border-(--border-muted) bg-(--panel-bg) px-5 py-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               {/* Source link - shown for both Universal and Direct Download modes */}
               {showBookSourceLink && (

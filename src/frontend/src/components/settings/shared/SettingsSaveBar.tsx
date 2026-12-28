@@ -8,7 +8,7 @@ interface SettingsSaveBarProps {
 
 export const SettingsSaveBar = ({ onSave, isSaving }: SettingsSaveBarProps) => (
   <div
-    className="shrink-0 border-t border-(--border-muted) bg-(--bg) px-5 pt-4 md:px-6"
+    className="shrink-0 border-t border-(--border-muted) bg-(--panel-bg) px-5 pt-4 md:px-6"
     style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
   >
     <button

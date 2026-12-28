@@ -541,7 +541,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                 dropdownAnimationClass
               }`}
               style={{
-                background: 'var(--bg)',
+                background: 'var(--panel-bg)',
                 borderColor: 'var(--border-muted)',
                 maxWidth: 'min(24rem, calc(100vw - 32px))',
               }}
@@ -695,7 +695,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                       <div
                         className="dropdown-panel-enter mt-1 overflow-hidden border border-(--border-muted) shadow-lg"
                         style={{
-                          background: 'var(--bg)',
+                          background: 'var(--panel-bg)',
                           borderColor: 'var(--border-muted)',
                           borderRadius: '0.5rem',
                         }}

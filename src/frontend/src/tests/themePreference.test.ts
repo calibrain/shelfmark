@@ -38,7 +38,7 @@ describe('theme preferences', () => {
     expect(getThemeBackground('sepia')).toBe('#e8ddcc');
     expect(getThemeBackground('dark')).toBe('#121212');
     expect(getThemeBackground('oled')).toBe('#000000');
-    expect(getThemeBackground('midnight')).toBe('#000120');
+    expect(getThemeBackground('midnight')).toBe('#070b1e');
     expect(getThemeColorScheme('light')).toBe('light');
     expect(getThemeColorScheme('sepia')).toBe('light');
     expect(getThemeColorScheme('dark')).toBe('dark');
