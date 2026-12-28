@@ -201,8 +201,12 @@ def test_a_failure_removes_a_usenet_job_only_if_this_task_added_it(
         )
 
     assert rec.events[-1][0] == "error"
-    assert client.remove.called is not existing
-    assert delete_local.called is not existing
+    if existing:
+        client.remove.assert_not_called()
+        delete_local.assert_not_called()
+    else:
+        client.remove.assert_called_once_with("dl", delete_files=True, archive=False)
+        delete_local.assert_called_once_with(client, "dl")
 
 
 @pytest.mark.parametrize(
