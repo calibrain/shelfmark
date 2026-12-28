@@ -615,6 +615,15 @@ class TestBuildReport:
             ("Terry Pratchett, Stephen Baxter", "Stephen Baxter"),
             ("Pratchett, Terry", "Terry Pratchett"),
             ("Le Guin, Ursula K.", "Ursula K. Le Guin"),
+            ("Le Guin, Ursula Kroeber", "Ursula Kroeber Le Guin"),
+            ("Le Guin, Ursula Kroeber", "Ursula K. Le Guin"),
+            ("Ursula Le Guin", "Le Guin, Ursula Kroeber"),
+            ("Le Guin, Ursula Kroeber", "Le Guin, Ursula K."),
+            ("Terry Pratchett, RavensDagger", "Terry Pratchett"),
+            ("Terry Pratchett, RavensDagger", "RavensDagger"),
+            ("Terry Pratchett, RavensDagger", "Ravens Dagger"),
+            ("Ravens Dagger", "Terry Pratchett, RavensDagger"),
+            ("Austen, Jane", "Jane Austen"),
         ],
     )
     def test_audiobookshelf_author_credit_matches_hardcover(
@@ -730,6 +739,7 @@ class TestBuildReport:
         series_gap.build_report(user_db, hardcover)
         assert hardcover.searches == ["Legacy"]  # the refusal is cached too
 
+    @pytest.mark.parametrize("via_books", [False, True])
     @pytest.mark.parametrize(
         ("author", "credited"),
         [
@@ -742,12 +752,26 @@ class TestBuildReport:
             ("Terry Pratchett, Stephen Baxter", "Stephen Pratchett"),
             ("Terry Pratchett, Stephen Baxter", "Terry Baxter"),
             ("Pratchett, Terry", "Other Pratchett"),
+            ("Le Guin, Ursula Kroeber", "Ursula Kroeber Guin"),
+            ("Le Guin, Ursula Kroeber", "Other Le Guin"),
+            ("Le Guin, Ursula Kroeber", "Le Guin, Other Author"),
+            ("Terry Pratchett, RavensDagger", "RavensDagger Pratchett"),
+            ("Terry Pratchett, RavensDagger", "Other RavensDagger"),
+            ("Terry Pratchett, RavensDagger", "Other Pratchett"),
+            ("Austen, Jane", "John Austen"),
+            ("Austen, Jane", "Other Jane"),
+            ("Austen, Jane M.", "Austen, John M."),
         ],
     )
-    def test_book_fallback_rejects_conflicting_given_names(self, author, credited) -> None:
+    def test_search_rejects_conflicting_author_credits(self, author, credited, via_books) -> None:
         series = series_gap.LibrarySeries("legacy", "Legacy", author)
         book = _volume(1, "Book", 1, series="Legacy", author=credited)
-        provider = _Hardcover(hits={}, book_hits=[book], volumes={77: [book]})
+        hit = {"id": 77, "name": "Legacy", "author_name": credited}
+        provider = _Hardcover(
+            hits={} if via_books else {"Legacy": [hit]},
+            book_hits=[book] if via_books else [],
+            volumes={77: [book]},
+        )
 
         assert series_gap.lookup(provider, series).series is None
         assert provider.fetches == []

@@ -253,16 +253,15 @@ def _author_without_spaces(author: str | None) -> str:
 
 
 def _credit_names(credit: str) -> list[str]:
-    """Audiobookshelf joins authors with commas, also used in 'Last, First'."""
+    """Keep both readings when a comma could separate authors or invert a name."""
     if "," not in credit:
         return [credit]
-    names = [name.strip() for name in credit.split(",")]
-    for name in names:
-        words = name.split()
-        # Keep inverted names such as "Le Guin, Ursula K." intact.
-        if len(words) < 2 or len(words[-1].rstrip(".")) < 2:
-            return [credit]
-    return names
+    names = [name.strip() for name in credit.split(",") if name.strip()]
+    if len(names) != 2:
+        return names
+    if all(len(name.split()) == 1 for name in names):  # "Austen, Jane"
+        return [credit]
+    return [credit, *names]
 
 
 def _given_names(author: str, surname: str) -> list[str]:
@@ -286,23 +285,44 @@ def _name_part_matches(left: str, right: str) -> bool:
 
 
 def _author_matches(author: str, credited: str) -> bool:
+    # A shared family name must not override conflicting given names in two inverted credits.
+    if author.count(",") == credited.count(",") == 1 and tokens(author.partition(",")[0]) == tokens(
+        credited.partition(",")[0]
+    ):
+        return _individual_author_matches(author, credited, whole=True)
     return any(
-        _individual_author_matches(left, right)
+        _individual_author_matches(left, right, whole=left == author and right == credited)
         for left in _credit_names(author)
         for right in _credit_names(credited)
     )
 
 
-def _individual_author_matches(author: str, credited: str) -> bool:
+def _individual_author_matches(author: str, credited: str, *, whole: bool) -> bool:
+    if _author_without_spaces(author) == _author_without_spaces(credited):
+        return True
     surname = author_surname(author)
     if surname is None:
-        return True
+        return whole
     if surname != author_surname(credited):
         return False
+    if "," in credited and "," not in author:
+        author, credited = credited, author
     left = _given_names(author, surname)
     right = _given_names(credited, surname)
+    # In "Le Guin, Ursula" the "Le" belongs to the surname, not an optional middle name.
+    if "," in author:
+        family = tokens(author.partition(",")[0])
+        if "," in credited:
+            if family != tokens(credited.partition(",")[0]):
+                return False
+        elif len(family) > 1:
+            prefix = family[:-1]
+            if right[-len(prefix) :] != prefix:
+                return False
+            right = right[: -len(prefix)]
     if not left or not right:
-        return True
+        # A one-word coauthor is a name in its own right, not an arbitrary surname.
+        return whole
     if not _name_part_matches(left[0], right[0]):
         return False
     # The shorter credit may omit middle names, but its remaining parts must match in order.
