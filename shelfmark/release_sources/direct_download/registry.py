@@ -40,8 +40,8 @@ def get_unavailable_reason(
         return "Direct Download is disabled. Enable the source in Settings."
     if not enabled_providers(providers):
         return (
-            "Direct Download is not configured. Add an OceanofPDF mirror URL in Settings, or "
-            "switch Anna's Archive on there and add one of its mirrors. Z-Library, LibGen and Welib mirrors only download results found through "
+            "Direct Download is not configured. In Settings, add an OceanofPDF mirror URL, or "
+            "switch Anna's Archive on under Mirrors and make sure it has a mirror. Z-Library, LibGen and Welib mirrors only download results found through "
             "Anna's Archive."
         )
     return None
