@@ -340,10 +340,18 @@ def _unsupported_payload_signature(
     return tuple(sorted(signature)) or None
 
 
-# The usenet jobs tasks added, by job id, with the id of the task. A retry, or the same release
-# queued again, joins the job its own task left behind and must still know it as its own. In
-# memory only: after a restart nobody owns the job, and a cancel leaves it alone.
-_usenet_job_tasks: dict[str, str] = {}
+# The usenet jobs tasks added, by job id, with the task's id and user. A retry, or the same
+# release queued again by that user, joins the job its own task left behind and must still know
+# it as its own. In memory only: after a restart nobody owns the job, and it is left alone.
+_usenet_job_owners: dict[str, tuple[str, int | None]] = {}
+
+
+def _owns_job(task: DownloadTask, download_id: str, *, added_by_shelfmark: bool) -> bool:
+    """Whether the task added the job, now or in an earlier attempt, rather than joined it."""
+    return added_by_shelfmark or _usenet_job_owners.get(download_id) == (
+        task.task_id,
+        task.user_id,
+    )
 
 
 class ExternalClientHandler(DownloadHandler, ABC):
@@ -666,14 +674,16 @@ class ExternalClientHandler(DownloadHandler, ABC):
         download_id: str,
         protocol: str,
         reason: str,
+        *,
+        owned: bool,
     ) -> None:
         """Best-effort removal of a failed/cancelled download from the client.
 
         Safety policy:
         - torrents: never remove or delete client data (avoid breaking seeding)
-        - usenet: keep legacy behavior (delete client files on removal)
+        - usenet: delete the client's files too, but only for a job the task added
         """
-        if protocol != "usenet":
+        if protocol != "usenet" or not owned:
             logger.info(
                 "Skipping download client cleanup for protocol=%s after %s (client=%s id=%s)",
                 protocol,
@@ -704,7 +714,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
         status_callback: Callable[[str, str | None], None],
         cancel_flag: Event,
         *,
-        task_id: str,
+        task: DownloadTask,
         added_by_shelfmark: bool,
     ) -> None:
         if is_replaced(cancel_flag):
@@ -720,7 +730,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
             download_id,
             protocol,
             status_callback,
-            added_by_shelfmark=added_by_shelfmark or _usenet_job_tasks.get(download_id) == task_id,
+            added_by_shelfmark=_owns_job(task, download_id, added_by_shelfmark=added_by_shelfmark),
         )
 
     def _handle_cancelled_download(
@@ -758,6 +768,9 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 client.name,
                 download_id,
             )
+            if protocol == "usenet":
+                status_callback("cancelled", f"Cancelled, but the job is still in {client.name}")
+                return
         status_callback("cancelled", "Cancelled")
 
     def _remove_dead_torrent(self, client: DownloadClient, download_id: str) -> bool:
@@ -1319,7 +1332,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 if request.protocol == "torrent":
                     torrent_ledger.record(download_id, task.task_id)
                 else:
-                    _usenet_job_tasks[download_id] = task.task_id
+                    _usenet_job_owners[download_id] = (task.task_id, task.user_id)
                 if getattr(client, "handoff_only", False) is True:
                     if cancel_flag.is_set():
                         # The file is published and unpublishing it would race a watcher
@@ -1380,7 +1393,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
         """Poll the download client for progress and handle completion.
 
         ``added_by_shelfmark`` is False when the task joined a job the client already had. Such
-        a job is never removed on cancel, and the files of such a torrent are never deleted.
+        a job is never removed on cancel or failure, and such a torrent's files are never deleted.
         """
         poll_interval = self._poll_interval()
         queued_since: float | None = None
@@ -1422,7 +1435,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         )
                         status_callback("error", status.message or "Download failed")
                         self._safe_remove_download(
-                            client, download_id, protocol, "completion error"
+                            client,
+                            download_id,
+                            protocol,
+                            "completion error",
+                            owned=_owns_job(
+                                task, download_id, added_by_shelfmark=added_by_shelfmark
+                            ),
                         )
                         return None
                     # Download complete - break to handle file
@@ -1482,7 +1501,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         logger.error("Download %s error state: %s", download_id, status.message)
 
                     status_callback("error", status.message or "Download failed")
-                    self._safe_remove_download(client, download_id, protocol, "download error")
+                    self._safe_remove_download(
+                        client,
+                        download_id,
+                        protocol,
+                        "download error",
+                        owned=_owns_job(task, download_id, added_by_shelfmark=added_by_shelfmark),
+                    )
                     return None
 
                 # Reset not-found counter on successful status check
@@ -1603,7 +1628,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     protocol,
                     status_callback,
                     cancel_flag,
-                    task_id=task.task_id,
+                    task=task,
                     added_by_shelfmark=added_by_shelfmark,
                 )
                 return None
@@ -1624,7 +1649,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         protocol,
                         status_callback,
                         cancel_flag,
-                        task_id=task.task_id,
+                        task=task,
                         added_by_shelfmark=added_by_shelfmark,
                     )
                     return None
@@ -1646,7 +1671,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
             logger.exception("Error during download polling")
             status_callback("error", str(e))
             if not is_replaced(cancel_flag):
-                self._safe_remove_download(client, download_id, protocol, "polling exception")
+                self._safe_remove_download(
+                    client,
+                    download_id,
+                    protocol,
+                    "polling exception",
+                    owned=_owns_job(task, download_id, added_by_shelfmark=added_by_shelfmark),
+                )
             return None
 
         # Clean up on success. A replaced attempt leaves the job to the newer attempt, which

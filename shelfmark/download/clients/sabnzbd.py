@@ -683,6 +683,9 @@ class SABnzbdClient(DownloadClient):
             for slot in history.get("slots", []):
                 if slot.get("category", "") != search_category:
                     continue
+                if slot.get("status", "").upper() == "FAILED":
+                    # Nothing to import: joining it would make every retry fail the same way.
+                    continue
                 slot_name = slot.get("name", "")
                 if filename.lower() in slot_name.lower():
                     nzo_id = slot.get("nzo_id")
