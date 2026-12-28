@@ -163,6 +163,7 @@ def test_get_welib_url_template_returns_none_without_config(monkeypatch):
 
 
 def test_nothing_is_probed_while_aa_is_off(monkeypatch):
+    """A mirror already in use is dropped, and none is probed or restored."""
     saved = {"AA_BASE_URL": "https://pinned.example", "AA_MIRROR_URLS": ["https://annas.example"]}
     monkeypatch.setattr(mirrors, "_get_config", lambda: _DummyConfig(saved))
     monkeypatch.setattr(
@@ -176,7 +177,12 @@ def test_nothing_is_probed_while_aa_is_off(monkeypatch):
     monkeypatch.setattr(network, "get_public_session", _no_requests)
     for name in ("_aa_urls", "_aa_base_url", "_current_aa_url_index"):
         monkeypatch.setattr(network, name, getattr(network, name))
+    # As left by a session that had it switched on.
+    network._aa_urls = ["https://annas.example"]
+    network._aa_base_url = "https://annas.example"
 
     network._initialize_aa_state()
+
+    assert network._aa_urls == []
 
     assert network._aa_base_url == ""
