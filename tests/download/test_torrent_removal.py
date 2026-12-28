@@ -1,4 +1,4 @@
-"""Which torrents Shelfmark removes from the client, and when it deletes their files."""
+"""Which jobs Shelfmark removes from the client, and when it deletes their files."""
 
 from __future__ import annotations
 
@@ -38,13 +38,26 @@ Q, D = DownloadState.QUEUED, DownloadState.DOWNLOADING
 # --- removing a torrent that never started -----------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def usenet_job_tasks(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Which task added which usenet job, empty for each test."""
+    tasks: dict[str, str] = {}
+    monkeypatch.setattr("shelfmark.download.clients.base_handler._usenet_job_tasks", tasks)
+    return tasks
+
+
 def _cancel(
-    status: DownloadStatus, *, existing: bool, protocol: str = "torrent", replaced: bool = False
+    status: DownloadStatus,
+    *,
+    existing: bool,
+    protocol: str = "torrent",
+    replaced: bool = False,
+    job_id: str = "dl",
 ) -> MagicMock:
     client = MagicMock()
     client.name = "qbittorrent"
-    client.find_existing.return_value = ("dl", status) if existing else None
-    client.add_download.return_value = "dl"
+    client.find_existing.return_value = (job_id, status) if existing else None
+    client.add_download.return_value = job_id
     client.remove.return_value = True
     cancel = AttemptFlag()
 
@@ -132,6 +145,43 @@ def test_a_cancelled_torrent_the_user_already_had_is_never_removed() -> None:
     client.remove.assert_not_called()
 
 
+def test_a_cancelled_usenet_job_the_client_already_had_is_never_removed(
+    usenet_job_tasks: dict[str, str],
+) -> None:
+    """Someone else may have submitted it, another task included."""
+    usenet_job_tasks["dl"] = "another-task"
+    with patch.object(ProwlarrHandler, "_delete_local_download_data") as delete_local:
+        client = _cancel(_status(D, 40.0), existing=True, protocol="usenet")
+
+    client.remove.assert_not_called()
+    delete_local.assert_not_called()
+
+
+def test_a_cancelled_usenet_job_this_task_added_is_removed() -> None:
+    client = _cancel(_status(D, 40.0), existing=False, protocol="usenet")
+
+    client.remove.assert_called_once_with("dl", delete_files=True)
+
+
+@pytest.mark.parametrize(
+    ("found_id", "removed"),
+    [
+        pytest.param("dl", True, id="its-own-job"),
+        pytest.param("other", False, id="another-job"),
+    ],
+)
+def test_a_retry_that_joins_a_usenet_job_removes_it_on_cancel_only_if_the_task_added_it(
+    found_id: str, *, removed: bool
+) -> None:
+    """The replaced attempt left its job. Queueing the release again makes a new task object."""
+    _cancel(_status(D, 40.0), existing=False, protocol="usenet", replaced=True)
+
+    client = _cancel(_status(D, 40.0), existing=True, protocol="usenet", job_id=found_id)
+
+    client.add_download.assert_not_called()
+    assert client.remove.called is removed
+
+
 def test_a_complete_or_seeding_torrent_is_not_removed() -> None:
     client = _cancel(_status(DownloadState.SEEDING, 100.0, complete=True), existing=False)
 
@@ -145,7 +195,7 @@ def test_a_failed_removal_does_not_break_the_cancel() -> None:
     client.get_status.return_value = status
 
     ProwlarrHandler()._handle_cancelled_download(
-        client, "dl", "torrent", lambda *_a: None, remove_if_unstarted=True
+        client, "dl", "torrent", lambda *_a: None, added_by_shelfmark=True
     )  # does not raise
 
 
@@ -167,7 +217,7 @@ def test_a_torrent_at_zero_is_not_removed_unless_it_really_has_not_started(
     client.get_status.return_value = status  # what the client reports once the user cancels
 
     ProwlarrHandler()._handle_cancelled_download(
-        client, "dl", "torrent", lambda *_a: None, remove_if_unstarted=True
+        client, "dl", "torrent", lambda *_a: None, added_by_shelfmark=True
     )
 
     client.remove.assert_not_called()

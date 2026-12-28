@@ -340,6 +340,12 @@ def _unsupported_payload_signature(
     return tuple(sorted(signature)) or None
 
 
+# The usenet jobs tasks added, by job id, with the id of the task. A retry, or the same release
+# queued again, joins the job its own task left behind and must still know it as its own. In
+# memory only: after a restart nobody owns the job, and a cancel leaves it alone.
+_usenet_job_tasks: dict[str, str] = {}
+
+
 class ExternalClientHandler(DownloadHandler, ABC):
     """Shared lifecycle handler for sources that hand off to torrent/usenet clients."""
 
@@ -698,7 +704,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
         status_callback: Callable[[str, str | None], None],
         cancel_flag: Event,
         *,
-        remove_if_unstarted: bool,
+        task_id: str,
+        added_by_shelfmark: bool,
     ) -> None:
         if is_replaced(cancel_flag):
             # A newer attempt at this task may have joined the same job, so it stays.
@@ -713,7 +720,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
             download_id,
             protocol,
             status_callback,
-            remove_if_unstarted=remove_if_unstarted,
+            added_by_shelfmark=added_by_shelfmark or _usenet_job_tasks.get(download_id) == task_id,
         )
 
     def _handle_cancelled_download(
@@ -723,9 +730,10 @@ class ExternalClientHandler(DownloadHandler, ABC):
         protocol: str,
         status_callback: Callable[[str, str | None], None],
         *,
-        remove_if_unstarted: bool = False,
+        added_by_shelfmark: bool = False,
     ) -> None:
-        if protocol == "usenet":
+        # A job the task only joined may be someone else's, so a cancel leaves it alone.
+        if protocol == "usenet" and added_by_shelfmark:
             logger.info("Download cancelled, removing from %s: %s", client.name, download_id)
             try:
                 self._delete_local_download_data(client, download_id)
@@ -737,7 +745,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     client.name,
                     e,
                 )
-        elif remove_if_unstarted and self._remove_unstarted_torrent(client, download_id):
+        elif added_by_shelfmark and self._remove_unstarted_torrent(client, download_id):
             logger.info(
                 "Download cancelled before it started, removed from %s: %s",
                 client.name,
@@ -1310,6 +1318,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 )
                 if request.protocol == "torrent":
                     torrent_ledger.record(download_id, task.task_id)
+                else:
+                    _usenet_job_tasks[download_id] = task.task_id
                 if getattr(client, "handoff_only", False) is True:
                     if cancel_flag.is_set():
                         # The file is published and unpublishing it would race a watcher
@@ -1369,8 +1379,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
     ) -> str | None:
         """Poll the download client for progress and handle completion.
 
-        ``added_by_shelfmark`` is False when the task joined a torrent the client already had;
-        such a torrent is never removed on cancel, and its files are never deleted.
+        ``added_by_shelfmark`` is False when the task joined a job the client already had. Such
+        a job is never removed on cancel, and the files of such a torrent are never deleted.
         """
         poll_interval = self._poll_interval()
         queued_since: float | None = None
@@ -1593,7 +1603,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     protocol,
                     status_callback,
                     cancel_flag,
-                    remove_if_unstarted=added_by_shelfmark,
+                    task_id=task.task_id,
+                    added_by_shelfmark=added_by_shelfmark,
                 )
                 return None
 
@@ -1613,7 +1624,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         protocol,
                         status_callback,
                         cancel_flag,
-                        remove_if_unstarted=added_by_shelfmark,
+                        task_id=task.task_id,
+                        added_by_shelfmark=added_by_shelfmark,
                     )
                     return None
                 status_callback(

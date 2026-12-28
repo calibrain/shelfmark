@@ -18,6 +18,7 @@ import pytest
 from shelfmark.core.config import config
 from shelfmark.core.models import DownloadTask
 from shelfmark.release_sources.audiobookbay.handler import AudiobookBayHandler
+from shelfmark.release_sources.prowlarr.handler import ProwlarrHandler
 from tests.core.fakes import capture_log
 
 GLOBAL_CATEGORIES = {
@@ -401,3 +402,48 @@ def test_a_save_mid_lookup_gives_the_old_or_the_new_category(
         monkeypatch.setattr(config, "_get_user_settings", user_settings)
         used = _category_used("qbittorrent", user_id=SAM, content_type="audiobook")
         assert used in allowed, f"saved after read {reads_before_the_save}"
+
+
+@pytest.mark.usefixtures("per_user_config")
+def test_cancelling_keeps_a_sabnzbd_job_someone_else_put_in_the_users_category(monkeypatch):
+    """Sam's task finds the job by category and name and joins it, but never added it."""
+    from shelfmark.download.clients.sabnzbd import SABnzbdClient
+
+    monkeypatch.setitem(config._cache, "SABNZBD_URL", "http://sabnzbd:8080")
+    monkeypatch.setitem(config._cache, "SABNZBD_API_KEY", "key")
+    cancel = Event()
+    calls: list[tuple[str, dict]] = []
+    job = {
+        "nzo_id": "SABnzbd_nzo_external",
+        "cat": SAM_CATEGORIES["SABNZBD_CATEGORY"],
+        "filename": "Test Book",
+        "status": "Downloading",
+        "percentage": "40",
+    }
+
+    def api_call(_self, mode, params=None):
+        calls.append((mode, params or {}))
+        return {"queue": {"slots": [job]}} if mode == "queue" else {"history": {"slots": []}}
+
+    monkeypatch.setattr(SABnzbdClient, "_api_call", api_call)
+    task = DownloadTask(
+        task_id="nzb", source="prowlarr", title="Test Book", content_type="ebook", user_id=SAM
+    )
+    release = {"protocol": "usenet", "downloadUrl": "https://indexer.example/Test%20Book.nzb"}
+    with (
+        patch("shelfmark.release_sources.prowlarr.handler.get_release", return_value=release),
+        patch(
+            "shelfmark.release_sources.prowlarr.handler.get_client", return_value=SABnzbdClient()
+        ),
+    ):
+        ProwlarrHandler().download(
+            task=task,
+            cancel_flag=cancel,
+            # Sam cancels once his task is following the job.
+            progress_callback=lambda _progress: cancel.set(),
+            status_callback=lambda _status, _message=None: None,
+        )
+
+    assert cancel.is_set()
+    assert task.reattached
+    assert [params for _mode, params in calls if params.get("name") == "delete"] == []
