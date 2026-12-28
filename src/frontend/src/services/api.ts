@@ -547,6 +547,7 @@ export const getMetadataBookInfo = async (provider: string, bookId: string): Pro
 export type DownloadReleasePayload = {
   source: string;
   source_id: string;
+  source_url?: string;
   title: string;
   author?: string; // Author from metadata provider
   year?: string; // Year from metadata provider
