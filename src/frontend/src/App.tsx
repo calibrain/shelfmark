@@ -665,7 +665,7 @@ function App() {
   // it against the current queryTargets once config/search fields are known.
   const [, setActiveQueryTarget] = useState(() => getSearchByPreference() || 'general');
   // The pre-scope legacy preference; migrated into the first scope whose fields resolve.
-  const [legacyQueryTarget] = useState(() => getSearchByPreference());
+  const [legacyQueryTarget, setLegacyQueryTarget] = useState(() => getSearchByPreference());
   const legacyQueryTargetMigratedRef = useRef(false);
   // Per-provider Search By memory (scope -> target). Each provider (and Direct mode)
   // keeps its own target so a provider switch never inherits an unsupported target.
@@ -855,6 +855,7 @@ function App() {
     }
     resetSearchResultsState();
     setActiveQueryTarget('general');
+    setLegacyQueryTarget(null);
     setScopedQueryTargets({});
     setQueryTargetOverride(null);
     clearSearchByScopes();
