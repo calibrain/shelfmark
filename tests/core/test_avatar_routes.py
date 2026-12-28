@@ -20,6 +20,7 @@ class FakeCache:
     def __init__(self) -> None:
         self.data: bytes | None = PNG
         self.failed = False
+        self.recorded: list[str] = []
         self.fetched: list[str] = []
         self.keys: list[str] = []
         self.trusted: list[str | None] = []
@@ -29,6 +30,11 @@ class FakeCache:
 
     def has_failed(self, _key: str) -> bool:
         return self.failed
+
+    def put_negative(self, key: str, *, transient: bool = False) -> None:
+        """Remember which keys the route marked as failed."""
+        assert transient
+        self.recorded.append(key)
 
     def fetch_and_cache(
         self, key: str, url: str, *, trusted_url: str | None = None
@@ -99,6 +105,23 @@ def test_a_picture_that_just_failed_is_not_fetched_again(user_db, user, cache):
 
     assert _get(user_db, user["id"], db_user_id=user["id"]).status_code == 404
     assert cache.fetched == []
+
+
+def test_a_fetch_that_records_nothing_is_remembered(user_db, user, cache):
+    cache.data = None
+
+    assert _get(user_db, user["id"], db_user_id=user["id"]).status_code == 404
+    assert cache.recorded == cache.keys
+
+
+def test_changing_the_provider_drops_the_cached_picture(user_db, user, cache, monkeypatch):
+    for issuer in ("http://old.lan", "http://new.lan"):
+        monkeypatch.setattr(
+            avatar_routes.app_config, "get", lambda _key, _default=None, value=issuer: value
+        )
+        _get(user_db, user["id"], db_user_id=user["id"])
+
+    assert cache.keys[0] != cache.keys[1]
 
 
 def test_the_provider_is_trusted_and_kept_apart_from_covers(user_db, user, cache, monkeypatch):

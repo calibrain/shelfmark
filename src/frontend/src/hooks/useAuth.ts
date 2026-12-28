@@ -176,6 +176,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
         setIsAdmin(false);
         setUsername(null);
         setDisplayName(null);
+        setAvatarPath(null);
       }
       refreshSocketSession();
       onLogoutSuccess?.();
