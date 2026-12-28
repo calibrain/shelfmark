@@ -31,6 +31,9 @@ _ITEMS_PAGE_LIMIT = 500
 
 # "Alex Cross 02: ", "DCC 1: ", "Reacher 19.5: ": a short label, a number and a colon.
 _SERIES_PREFIX = re.compile(r"^(?P<label>[^\d:]{1,40}?)\s+(?P<number>\d+(?:\.\d+)?)\s*:\s*(?=\S)")
+# The media fields that report a format: counts on the item list, file objects on one item.
+_AUDIO_MARKERS = ("numAudioFiles", "audioFiles", "numTracks")
+_EBOOK_MARKERS = ("ebookFormat", "ebookFile", "numEbooks")
 
 
 def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str, list[str]]:
@@ -96,9 +99,11 @@ def _item_content_types(media: dict[str, Any]) -> frozenset[str]:
 
     The item list carries ``numAudioFiles`` and ``ebookFormat``; a single-item read
     carries ``audioFiles`` and ``ebookFile`` instead, so either spelling counts. An item
-    with neither marker (an older server, a sparse fixture) is taken as an audiobook:
-    that is all Shelfmark read from Audiobookshelf before ebooks were supported, and a
-    wrong guess there would hide a book the user owns.
+    the server reports as holding no audio is not an audiobook: with no ebook marker
+    either (an ebook whose file is not linked yet) it is kept as an ebook. Only a media
+    payload with none of the markers at all (an older server, a sparse fixture) falls
+    back to audiobook, which is all Shelfmark read from Audiobookshelf before ebooks
+    were supported.
     """
     has_audio = (
         _count(media.get("numAudioFiles")) > 0
@@ -110,10 +115,13 @@ def _item_content_types(media: dict[str, Any]) -> frozenset[str]:
         or bool(media.get("ebookFile"))
         or _count(media.get("numEbooks")) > 0
     )
-    types = frozenset(
-        name for name, held in (("audiobook", has_audio), ("ebook", has_ebook)) if held
-    )
-    return types or frozenset({"audiobook"})
+    if has_audio or has_ebook:
+        return frozenset(
+            name for name, held in (("audiobook", has_audio), ("ebook", has_ebook)) if held
+        )
+    if any(key in media for key in (*_AUDIO_MARKERS, *_EBOOK_MARKERS)):
+        return frozenset({"ebook"})
+    return frozenset({"audiobook"})
 
 
 def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
@@ -128,6 +136,11 @@ def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
     )
 
     context_tok = set(tokens(author))
+    # Audiobookshelf keeps the subtitle out of the title, so a search that carries the
+    # subtitle in its title ("The End of Craving: Recovering the Lost Wisdom of Eating
+    # Well") finds the book only if its words are on the entry. As context they do not
+    # make a title-only search for the book look like a different work.
+    context_tok |= set(tokens(meta.get("subtitle") or ""))
     series_name, series_index = _parse_series_name(meta.get("seriesName"))
     # As in the Calibre provider, so a searched title that names the series still matches
     # a library whose folders don't.
@@ -175,11 +188,14 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
         lib_id = lib.get("id")
         if not lib_id:
             continue
-        if lib_ids:
-            if lib_id in lib_ids:
-                selected.append(lib_id)
-        elif lib.get("mediaType") == "book":
-            selected.append(lib_id)
+        # Only book libraries: a podcast library has no audio or ebook files and its
+        # items carry none of the format markers, so listing its id by hand must not
+        # index its podcasts as books.
+        if lib.get("mediaType") != "book":
+            continue
+        if lib_ids and lib_id not in lib_ids:
+            continue
+        selected.append(lib_id)
 
     entries: list[LibraryEntry] = []
     for lib_id in selected:
@@ -197,13 +213,27 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
                 # An answer without an item list is not an empty library.
                 msg = f"Audiobookshelf's item list for library {lib_id} has an unexpected shape"
                 raise TypeError(msg)
-            total = int(data.get("total", 0) or 0)
-            if page == 0 and not results and total > 0:
+            raw_total = data.get("total")
+            total = (
+                raw_total
+                if isinstance(raw_total, int) and not isinstance(raw_total, bool)
+                else None
+            )
+            if page == 0 and not results and total:
                 msg = f"Audiobookshelf reports {total} items in library {lib_id} but listed none"
                 raise ValueError(msg)
-            entries.extend(_item_to_entry(item) for item in results)
+            # An item the server flags as missing has no file on disk: counting it as
+            # owned would hide the book from the user who actually needs a copy.
+            entries.extend(_item_to_entry(item) for item in results if not item.get("isMissing"))
             page += 1
-            if not results or page * _ITEMS_PAGE_LIMIT >= total:
+            if not results:
+                break
+            if total is not None and total > 0:
+                if page * _ITEMS_PAGE_LIMIT >= total:
+                    break
+            elif len(results) < _ITEMS_PAGE_LIMIT:
+                # A page count the server omits or zeroes is not a reason to stop early:
+                # only a short page says the library is exhausted.
                 break
 
     return entries

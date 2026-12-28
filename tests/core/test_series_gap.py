@@ -306,6 +306,27 @@ class TestBuildReport:
             3.0: "missing",
         }
 
+    def test_a_format_no_library_holds_is_not_a_column(self, libraries, user_db) -> None:
+        libraries.append(
+            _Library(
+                "abs",
+                "audiobook",
+                [
+                    _entry(
+                        "Dungeon Crawler Carl",
+                        index=1,
+                        content_types=frozenset({"audiobook"}),
+                    )
+                ],
+                content_types=frozenset({"ebook", "audiobook"}),
+            )
+        )
+
+        report = series_gap.build_report(user_db, _Hardcover())
+
+        assert report["formats"] == ["audiobook"]
+        assert set(report["series"][0]["formats"]) == {"audiobook"}
+
     def test_a_volume_held_at_its_position_under_another_title_is_owned(
         self, libraries, user_db
     ) -> None:

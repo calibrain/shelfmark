@@ -105,21 +105,31 @@ def _ebook(
     return _ebooks(rows)[0]
 
 
+def _abs_item(
+    item_id: str,
+    title: str,
+    author: str,
+    *,
+    audio: bool = False,
+    ebook: bool = False,
+    tags: list[str] | None = None,
+) -> LibraryEntry:
+    media: dict[str, Any] = {
+        "metadata": {"title": title, "authorName": author},
+        "tags": list(tags or []),
+        "numAudioFiles": 1 if audio else 0,
+    }
+    if ebook:
+        media["ebookFormat"] = "epub"
+    return audiobookshelf._item_to_entry(
+        {"id": item_id, "relPath": f"{author}/{title}", "media": media}
+    )
+
+
 def _abs_ebook(
     item_id: str, title: str, author: str, *, tags: list[str] | None = None
 ) -> LibraryEntry:
-    return audiobookshelf._item_to_entry(
-        {
-            "id": item_id,
-            "relPath": f"{author}/{title}",
-            "media": {
-                "metadata": {"title": title, "authorName": author},
-                "tags": list(tags or []),
-                "numAudioFiles": 0,
-                "ebookFormat": "epub",
-            },
-        }
-    )
+    return _abs_item(item_id, title, author, ebook=True, tags=tags)
 
 
 def _pair_ids(pairs: list[cross_format.Pair]) -> set[tuple[str, str]]:
@@ -666,7 +676,7 @@ def test_an_ebook_held_in_audiobookshelf_is_not_paired_as_an_audiobook() -> None
     }
 
 
-def test_the_tag_sync_leaves_an_ebook_held_in_audiobookshelf_alone() -> None:
+def test_the_tag_sync_strips_a_stale_tag_from_an_ebook_held_in_audiobookshelf() -> None:
     rows = _CalibreRows()
     rows.add(1, "Dune", "Frank Herbert")
     shelf = [
@@ -678,5 +688,24 @@ def test_the_tag_sync_leaves_an_ebook_held_in_audiobookshelf_alone() -> None:
     summary = cross_format.sync_audiobookshelf_tags(dry_run=True)
 
     assert summary["audiobooks_indexed"] == 1
+    assert summary["added"] == [{"id": "li_dune", "title": "Dune"}]
+    # The tag names the Calibre copy; an ABS ebook is not an audiobook, so it loses a
+    # tag left there by an earlier, audiobook-only run instead of keeping it forever.
+    assert summary["removed"] == [{"id": "li_martian_ebook", "title": "The Martian"}]
+
+
+def test_an_item_held_as_both_formats_still_pairs_and_takes_the_tag() -> None:
+    rows = _CalibreRows()
+    rows.add(1, "Dune", "Frank Herbert")
+    both = _abs_item("li_dune", "Dune", "Frank Herbert", audio=True, ebook=True, tags=["sci-fi"])
+    _register_libraries(_ebooks(rows), [both])
+
+    report = cross_format.pairs_report()
+    summary = cross_format.sync_audiobookshelf_tags(dry_run=True)
+
+    assert report["audiobooks_indexed"] == 1
+    assert report["by_audiobookshelf_id"] == {
+        "li_dune": [{"id": "1", "title": "Dune", "author": "Frank Herbert"}]
+    }
     assert summary["added"] == [{"id": "li_dune", "title": "Dune"}]
     assert summary["removed"] == []

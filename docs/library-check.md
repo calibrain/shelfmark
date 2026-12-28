@@ -37,9 +37,10 @@ support needs no Calibre connection.
    Token**). Read access is enough.
 4. Leave **Audiobookshelf Library IDs** blank to check every book library (audiobook and
    ebook libraries alike), or list the IDs to check (comma separated).
-5. Press **Test Audiobookshelf library**. It reports how many items it indexed and how
-   many of them are audiobooks and ebooks, using the values on the form, so it works
-   before you save.
+5. Press **Test Audiobookshelf library**. It reports how many items it indexed and, for a
+   library that holds both formats, how many entries count as ebooks and as audiobooks (an
+   item held as both counts in each), using the values on the form, so it works before you
+   save.
 
 An ebook result is checked against the Audiobookshelf ebooks, and an audiobook result
 against the Audiobookshelf audiobooks, including series gaps, automatic-download duplicate
@@ -75,13 +76,13 @@ Sequels and other near-miss titles fail the title rule; the same title by a diff
   changes, so a large library costs one read rather than one per search.
 - **Each library answers for the formats it holds.** Calibre holds ebooks; Audiobookshelf
   holds audiobooks and ebooks, and an item can be both. An entry without a format of its
-  own counts as its library's only format. The provider interface in
+  own counts as holding every format its library answers for. The provider interface in
   `shelfmark/core/library_providers/` takes more libraries: add a
   module with the `LibraryProvider` shape and list it in `all_providers()`. Nothing above
   that function knows which libraries exist.
 - **Cross-format markers** pair Calibre ebooks with Audiobookshelf audiobooks only: an
-  ebook held in Audiobookshelf is not paired or tagged, because the tag names the Calibre
-  copy.
+  ebook held in Audiobookshelf is not paired, and a tag left on such an item is removed,
+  because the tag names the Calibre copy.
 - **Badges show the format.** Search results (card, list and compact views) and the details
   dialog show an **Ebook** or **Audiobook** badge on a book the check finds in the matching
   library. Only formats with an enabled library are reported, and the badges read the same

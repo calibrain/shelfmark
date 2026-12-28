@@ -439,6 +439,36 @@ def test_ownership_covers_both_formats_when_both_libraries_are_enabled(providers
     }
 
 
+def test_an_entry_without_a_format_counts_for_every_format_its_library_answers_for(providers):
+    untyped = _entry("dune", isbns=isbn_variants("9780441013593"))
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [untyped]))
+
+    assert library_index.ownership(_book(isbn_13="9780441013593")) == {
+        "ebook": "owned",
+        "audiobook": "owned",
+    }
+
+
+def test_an_ebook_counts_as_owned_when_either_library_has_it(providers):
+    calibre_entry = replace(_entry("dune", isbns=isbn_variants("9780441013593")), item_id="1")
+    abs_entry = replace(
+        _entry("hailmary", isbns=isbn_variants("9780593135204")),
+        item_id="li_1",
+        content_types=frozenset({"ebook"}),
+    )
+    providers.append(_Provider("calibre", {"ebook"}, [calibre_entry]))
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [abs_entry]))
+
+    assert library_index.ownership(_book(isbn_13="9780441013593")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+    assert library_index.ownership(_book(isbn_13="9780593135204")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+
+
 def test_one_library_can_hold_both_formats_and_answers_each_by_its_own_entry(providers):
     ebook = replace(
         _entry("dune", isbns=isbn_variants("9780441013593")),
@@ -543,6 +573,16 @@ def test_a_collection_reports_itself_as_a_collection() -> None:
     book = _book(title="Dungeon Crawler Carl", authors=["Matt Dinniman"])
 
     assert library_index.match_entries(book, shelf) == "collection"
+
+
+def test_a_collection_is_reported_only_for_the_format_it_is_held_as(providers):
+    collection = replace(
+        _shelf_entry({"dungeon", "crawler", "carl", "books", "1", "6"}, {"matt", "dinniman"}),
+        content_types=frozenset({"ebook"}),
+    )
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [collection]))
+
+    assert library_index.ownership(_book()) == {"ebook": "collection", "audiobook": None}
 
 
 def test_a_collection_word_the_search_title_carries_is_the_book_itself() -> None:

@@ -77,8 +77,8 @@ def holds_content_type(entry: LibraryEntry, content_type: str) -> bool:
     """Whether one library entry holds ``content_type``.
 
     An entry that names no format (every provider that holds only one, and any entry
-    built without one) counts as holding whichever format its provider answers for;
-    the caller has already limited the providers to those.
+    built without one) counts as holding every format its library answers for; the
+    caller has already limited the libraries to those.
     """
     return not entry.content_types or content_type in entry.content_types
 

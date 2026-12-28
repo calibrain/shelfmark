@@ -498,11 +498,17 @@ def _series_row(
 
 
 def _library_entries() -> dict[str, list[LibraryEntry]]:
-    """Entries per enabled content type; raises LibraryUnavailableError when one is down."""
-    return {
+    """Entries per enabled content type; raises LibraryUnavailableError when one is down.
+
+    A content type no enabled library holds any entry for is left out: an Audiobookshelf
+    server that keeps no ebooks still answers for ebooks, and a column where every volume
+    is missing would mark every series as having gaps in a format the user does not use.
+    """
+    entries = {
         content_type: library_index.entries_for_content_type(content_type, strict=True)
         for content_type in library_index.enabled_content_types()
     }
+    return {content_type: rows for content_type, rows in entries.items() if rows}
 
 
 def build_report(

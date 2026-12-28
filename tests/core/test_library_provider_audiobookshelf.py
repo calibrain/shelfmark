@@ -558,17 +558,40 @@ def _held_item(title: str, author: str, **media: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("media", "expected"),
     [
-        ({"numAudioFiles": 3}, {"audiobook"}),
-        ({"numAudioFiles": 0, "ebookFormat": "epub"}, {"ebook"}),
-        ({"numAudioFiles": 2, "ebookFormat": "pdf"}, {"audiobook", "ebook"}),
-        ({"audioFiles": [{"ino": 1}]}, {"audiobook"}),
-        ({"ebookFile": {"ino": 1}}, {"ebook"}),
-        ({}, {"audiobook"}),
+        ({"numAudioFiles": 3}, frozenset({"audiobook"})),
+        ({"numTracks": 2}, frozenset({"audiobook"})),
+        ({"numAudioFiles": "2"}, frozenset({"audiobook"})),
+        ({"numAudioFiles": 0, "ebookFormat": "epub"}, frozenset({"ebook"})),
+        ({"numAudioFiles": 2, "ebookFormat": "pdf"}, frozenset({"audiobook", "ebook"})),
+        ({"audioFiles": [{"ino": 1}]}, frozenset({"audiobook"})),
+        ({"ebookFile": {"ino": 1}}, frozenset({"ebook"})),
+        ({"numEbooks": 1}, frozenset({"ebook"})),
+        ({"numAudioFiles": 0}, frozenset({"ebook"})),
+        ({"numTracks": 0, "ebookFormat": ""}, frozenset({"ebook"})),
+        ({"numAudioFiles": True}, frozenset({"ebook"})),
+        ({"numAudioFiles": None}, frozenset({"ebook"})),
+        ({"audioFiles": []}, frozenset({"ebook"})),
+        ({}, frozenset({"audiobook"})),
     ],
-    ids=["audio-count", "ebook-format", "both", "audio-files", "ebook-file", "no-marker"],
+    ids=[
+        "audio-count",
+        "track-count",
+        "numeric-string",
+        "ebook-format",
+        "both",
+        "audio-files",
+        "ebook-file",
+        "ebook-count",
+        "no-audio",
+        "no-audio-no-format",
+        "bool-is-not-a-count",
+        "null-count",
+        "empty-audio-list",
+        "no-marker",
+    ],
 )
 def test_an_item_is_held_as_the_formats_it_carries(
-    media: dict[str, Any], expected: set[str]
+    media: dict[str, Any], expected: frozenset[str]
 ) -> None:
     entry = audiobookshelf._item_to_entry(_held_item("Dune", "Frank Herbert", **media))
 
@@ -671,3 +694,101 @@ def test_the_ownership_check_reports_each_format_the_shelf_holds(
         "Project Hail Mary",
     ]
     assert library_index.is_in_library(_searching("Dune", "Frank Herbert"), "ebook") is False
+
+
+def test_the_test_button_message_reports_each_format_count(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.update(
+        LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED=True,
+        AUDIOBOOKSHELF_URL="http://abs",
+        AUDIOBOOKSHELF_TOKEN="t",
+    )
+    entries = [
+        audiobookshelf._item_to_entry(_held_item("Dune", "Frank Herbert", numAudioFiles=1)),
+        audiobookshelf._item_to_entry(
+            _held_item("The Martian", "Andy Weir", numAudioFiles=0, ebookFormat="epub")
+        ),
+    ]
+    provider = audiobookshelf.AudiobookshelfLibrary()
+    monkeypatch.setattr(provider, "fetch_entries", lambda: list(entries))
+    monkeypatch.setattr(library_index, "all_providers", lambda overrides=None: [provider])
+
+    result = library_index.test_connection("audiobookshelf", None)
+
+    assert result == {
+        "success": True,
+        "message": "Audiobookshelf at http://abs: indexed 2 item(s) (1 ebook, 1 audiobook).",
+    }
+
+
+def test_a_subtitle_is_found_by_a_search_that_carries_it() -> None:
+    entry = audiobookshelf._item_to_entry(
+        _item(
+            "The End of Craving",
+            "Mark Schatzker",
+            subtitle="Recovering the Lost Wisdom of Eating Well",
+        )
+    )
+
+    with_subtitle = _searching(
+        "The End of Craving: Recovering the Lost Wisdom of Eating Well", "Mark Schatzker"
+    )
+    assert library_index.match_entries(with_subtitle, [entry]) == "owned"
+    assert (
+        library_index.match_entries(_searching("The End of Craving", "Mark Schatzker"), [entry])
+        == "owned"
+    )
+    # The subtitle is context, not title words: it must not read as another work.
+    assert {"recovering", "wisdom", "eating"} <= entry.context_tokens
+    assert "recovering" not in entry.title_tokens
+
+
+def test_an_item_the_server_flags_missing_is_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _Session(
+        libraries=[{"id": "books", "mediaType": "book"}],
+        pages={
+            0: {
+                "results": [
+                    {**_item("Here", "A"), "id": "1"},
+                    {**_item("Gone", "B"), "id": "2", "isMissing": True},
+                ],
+                "total": 2,
+            }
+        },
+    )
+    _install(monkeypatch, session)
+
+    entries = audiobookshelf._fetch_library_entries("http://abs", "token", [])
+
+    assert [entry.title for entry in entries] == ["Here"]
+
+
+def test_a_podcast_library_listed_by_id_is_not_indexed(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _Session(
+        libraries=[
+            {"id": "books", "mediaType": "book"},
+            {"id": "pods", "mediaType": "podcast"},
+        ],
+        pages={0: {"results": [_item("One", "A")], "total": 1}},
+    )
+    _install(monkeypatch, session)
+
+    assert audiobookshelf._fetch_library_entries("http://abs", "token", ["pods"]) == []
+    assert [url for url, _ in session.calls if url.endswith("/items")] == []
+
+
+def test_paging_continues_when_the_server_omits_a_total(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _Session(
+        libraries=[{"id": "books", "mediaType": "book"}],
+        pages={
+            0: {"results": [_item("One", "A"), _item("Two", "B")]},
+            1: {"results": [_item("Three", "C"), _item("Four", "D")]},
+            2: {"results": [_item("Five", "E")]},
+        },
+    )
+    _install(monkeypatch, session)
+
+    entries = audiobookshelf._fetch_library_entries("http://abs", "token", [])
+
+    assert [entry.title for entry in entries] == ["One", "Two", "Three", "Four", "Five"]
