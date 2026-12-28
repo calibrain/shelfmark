@@ -89,17 +89,30 @@ def _build_primary_and_additional_mirrors(primary_key: str, additional_key: str)
     return mirrors
 
 
+def is_aa_enabled() -> bool:
+    """Return True when the operator has switched Anna's Archive on.
+
+    It is off unless switched on, so that no install contacts it without being asked to.
+    """
+    return bool(_get_config().get("AA_ENABLED", False))
+
+
 def get_aa_mirrors() -> list[str]:
-    """Get Anna's Archive mirrors.
+    """Get the Anna's Archive mirrors to use.
 
     Returns:
-        Ordered list of user-configured AA mirror URLs.
+        Ordered list of user-configured AA mirror URLs, empty while AA is switched off.
 
     Notes:
         - The list is used to populate the AA mirror dropdown in Settings.
         - When AA_BASE_URL is set to 'auto', mirrors are tried in the order listed.
 
     """
+    return get_saved_aa_mirrors() if is_aa_enabled() else []
+
+
+def get_saved_aa_mirrors() -> list[str]:
+    """Return the mirror list as saved, whether or not AA is switched on."""
     config = _get_config()
     configured_list = _normalize_configured_urls(config.get("AA_MIRROR_URLS", None))
     if configured_list:
@@ -110,8 +123,10 @@ def get_aa_mirrors() -> list[str]:
 def get_pinned_aa_base_url() -> str | None:
     """Return the AA URL the Primary Mirror setting pins, or None when it is Auto.
 
-    The pinned URL need not be in the mirror list.
+    The pinned URL need not be in the mirror list. Nothing is pinned while AA is off.
     """
+    if not is_aa_enabled():
+        return None
     configured_base_url = normalize_http_url(
         _string_config_value(_get_config().get("AA_BASE_URL", "auto")),
         default_scheme="https",

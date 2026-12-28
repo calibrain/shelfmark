@@ -397,7 +397,7 @@ def get_release_source_selection_fields() -> list[SettingsField]:
                 {
                     "value": "direct_download",
                     "label": "Direct Download",
-                    "description": "Configure your own Anna's Archive mirror URLs for direct ebook downloads.",
+                    "description": "Configure your own mirror URLs for direct ebook downloads.",
                 },
                 {
                     "value": "prowlarr",
@@ -427,14 +427,14 @@ def get_direct_download_setup_fields() -> list[SettingsField]:
             key="direct_download_setup_onboarding_heading",
             title="Direct Download Setup",
             description=(
-                "Add at least one Anna's Archive mirror URL to enable Direct Download. If you "
-                "have an Anna's Archive donator key, you can add it here too. You can configure "
-                "alternative mirrors later in Settings."
+                "Anna's Archive is down and may not return. To use it anyway, switch it on and "
+                "add at least one mirror URL; you can add a donator key here too. Other "
+                "mirrors are set up later in Settings."
             ),
         )
     ]
     fields.extend(_get_fields_from_tab("download_sources", ["AA_DONATOR_KEY"]))
-    fields.extend(_get_fields_from_tab("mirrors", ["AA_MIRROR_URLS"]))
+    fields.extend(_get_fields_from_tab("mirrors", ["AA_ENABLED", "AA_MIRROR_URLS"]))
     return fields
 
 

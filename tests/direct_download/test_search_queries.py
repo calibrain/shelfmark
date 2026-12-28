@@ -24,7 +24,7 @@ def _enable_direct_download(monkeypatch):
 
     def _fake_get(key: str, default=None, user_id=None):
         del user_id
-        if key == "DIRECT_DOWNLOAD_ENABLED":
+        if key in ("DIRECT_DOWNLOAD_ENABLED", "AA_ENABLED"):
             return True
         return original_get(key, default)
 

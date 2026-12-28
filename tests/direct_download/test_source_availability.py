@@ -31,7 +31,9 @@ def test_direct_download_source_is_unavailable_when_disabled(monkeypatch):
 
 def test_direct_download_source_is_unavailable_without_aa_mirrors(monkeypatch):
 
-    monkeypatch.setattr(config, "get", _fake_config_get({"DIRECT_DOWNLOAD_ENABLED": True}))
+    monkeypatch.setattr(
+        config, "get", _fake_config_get({"DIRECT_DOWNLOAD_ENABLED": True, "AA_ENABLED": True})
+    )
     monkeypatch.setattr("shelfmark.core.mirrors.has_aa_mirror_configuration", lambda: False)
 
     source = DirectDownloadSource()
@@ -57,7 +59,7 @@ def test_direct_download_explains_aa_requirement_when_only_zlib_is_configured(mo
 
     with pytest.raises(
         SearchUnavailableError,
-        match="Anna's Archive or OceanofPDF mirror URL.*only download results found through",
+        match="OceanofPDF mirror URL.*only download results found through",
     ):
         source.search(SimpleNamespace(), SimpleNamespace())
 
