@@ -306,3 +306,133 @@ def test_a_retry_checks_the_kept_file_again_without_downloading(env, monkeypatch
 
     handler.download.assert_called_once()
     assert env.delivered() == ["Frank Herbert - Dune.epub"]
+
+
+def test_booklore_runs_script_before_upload_and_blocks_on_nonzero(env):
+    from shelfmark.download.outputs.booklore import process_booklore_output
+
+    source = _book(env)
+    task = _task(task_id="pre-booklore-1")
+    config_values = {
+        "BOOKLORE_HOST": "http://booklore:6060",
+        "BOOKLORE_USERNAME": "admin",
+        "BOOKLORE_PASSWORD": "secret",
+        "BOOKLORE_DESTINATION": "library",
+        "BOOKLORE_LIBRARY_ID": "1",
+        "BOOKLORE_PATH_ID": "1",
+        "SUPPORTED_FORMATS": ["epub"],
+        "CUSTOM_SCRIPT_PRE_DELIVERY": True,
+    }
+    cfg = MagicMock()
+    cfg.get = MagicMock(side_effect=lambda key, default=None, **_: config_values.get(key, default))
+    cfg.CUSTOM_SCRIPT = str(env.script)
+
+    env.write_script(BLOCK)
+    with (
+        patch("shelfmark.core.config.config", cfg),
+        patch("shelfmark.config.env.TMP_DIR", env.staging),
+        patch("shelfmark.download.outputs.booklore.booklore_login") as mock_login,
+        patch("shelfmark.download.outputs.booklore.booklore_upload_file") as mock_upload,
+    ):
+        result = process_booklore_output(
+            source,
+            task,
+            Event(),
+            lambda status, message: env.statuses.append((status, message)),
+            preserve_source_on_failure=True,
+        )
+
+    assert result is None
+    mock_login.assert_not_called()
+    mock_upload.assert_not_called()
+    assert env.runs()[0]["payload"]["phase"] == "pre_transfer"
+    assert env.runs()[0]["payload"]["output"]["mode"] == "booklore"
+
+    env.statuses.clear()
+    env.calls.unlink()
+    env.write_script("pass")
+    with (
+        patch("shelfmark.core.config.config", cfg),
+        patch("shelfmark.config.env.TMP_DIR", env.staging),
+        patch("shelfmark.download.outputs.booklore.booklore_login", return_value="tok") as mock_login,
+        patch("shelfmark.download.outputs.booklore.booklore_upload_file") as mock_upload,
+        patch("shelfmark.download.outputs.booklore.booklore_refresh_library"),
+    ):
+        result = process_booklore_output(
+            source,
+            task,
+            Event(),
+            lambda status, message: env.statuses.append((status, message)),
+            preserve_source_on_failure=True,
+        )
+
+    assert result == "booklore://pre-booklore-1"
+    mock_login.assert_called_once()
+    mock_upload.assert_called_once()
+    before, after = env.runs()
+    assert before["payload"]["phase"] == "pre_transfer"
+    assert after["payload"] is None
+
+
+def test_email_runs_script_before_send_and_blocks_on_nonzero(env):
+    from shelfmark.download.outputs.email import process_email_output
+
+    source = _book(env)
+    task = _task(task_id="pre-email-1", output_args={"to": "kindle@example.com"})
+    config_values = {
+        "EMAIL_SMTP_HOST": "smtp.example.com",
+        "EMAIL_SMTP_PORT": 587,
+        "EMAIL_SMTP_SECURITY": "starttls",
+        "EMAIL_FROM": "sender@example.com",
+        "EMAIL_ATTACHMENT_SIZE_LIMIT_MB": 25,
+        "SUPPORTED_FORMATS": ["epub"],
+        "CUSTOM_SCRIPT_PRE_DELIVERY": True,
+    }
+    cfg = MagicMock()
+    cfg.get = MagicMock(side_effect=lambda key, default=None, **_: config_values.get(key, default))
+    cfg.CUSTOM_SCRIPT = str(env.script)
+
+    env.write_script(BLOCK)
+    with (
+        patch("shelfmark.core.config.config", cfg),
+        patch("shelfmark.config.env.TMP_DIR", env.staging),
+        patch("shelfmark.download.outputs.email.compose_email_message") as mock_compose,
+        patch("shelfmark.download.outputs.email.send_email_message") as mock_send,
+    ):
+        result = process_email_output(
+            source,
+            task,
+            Event(),
+            lambda status, message: env.statuses.append((status, message)),
+            preserve_source_on_failure=True,
+        )
+
+    assert result is None
+    mock_compose.assert_not_called()
+    mock_send.assert_not_called()
+    assert env.runs()[0]["payload"]["phase"] == "pre_transfer"
+    assert env.runs()[0]["payload"]["output"]["mode"] == "email"
+
+    env.statuses.clear()
+    env.calls.unlink()
+    env.write_script("pass")
+    with (
+        patch("shelfmark.core.config.config", cfg),
+        patch("shelfmark.config.env.TMP_DIR", env.staging),
+        patch("shelfmark.download.outputs.email.compose_email_message", return_value=MagicMock()) as mock_compose,
+        patch("shelfmark.download.outputs.email.send_email_message") as mock_send,
+    ):
+        result = process_email_output(
+            source,
+            task,
+            Event(),
+            lambda status, message: env.statuses.append((status, message)),
+            preserve_source_on_failure=True,
+        )
+
+    assert result == "email://pre-email-1"
+    mock_compose.assert_called_once()
+    mock_send.assert_called_once()
+    before, after = env.runs()
+    assert before["payload"]["phase"] == "pre_transfer"
+    assert after["payload"] is None
