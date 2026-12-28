@@ -255,6 +255,45 @@ class TestLibrarySeries:
             "Jill Smith": {3.0},
         }
 
+    @pytest.mark.parametrize(
+        "authors", list(permutations(("Jane Smith", "J. Smith", "John Smith")))
+    )
+    def test_ambiguous_initial_keeps_its_own_positions(self, authors: tuple[str, ...]) -> None:
+        positions = {"Jane Smith": 1.0, "J. Smith": 2.0, "John Smith": 3.0}
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=positions[author])
+            for author in authors
+        ]
+
+        groups = series_gap.library_series({"ebook": entries})
+
+        assert {g.author: g.positions["ebook"] for g in groups} == {
+            author: {position} for author, position in positions.items()
+        }
+
+    def test_initial_joins_the_only_compatible_full_name(self) -> None:
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=index)
+            for index, author in enumerate(("J. Smith", "Alex Smith", "Jane Smith"), 1)
+        ]
+
+        groups = series_gap.library_series({"ebook": entries})
+
+        assert {g.author: g.positions["ebook"] for g in groups} == {
+            "Jane Smith": {1.0, 3.0},
+            "Alex Smith": {2.0},
+        }
+
+    def test_omitted_middle_initial_groups_across_formats(self) -> None:
+        entries = {
+            "ebook": [_entry("One", author="Ursula K. Le Guin", series="Earthsea", index=1)],
+            "audiobook": [_entry("Two", author="Ursula Le Guin", series="Earthsea", index=2)],
+        }
+
+        (series,) = series_gap.library_series(entries)
+
+        assert series.positions == {"ebook": {1.0}, "audiobook": {2.0}}
+
     def test_an_entry_without_a_series_is_not_a_series(self) -> None:
         assert series_gap.library_series({"ebook": [_entry("Lone Book", series=None)]}) == []
 
@@ -448,6 +487,22 @@ class TestBuildReport:
         assert report["series"][0]["hardcover"]["id"] == 2
         assert hardcover.fetches == [2]
 
+    def test_ambiguous_initial_leaves_the_listing_unresolved(self, libraries, user_db) -> None:
+        authors = ["Jane Smith", "John Smith", "J. Smith"]
+        entries = [_entry("Book", author=author, series="Legacy") for author in authors]
+        libraries.append(_Library("calibre", "ebook", entries))
+        provider = _Hardcover(
+            hits={"Legacy": [{"id": 77, "name": "Legacy", "author_name": "Jane Smith"}]},
+            volumes={77: [_volume(1, "Book", 1, author="Jane Smith", series="Legacy")]},
+        )
+
+        report = series_gap.build_report(user_db, provider)
+
+        rows = {row["author"]: row for row in report["series"]}
+        assert rows["Jane Smith"]["status"] == "ok"
+        assert rows["J. Smith"]["status"] == "unresolved"
+        assert rows["J. Smith"]["hardcover"] is None
+
     @pytest.mark.parametrize(
         ("name", "shelf_author", "series_author", "book_author"),
         [
@@ -531,6 +586,8 @@ class TestBuildReport:
             ("Smith, John", "Jane Smith"),
             ("John Smith", "Smith, Jane"),
             ("J. R. R. Tolkien", "John Michael Reuel Tolkien"),
+            ("Ursula K. Le Guin", "Ursula M. Le Guin"),
+            ("Ursula K. Le Guin", "Kate Le Guin"),
         ],
     )
     def test_book_fallback_rejects_conflicting_given_names(self, author, credited) -> None:
@@ -540,6 +597,31 @@ class TestBuildReport:
 
         assert series_gap.lookup(provider, series).series is None
         assert provider.fetches == []
+
+    @pytest.mark.parametrize("via_books", [False, True])
+    @pytest.mark.parametrize(
+        ("author", "credited"),
+        [
+            ("Ursula K. Le Guin", "Ursula Le Guin"),
+            ("Ursula Le Guin", "Ursula K. Le Guin"),
+        ],
+    )
+    def test_omitted_middle_initial_matches_candidates_and_volumes(
+        self, via_books: bool, author: str, credited: str
+    ) -> None:
+        series = series_gap.LibrarySeries("earthsea", "Earthsea", author)
+        book = _volume(1, "A Wizard of Earthsea", 1, author=credited, series="Earthsea")
+        hit = {"id": 77, "name": "Earthsea", "author_name": credited}
+        provider = _Hardcover(
+            hits={} if via_books else {"Earthsea": [hit]},
+            book_hits=[book] if via_books else [],
+            volumes={77: [book]},
+        )
+
+        listing = series_gap.lookup(provider, series)
+
+        assert listing.series is not None and listing.series.id == 77
+        assert provider.book_searches == (["Earthsea"] if via_books else [])
 
     def test_book_fallback_accepts_compatible_initials_but_checks_the_volumes(self) -> None:
         series = series_gap.LibrarySeries("legacy", "Legacy", "J. R. R. Tolkien")

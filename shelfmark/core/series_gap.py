@@ -94,6 +94,7 @@ class LibrarySeries:
     # even with no positions (the library filed the books without numbering them).
     positions: dict[str, set[float]] = field(default_factory=dict)
     other_credits: set[str] = field(default_factory=set)
+    ambiguous_author: bool = False
 
     def matches_author(self, credited: str) -> bool:
         if not self.author:
@@ -111,7 +112,8 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
 
     Two series with one name by different authors stay apart: merging them would pool both
     authors' positions under one of them and could show a missing volume as owned. An entry
-    whose author is unknown joins the first series of that name.
+    whose author is unknown joins the first series of that name. A credit that fits
+    several authors keeps its own positions.
     """
     # Combine spacing variants first. "Sable Fox" links "SableFox" to "Sable K. Fox"
     # even when the library returns the linking spelling last.
@@ -137,17 +139,24 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
 
     result: list[LibrarySeries] = []
     for by_author in by_name.values():
+        if len(by_author) == 1:
+            result.extend(by_author.values())
+            continue
         groups: list[LibrarySeries] = []
-        for compact_author, series in by_author.items():
-            group = next(
-                (g for g in groups if not series.author or g.matches_author(series.author)),
-                None,
+        # Resolve full names before deciding whether an abbreviation is unambiguous.
+        for series in sorted(by_author.values(), key=_credit_specificity, reverse=True):
+            matches = (
+                [g for g in groups if g.matches_author(series.author)]
+                if series.author
+                else groups[:1]
             )
-            if group is None:
+            if len(matches) != 1:
+                series.ambiguous_author = len(matches) > 1
                 if groups:
-                    series.key += f"|{compact_author}"
+                    series.key += f"|{_author_without_spaces(series.author)}"
                 groups.append(series)
                 continue
+            (group,) = matches
             if series.author:
                 if group.author:
                     group.other_credits.add(series.author)
@@ -240,19 +249,34 @@ def _given_names(author: str, surname: str) -> list[str]:
     return words[:-1]
 
 
+def _credit_specificity(series: LibrarySeries) -> tuple[bool, int, int]:
+    author = series.author or ""
+    given = _given_names(author, author_surname(author) or "")
+    full_first = bool(given and len(given[0]) > 1)
+    return full_first, sum(len(part) > 1 for part in given), len(given)
+
+
+def _name_part_matches(left: str, right: str) -> bool:
+    return left == right or (left[0] == right[0] and min(len(left), len(right)) == 1)
+
+
 def _author_matches(author: str, credited: str) -> bool:
     surname = author_surname(author)
     if surname is None:
         return True
     if surname != author_surname(credited):
         return False
-    # Compare the names both credits supply, allowing initials and omitted middle names.
-    return all(
-        left == right or (left[0] == right[0] and min(len(left), len(right)) == 1)
-        for left, right in zip(
-            _given_names(author, surname), _given_names(credited, surname), strict=False
-        )
-    )
+    left = _given_names(author, surname)
+    right = _given_names(credited, surname)
+    if not left or not right:
+        return True
+    if not _name_part_matches(left[0], right[0]):
+        return False
+    # The shorter credit may omit middle names, but its remaining parts must match in order.
+    if len(left) > len(right):
+        left, right = right, left
+    remaining = iter(right[1:])
+    return all(any(_name_part_matches(part, other) for other in remaining) for part in left[1:])
 
 
 def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
@@ -383,6 +407,8 @@ def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookM
 
 def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listing:
     """Hardcover's listing for ``series``, from the cache or (when ``fetch``) Hardcover."""
+    if series.ambiguous_author:
+        return Listing(message=f"'{series.author}' matches multiple authors for this series")
     cache = get_metadata_cache()
     resolution_key = _resolution_key(series)
     resolution = cache.get(resolution_key)
