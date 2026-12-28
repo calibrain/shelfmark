@@ -261,6 +261,9 @@ def get_download_source_missing_mirror_reason(source_id: str) -> str | None:
     if not label:
         return None
 
+    if label == "Anna's Archive" and not is_aa_enabled():
+        return "Switch on Use Anna's Archive in Mirrors"
+
     return f"Add at least one {label} mirror in Mirrors"
 
 

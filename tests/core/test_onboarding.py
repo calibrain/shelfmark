@@ -78,8 +78,12 @@ def test_get_onboarding_config_uses_release_source_settings_pages():
 
 
 def test_save_onboarding_settings_enables_selected_release_sources(monkeypatch):
+    """Each value is saved to its own tab, and the saved mirrors are put to use."""
     import shelfmark.core.config as app_config
     import shelfmark.core.onboarding as onboarding
+
+    applied: list[bool] = []
+    monkeypatch.setattr(onboarding, "_apply_mirrors_after_onboarding", lambda: applied.append(True))
 
     save_calls: list[tuple[str, dict[str, object]]] = []
 
@@ -121,6 +125,7 @@ def test_save_onboarding_settings_enables_selected_release_sources(monkeypatch):
         for payload in grouped_calls["mirrors"]
     )
     assert any(payload.get("AA_ENABLED") is True for payload in grouped_calls["mirrors"])
+    assert applied == [True]
     assert any(
         payload.get("PROWLARR_ENABLED") is True for payload in grouped_calls["prowlarr_config"]
     )
