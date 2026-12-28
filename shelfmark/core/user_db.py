@@ -524,8 +524,13 @@ class UserDB:
             conn = self._connect()
             try:
                 # Verify user exists
-                if not self._get_user_by_id(conn, user_id):
+                current = self._get_user_by_id(conn, user_id)
+                if not current:
                     msg = f"User {user_id} not found"
+                    raise ValueError(msg)
+                if kwargs.get("password_hash") and current["oidc_subject"]:
+                    # The account was linked while the request was being handled.
+                    msg = "Cannot set a password on an account linked to OIDC"
                     raise ValueError(msg)
                 for column, value in kwargs.items():
                     conn.execute(self._USER_UPDATE_STATEMENTS[column], (value, user_id))

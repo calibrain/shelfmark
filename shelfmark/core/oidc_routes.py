@@ -29,6 +29,7 @@ from shelfmark.download.network import NetworkRules
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
+    from shelfmark.api.websocket import WebSocketManager
     from shelfmark.core.user_db import UserDB
 
 logger = setup_logger(__name__)
@@ -232,7 +233,9 @@ def _get_oidc_client() -> tuple[Any, dict[str, Any]]:
     }
 
 
-def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
+def register_oidc_routes(
+    app: Flask, user_db: UserDB, ws_manager: WebSocketManager | None = None
+) -> None:
     """Register OIDC authentication routes on the Flask app."""
     oauth.init_app(app)
 
@@ -345,6 +348,7 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                     "email-based account linking",
                     user_info["email"],
                 )
+            known_subject = user_db.get_user(oidc_subject=user_info["oidc_subject"])
             user = provision_oidc_user(
                 user_db,
                 user_info,
@@ -358,6 +362,10 @@ def register_oidc_routes(app: Flask, user_db: UserDB) -> None:
                     user_info["username"],
                 )
                 return redirect(_login_error_url("Account not found. Contact your administrator."))
+
+            if ws_manager is not None and known_subject is None and not user["password_hash"]:
+                # Linking ended the account's sessions, unless it is an admin who kept theirs.
+                ws_manager.disconnect_user(user["id"])
 
             session["user_id"] = user["username"]
             session["is_admin"] = user.get("role") == "admin"

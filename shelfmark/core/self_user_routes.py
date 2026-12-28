@@ -575,8 +575,9 @@ def register_self_user_routes(
         updated = user_db.get_user(user_id=user_id)
         if not updated:
             return jsonify({"error": "User not found"}), 404
-        if password_hash is not None:
-            # The new password signed out every other session; this one stays signed in.
+        if password_hash is not None and updated["password_hash"] == password_hash:
+            # The new password signed out every other session; this one stays signed in, unless
+            # an OIDC login has linked the account and cleared the password since.
             stamp_session_nonce(session, updated)
 
         result = _serialize_self_user(updated, g.auth_mode)

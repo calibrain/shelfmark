@@ -307,6 +307,12 @@ def upsert_external_user(
         subject=subject,
     )
     if matched is not None:
+        old_role = _normalize_role(matched.get("role"))
+        stays_admin = old_role == "admin" and updates.get("role", old_role) == "admin"
+        if subject_field and match_reason == "unique_email_match" and not stays_admin:
+            # Local users can set their own email to anyone's, so drop the old password, which
+            # also ends open sessions. Admins keep theirs: it is the way in if OIDC breaks.
+            updates["password_hash"] = None
         user_db.update_user(matched["id"], **updates)
         mapped = user_db.get_user(user_id=matched["id"]) or matched
         logger.info(

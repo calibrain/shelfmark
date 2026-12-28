@@ -336,6 +336,42 @@ class TestProvisionOIDCUser:
         assert user["auth_source"] == "oidc"
         assert user["email"] == "shared@example.com"
 
+    @pytest.mark.parametrize(
+        ("role", "is_admin", "keeps_access"),
+        [
+            ("user", True, False),
+            ("admin", False, False),
+            ("admin", True, True),
+            ("admin", None, True),
+        ],
+    )
+    def test_linking_by_email_ends_local_access_unless_still_admin(
+        self, user_db, role, is_admin, keeps_access
+    ):
+        """Whoever set this email on a local account may not be its owner."""
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        local = user_db.create_user(
+            username="mallory", email="boss@example.com", password_hash="hash", role=role
+        )
+        claims = {"oidc_subject": "sub-b", "username": "boss", "email": "boss@example.com"}
+
+        user = provision_oidc_user(user_db, claims, is_admin=is_admin, allow_email_link=True)
+
+        assert user["id"] == local["id"]
+        assert (user["password_hash"] == "hash") is keeps_access
+        assert (user["session_nonce"] == local["session_nonce"]) is keeps_access
+
+    def test_later_logins_keep_the_users_sessions(self, user_db):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"oidc_subject": "sub-a", "username": "alice", "email": "alice@example.com"}
+        first = provision_oidc_user(user_db, claims, allow_email_link=True)
+
+        again = provision_oidc_user(user_db, claims, allow_email_link=True)
+
+        assert again["session_nonce"] == first["session_nonce"]
+
     def test_provision_does_not_link_by_email_when_disabled(self, user_db):
         """When allow_email_link=False (default), don't link by email."""
         from shelfmark.core.oidc_auth import provision_oidc_user
