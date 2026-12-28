@@ -7,11 +7,10 @@ that series at the same position), requested (a request exists in any status), o
 missing. Chosen missing volumes are requested through the path shelf sync uses, so
 automatic downloads, dedup and request policy apply unchanged.
 
-Hardcover answers live in the metadata cache for a day. The report searches for each
-library series, falling back to book search if no series hit checks out. Each build runs
-under a time budget and reports the series it did not get to as pending; the caller asks
-again until nothing is pending. The Hardcover provider's own pacing and 429 back-off
-apply to every call made here.
+Successful Hardcover listings live in the metadata cache for a day. The report searches
+for each library series, falling back to book search if no series hit checks out. When
+the lookup budget runs out, the next poll resumes at the first unfinished candidate.
+The Hardcover provider's own pacing and 429 back-off apply to every call made here.
 """
 
 from __future__ import annotations
@@ -48,6 +47,8 @@ BUILD_BUDGET_SECONDS = 20.0
 MAX_REQUEST_ITEMS = 200
 _MAX_VOLUMES = 500
 _CACHE_PREFIX = "series-gap:"
+_PROGRESS_KEY = f"{_CACHE_PREFIX}in-progress"
+_PROGRESS_TTL = 300  # Discard abandoned polls after five minutes.
 # Words naming the packaging rather than the series: "Dune Series" and "Dune" are one.
 _SERIES_NOISE = frozenset({"series", "the", "a", "an"})
 # A bracketed tail on a library series name ("The Vampire Chronicles (Frank Muller)") is the
@@ -142,29 +143,36 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
         if len(by_author) == 1:
             result.extend(by_author.values())
             continue
-        groups: list[LibrarySeries] = []
-        # Resolve full names before deciding whether an abbreviation is unambiguous.
-        for series in sorted(by_author.values(), key=_credit_specificity, reverse=True):
-            matches = (
-                [g for g in groups if g.matches_author(series.author)]
-                if series.author
-                else groups[:1]
-            )
-            if len(matches) != 1:
-                series.ambiguous_author = len(matches) > 1
+        # Compare the original credits before pooling anything. A name matching two
+        # incompatible spellings cannot safely be assigned to either one.
+        unknown = by_author.pop("", None)
+        named = {s.author: s for s in by_author.values() if s.author}
+        matches = {
+            name: frozenset(other for other in named if _author_matches(name, other))
+            if author_surname(name)
+            else frozenset({name})
+            for name in named
+        }
+        groups: dict[frozenset[str], LibrarySeries] = {}
+        # Only credits with identical sets of compatible names can share positions.
+        for author in sorted(named, key=_credit_specificity, reverse=True):
+            series = named[author]
+            peers = matches[author]
+            group = groups.get(peers)
+            if group is None:
+                series.ambiguous_author = any(not peers.issubset(matches[name]) for name in peers)
                 if groups:
-                    series.key += f"|{_author_without_spaces(series.author)}"
-                groups.append(series)
+                    series.key += f"|{_author_without_spaces(author)}"
+                groups[peers] = series
                 continue
-            (group,) = matches
-            if series.author:
-                if group.author:
-                    group.other_credits.add(series.author)
-                else:
-                    group.author = series.author
+            group.other_credits.add(author)
             for content_type, positions in series.positions.items():
                 group.positions.setdefault(content_type, set()).update(positions)
-        result.extend(groups)
+        if unknown:
+            first = next(iter(groups.values()))
+            for content_type, positions in unknown.positions.items():
+                first.positions.setdefault(content_type, set()).update(positions)
+        result.extend(groups.values())
     return sorted(result, key=lambda series: (series.name.casefold(), series.key))
 
 
@@ -203,8 +211,9 @@ def hardcover_provider() -> Any | None:
 
 
 def clear_cache() -> int:
-    """Forget every cached Hardcover answer; returns how many entries were dropped."""
-    return get_metadata_cache().invalidate_prefix(_CACHE_PREFIX)
+    """Forget series-gap answers and any unfinished report, including a build in flight."""
+    with _build_lock:
+        return get_metadata_cache().invalidate_prefix(_CACHE_PREFIX)
 
 
 def _resolution_key(series: LibrarySeries) -> str:
@@ -249,8 +258,7 @@ def _given_names(author: str, surname: str) -> list[str]:
     return words[:-1]
 
 
-def _credit_specificity(series: LibrarySeries) -> tuple[bool, int, int]:
-    author = series.author or ""
+def _credit_specificity(author: str) -> tuple[bool, int, int]:
     given = _given_names(author, author_surname(author) or "")
     full_first = bool(given and len(given[0]) > 1)
     return full_first, sum(len(part) > 1 for part in given), len(given)
@@ -279,7 +287,7 @@ def _author_matches(author: str, credited: str) -> bool:
     return all(any(_name_part_matches(part, other) for other in remaining) for part in left[1:])
 
 
-def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
+def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]] | None:
     """Hardcover's series that could be this one, best first, as ``{"id", "name"}`` dicts.
 
     A name that matches exactly (packaging words and a bracketed narrator aside) comes before
@@ -302,11 +310,13 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
         fields=SERIES_SEARCH_FIELDS,
         weights=SERIES_SEARCH_WEIGHTS,
     )
+    if hits is None:
+        return None
     wanted = _series_keys(series.name) | {series.key}
     bare_words = set(tokens(_BRACKETED.sub("", series.name)))
     exact: list[tuple[int, dict[str, Any]]] = []
     partial: list[tuple[int, dict[str, Any]]] = []
-    for hit in hits or []:
+    for hit in hits:
         document = _hit_document(hit)
         if document is None:
             continue
@@ -332,7 +342,7 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
     return [candidate for _weight, candidate in ranked]
 
 
-def _search_series_from_books(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
+def _search_series_from_books(provider: Any, series: LibrarySeries) -> list[dict[str, Any]] | None:
     """Find series IDs from books when Hardcover's series search misses the match."""
     from shelfmark.metadata_providers import MetadataSearchOptions
 
@@ -342,7 +352,10 @@ def _search_series_from_books(provider: Any, series: LibrarySeries) -> list[dict
     wanted = _series_keys(series.name)
     candidates: dict[int, dict[str, Any]] = {}
     # shortcut: one page of book hits; widen the search if canonical series are still missed.
-    for book in provider.search(MetadataSearchOptions(query=query, limit=10)):
+    result = provider._search_books(MetadataSearchOptions(query=query, limit=10))
+    if result is None:
+        return None
+    for book in result.books:
         series_id = _int(book.series_id)
         if series_id < 1 or not book.series_name or series_key(book.series_name) not in wanted:
             continue
@@ -405,7 +418,22 @@ def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookM
     return volumes
 
 
-def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listing:
+@dataclass
+class _LookupProgress:
+    """Responses already received for a lookup interrupted by the report deadline."""
+
+    searches: list[list[dict[str, Any]] | None] = field(default_factory=list)
+    volumes: dict[int, list[BookMetadata]] = field(default_factory=dict)
+
+
+def lookup(
+    provider: Any,
+    series: LibrarySeries,
+    *,
+    fetch: bool = True,
+    progress: _LookupProgress | None = None,
+    in_budget: Callable[[], bool] = lambda: True,
+) -> Listing:
     """Hardcover's listing for ``series``, from the cache or (when ``fetch``) Hardcover."""
     if series.ambiguous_author:
         return Listing(message=f"'{series.author}' matches multiple authors for this series")
@@ -415,18 +443,32 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
     if not isinstance(resolution, dict):
         if not fetch:
             return Listing(pending=True)
+        progress = progress or _LookupProgress()
         empty_message: str | None = None
         refused: str | None = None
-        tried: set[int] = set()
-        for search in (_search_series, _search_series_from_books):
-            candidates = [
-                candidate for candidate in search(provider, series) if candidate["id"] not in tried
-            ]
-            for found in candidates[:MAX_CANDIDATES]:
+        seen: set[int] = set()
+        for index, search in enumerate((_search_series, _search_series_from_books)):
+            if index == len(progress.searches):
+                if not in_budget():
+                    return Listing(pending=True)
+                progress.searches.append(search(provider, series))
+            tried = 0
+            for found in progress.searches[index] or []:
                 series_id = found["id"]
+                if series_id in seen:
+                    continue
+                if tried == MAX_CANDIDATES:
+                    break
+                seen.add(series_id)
+                tried += 1
                 name = found["name"]
-                tried.add(series_id)
-                volumes = _cached_volumes(provider, series_id, fetch=True) or []
+                if series_id not in progress.volumes:
+                    if not in_budget():
+                        return Listing(pending=True)
+                    progress.volumes[series_id] = (
+                        _cached_volumes(provider, series_id, fetch=True) or []
+                    )
+                volumes = progress.volumes[series_id]
                 if not volumes:
                     empty_message = (
                         empty_message or f"Hardcover listed no released volumes for '{name}'"
@@ -445,6 +487,8 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
         # A rejected candidate does not rule out one whose volumes could not be fetched.
         if empty_message is not None:
             return Listing(message=refused or empty_message)
+        if None in progress.searches:
+            return Listing(message="Hardcover lookup failed")
         message = refused or "Not found on Hardcover"
         cache.set(resolution_key, {"id": None, "message": message}, UNRESOLVED_CACHE_TTL)
         return Listing(message=message)
@@ -452,7 +496,7 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
     series_id = _int(resolution.get("id"))
     if series_id < 1:
         return Listing(message=str(resolution.get("message") or "Not found on Hardcover"))
-    volumes = _cached_volumes(provider, series_id, fetch=fetch)
+    volumes = _cached_volumes(provider, series_id, fetch=fetch and in_budget())
     if volumes is None:
         return Listing(pending=True)
     name = str(resolution.get("name") or "")
@@ -640,21 +684,51 @@ def build_report(
     if not entries_by_type:
         return {"formats": [], "series": [], "pending": 0, "generated_at": generated_at}
     requested = requested_index(user_db)
-    deadline = clock() + budget_seconds
-    rows: list[dict[str, Any]] = []
+    collected = library_series(entries_by_type)
+    listings: list[Listing] = []
     pending = 0
     with _build_lock:
-        for series in library_series(entries_by_type):
+        cache = get_metadata_cache()
+        deadline = clock() + budget_seconds
+
+        def in_budget() -> bool:
+            return clock() < deadline
+
+        # Keep completed answers (including transient failures) only for this pass.
+        # The next fresh report must be able to retry every empty response.
+        previous = cache.get(_PROGRESS_KEY)
+        progress: dict[str, Listing | _LookupProgress] = {}
+        for series in collected:
+            if series.ambiguous_author:
+                listings.append(lookup(provider, series, fetch=False))
+                continue
+            key = _resolution_key(series)
+            saved = previous.get(key) if isinstance(previous, dict) else None
+            if isinstance(saved, Listing):
+                progress[key] = saved
+                listings.append(saved)
+                continue
+            partial = saved if isinstance(saved, _LookupProgress) else _LookupProgress()
             try:
-                listing = lookup(provider, series, fetch=clock() < deadline)
+                listing = lookup(provider, series, progress=partial, in_budget=in_budget)
             except Exception as exc:  # noqa: BLE001 - one series failing must not hide the rest
                 logger.warning("series-gap: Hardcover lookup failed for '%s': %s", series.name, exc)
                 listing = Listing(message="Hardcover lookup failed")
             if listing.pending:
                 pending += 1
-            rows.append(
-                _series_row(series, listing, entries_by_type=entries_by_type, requested=requested)
-            )
+                if partial.searches:
+                    progress[key] = partial
+            else:
+                progress[key] = listing
+            listings.append(listing)
+        if pending:
+            cache.set(_PROGRESS_KEY, progress, _PROGRESS_TTL)
+        else:
+            cache.invalidate(_PROGRESS_KEY)
+    rows = [
+        _series_row(series, listing, entries_by_type=entries_by_type, requested=requested)
+        for series, listing in zip(collected, listings, strict=True)
+    ]
     return {
         "formats": list(entries_by_type),
         "series": rows,

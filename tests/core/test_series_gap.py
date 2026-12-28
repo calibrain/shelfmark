@@ -13,7 +13,8 @@ from shelfmark.core.cache import get_metadata_cache
 from shelfmark.core.library_providers import LibraryEntry
 from shelfmark.core.text_match import tokens
 from shelfmark.core.user_db import UserDB
-from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions
+from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions, SearchResult
+from shelfmark.metadata_providers.hardcover import HardcoverProvider
 
 pytestmark = pytest.mark.usefixtures("fake_app_config")
 
@@ -97,9 +98,9 @@ class _Hardcover:
         self.searches.append(query)
         return [{"document": document} for document in self.hits.get(query, [])]
 
-    def search(self, options: MetadataSearchOptions) -> list[BookMetadata]:
+    def _search_books(self, options: MetadataSearchOptions) -> SearchResult:
         self.book_searches.append(options.query)
-        return self.book_hits
+        return SearchResult(books=self.book_hits)
 
     def _fetch_series_books_by_id(
         self, series_id: int, page: int, limit: int, **_kwargs: Any
@@ -270,6 +271,25 @@ class TestLibrarySeries:
         assert {g.author: g.positions["ebook"] for g in groups} == {
             author: {position} for author, position in positions.items()
         }
+
+    @pytest.mark.parametrize(
+        "authors",
+        list(permutations(("John Adam Brian Smith", "John Adam Smith", "John Brian Smith"))),
+    )
+    def test_overlapping_middle_names_do_not_pool_positions(self, authors: tuple[str, ...]) -> None:
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=index)
+            for index, author in enumerate(authors, 1)
+        ]
+
+        groups = series_gap.library_series({"ebook": entries[:2], "audiobook": entries[2:]})
+
+        assert {g.author: g.positions for g in groups} == {
+            authors[0]: {"ebook": {1.0}},
+            authors[1]: {"ebook": {2.0}},
+            authors[2]: {"audiobook": {3.0}},
+        }
+        assert [g.author for g in groups if g.ambiguous_author] == ["John Adam Brian Smith"]
 
     def test_initial_joins_the_only_compatible_full_name(self) -> None:
         entries = [
@@ -453,10 +473,8 @@ class TestBuildReport:
             hits={DCC: [{"id": 77, "name": DCC}], "Other": [{"id": 9, "name": "Other"}]}
         )
         hardcover.volumes[9] = [_volume(90, "Other Book", 1, series="Other")]
-        ticks = iter([0.0, 0.0, 5.0])  # start, first series (in budget), second (over)
-
         report = series_gap.build_report(
-            user_db, hardcover, budget_seconds=1.0, clock=lambda: next(ticks)
+            user_db, hardcover, budget_seconds=1.0, clock=lambda: 5.0 if hardcover.fetches else 0.0
         )
 
         assert report["pending"] == 1
@@ -471,6 +489,95 @@ class TestBuildReport:
 
         assert report["pending"] == 0
         assert hardcover.searches == [DCC, "Other"]
+
+    @pytest.mark.parametrize("budget", [1, 4, series_gap.BUILD_BUDGET_SECONDS])
+    def test_empty_candidates_do_not_starve_later_series(
+        self, libraries, user_db, fake_app_config, budget: float
+    ) -> None:
+        fake_app_config.values["METADATA_CACHE_ENABLED"] = False
+        entries = [_entry(name, series=name) for name in ("Alpha", "Beta", "Zeta")]
+        libraries.append(_Library("calibre", "ebook", entries))
+        provider = _Hardcover(
+            hits={
+                "Alpha": [{"id": i, "name": "Alpha"} for i in range(1, 5)],
+                "Beta": [{"id": 9, "name": "Beta"}],
+                "Zeta": [{"id": 10, "name": "Zeta"}],
+            },
+            book_hits=[_volume(i, "Book", 1, series="Alpha", series_id=i) for i in range(5, 9)],
+            volumes={10: [_volume(10, "Zeta", 1, series="Zeta", series_id=10)]},
+        )
+
+        def clock() -> float:
+            return (
+                len(provider.searches) + len(provider.book_searches) + 2.5 * len(provider.fetches)
+            )
+
+        for _ in range(15):  # At worst, one poll per search or volume fetch.
+            start = clock()
+            report = series_gap.build_report(user_db, provider, budget_seconds=budget, clock=clock)
+            # Only the in-flight call can overrun the budget.
+            assert clock() - start < budget + 2.5
+            if not report["pending"]:
+                break
+
+        assert report["pending"] == 0
+        assert [(row["name"], row["status"]) for row in report["series"]] == [
+            ("Alpha", "unresolved"),
+            ("Beta", "unresolved"),
+            ("Zeta", "ok"),
+        ]
+        assert provider.fetches == list(range(1, 11))
+        assert provider.searches == ["Alpha", "Beta", "Zeta"]
+        assert provider.book_searches == ["Alpha", "Beta"]
+
+        # A new report retries transient empty answers immediately.
+        provider.volumes[1] = [_volume(1, "Alpha", 1, series="Alpha", series_id=1)]
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "ok"
+
+    def test_refresh_discards_an_interrupted_lookup(self, libraries, user_db) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC)]))
+        provider = _Hardcover(hits={DCC: [{"id": 1, "name": DCC}]})
+        report = series_gap.build_report(
+            user_db, provider, budget_seconds=1, clock=lambda: len(provider.searches)
+        )
+        assert report["pending"] == 1
+        assert provider.fetches == []
+
+        series_gap.clear_cache()
+        provider.hits[DCC] = [{"id": 77, "name": DCC}]
+        (row,) = series_gap.build_report(user_db, provider)["series"]
+
+        assert row["status"] == "ok"
+        assert provider.fetches == [77]
+
+    def test_repeated_series_ids_do_not_use_up_the_candidate_limit(self) -> None:
+        provider = _Hardcover(hits={DCC: [{"id": 1, "name": DCC}] * 4 + [{"id": 77, "name": DCC}]})
+        series = series_gap.LibrarySeries("dcc", DCC, AUTHOR)
+
+        assert series_gap.lookup(provider, series).series is not None
+        assert provider.fetches == [1, 77]
+
+    def test_rebuilding_completed_rows_does_not_consume_the_next_lookup_budget(
+        self, libraries, user_db, monkeypatch
+    ) -> None:
+        entries = [_entry(name, series=name) for name in ("Alpha", "Beta")]
+        libraries.append(_Library("calibre", "ebook", entries))
+        provider = _Hardcover(hits={})
+        render = series_gap._series_row
+        elapsed = 0
+
+        def slow_row(*args, **kwargs):
+            nonlocal elapsed
+            elapsed += 2
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(series_gap, "_series_row", slow_row)
+        for _ in range(2):
+            report = series_gap.build_report(
+                user_db, provider, budget_seconds=1, clock=lambda: elapsed
+            )
+        assert report["pending"] == 0
+        assert provider.searches == ["Alpha", "Beta"]
 
     def test_a_series_credited_to_another_author_is_not_taken(self, libraries, user_db) -> None:
         libraries.append(_Library("calibre", "ebook", [_entry("Legacy", series="Legacy")]))
@@ -762,6 +869,74 @@ class TestBuildReport:
 
         series_gap.build_report(user_db, hardcover)
         assert hardcover.fetches == [77, 77]
+
+    @pytest.mark.parametrize("failed", [True, False])
+    def test_hardcover_row_cache_distinguishes_failure_from_empty_series(
+        self, libraries, user_db, monkeypatch, fake_app_config, failed: bool
+    ) -> None:
+        fake_app_config.values["METADATA_CACHE_ENABLED"] = True
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC, index=1)]))
+        provider = HardcoverProvider(api_key="test-token")
+        calls = []
+
+        def query(_query, variables):
+            calls.append(variables["seriesId"])
+            if len(calls) == 1:
+                return None if failed else {"series": [{"name": DCC, "book_series": []}]}
+            book = {
+                "id": 1,
+                "title": DCC,
+                "release_date": "2020-01-01",
+                "cached_contributors": [{"name": AUTHOR}],
+            }
+            return {"series": [{"name": DCC, "book_series": [{"position": 1, "book": book}]}]}
+
+        def search(_query, variables):
+            hits = [{"id": 77, "name": DCC}] if variables.get("queryType") == "Series" else []
+            return {"search": {"results": {"hits": hits}}}
+
+        monkeypatch.setattr(provider, "_execute_query", query)
+        monkeypatch.setattr(provider, "_execute_search_query", search)
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "unresolved"
+
+        (row,) = series_gap.build_report(user_db, provider)["series"]
+
+        assert calls == ([77, 77] if failed else [77])
+        assert row["status"] == ("ok" if failed else "unresolved")
+
+    @pytest.mark.parametrize("failed_search", ["Series", "Book"])
+    def test_transient_search_failure_does_not_cache_a_miss(
+        self, libraries, user_db, monkeypatch, failed_search: str
+    ) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC, index=1)]))
+        provider = HardcoverProvider(api_key="test-token")
+        attempts = 0
+
+        def search(_query, variables):
+            nonlocal attempts
+            if variables.get("queryType", "Book") != failed_search:
+                return {"search": {"results": {"hits": []}}}
+            attempts += 1
+            if attempts == 1:
+                return None
+            hit = {"id": 77, "name": DCC}
+            if failed_search == "Book":
+                hit = {
+                    "id": 1,
+                    "title": DCC,
+                    "author_names": [AUTHOR],
+                    "featured_series": {"position": 1, "series": hit},
+                }
+            return {"search": {"results": {"hits": [hit]}}}
+
+        monkeypatch.setattr(provider, "_execute_search_query", search)
+        monkeypatch.setattr(
+            provider, "_fetch_series_books_by_id", _Hardcover()._fetch_series_books_by_id
+        )
+
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "unresolved"
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "ok"
+        assert attempts == 2
 
     def test_a_rejected_fallback_does_not_hide_a_series_after_an_empty_fetch(
         self, libraries, user_db

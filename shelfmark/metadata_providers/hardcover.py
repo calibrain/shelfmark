@@ -1444,7 +1444,7 @@ class HardcoverProvider(MetadataProvider):
         sort: str | None,
         fields: str | None,
         weights: str | None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]] | None:
         """Run a Hardcover search request for field-level typeahead options."""
         normalized_query = _normalize_search_text(query)
         if not self.api_key or len(normalized_query) < HARDCOVER_MIN_TYPEAHEAD_QUERY_LENGTH:
@@ -1463,7 +1463,7 @@ class HardcoverProvider(MetadataProvider):
             },
         )
         if not result:
-            return []
+            return None
 
         hits, _found_count = _extract_typesense_hits(result)
         return hits
@@ -1480,7 +1480,7 @@ class HardcoverProvider(MetadataProvider):
         )
 
         author_ids: list[int] = []
-        for hit in author_hits:
+        for hit in author_hits or []:
             item = _unwrap_hit_document(hit)
             if item is None:
                 continue
@@ -1526,7 +1526,7 @@ class HardcoverProvider(MetadataProvider):
         options: list[dict[str, str]] = []
         seen_labels: set[str] = set()
 
-        for hit in hits:
+        for hit in hits or []:
             item = _unwrap_hit_document(hit)
             if item is None:
                 continue
@@ -1567,7 +1567,7 @@ class HardcoverProvider(MetadataProvider):
         options: list[dict[str, str]] = []
         seen_labels: set[str] = set()
 
-        for hit in hits:
+        for hit in hits or []:
             item = _unwrap_hit_document(hit)
             if item is None:
                 continue
@@ -1636,7 +1636,7 @@ class HardcoverProvider(MetadataProvider):
             )
 
         author_series = author_future.result()
-        hits = series_future.result()
+        hits = series_future.result() or []
         options: list[dict[str, str]] = []
         seen_values: set[str] = set()
 
@@ -1748,22 +1748,20 @@ class HardcoverProvider(MetadataProvider):
         *,
         exclude_compilations: bool,
         exclude_unreleased: bool,
-    ) -> dict[str, Any]:
-        """Fetch and process all books for a series (cached independently of page)."""
-        empty: dict[str, Any] = {"rows": [], "series_name": "", "total": 0}
+    ) -> dict[str, Any] | None:
+        """Cache rows across pages, but leave failed queries retryable."""
         if not self.api_key:
-            return empty
+            return None
 
         result = self._execute_query(
             SERIES_BOOKS_BY_ID_QUERY,
             {"seriesId": series_id},
         )
-        if not result:
-            return empty
-
-        series_items = result.get("series", [])
-        if not isinstance(series_items, list) or not series_items:
-            return empty
+        if not result or not isinstance(result.get("series"), list):
+            return None
+        series_items = result["series"]
+        if not series_items:
+            return {"rows": [], "series_name": "", "total": 0}
 
         series_data = series_items[0] if isinstance(series_items[0], dict) else {}
         series_name = (
@@ -1831,6 +1829,8 @@ class HardcoverProvider(MetadataProvider):
             exclude_compilations=exclude_compilations,
             exclude_unreleased=exclude_unreleased,
         )
+        if cached is None:
+            return SearchResult(books=[], page=page)
         ordered_rows = cached["rows"]
         series_name = cached["series_name"]
         total_found = cached["total"]
@@ -2598,6 +2598,10 @@ class HardcoverProvider(MetadataProvider):
             books = [result] if result else []
             return SearchResult(books=books, page=1, total_found=len(books), has_more=False)
 
+        return self._search_books(options) or SearchResult(books=[], page=options.page)
+
+    def _search_books(self, options: MetadataSearchOptions) -> SearchResult | None:
+        """Keep a failed query distinct from a successful search with no books."""
         # Build cache key from options (include fields and settings for cache differentiation)
         fields_key = ":".join(f"{k}={v}" for k, v in sorted(options.fields.items()))
         exclude_compilations = coerce_bool(
@@ -2612,7 +2616,7 @@ class HardcoverProvider(MetadataProvider):
         return self._search_cached(cache_key, options)
 
     @cacheable(ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:search")
-    def _search_cached(self, cache_key: str, options: MetadataSearchOptions) -> SearchResult:
+    def _search_cached(self, cache_key: str, options: MetadataSearchOptions) -> SearchResult | None:
         """Return cached Hardcover search results."""
         # Determine query and fields based on custom search fields
         # Note: Hardcover API requires 'weights' when using 'fields' parameter
@@ -2662,7 +2666,7 @@ class HardcoverProvider(MetadataProvider):
             result = self._execute_search_query(graphql_query, variables)
             if not result:
                 logger.debug("Hardcover search: No result from API")
-                return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+                return None
 
             # Extract hits from Typesense response
             hits, found_count = _extract_typesense_hits(result)
@@ -2711,7 +2715,7 @@ class HardcoverProvider(MetadataProvider):
 
         except AttributeError, KeyError, TypeError, ValueError:
             logger.exception("Hardcover search error")
-            return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+            return None
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="hardcover:book")
     def get_book(self, book_id: str) -> BookMetadata | None:
