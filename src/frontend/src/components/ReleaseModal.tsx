@@ -859,9 +859,13 @@ const ReleaseModalSession = ({
   }, []);
 
   const handleDismissTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const wasDraggingVertically = dismissAxisRef.current === 'y';
     dismissAxisRef.current = 'none';
     dismissStartedInHeaderRef.current = false;
     suppressDismissClickRef.current = false;
+    if (wasDraggingVertically && !dismissClosingRef.current) {
+      resetDismissSwipe(true);
+    }
     if (!isMobile || dismissClosingRef.current || event.touches.length !== 1) {
       dismissSwipeRef.current = null;
       return;
@@ -1015,6 +1019,14 @@ const ReleaseModalSession = ({
   }, [activeTab, contentTab, releasesBySource]);
 
   const dialogFocus = useDialogFocus();
+  const dialogFocusRef = dialogFocus.ref;
+  const setModalSurfaceRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      modalSurfaceRef.current = element;
+      return dialogFocusRef(element);
+    },
+    [dialogFocusRef],
+  );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bookSummaryRef = useRef<HTMLDivElement>(null);
   const showHeaderThumb = useHeaderThumbOnScroll({ scrollContainerRef, bookSummaryRef });
@@ -1806,8 +1818,8 @@ const ReleaseModalSession = ({
         aria-label="Close release modal"
       />
       <div
-        {...dialogFocus}
-        ref={modalSurfaceRef}
+        ref={setModalSurfaceRef}
+        tabIndex={dialogFocus.tabIndex}
         data-release-modal-surface
         onTouchStart={handleDismissTouchStart}
         onTouchMove={handleDismissTouchMove}
@@ -2655,7 +2667,7 @@ const ReleaseModalSession = ({
                         };
                         return (
                           <div
-                            className={`space-y-2 p-2 ${sourceControlsLocked ? 'pointer-events-none opacity-60' : ''}`}
+                            className={`max-h-[min(70dvh,32rem)] space-y-2 overflow-y-auto overscroll-contain p-2 ${sourceControlsLocked ? 'pointer-events-none opacity-60' : ''}`}
                             aria-disabled={sourceControlsLocked}
                           >
                             {columnConfig.supported_filters?.includes('format') &&

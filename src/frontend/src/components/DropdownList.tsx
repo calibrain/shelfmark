@@ -174,7 +174,11 @@ export const DropdownList = ({
                             viewBox="0 0 24 24"
                             strokeWidth="3"
                           >
-                            <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="m4.5 12.75 6 6 9-13.5"
+                            />
                           </svg>
                         )}
                       </span>
@@ -197,7 +201,11 @@ export const DropdownList = ({
                         strokeWidth="2"
                         aria-hidden="true"
                       >
-                        <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="m4.5 12.75 6 6 9-13.5"
+                        />
                       </svg>
                     )}
                   </button>
@@ -229,7 +237,7 @@ const normalizeValue = (
     return value.length ? [value[0]] : [];
   }
 
-  if (typeof value === 'string' && value) {
+  if (typeof value === 'string') {
     return [value];
   }
 

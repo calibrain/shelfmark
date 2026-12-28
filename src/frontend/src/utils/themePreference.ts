@@ -95,6 +95,7 @@ export function getStoredThemePreference(): ThemePreference {
 }
 
 let themeTransitionTimer: number | undefined;
+let desiredEffectiveTheme: EffectiveTheme | null = null;
 
 function shouldAnimateThemeChange(): boolean {
   try {
@@ -116,6 +117,10 @@ function startThemeTransition(): void {
   }, 760);
 }
 
+type ViewTransitionDocument = Document & {
+  startViewTransition?: (callback: () => void) => { finished: Promise<void> };
+};
+
 export function applyThemePreference(theme: string): EffectiveTheme {
   const effectiveTheme = resolveEffectiveTheme(
     normalizeThemePreference(theme),
@@ -123,17 +128,36 @@ export function applyThemePreference(theme: string): EffectiveTheme {
   );
   const root = document.documentElement;
   const previousTheme = root.getAttribute('data-theme');
-  if (
-    previousTheme !== null &&
-    previousTheme !== effectiveTheme &&
+  const baselineTheme = desiredEffectiveTheme ?? previousTheme;
+  const shouldAnimate =
+    baselineTheme !== null &&
+    baselineTheme !== effectiveTheme &&
     !root.classList.contains('preload') &&
-    shouldAnimateThemeChange()
-  ) {
+    shouldAnimateThemeChange();
+  desiredEffectiveTheme = effectiveTheme;
+
+  const commitTheme = () => {
+    const latestTheme = desiredEffectiveTheme ?? effectiveTheme;
+    root.setAttribute('data-theme', latestTheme);
+    root.style.colorScheme = getThemeColorScheme(latestTheme);
+    updateThemeColorMeta(latestTheme);
+  };
+
+  const viewTransitionDocument = document as ViewTransitionDocument;
+  if (shouldAnimate && typeof viewTransitionDocument.startViewTransition === 'function') {
+    try {
+      const transition = viewTransitionDocument.startViewTransition(commitTheme);
+      void transition.finished.catch(() => undefined);
+      return effectiveTheme;
+    } catch {
+      // Fall through to the CSS color fade below.
+    }
+  }
+
+  if (shouldAnimate) {
     startThemeTransition();
   }
-  root.setAttribute('data-theme', effectiveTheme);
-  root.style.colorScheme = getThemeColorScheme(effectiveTheme);
-  updateThemeColorMeta(effectiveTheme);
+  commitTheme();
   return effectiveTheme;
 }
 

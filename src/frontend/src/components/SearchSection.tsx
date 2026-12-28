@@ -1,3 +1,8 @@
+import { useRef } from 'react';
+import type { ReactNode, TouchEvent as ReactTouchEvent } from 'react';
+
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useMountEffect } from '../hooks/useMountEffect';
 import type {
   ContentType,
   MetadataProviderSummary,
@@ -5,9 +10,6 @@ import type {
   QueryTargetOption,
   SearchMode,
 } from '../types';
-import { useRef } from 'react';
-import type { ReactNode, TouchEvent as ReactTouchEvent } from 'react';
-import { useMountEffect } from '../hooks/useMountEffect';
 import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import { SearchBar, type SearchBarHandle } from './SearchBar';
 
@@ -65,6 +67,7 @@ export const SearchSection = ({
 }: SearchSectionProps) => {
   const searchBarRef = useRef<SearchBarHandle>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const isMobileViewport = useMediaQuery('(max-width: 639px)');
   const swipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const swipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
 
@@ -74,9 +77,7 @@ export const SearchSection = ({
       return;
     }
     section.style.transition =
-      animate && !prefersReducedMotion()
-        ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)'
-        : '';
+      animate && !prefersReducedMotion() ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)' : '';
     section.style.transform = '';
     section.style.willChange = '';
   };
@@ -119,7 +120,7 @@ export const SearchSection = ({
   const handleSwipeStart = (event: ReactTouchEvent<HTMLElement>) => {
     swipeAxisRef.current = 'none';
     resetSwipeVisual(false);
-    if (!isInitialState || event.touches.length !== 1) {
+    if (!isInitialState || !isMobileViewport || event.touches.length !== 1) {
       swipeRef.current = null;
       return;
     }
@@ -129,11 +130,7 @@ export const SearchSection = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (
-      element?.closest(
-        'button, a, input, select, textarea, [role="button"], [data-no-swipe]',
-      )
-    ) {
+    if (element?.closest('button, a, input, select, textarea, [role="button"], [data-no-swipe]')) {
       swipeRef.current = null;
       return;
     }

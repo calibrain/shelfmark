@@ -1,6 +1,34 @@
-/* Theme switches only: animate color tokens briefly, without reintroducing the old
-   global transition rule that made ordinary button hover/press states feel delayed. */
+/* Theme switches only: whole-page crossfade via the View Transitions API when
+   supported (keeps background and text in lockstep on mobile), with a brief
+   color-token fade fallback for browsers without it. */
 @media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 700ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    animation-fill-mode: both;
+  }
+
+  ::view-transition-old(root) {
+    animation-name: theme-view-fade-out;
+  }
+
+  ::view-transition-new(root) {
+    animation-name: theme-view-fade-in;
+  }
+
+  @keyframes theme-view-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes theme-view-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+
   html.theme-transition,
   html.theme-transition *,
   html.theme-transition *::before,

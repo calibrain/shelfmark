@@ -364,7 +364,7 @@ export function useReleaseSearchSession(
           const isTypedSearch =
             Boolean(currentManualQuery) &&
             !(defaultShowManualQuery && currentManualQuery === defaultManualQuery.trim());
-          if (!background || !isTypedSearch || activeTabRef.current === tabName) {
+          if (!isTypedSearch) {
             setCachedReleases(cacheBook, tabName, contentType, response);
           }
           setReleasesBySource((prev) => ({ ...prev, [tabName]: response }));

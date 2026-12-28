@@ -14,6 +14,7 @@ import { useSearchBarAutocomplete } from '../hooks/searchBar/useSearchBarAutocom
 import { useDismiss } from '../hooks/useDismiss';
 import { useLatestCallback } from '../hooks/useLatestCallback';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useMountEffect } from '../hooks/useMountEffect';
 import type { DynamicFieldOption } from '../services/api';
 import type {
   ContentType,
@@ -299,22 +300,44 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const { searchMode } = useSearchMode();
     const inputRef = useRef<HTMLInputElement>(null);
     const searchFocusScrollYRef = useRef<number | null>(null);
+    const searchFocusScrollUserScrolledRef = useRef(false);
+    const searchFocusScrollCleanupRef = useRef<(() => void) | null>(null);
     const scrollRestoreTimerRef = useRef<number | null>(null);
+
+    const stopTrackingSearchFocusScroll = useLatestCallback(() => {
+      searchFocusScrollCleanupRef.current?.();
+      searchFocusScrollCleanupRef.current = null;
+    });
 
     const rememberSearchFocusScroll = useLatestCallback(() => {
       if (scrollRestoreTimerRef.current !== null) {
         window.clearTimeout(scrollRestoreTimerRef.current);
         scrollRestoreTimerRef.current = null;
       }
-      if (searchFocusScrollYRef.current === null) {
-        searchFocusScrollYRef.current = window.scrollY;
+      if (searchFocusScrollYRef.current !== null) {
+        return;
       }
+      searchFocusScrollYRef.current = window.scrollY;
+      searchFocusScrollUserScrolledRef.current = false;
+      stopTrackingSearchFocusScroll();
+      const markUserScroll = () => {
+        searchFocusScrollUserScrolledRef.current = true;
+      };
+      window.addEventListener('touchmove', markUserScroll, { passive: true });
+      window.addEventListener('wheel', markUserScroll, { passive: true });
+      searchFocusScrollCleanupRef.current = () => {
+        window.removeEventListener('touchmove', markUserScroll);
+        window.removeEventListener('wheel', markUserScroll);
+      };
     });
 
     const restoreSearchFocusScroll = useLatestCallback(() => {
+      stopTrackingSearchFocusScroll();
       const savedY = searchFocusScrollYRef.current;
+      const userScrolled = searchFocusScrollUserScrolledRef.current;
       searchFocusScrollYRef.current = null;
-      if (savedY === null) {
+      searchFocusScrollUserScrolledRef.current = false;
+      if (savedY === null || userScrolled) {
         return;
       }
       const restore = () => {
@@ -327,6 +350,14 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
         scrollRestoreTimerRef.current = null;
         restore();
       }, 260);
+    });
+
+    useMountEffect(() => () => {
+      stopTrackingSearchFocusScroll();
+      if (scrollRestoreTimerRef.current !== null) {
+        window.clearTimeout(scrollRestoreTimerRef.current);
+        scrollRestoreTimerRef.current = null;
+      }
     });
     const buttonRef = useRef<HTMLButtonElement>(null);
     // Deferred submits below run from a timeout, not an Effect, so this is a latest-value

@@ -500,7 +500,8 @@ const RejectInlinePanel = ({
         rows={3}
         maxLength={MAX_ADMIN_NOTE_LENGTH}
         placeholder="Optional note shown to the user"
-        className="min-h-[72px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 md:text-xs focus:ring-2 focus:ring-red-500/30 focus:outline-hidden"        disabled={isSubmitting}
+        className="min-h-[72px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden md:text-xs"
+        disabled={isSubmitting}
       />
       <div className="flex items-center justify-between">
         <span className="text-[11px] opacity-60">
@@ -807,9 +808,10 @@ export const ActivityCard = ({
         </div>
 
         {/* Content */}
-        <div className="flex min-w-0 flex-1 items-start gap-2 py-0.5">
-          <div className="min-w-0 flex-1">
-            <Tooltip
+        <div className="min-w-0 flex-1 py-0.5">
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <Tooltip
                 content={!isDetailsExpanded && titleOverflow ? titleAuthorLine : undefined}
                 delay={0}
                 position="bottom"
@@ -822,105 +824,149 @@ export const ActivityCard = ({
                 </p>
               </Tooltip>
 
-          {formatPill ? (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
-              <span
-                className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${FORMAT_PILL_CLASSES[formatPill.kind]}`}
-              >
-                {formatPill.label}
-              </span>
-              {item.reattached && (
-                <span
-                  className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
-                  title="Picked up where it left off instead of starting again"
-                >
-                  Reattached
-                </span>
-              )}
-              {item.metaLine && (
-                <span className="truncate opacity-60" title={item.metaLine}>
-                  {item.metaLine}
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
-              {item.reattached && (
-                <span
-                  className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
-                  title="Picked up where it left off instead of starting again"
-                >
-                  Reattached
-                </span>
-              )}
-              <p className="truncate opacity-60" title={item.metaLine}>
-                {item.metaLine}
-              </p>
-            </div>
-          )}
-
-          {noteLine && (
-            <p className="mt-0.5 truncate text-[11px] italic opacity-60" title={noteLine}>
-              {noteLine}
-            </p>
-          )}
-
-          <div className="mt-1 flex min-w-0 items-center gap-1.5">
-            {model.badges.map((badge, index) => {
-              const badgeId = `${badge.key}-${index}`;
-              const badgeStyle = STATUS_BADGE_STYLES[badge.visualStatus];
-              const progressConfig = badge.isActiveDownload
-                ? getProgressConfig(badge.visualStatus, badge.progress)
-                : null;
-
-              const isError = badge.visualStatus === 'error';
-
-              return (
-                <Tooltip
-                  key={badgeId}
-                  content={badgeOverflow[badgeId] ? badge.text : undefined}
-                  delay={0}
-                  position="bottom"
-                  unstyled
-                  interactive={isError}
-                  className={STATUS_TOOLTIP_CLASSES[badge.visualStatus]}
-                >
+              {formatPill ? (
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
                   <span
-                    ref={(element) => {
-                      if (element) {
-                        badgeRefs.current[badgeId] = element;
-                      } else {
-                        delete badgeRefs.current[badgeId];
-                      }
-                    }}
-                    className={`relative truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
+                    className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${FORMAT_PILL_CLASSES[formatPill.kind]}`}
                   >
-                    {progressConfig && badgeStyle.fillColor && (
-                      <span
-                        className="absolute inset-y-0 left-0 overflow-hidden rounded transition-[width] duration-300"
-                        style={{ width: `${progressConfig.percent}%` }}
-                      >
-                        <span
-                          className="absolute inset-0 rounded"
-                          style={{ backgroundColor: badgeStyle.fillColor }}
-                        />
-                        <span
-                          className="activity-wave absolute inset-0 rounded-md opacity-30"
-                          style={{
-                            background:
-                              'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%)',
-                            backgroundSize: '200% 100%',
-                          }}
-                        />
-                      </span>
-                    )}
-                    <span className="relative">{badge.text}</span>
+                    {formatPill.label}
                   </span>
-                </Tooltip>
-              );
-            })}
-          </div>
+                  {item.reattached && (
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
+                      title="Picked up where it left off instead of starting again"
+                    >
+                      Reattached
+                    </span>
+                  )}
+                  {item.metaLine && (
+                    <span className="truncate opacity-60" title={item.metaLine}>
+                      {item.metaLine}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
+                  {item.reattached && (
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
+                      title="Picked up where it left off instead of starting again"
+                    >
+                      Reattached
+                    </span>
+                  )}
+                  <p className="truncate opacity-60" title={item.metaLine}>
+                    {item.metaLine}
+                  </p>
+                </div>
+              )}
 
+              {noteLine && (
+                <p className="mt-0.5 truncate text-[11px] italic opacity-60" title={noteLine}>
+                  {noteLine}
+                </p>
+              )}
+
+              <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                {model.badges.map((badge, index) => {
+                  const badgeId = `${badge.key}-${index}`;
+                  const badgeStyle = STATUS_BADGE_STYLES[badge.visualStatus];
+                  const progressConfig = badge.isActiveDownload
+                    ? getProgressConfig(badge.visualStatus, badge.progress)
+                    : null;
+
+                  const isError = badge.visualStatus === 'error';
+
+                  return (
+                    <Tooltip
+                      key={badgeId}
+                      content={badgeOverflow[badgeId] ? badge.text : undefined}
+                      delay={0}
+                      position="bottom"
+                      unstyled
+                      interactive={isError}
+                      className={STATUS_TOOLTIP_CLASSES[badge.visualStatus]}
+                    >
+                      <span
+                        ref={(element) => {
+                          if (element) {
+                            badgeRefs.current[badgeId] = element;
+                          } else {
+                            delete badgeRefs.current[badgeId];
+                          }
+                        }}
+                        className={`relative truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
+                      >
+                        {progressConfig && badgeStyle.fillColor && (
+                          <span
+                            className="absolute inset-y-0 left-0 overflow-hidden rounded transition-[width] duration-300"
+                            style={{ width: `${progressConfig.percent}%` }}
+                          >
+                            <span
+                              className="absolute inset-0 rounded"
+                              style={{ backgroundColor: badgeStyle.fillColor }}
+                            />
+                            <span
+                              className="activity-wave absolute inset-0 rounded-md opacity-30"
+                              style={{
+                                background:
+                                  'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%)',
+                                backgroundSize: '200% 100%',
+                              }}
+                            />
+                          </span>
+                        )}
+                        <span className="relative">{badge.text}</span>
+                      </span>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="-my-1 inline-flex shrink-0 items-start gap-1">
+              {actions.map((action) => {
+                const config = actionUiConfig(action);
+                const icon =
+                  action.kind === 'request-approve' && isRetryAfterFailure ? 'retry' : config.icon;
+                const actionTitle =
+                  action.kind === 'request-approve' && isRetryAfterFailure ? 'Retry' : config.title;
+                return (
+                  <Tooltip
+                    key={actionKey(action)}
+                    content={actionTitle}
+                    delay={0}
+                    position="bottom"
+                  >
+                    <IconButton
+                      title={actionTitle}
+                      className={config.className}
+                      onClick={() => runAction(action)}
+                    >
+                      <ActionIcon icon={icon} />
+                    </IconButton>
+                  </Tooltip>
+                );
+              })}
+              {showRequestDetailsToggle && onRequestDetailsToggle && (
+                <IconButton
+                  title={isDetailsExpanded ? 'Hide details' : 'Show details'}
+                  className="hover-action text-gray-500"
+                  onClick={onRequestDetailsToggle}
+                >
+                  <svg
+                    className={`h-4 w-4 transition-transform ${isDetailsExpanded ? 'rotate-180' : ''}`}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden="true"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+                  </svg>
+                </IconButton>
+              )}
+            </div>
+          </div>
           {isRequestDetailsOpen && reviewRecord && reviewApproveHandler ? (
             <ReviewInlinePanel
               key={`review-${reviewRecord.id}-${reviewRecord.updated_at ?? 'unknown'}`}
@@ -951,50 +997,6 @@ export const ActivityCard = ({
               onRequestRejectConfirm={rejectConfirmHandler}
             />
           ) : null}
-          </div>
-          <div className="-my-1 inline-flex shrink-0 items-start gap-1">
-            {actions.map((action) => {
-              const config = actionUiConfig(action);
-              const icon =
-                action.kind === 'request-approve' && isRetryAfterFailure ? 'retry' : config.icon;
-              const actionTitle =
-                action.kind === 'request-approve' && isRetryAfterFailure ? 'Retry' : config.title;
-              return (
-                <Tooltip
-                  key={actionKey(action)}
-                  content={actionTitle}
-                  delay={0}
-                  position="bottom"
-                >
-                  <IconButton
-                    title={actionTitle}
-                    className={config.className}
-                    onClick={() => runAction(action)}
-                  >
-                    <ActionIcon icon={icon} />
-                  </IconButton>
-                </Tooltip>
-              );
-            })}
-            {showRequestDetailsToggle && onRequestDetailsToggle && (
-              <IconButton
-                title={isDetailsExpanded ? 'Hide details' : 'Show details'}
-                className="hover-action text-gray-500"
-                onClick={onRequestDetailsToggle}
-              >
-                <svg
-                  className={`h-4 w-4 transition-transform ${isDetailsExpanded ? 'rotate-180' : ''}`}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
-                </svg>
-              </IconButton>
-            )}
-          </div>
         </div>
       </div>
     </div>

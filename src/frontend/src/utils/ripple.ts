@@ -71,14 +71,29 @@ const handlePointerDown = (event: PointerEvent) => {
     `animation:ui-ripple ${RIPPLE_DURATION_MS}ms cubic-bezier(0.2, 0, 0, 1) forwards`,
   ].join(';');
 
+  const pointerId = event.pointerId;
   layer.appendChild(wave);
   document.body.appendChild(layer);
 
+  let cleanupTimer: number | undefined;
   const cleanup = () => {
     layer.remove();
+    window.removeEventListener('scroll', cleanup, true);
+    document.removeEventListener('pointercancel', handlePointerCancel, true);
+    if (cleanupTimer !== undefined) {
+      window.clearTimeout(cleanupTimer);
+      cleanupTimer = undefined;
+    }
   };
+  const handlePointerCancel = (cancelEvent: PointerEvent) => {
+    if (cancelEvent.pointerId === pointerId) {
+      cleanup();
+    }
+  };
+  window.addEventListener('scroll', cleanup, true);
+  document.addEventListener('pointercancel', handlePointerCancel, true);
+  cleanupTimer = window.setTimeout(cleanup, RIPPLE_DURATION_MS + 200);
   wave.addEventListener('animationend', cleanup, { once: true });
-  window.setTimeout(cleanup, RIPPLE_DURATION_MS + 200);
 };
 
 export const initRipple = () => {

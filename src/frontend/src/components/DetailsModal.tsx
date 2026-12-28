@@ -118,11 +118,23 @@ export const DetailsModal = ({
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);
   const dialogFocus = useDialogFocus();
+  const dialogFocusRef = dialogFocus.ref;
+  const setSurfaceRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      surfaceRef.current = element;
+      return dialogFocusRef(element);
+    },
+    [dialogFocusRef],
+  );
 
   const handleDismissTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const wasDraggingVertically = dismissAxisRef.current === 'y';
     dismissAxisRef.current = 'none';
     dismissStartedInHeaderRef.current = false;
     suppressDismissClickRef.current = false;
+    if (wasDraggingVertically && !dismissClosingRef.current) {
+      resetDismissSwipe(true);
+    }
     if (!isMobile || dismissClosingRef.current || event.touches.length !== 1) {
       dismissSwipeRef.current = null;
       return;
@@ -363,8 +375,8 @@ export const DetailsModal = ({
         aria-label="Close details"
       />
       <div
-        {...dialogFocus}
-        ref={surfaceRef}
+        ref={setSurfaceRef}
+        tabIndex={dialogFocus.tabIndex}
         data-details-modal-surface
         onTouchStart={handleDismissTouchStart}
         onTouchMove={handleDismissTouchMove}

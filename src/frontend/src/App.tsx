@@ -3,15 +3,14 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import logoDataUrl from './assets/logo-256.webp?inline';
-
 import { ActivitySidebar, SeriesGapModal } from './components/activity';
 import { AdvancedFilters } from './components/AdvancedFilters';
 import { ConfigSetupBanner } from './components/ConfigSetupBanner';
 import { DetailsModal } from './components/DetailsModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
-import { MetadataConfigSession } from './components/MetadataConfigSession';
 import { MetadataConfigPrefetch } from './components/MetadataConfigPrefetch';
+import { MetadataConfigSession } from './components/MetadataConfigSession';
 import { OnBehalfConfirmationModal } from './components/OnBehalfConfirmationModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ReleaseModal } from './components/ReleaseModal';
@@ -664,9 +663,7 @@ function App() {
   // Falls back to the stored "Search By" default from the user's last-used mode;
   // an invalid/stale value is harmless since effectiveActiveQueryTarget below re-validates
   // it against the current queryTargets once config/search fields are known.
-  const [activeQueryTarget, setActiveQueryTarget] = useState(
-    () => getSearchByPreference() || 'general',
-  );
+  const [, setActiveQueryTarget] = useState(() => getSearchByPreference() || 'general');
   // The pre-scope legacy preference; migrated into the first scope whose fields resolve.
   const [legacyQueryTarget] = useState(() => getSearchByPreference());
   const legacyQueryTargetMigratedRef = useRef(false);
@@ -703,9 +700,7 @@ function App() {
     }
     openDownloadsSidebar();
   });
-  const canStartEdgeSwipe = useLatestCallback(
-    () => !isDesktopViewport && !downloadsSidebarOpen,
-  );
+  const canStartEdgeSwipe = useLatestCallback(() => !isDesktopViewport && !downloadsSidebarOpen);
   // Capture the signed-in account when a self-settings write is authorized so queued
   // writes can never be dispatched under a successor session in the same SPA tab.
   const getAuthIdentity = useLatestCallback(() =>
@@ -744,9 +739,7 @@ function App() {
         return;
       }
       if (
-        document.querySelector(
-          '[role="dialog"][aria-modal="true"], [data-focus-scope="floating"]',
-        )
+        document.querySelector('[role="dialog"][aria-modal="true"], [data-focus-scope="floating"]')
       ) {
         return;
       }
@@ -1117,6 +1110,11 @@ function App() {
 
         // The server value is the last confirmed mode; optimistic UI state below must not
         // overwrite it, or a failed save would roll back to a superseded optimistic click.
+        // A newer save may have been confirmed while metadata config was loading; do not
+        // let this older reload replace its provider values.
+        if (snapshotSaveVersion !== settingsSaveVersionRef.current) {
+          return;
+        }
         confirmedSearchModeRef.current = cfg.search_mode;
         confirmedProviderByKeyRef.current = {
           METADATA_PROVIDER: metadataProviderState.configured_provider ?? null,
@@ -2312,7 +2310,9 @@ function App() {
   const [searchFieldsByScope, setSearchFieldsByScope] = useState<
     Record<string, MetadataSearchField[]>
   >({});
-  const [lastResolvedSearchFields, setLastResolvedSearchFields] = useState<MetadataSearchField[]>([]);
+  const [lastResolvedSearchFields, setLastResolvedSearchFields] = useState<MetadataSearchField[]>(
+    [],
+  );
   const incomingSearchFields = activeMetadataConfig?.search_fields;
   const cachedScopeFields = metadataConfigSessionKey
     ? searchFieldsByScope[metadataConfigSessionKey]
@@ -2321,8 +2321,8 @@ function App() {
     () =>
       Boolean(
         cachedScopeFields &&
-          incomingSearchFields &&
-          sameMetadataSearchFields(cachedScopeFields, incomingSearchFields),
+        incomingSearchFields &&
+        sameMetadataSearchFields(cachedScopeFields, incomingSearchFields),
       ),
     [cachedScopeFields, incomingSearchFields],
   );
@@ -2434,20 +2434,11 @@ function App() {
     // Legacy single-value preference only migrates the first scope visited; once any
     // per-scope choice exists, an untouched provider starts from the default (never
     // inherits a target picked in a different provider).
-    if (
-      Object.keys(scopedQueryTargets).length === 0 &&
-      isAvailable(activeQueryTarget)
-    ) {
-      return activeQueryTarget;
+    if (Object.keys(scopedQueryTargets).length === 0 && isAvailable(legacyQueryTarget)) {
+      return legacyQueryTarget;
     }
     return getDefaultQueryTargetKey(queryTargets);
-  }, [
-    queryTargets,
-    activeQueryTarget,
-    scopedQueryTargets,
-    searchByScope,
-    queryTargetOverride,
-  ]);
+  }, [queryTargets, legacyQueryTarget, scopedQueryTargets, searchByScope, queryTargetOverride]);
 
   // Persist only what the user explicitly picked in the selector. Persisting the derived
   // `effectiveActiveQueryTarget` instead would overwrite the stored default with `general`
@@ -2642,11 +2633,12 @@ function App() {
       const authGeneration = authSessionGenerationRef.current;
       const authIdentity = getAuthIdentity();
       const isSameSession = () =>
-        authGeneration === authSessionGenerationRef.current &&
-        getAuthIdentity() === authIdentity;
+        authGeneration === authSessionGenerationRef.current && getAuthIdentity() === authIdentity;
       if (authIsAdmin && isAuthenticated && username) {
         let adminUserId = adminSelfUserIdRef.current;
+        let performedAdminLookup = false;
         if (adminUserId === null) {
+          performedAdminLookup = true;
           try {
             const users = await getAdminUsers();
             if (!isSameSession()) {
@@ -2668,6 +2660,24 @@ function App() {
           if (!isSameSession()) {
             return;
           }
+          if (performedAdminLookup) {
+            // Binding the write to the session that authorized it: another tab can replace the
+            // browser session while the admin lookup is in flight.
+            if (authIdentity === null) {
+              return;
+            }
+            const authCheck = await verifyAuthIdentity(authIdentity);
+            if (!isSameSession()) {
+              return;
+            }
+            if (authCheck === 'mismatch') {
+              void refreshAuth();
+              throw new Error('Could not verify the current session');
+            }
+            if (authCheck !== 'match') {
+              throw new Error('Could not verify the current session');
+            }
+          }
           await updateAdminUser(adminUserId, { settings });
           return;
         }
@@ -2677,7 +2687,7 @@ function App() {
       }
       await updateSelfUser({ settings });
     },
-    [authIsAdmin, isAuthenticated, username, getAuthIdentity],
+    [authIsAdmin, isAuthenticated, username, getAuthIdentity, verifyAuthIdentity, refreshAuth],
   );
 
   const handleSearchModeChange = useCallback(
@@ -3634,19 +3644,19 @@ function App() {
   ) : null;
   // Prefetch every enabled provider's search fields for this content type so switching
   // providers in the menu never collapses/pops the Search by targets while config loads.
-  const precacheSearchFields = useCallback(
-    (scope: string, fields: MetadataSearchField[]) => {
-      setSearchFieldsByScope((prev) => {
-        const existing = prev[scope];
-        if (existing && sameMetadataSearchFields(existing, fields)) {
-          return prev;
-        }
-        return { ...prev, [scope]: fields };
-      });
-    },
-    [],
-  );
-  const prefetchProviders = isAuthenticated && effectiveSearchMode === 'universal' ? metadataProviders.filter((provider) => provider.enabled).map((provider) => provider.name) : [];
+  const precacheSearchFields = useCallback((scope: string, fields: MetadataSearchField[]) => {
+    setSearchFieldsByScope((prev) => {
+      const existing = prev[scope];
+      if (existing && sameMetadataSearchFields(existing, fields)) {
+        return prev;
+      }
+      return { ...prev, [scope]: fields };
+    });
+  }, []);
+  const prefetchProviders =
+    isAuthenticated && effectiveSearchMode === 'universal'
+      ? metadataProviders.filter((provider) => provider.enabled).map((provider) => provider.name)
+      : [];
   const metadataConfigPrefetch =
     prefetchProviders.length > 0 ? (
       <MetadataConfigPrefetch

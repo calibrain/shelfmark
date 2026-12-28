@@ -243,7 +243,7 @@ export const UserEditActions = ({
           type="button"
           onClick={onCancel}
           disabled={cancelDisabled}
-          className="hover:bg-(--hover-action) inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 text-sm font-semibold shadow-sm transition-none disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-none sm:px-4"
+          className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 text-sm font-semibold shadow-sm transition-none hover:bg-(--hover-action) disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-none sm:px-4"
         >
           Cancel
         </button>
@@ -295,8 +295,8 @@ export const UserEditActions = ({
         <button
           type="button"
           onClick={isDeletePending && onCancelDelete ? onCancelDelete : onCancel}
-          disabled={cancelDisabled}
-          className="hover:bg-(--hover-action) inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold text-(--text) transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+          disabled={cancelDisabled || (isDeletePending && deleting)}
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold text-(--text) transition-none hover:bg-(--hover-action) disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
         >
           Cancel
         </button>
@@ -414,7 +414,7 @@ export const UserCreateCard = ({
         <button
           type="button"
           onClick={onCancel}
-          className="hover:bg-(--hover-action) inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold text-(--text) transition-none sm:w-auto"
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold text-(--text) transition-none hover:bg-(--hover-action) sm:w-auto"
         >
           Cancel
         </button>

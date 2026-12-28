@@ -78,7 +78,8 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
         ).filter(
           (element) =>
             element.getClientRects().length > 0 &&
-            getComputedStyle(element).visibility !== 'hidden',
+            getComputedStyle(element).visibility !== 'hidden' &&
+            element.closest('[inert]') === null,
         );
         if (!inside) {
           event.preventDefault();
