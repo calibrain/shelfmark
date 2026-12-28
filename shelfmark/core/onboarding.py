@@ -145,6 +145,14 @@ def _refresh_config_after_onboarding() -> None:
         logger.exception("Onboarding settings were written, but reloading the settings failed")
 
 
+def _apply_mirrors_after_onboarding() -> None:
+    """Start using the mirrors just saved, as saving the Mirrors settings does."""
+    from shelfmark.core.config import config
+    from shelfmark.core.settings_registry import _apply_aa_mirror_settings
+
+    _apply_aa_mirror_settings(config)
+
+
 def _clone_field_with_overrides(field: SettingsField, **overrides: object) -> SettingsField:
     """Clone a field with optional attribute overrides.
 
@@ -778,6 +786,8 @@ def save_onboarding_settings(values: dict[str, Any]) -> dict[str, Any]:
             failure_message = _write_onboarding_settings(writes)
 
         _refresh_config_after_onboarding()
+        if "mirrors" in writes:
+            _apply_mirrors_after_onboarding()
 
         if failure_message is not None:
             return {"success": False, "message": failure_message}
