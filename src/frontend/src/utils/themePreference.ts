@@ -94,13 +94,45 @@ export function getStoredThemePreference(): ThemePreference {
   }
 }
 
+let themeTransitionTimer: number | undefined;
+
+function shouldAnimateThemeChange(): boolean {
+  try {
+    return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return true;
+  }
+}
+
+function startThemeTransition(): void {
+  const root = document.documentElement;
+  if (themeTransitionTimer !== undefined) {
+    window.clearTimeout(themeTransitionTimer);
+  }
+  root.classList.add('theme-transition');
+  themeTransitionTimer = window.setTimeout(() => {
+    root.classList.remove('theme-transition');
+    themeTransitionTimer = undefined;
+  }, 760);
+}
+
 export function applyThemePreference(theme: string): EffectiveTheme {
   const effectiveTheme = resolveEffectiveTheme(
     normalizeThemePreference(theme),
     prefersDarkScheme(),
   );
-  document.documentElement.setAttribute('data-theme', effectiveTheme);
-  document.documentElement.style.colorScheme = getThemeColorScheme(effectiveTheme);
+  const root = document.documentElement;
+  const previousTheme = root.getAttribute('data-theme');
+  if (
+    previousTheme !== null &&
+    previousTheme !== effectiveTheme &&
+    !root.classList.contains('preload') &&
+    shouldAnimateThemeChange()
+  ) {
+    startThemeTransition();
+  }
+  root.setAttribute('data-theme', effectiveTheme);
+  root.style.colorScheme = getThemeColorScheme(effectiveTheme);
   updateThemeColorMeta(effectiveTheme);
   return effectiveTheme;
 }

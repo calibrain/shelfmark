@@ -67,9 +67,7 @@ const ListViewThumbnail = ({
     <div
       className={`relative ${sizeClass} overflow-hidden rounded-sm border border-white/40 bg-gray-100 dark:border-gray-700/70 dark:bg-gray-800`}
     >
-      {!imageLoaded && (
-        <div className="absolute inset-0 animate-pulse skeleton-shimmer" />
-      )}
+      {!imageLoaded && <div className="skeleton-shimmer absolute inset-0 animate-pulse" />}
       <img
         src={preview}
         alt={title || 'Book cover'}
@@ -123,13 +121,22 @@ export const ListView = ({
 
   const isUniversal = searchMode === 'universal';
   const hasYearColumn = books.some((book) => Boolean(book.year));
-  const hasRatingColumn = isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'star'));
-  const hasLengthColumn = isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'clock' || f.icon === 'book'));
-  const hasNarratorColumn = isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'microphone'));
+  const hasRatingColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'star'));
+  const hasLengthColumn =
+    isUniversal &&
+    books.some((book) => book.display_fields?.some((f) => f.icon === 'clock' || f.icon === 'book'));
+  const hasNarratorColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'microphone'));
   const hasLanguageColumn = !isUniversal && books.some((book) => Boolean(book.language));
   const hasFormatColumn = !isUniversal && books.some((book) => Boolean(book.format));
   const hasSizeColumn = !isUniversal && books.some((book) => Boolean(book.size));
-  const hasDownloadsColumn = !isUniversal && books.some((book) => { const d = getDownloadsCount(book); return d != null && d > 0; });
+  const hasDownloadsColumn =
+    !isUniversal &&
+    books.some((book) => {
+      const d = getDownloadsCount(book);
+      return d != null && d > 0;
+    });
   const desktopColumns = [
     'auto',
     'minmax(0,2fr)',
@@ -162,7 +169,7 @@ export const ListView = ({
       role="region"
       aria-label="List view of books"
     >
-      <div className="w-full divide-y divide-gray-200/60 dark:divide-gray-800/60">
+      <div className="w-full divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
         {books.map((book, index) => {
           // Use appropriate button state function based on search mode
           const buttonState =

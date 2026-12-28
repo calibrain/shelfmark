@@ -54,7 +54,7 @@ export const ConfigSetupBanner = ({
         }
         setDismissed(true);
       }
-    }, 150);
+    }, 180);
   }, [isControlledMode, onClose, setDismissed]);
 
   useEscapeKey(isVisible, handleClose);
@@ -65,7 +65,7 @@ export const ConfigSetupBanner = ({
     setTimeout(() => {
       setIsClosing(false);
       onContinue?.();
-    }, 150);
+    }, 180);
   }, [onContinue]);
 
   if (!isVisible && !isClosing) return null;
@@ -78,7 +78,7 @@ export const ConfigSetupBanner = ({
       {/* Backdrop */}
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close settings setup dialog"

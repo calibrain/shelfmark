@@ -236,7 +236,8 @@ export const Dropdown = ({
     const panelWidth = panelElement.offsetWidth || panelElement.scrollWidth;
     const boundaryTop = boundaryRect?.top ?? 0;
     const boundaryRight = boundaryRect?.right ?? window.innerWidth;
-    const boundaryBottom = boundaryRect?.bottom ?? window.innerHeight;
+    const visualViewportHeight = window.visualViewport?.height ?? window.innerHeight;
+    const boundaryBottom = boundaryRect?.bottom ?? visualViewportHeight;
     const boundaryLeft = boundaryRect?.left ?? 0;
 
     // Direction: flip up if it does not fit below and above has room. When neither side
@@ -286,6 +287,13 @@ export const Dropdown = ({
         : rect.top - renderedPanelHeight + 1;
     } else {
       top = usesGap ? rect.bottom + panelGap : rect.bottom - 1;
+    }
+
+    // Fixed panels must stay within the visible viewport so iOS Safari's bottom
+    // toolbar cannot cover the panel's lower edge.
+    const maxTop = visualViewportHeight - renderedPanelHeight - 12;
+    if (top > maxTop) {
+      top = Math.max(12, maxTop);
     }
 
     let left: number;
@@ -447,7 +455,7 @@ export const Dropdown = ({
             type="button"
             onClick={toggleOpen}
             disabled={disabled}
-            className={`flex min-h-11 w-full items-center justify-between gap-2 border px-3 py-2 text-left text-sm md:min-h-0 focus:outline-hidden focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-hidden ${triggerChrome !== 'minimal' ? 'dropdown-trigger' : ''} ${buttonClassName}`}
+            className={`flex min-h-11 w-full items-center justify-between gap-2 border px-3 py-2 text-left text-sm focus:outline-hidden focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-hidden md:min-h-0 ${triggerChrome !== 'minimal' ? 'dropdown-trigger' : ''} ${buttonClassName}`}
             style={{
               color: 'var(--text)',
               borderColor: triggerChrome === 'minimal' ? 'transparent' : 'var(--border-muted)',

@@ -186,7 +186,7 @@ export const OnboardingModal = ({
       onClose();
       setIsClosing(false);
       setSessionVersion((current) => current + 1);
-    }, 150);
+    }, 180);
   }, [onClose]);
 
   useBodyScrollLock(isOpen);
@@ -433,7 +433,7 @@ const OnboardingModalSession = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
       />
 
       {/* Modal */}

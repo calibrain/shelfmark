@@ -1,15 +1,24 @@
-import { useCallback, useState } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useMountEffect } from '../hooks/useMountEffect';
 import type { Book, ButtonStateInfo } from '../types';
 import { isMetadataBook } from '../types';
 import { bookSupportsTargets } from '../utils/bookTargetLoader';
 import { isUserCancelledError } from '../utils/errors';
+import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import type { PendingRequestKeys } from '../utils/requestedBooks';
 import { NO_PENDING_REQUESTS, requestedFormats } from '../utils/requestedBooks';
 import { BookTargetDropdown } from './BookTargetDropdown';
@@ -56,18 +65,194 @@ export const DetailsModal = ({
   const [isQueuing, setIsQueuing] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const { coverPreview, onCoverError } = useCoverPreview(book?.preview);
+  const isMobile = useMediaQuery('(max-width: 639px)');
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement>(null);
+  const dismissSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const dismissAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const dismissStartedInHeaderRef = useRef(false);
+  const dismissClosingRef = useRef(false);
+  const suppressDismissClickRef = useRef(false);
+
+  const resetDismissSwipe = useCallback((animate: boolean) => {
+    const surface = surfaceRef.current;
+    if (!surface) {
+      return;
+    }
+    surface.style.transition =
+      animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
+    surface.style.transform = '';
+    surface.style.willChange = '';
+  }, []);
+
+  const getDismissOffset = useCallback((deltaY: number) => {
+    const fromHeader = dismissStartedInHeaderRef.current;
+    const adjusted = Math.max(0, deltaY - (fromHeader ? 0 : 12));
+    const resisted = adjusted * (fromHeader ? 1 : 0.55);
+    return Math.min(window.innerHeight || 1, resisted);
+  }, []);
 
   const handleClose = useCallback(() => {
+    const surface =
+      isMobile && typeof document !== 'undefined'
+        ? document.querySelector<HTMLElement>('[data-details-modal-surface]')
+        : null;
+    if (surface && !prefersReducedMotion()) {
+      surface.style.pointerEvents = 'none';
+      surface.style.animation = 'none';
+      surface.style.willChange = 'transform';
+      surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+      surface.style.transform = 'translate3d(0, 100%, 0)';
+      window.setTimeout(() => {
+        onClose();
+      }, 240);
+      return;
+    }
     setIsClosing(true);
     setTimeout(() => {
       onClose();
       setIsClosing(false);
-    }, 150);
-  }, [onClose]);
+    }, 180);
+  }, [isMobile, onClose]);
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);
   const dialogFocus = useDialogFocus();
+
+  const handleDismissTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    dismissAxisRef.current = 'none';
+    dismissStartedInHeaderRef.current = false;
+    suppressDismissClickRef.current = false;
+    if (!isMobile || dismissClosingRef.current || event.touches.length !== 1) {
+      dismissSwipeRef.current = null;
+      return;
+    }
+    const target = event.target;
+    const element = target instanceof Element ? target : null;
+    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
+      dismissSwipeRef.current = null;
+      return;
+    }
+    dismissStartedInHeaderRef.current = Boolean(element?.closest('header'));
+    const touch = event.touches[0];
+    dismissSwipeRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now() };
+  };
+
+  const handleDismissTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = dismissSwipeRef.current;
+    if (!start || event.touches.length !== 1) {
+      return;
+    }
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (dismissAxisRef.current === 'none') {
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
+        const scroll = scrollContentRef.current;
+        if (scroll && scroll.scrollTop > 0 && !dismissStartedInHeaderRef.current) {
+          dismissSwipeRef.current = null;
+          return;
+        }
+        dismissAxisRef.current = 'y';
+        suppressDismissClickRef.current = true;
+      } else {
+        dismissAxisRef.current = 'x';
+        return;
+      }
+    }
+    if (dismissAxisRef.current !== 'y') {
+      return;
+    }
+    const surface = surfaceRef.current;
+    if (!surface) {
+      return;
+    }
+    const offset = getDismissOffset(deltaY);
+    surface.style.animation = 'none';
+    surface.style.transition = 'none';
+    surface.style.willChange = 'transform';
+    surface.style.transform = `translate3d(0, ${offset}px, 0)`;
+  };
+
+  const handleDismissTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = dismissSwipeRef.current;
+    dismissSwipeRef.current = null;
+    const axis = dismissAxisRef.current;
+    dismissAxisRef.current = 'none';
+    if (!start || axis !== 'y') {
+      return;
+    }
+    const touch = event.changedTouches[0];
+    if (!touch) {
+      resetDismissSwipe(true);
+      return;
+    }
+    const deltaY = touch.clientY - start.y;
+    const elapsed = Math.max(performance.now() - start.time, 1);
+    const offset = getDismissOffset(deltaY);
+    const flick = offset >= 24 && offset / elapsed > 0.55;
+    if (offset >= 80 || flick) {
+      dismissClosingRef.current = true;
+      suppressDismissClickRef.current = true;
+      handleClose();
+      return;
+    }
+    resetDismissSwipe(true);
+  };
+
+  const handleDismissTouchCancel = () => {
+    dismissSwipeRef.current = null;
+    dismissAxisRef.current = 'none';
+    resetDismissSwipe(true);
+  };
+
+  const handleDismissClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressDismissClickRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressDismissClickRef.current = false;
+    }
+  };
+
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || !isMobile || !book) {
+      return undefined;
+    }
+    const handleNativeTouchMove = (event: TouchEvent) => {
+      const start = dismissSwipeRef.current;
+      if (!start || dismissClosingRef.current || event.touches.length !== 1) {
+        return;
+      }
+      if (dismissAxisRef.current === 'y') {
+        event.preventDefault();
+        return;
+      }
+      if (dismissAxisRef.current !== 'none') {
+        return;
+      }
+      const touch = event.touches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
+        const scroll = scrollContentRef.current;
+        if (scroll && scroll.scrollTop > 0 && !dismissStartedInHeaderRef.current) {
+          return;
+        }
+        dismissAxisRef.current = 'y';
+        suppressDismissClickRef.current = true;
+        event.preventDefault();
+      }
+    };
+    surface.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+    return () => surface.removeEventListener('touchmove', handleNativeTouchMove);
+  }, [isMobile, book]);
 
   const hasBookTargets = Boolean(book && isMetadataBook(book) && bookSupportsTargets(book));
 
@@ -158,8 +343,15 @@ export const DetailsModal = ({
   const infoLabelClass = 'text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400';
   const infoValueClass = 'text-gray-900 dark:text-gray-100';
 
+  let modalAnimationClassName = isMobile ? 'mobile-modal-enter' : 'settings-modal-enter';
+  if (isClosing) {
+    modalAnimationClassName = 'settings-modal-exit';
+  }
+
   const modal = (
-    <div className="modal-overlay active sm:px-6 sm:py-6">
+    <div
+      className={`modal-overlay active sm:px-6 sm:py-6 ${isClosing ? 'modal-overlay-exit' : 'modal-overlay-enter'}`}
+    >
       {isQueuing && buttonState.state !== 'download' && (
         <DetailsModalAutoClose clearQueuing={() => setIsQueuing(false)} closeModal={handleClose} />
       )}
@@ -172,7 +364,14 @@ export const DetailsModal = ({
       />
       <div
         {...dialogFocus}
-        className={`details-container relative z-10 h-full w-full sm:h-auto ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        ref={surfaceRef}
+        data-details-modal-surface
+        onTouchStart={handleDismissTouchStart}
+        onTouchMove={handleDismissTouchMove}
+        onTouchEnd={handleDismissTouchEnd}
+        onTouchCancel={handleDismissTouchCancel}
+        onClickCapture={handleDismissClickCapture}
+        className={`details-container relative z-10 h-full w-full sm:h-auto ${modalAnimationClassName}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -208,7 +407,7 @@ export const DetailsModal = ({
             </button>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
+          <div ref={scrollContentRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
             <div className="flex flex-col gap-6 lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-8">
               <div className="flex w-full justify-center lg:w-auto lg:flex-none lg:justify-start lg:self-stretch lg:pr-4">
                 {coverPreview ? (

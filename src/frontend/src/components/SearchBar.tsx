@@ -1,5 +1,13 @@
 import type { ComponentType, InputHTMLAttributes, ReactNode } from 'react';
-import { forwardRef, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useSearchMode } from '../contexts/SearchModeContext';
 import { useSearchBarAutocomplete } from '../hooks/searchBar/useSearchBarAutocomplete';
@@ -190,7 +198,8 @@ const SEARCH_MODE_OPTIONS: { value: SearchMode; label: string; description: stri
   {
     value: 'universal',
     label: 'Universal',
-    description: 'Metadata-based search with downloads from all sources. Book and Audiobook support.',
+    description:
+      'Metadata-based search with downloads from all sources. Book and Audiobook support.',
   },
   {
     value: 'direct',
@@ -289,6 +298,36 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
   ) => {
     const { searchMode } = useSearchMode();
     const inputRef = useRef<HTMLInputElement>(null);
+    const searchFocusScrollYRef = useRef<number | null>(null);
+    const scrollRestoreTimerRef = useRef<number | null>(null);
+
+    const rememberSearchFocusScroll = useLatestCallback(() => {
+      if (scrollRestoreTimerRef.current !== null) {
+        window.clearTimeout(scrollRestoreTimerRef.current);
+        scrollRestoreTimerRef.current = null;
+      }
+      if (searchFocusScrollYRef.current === null) {
+        searchFocusScrollYRef.current = window.scrollY;
+      }
+    });
+
+    const restoreSearchFocusScroll = useLatestCallback(() => {
+      const savedY = searchFocusScrollYRef.current;
+      searchFocusScrollYRef.current = null;
+      if (savedY === null) {
+        return;
+      }
+      const restore = () => {
+        if (Math.abs(window.scrollY - savedY) > 1) {
+          window.scrollTo(0, savedY);
+        }
+      };
+      requestAnimationFrame(restore);
+      scrollRestoreTimerRef.current = window.setTimeout(() => {
+        scrollRestoreTimerRef.current = null;
+        restore();
+      }, 260);
+    });
     const buttonRef = useRef<HTMLButtonElement>(null);
     // Deferred submits below run from a timeout, not an Effect, so this is a latest-value
     // callback rather than an Effect Event. See useLatestCallback.
@@ -627,6 +666,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
             }}
             onFocus={() => {
               setIsSearchFocused(true);
+              rememberSearchFocusScroll();
               if (
                 autocompleteEndpoint &&
                 textInputValue.trim().length >= autocompleteMinQueryLength
@@ -634,7 +674,10 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                 setIsAutocompleteOpen(true);
               }
             }}
-            onBlur={() => setIsSearchFocused(false)}
+            onBlur={() => {
+              setIsSearchFocused(false);
+              restoreSearchFocusScroll();
+            }}
             onKeyDown={handleKeyDown}
             ref={inputRef}
           />
@@ -674,8 +717,14 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                   onChange(nextValue);
                 }
               }}
-              onFocus={() => setIsSearchFocused(true)}
-              onBlur={() => setIsSearchFocused(false)}
+              onFocus={() => {
+                setIsSearchFocused(true);
+                rememberSearchFocusScroll();
+              }}
+              onBlur={() => {
+                setIsSearchFocused(false);
+                restoreSearchFocusScroll();
+              }}
               onKeyDown={handleKeyDown}
               ref={inputRef}
             />
@@ -907,62 +956,60 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     // Advanced settings groups. Built whenever the section exists so the phone sheet
     // can animate them open/closed; desktop only mounts them while expanded.
     const searchSettingsSectionsBody = showSearchSettingsSection ? (
-        <>
+      <>
+        <div className={layoutClasses.group}>
+          <OptionsGroupHeader label="Search mode" />
+          <div className={layoutClasses.options}>
+            {SEARCH_MODE_OPTIONS.map(({ value: mode, label, description }) => {
+              const isActive = searchMode === mode;
+              return (
+                <button
+                  type="button"
+                  key={mode}
+                  onClick={() => {
+                    if (!isActive) onSearchModeChange?.(mode);
+                  }}
+                  title={description}
+                  aria-pressed={isActive}
+                  className={optionClasses(isActive)}
+                >
+                  {isActive && <CheckIcon />}
+                  <span className="block truncate">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {searchMode === 'universal' && providerOptions.length > 0 && (
           <div className={layoutClasses.group}>
-            <OptionsGroupHeader label="Search mode" />
+            <OptionsGroupHeader label={metadataProviderLabel} />
             <div className={layoutClasses.options}>
-              {SEARCH_MODE_OPTIONS.map(({ value: mode, label, description }) => {
-                const isActive = searchMode === mode;
+              {providerOptions.map((provider) => {
+                const isActive = (activeMetadataProvider ?? '') === provider.value;
                 return (
                   <button
                     type="button"
-                    key={mode}
+                    key={provider.value}
                     onClick={() => {
-                      if (!isActive) onSearchModeChange?.(mode);
+                      if (!isActive) onMetadataProviderChange?.(provider.value);
                     }}
-                    title={description}
+                    disabled={provider.disabled}
+                    title={provider.description ?? provider.label}
                     aria-pressed={isActive}
                     className={optionClasses(isActive)}
+                    style={provider.disabled ? { cursor: 'not-allowed', opacity: 0.5 } : undefined}
                   >
                     {isActive && <CheckIcon />}
-                    <span className="block truncate">{label}</span>
+                    <span className="block truncate">{provider.label}</span>
                   </button>
                 );
               })}
             </div>
           </div>
-
-          {searchMode === 'universal' && providerOptions.length > 0 && (
-            <div className={layoutClasses.group}>
-              <OptionsGroupHeader label={metadataProviderLabel} />
-              <div className={layoutClasses.options}>
-                {providerOptions.map((provider) => {
-                  const isActive = (activeMetadataProvider ?? '') === provider.value;
-                  return (
-                    <button
-                      type="button"
-                      key={provider.value}
-                      onClick={() => {
-                        if (!isActive) onMetadataProviderChange?.(provider.value);
-                      }}
-                      disabled={provider.disabled}
-                      title={provider.description ?? provider.label}
-                      aria-pressed={isActive}
-                      className={optionClasses(isActive)}
-                      style={
-                        provider.disabled ? { cursor: 'not-allowed', opacity: 0.5 } : undefined
-                      }
-                    >
-                      {isActive && <CheckIcon />}
-                      <span className="block truncate">{provider.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </>
-      ) : null;
+        )}
+      </>
+    ) : null;
     const searchSettingsSections = showSearchSettingsSection ? (
       <div className={`sheet-advanced-panel ${isSearchSettingsExpanded ? 'is-open' : ''}`}>
         <div className="sheet-advanced-panel-inner">
@@ -1003,9 +1050,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
             <div className="py-1">{searchSettingsRow}</div>
             <div className={`sheet-advanced-panel ${isSearchSettingsExpanded ? 'is-open' : ''}`}>
               <div className="sheet-advanced-panel-inner">
-                <div className="pt-1.5">
-                  {searchSettingsSectionsBody}
-                </div>
+                <div className="pt-1.5">{searchSettingsSectionsBody}</div>
               </div>
             </div>
           </div>
@@ -1329,7 +1374,11 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
           )}
         </div>
 
-        {showQueryTargetSelector && !isPopover && isOptionsOpen && !isMobileViewport && inlineOptionsPanel}
+        {showQueryTargetSelector &&
+          !isPopover &&
+          isOptionsOpen &&
+          !isMobileViewport &&
+          inlineOptionsPanel}
 
         {showQueryTargetSelector && isMobileViewport && isOptionsOpen && (
           <SearchOptionsSheet
@@ -1337,7 +1386,11 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
             id={optionsPanelId}
             open
             onClose={finalizeCloseOptions}
-            tone={searchMode}
+            onSwipeUp={
+              showSearchSettingsSection && !isSearchSettingsExpanded
+                ? () => setIsSearchSettingsExpanded(true)
+                : undefined
+            }
             contentKey={`${searchMode}|${contentType}|${activeMetadataProvider ?? ''}|${combinedSelectionActive ? 'combined' : 'single'}|${queryTargets.map((target) => `${target.key}:${target.label}`).join(',')}`}
           >
             <div className={layoutClasses.panel}>{sheetOptionsSections}</div>

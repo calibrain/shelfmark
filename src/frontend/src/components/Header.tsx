@@ -223,7 +223,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       setTimeout(() => {
         setIsDropdownOpen(false);
         setIsClosing(false);
-      }, 150); // Match the animation duration
+      }, 180); // Match the animation duration
     };
 
     useDismiss(
@@ -793,7 +793,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                     <button
                       type="button"
                       onClick={onLogoClick}
-                      className="shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:hidden"
+                      className="hover-action inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-none lg:hidden"
                       aria-label="Reset search"
                     >
                       <img src={logoUrl} alt="" width={40} height={40} className="h-10 w-10" />
@@ -819,7 +819,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                     <button
                       type="button"
                       onClick={onLogoClick}
-                      className="hidden shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:block"
+                      className="hover-action hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-none lg:inline-flex"
                       aria-label="Reset search"
                     >
                       <img src={logoUrl} alt="" width={48} height={48} className="h-12 w-12" />

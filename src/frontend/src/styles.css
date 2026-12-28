@@ -1,3 +1,19 @@
+/* Theme switches only: animate color tokens briefly, without reintroducing the old
+   global transition rule that made ordinary button hover/press states feel delayed. */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-transition,
+  html.theme-transition *,
+  html.theme-transition *::before,
+  html.theme-transition *::after {
+    transition-property:
+      background-color, border-color, color, fill, stroke, caret-color, accent-color, outline-color,
+      text-decoration-color, box-shadow !important;
+    transition-duration: 700ms !important;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+    transition-delay: 0ms !important;
+  }
+}
+
 /* Base styles and CSS reset */
 @import 'tailwindcss';
 
@@ -174,16 +190,17 @@
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
   }
 
-  /* Midnight theme: Hermes Agent-inspired deep navy (#000120) with indigo cards.
-     Accent ramps inherit the shared Shelfmark logo palette from :root. */
+  /* Midnight theme: Hermes Agent-inspired deep navy (#000120) with slate-violet cards
+     (#26263e, sampled from the Hermes desktop surface). Accent ramps inherit the shared
+     Shelfmark logo palette from :root. */
   [data-theme='midnight'] {
     color-scheme: dark;
 
     --background-color: #000120;
     --text-color: #e7e7f5;
     --heading-color: #ffffff;
-    --card-background: #1f1f45;
-    --border-color: #30305a;
+    --card-background: #26263e;
+    --border-color: #3a3a58;
     --input-background: #151538;
     --skeleton-base: #151538;
     --skeleton-highlight: #30305a;
@@ -210,9 +227,53 @@
     --loading-overlay: rgba(42, 36, 30, 0.55);
     --hover-surface: rgba(65, 50, 30, 0.07);
     --hover-action: rgba(65, 50, 30, 0.12);
-    --hover-row: rgba(65, 50, 30, 0.09);
+    --hover-row: rgba(65, 50, 30, 0.11);
     --scrollbar-thumb: rgba(65, 50, 30, 0.25);
     --scrollbar-thumb-hover: rgba(65, 50, 30, 0.4);
+  }
+
+  /* Series Gaps selection checkboxes follow the active theme surface instead of
+     the browser's pure-white native checkbox background. */
+  .series-gap-checkbox {
+    display: inline-grid;
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    place-content: center;
+    margin: 0;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1.5px solid color-mix(in srgb, var(--border-muted) 80%, var(--text) 20%);
+    border-radius: 4px;
+    background-color: var(--bg);
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+  }
+
+  .series-gap-checkbox::before {
+    content: '';
+    width: 0.55rem;
+    height: 0.55rem;
+    background-color: #fff;
+    clip-path: polygon(14% 44%, 0 60%, 40% 100%, 100% 20%, 86% 8%, 38% 72%);
+    transform: scale(0);
+    transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .series-gap-checkbox:checked {
+    border-color: var(--color-sky-600);
+    background-color: var(--color-sky-600);
+  }
+
+  .series-gap-checkbox:checked::before {
+    transform: scale(1);
+  }
+
+  .series-gap-checkbox:focus-visible {
+    outline: 2px solid var(--color-sky-500);
+    outline-offset: 2px;
   }
 
   /* Global scrollbar styling - thin, subtle, theme-aware */
@@ -402,11 +463,31 @@
 @keyframes settings-modal-enter {
   from {
     opacity: 0;
-    transform: scale3d(0.95, 0.95, 1);
+    transform: scale3d(0.96, 0.96, 1);
   }
   to {
     opacity: 1;
     transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes ui-ripple {
+  from {
+    transform: scale(0);
+    opacity: 0.18;
+  }
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes mobile-modal-enter {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -417,7 +498,7 @@
   }
   to {
     opacity: 0;
-    transform: scale3d(0.95, 0.95, 1);
+    transform: scale3d(0.98, 0.98, 1);
   }
 }
 
@@ -429,6 +510,24 @@
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes settings-detail-enter {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes settings-detail-exit {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
   }
 }
 
@@ -496,7 +595,7 @@
   }
 
   .animate-fade-out-up {
-    animation: fade-out-up 0.15s ease-in;
+    animation: fade-out-up 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
@@ -730,11 +829,16 @@
   }
 
   .settings-modal-enter {
-    animation: settings-modal-enter 0.2s ease-out;
+    animation: settings-modal-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
     transform: translateZ(0);
+  }
+
+  .mobile-modal-enter {
+    animation: mobile-modal-enter 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
   }
 
   .release-modal-no-step-animation,
@@ -743,14 +847,23 @@
   }
 
   .settings-modal-exit {
-    animation: settings-modal-exit 0.15s ease-in;
+    animation: settings-modal-exit 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
     transform: translateZ(0);
   }
 
-  .settings-detail-enter,
+  .settings-detail-enter {
+    animation: settings-detail-enter 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+
+  .settings-detail-exit {
+    animation: settings-detail-exit 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    will-change: transform;
+  }
+
   .settings-tab-enter {
     animation: settings-tab-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -764,7 +877,17 @@
   }
 
   .animate-fade-out {
-    animation: fade-out 0.15s ease-in forwards;
+    animation: fade-out 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+
+  @media (min-width: 640px) {
+    .modal-overlay-enter {
+      animation: fade-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .modal-overlay-exit {
+      animation: fade-out 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+    }
   }
 
   .animate-sheet-up {
@@ -987,6 +1110,31 @@
   }
 }
 
+/* iOS 26+ Safari clips fixed layers above the floating bottom toolbar and fills the
+   toolbar area with the colour of the first fixed element at that screen edge.
+   This invisible strip (all height is padding, background clipped to the empty content
+   box) gives Safari the sheet colour from the sheet's first animation frame, so the
+   toolbar area reads as a continuation of the sheet. Safari's edge hit test reads
+   background-color despite the clip; other browsers hide the strip. */
+.search-sheet-bar-tint {
+  display: none;
+}
+
+@supports (-webkit-touch-callout: none) and (color: color-mix(in srgb, red 50%, blue)) {
+  .search-sheet-bar-tint {
+    display: block;
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 71;
+    box-sizing: border-box;
+    height: 16px;
+    padding-bottom: 16px;
+    background-color: var(--bg);
+    background-clip: content-box;
+    pointer-events: none;
+  }
+}
+
 /* Motion preferences (unlayered so they beat utility classes). The sheet also skips
    its exit animation in JS, so reduced-motion users get an instant close, not a wait. */
 @media (prefers-reduced-motion: reduce) {
@@ -996,7 +1144,9 @@
   .animate-fade-out,
   .settings-modal-enter,
   .settings-modal-exit,
+  .mobile-modal-enter,
   .settings-detail-enter,
+  .settings-detail-exit,
   .settings-tab-enter,
   .dropdown-panel-enter {
     animation: none;

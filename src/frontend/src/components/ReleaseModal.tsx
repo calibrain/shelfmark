@@ -1,23 +1,25 @@
 import {
   useState,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   type KeyboardEventHandler,
+  type MouseEvent as ReactMouseEvent,
   type TouchEvent as ReactTouchEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useDescriptionOverflow } from '../hooks/releaseModal/useDescriptionOverflow';
-import { useDependencyEffect } from '../hooks/useMountEffect';
 import { useHeaderThumbOnScroll } from '../hooks/releaseModal/useHeaderThumbOnScroll';
 import { useReleaseSearchSession } from '../hooks/releaseModal/useReleaseSearchSession';
 import { useTabIndicator } from '../hooks/ui/useTabIndicator';
-import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useDependencyEffect } from '../hooks/useMountEffect';
 import { inspectRelease } from '../services/api';
 import type {
   Book,
@@ -47,6 +49,7 @@ import {
 } from '../utils/languageFilters';
 import { getNestedValue, toComparableText, toStringValue } from '../utils/objectHelpers';
 import { toBookPlanPayload } from '../utils/packReview';
+import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import { getReleaseFormats } from '../utils/releaseFormats';
 import { INITIAL_ENTER_ANIMATION, nextEnterAnimation } from '../utils/releaseModalEnterAnimation';
 import { buildReleaseDownloadPayload, type ReleaseDownloadOptions } from '../utils/releasePayload';
@@ -252,9 +255,7 @@ const ReleaseThumbnail = ({ preview, title }: { preview?: string; title?: string
 
   return (
     <div className="relative h-10 w-7 shrink-0 overflow-hidden rounded-sm border border-white/40 bg-zinc-100 sm:h-12 sm:w-8 dark:border-zinc-700/70 dark:bg-zinc-800">
-      {!imageLoaded && (
-        <div className="absolute inset-0 animate-pulse skeleton-shimmer" />
-      )}
+      {!imageLoaded && <div className="skeleton-shimmer absolute inset-0 animate-pulse" />}
       <img
         src={preview}
         alt={title || 'Book cover'}
@@ -637,9 +638,7 @@ const ReleaseRow = ({
 // Shimmer block with wave animation
 function ShimmerBlock({ className }: { className: string }) {
   return (
-    <div
-      className={`relative overflow-hidden rounded-sm bg-(--skeleton-base) ${className}`}
-    >
+    <div className={`relative overflow-hidden rounded-sm bg-(--skeleton-base) ${className}`}>
       <div
         className="absolute inset-0"
         style={{
@@ -833,6 +832,129 @@ const ReleaseModalSession = ({
   const onCombinedClearSelection = combinedMode?.onClearSelection;
 
   const handleClose = onClose;
+  const isMobile = useMediaQuery('(max-width: 639px)');
+  const modalSurfaceRef = useRef<HTMLDivElement>(null);
+  const dismissSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const dismissAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const dismissStartedInHeaderRef = useRef(false);
+  const dismissClosingRef = useRef(false);
+  const suppressDismissClickRef = useRef(false);
+
+  const resetDismissSwipe = useCallback((animate: boolean) => {
+    const surface = modalSurfaceRef.current;
+    if (!surface) {
+      return;
+    }
+    surface.style.transition =
+      animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
+    surface.style.transform = '';
+    surface.style.willChange = '';
+  }, []);
+
+  const getDismissOffset = useCallback((deltaY: number) => {
+    const fromHeader = dismissStartedInHeaderRef.current;
+    const adjusted = Math.max(0, deltaY - (fromHeader ? 0 : 12));
+    const resisted = adjusted * (fromHeader ? 1 : 0.55);
+    return Math.min(window.innerHeight || 1, resisted);
+  }, []);
+
+  const handleDismissTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    dismissAxisRef.current = 'none';
+    dismissStartedInHeaderRef.current = false;
+    suppressDismissClickRef.current = false;
+    if (!isMobile || dismissClosingRef.current || event.touches.length !== 1) {
+      dismissSwipeRef.current = null;
+      return;
+    }
+    const target = event.target;
+    const element = target instanceof Element ? target : null;
+    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
+      dismissSwipeRef.current = null;
+      return;
+    }
+    dismissStartedInHeaderRef.current = Boolean(element?.closest('header'));
+    const touch = event.touches[0];
+    dismissSwipeRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now() };
+  };
+
+  const handleDismissTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = dismissSwipeRef.current;
+    if (!start || event.touches.length !== 1) {
+      return;
+    }
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (dismissAxisRef.current === 'none') {
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
+        const scroll = scrollContainerRef.current;
+        if (scroll && scroll.scrollTop > 0 && !dismissStartedInHeaderRef.current) {
+          dismissSwipeRef.current = null;
+          return;
+        }
+        dismissAxisRef.current = 'y';
+        suppressDismissClickRef.current = true;
+      } else {
+        dismissAxisRef.current = 'x';
+        return;
+      }
+    }
+    if (dismissAxisRef.current !== 'y') {
+      return;
+    }
+    const surface = modalSurfaceRef.current;
+    if (!surface) {
+      return;
+    }
+    const offset = getDismissOffset(deltaY);
+    surface.style.animation = 'none';
+    surface.style.transition = 'none';
+    surface.style.willChange = 'transform';
+    surface.style.transform = `translate3d(0, ${offset}px, 0)`;
+  };
+
+  const handleDismissTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = dismissSwipeRef.current;
+    dismissSwipeRef.current = null;
+    const axis = dismissAxisRef.current;
+    dismissAxisRef.current = 'none';
+    if (!start || axis !== 'y') {
+      return;
+    }
+    const touch = event.changedTouches[0];
+    if (!touch) {
+      resetDismissSwipe(true);
+      return;
+    }
+    const deltaY = touch.clientY - start.y;
+    const elapsed = Math.max(performance.now() - start.time, 1);
+    const offset = getDismissOffset(deltaY);
+    const flick = offset >= 24 && offset / elapsed > 0.55;
+    if (offset >= 80 || flick) {
+      dismissClosingRef.current = true;
+      suppressDismissClickRef.current = true;
+      handleClose();
+      return;
+    }
+    resetDismissSwipe(true);
+  };
+
+  const handleDismissTouchCancel = () => {
+    dismissSwipeRef.current = null;
+    dismissAxisRef.current = 'none';
+    resetDismissSwipe(true);
+  };
+
+  const handleDismissClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressDismissClickRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressDismissClickRef.current = false;
+    }
+  };
 
   const {
     sourcesLoading,
@@ -962,6 +1084,45 @@ const ReleaseModalSession = ({
   const indicatorTransition =
     'transform 260ms cubic-bezier(0.22, 1.25, 0.36, 1), width 260ms cubic-bezier(0.22, 1.25, 0.36, 1)';
 
+  // React's touchmove listener is passive, so Safari can cancel a downward sheet drag for
+  // native scroll bounce when it starts at the top of the release list.
+  useLayoutEffect(() => {
+    const surface = modalSurfaceRef.current;
+    if (!surface || !isMobile) {
+      return undefined;
+    }
+    const handleNativeTouchMove = (event: TouchEvent) => {
+      const start = dismissSwipeRef.current;
+      if (!start || dismissClosingRef.current || event.touches.length !== 1) {
+        return;
+      }
+      if (dismissAxisRef.current === 'y') {
+        event.preventDefault();
+        return;
+      }
+      if (dismissAxisRef.current !== 'none') {
+        return;
+      }
+      const touch = event.touches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
+        const scroll = scrollContainerRef.current;
+        if (scroll && scroll.scrollTop > 0 && !dismissStartedInHeaderRef.current) {
+          return;
+        }
+        dismissAxisRef.current = 'y';
+        suppressDismissClickRef.current = true;
+        event.preventDefault();
+      }
+    };
+    surface.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+    return () => surface.removeEventListener('touchmove', handleNativeTouchMove);
+  }, [isMobile]);
+
   // Update the provider indicator directly during drag so the release list never
   // re-renders per move.
   const setIndicatorPosition = (
@@ -1021,7 +1182,9 @@ const ReleaseModalSession = ({
       tabSwipeStartRef.current = null;
       return;
     }
-    const firstButton = Object.values(tabRefs.current).find((b): b is HTMLButtonElement => b !== null);
+    const firstButton = Object.values(tabRefs.current).find(
+      (b): b is HTMLButtonElement => b !== null,
+    );
     const containerRect = firstButton?.parentElement?.getBoundingClientRect();
     if (containerRect) {
       const metrics: Record<string, { left: number; width: number }> = {};
@@ -1546,6 +1709,13 @@ const ReleaseModalSession = ({
     !currentTabLoading &&
     !currentTabError;
   const isInitialLoading = hasActiveTab && currentTabLoading;
+  // Keep these controls mounted and merely disable them per source so switching
+  // providers never changes the toolbar's button count or reflows it mid-animation.
+  const sortAvailable = allSortOptions.length > 0 || availableFormats.length > 1;
+  const filterAvailable =
+    (columnConfig.supported_filters?.includes('format') && availableFormats.length > 0) ||
+    (columnConfig.supported_filters?.includes('language') && bookLanguages.length > 0) ||
+    (columnConfig.supported_filters?.includes('indexer') && availableIndexers.length > 1);
   const coverAspectClassName = book.cover_aspect === 'square' ? 'object-center' : 'object-top';
 
   let coverSizeClassName = 'h-[120px] w-20';
@@ -1599,7 +1769,7 @@ const ReleaseModalSession = ({
   if (isClosing) {
     modalAnimationClassName = 'settings-modal-exit';
   } else if (animateEnter) {
-    modalAnimationClassName = 'settings-modal-enter';
+    modalAnimationClassName = isMobile ? 'mobile-modal-enter' : 'settings-modal-enter';
   } else {
     modalAnimationClassName = 'release-modal-no-step-animation';
   }
@@ -1625,7 +1795,9 @@ const ReleaseModalSession = ({
     : undefined;
 
   const modal = (
-    <div className="modal-overlay active sm:px-6 sm:py-6">
+    <div
+      className={`modal-overlay active sm:px-6 sm:py-6 ${isClosing ? 'modal-overlay-exit' : 'modal-overlay-enter'}`}
+    >
       <button
         type="button"
         className="absolute inset-0 border-0 bg-transparent p-0"
@@ -1635,6 +1807,13 @@ const ReleaseModalSession = ({
       />
       <div
         {...dialogFocus}
+        ref={modalSurfaceRef}
+        data-release-modal-surface
+        onTouchStart={handleDismissTouchStart}
+        onTouchMove={handleDismissTouchMove}
+        onTouchEnd={handleDismissTouchEnd}
+        onTouchCancel={handleDismissTouchCancel}
+        onClickCapture={handleDismissClickCapture}
         className={`details-container relative z-10 h-full w-full sm:h-auto ${modalAnimationClassName}`}
         role="dialog"
         aria-modal="true"
@@ -1926,7 +2105,7 @@ const ReleaseModalSession = ({
                         <button
                           type="button"
                           onClick={() => setDescriptionExpanded(true)}
-                          className="absolute right-0 bottom-0 bg-linear-to-r from-transparent via-(--bg) to-(--bg) pl-8 font-medium text-emerald-600 hover:underline  dark:text-emerald-400"
+                          className="absolute right-0 bottom-0 bg-linear-to-r from-transparent via-(--bg) to-(--bg) pl-8 font-medium text-emerald-600 hover:underline dark:text-emerald-400"
                         >
                           more
                         </button>
@@ -2010,7 +2189,7 @@ const ReleaseModalSession = ({
             <div className="sticky top-0 z-10 border-b border-(--border-muted) bg-(--bg)">
               {sourcesLoading && (
                 <div className="flex gap-1 px-5 py-2">
-                  <div className="skeleton-shimmer animate-pulse h-10 w-32 rounded-sm" />
+                  <div className="skeleton-shimmer h-10 w-32 animate-pulse rounded-sm" />
                 </div>
               )}
               {!sourcesLoading && allTabs.length === 0 && (
@@ -2030,10 +2209,10 @@ const ReleaseModalSession = ({
                     className={`scrollbar-hide min-w-0 flex-1 overflow-x-auto ${allTabs.length > 1 ? 'basis-full sm:basis-0' : ''}`}
                   >
                     <div className="relative flex gap-1">
-                      {/* Sliding selected pill */}
+                      {/* Sliding underline */}
                       <div
                         ref={indicatorRef}
-                        className="pointer-events-none absolute inset-y-0.5 left-0 rounded-lg bg-emerald-500/15 dark:bg-emerald-500/20"
+                        className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-emerald-600"
                         style={{
                           transform: `translate3d(${tabIndicatorStyle.left}px, 0, 0)`,
                           width: tabIndicatorStyle.width,
@@ -2048,7 +2227,7 @@ const ReleaseModalSession = ({
                             tabRefs.current[tab.name] = el;
                           }}
                           onClick={(event) => selectTab(tab.name, event.currentTarget)}
-                          className={`relative z-10 min-h-10 border-b-2 border-transparent px-3 py-2 text-xs font-medium whitespace-nowrap transition-none sm:px-4 sm:text-sm ${
+                          className={`relative z-10 min-h-10 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-xs font-medium whitespace-nowrap transition-none sm:px-4 sm:text-sm ${
                             activeTab === tab.name
                               ? 'text-emerald-700 dark:text-emerald-300'
                               : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
@@ -2059,6 +2238,12 @@ const ReleaseModalSession = ({
                       ))}
                     </div>
                   </div>
+                  {allTabs.length > 1 && (
+                    <div
+                      aria-hidden="true"
+                      className="-mx-4 basis-[calc(100%+2rem)] border-b border-(--border-muted) sm:hidden"
+                    />
+                  )}
 
                   {/* Results count from release sources. Deliberately not flex-1: a
                       second growing child would halve the scrollable tab strip beside
@@ -2099,15 +2284,31 @@ const ReleaseModalSession = ({
                       <button
                         type="button"
                         onClick={() => setMultiBook((prev) => !prev)}
-                        className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 flex-1 items-center justify-center gap-0.5 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium text-zinc-600 transition-none after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 sm:w-auto sm:flex-none sm:gap-1 sm:px-2.5 sm:text-sm ${
+                        className={`hover-surface relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border border-transparent px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                           multiBook
-                            ? 'border-emerald-600/50 bg-emerald-500/15 text-emerald-700 dark:border-emerald-400/40 dark:bg-emerald-500/20 dark:text-emerald-300'
-                            : ''
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100'
                         }`}
                         aria-label="Multi-book pack"
                         aria-pressed={multiBook}
                         title="Multi-book pack: file each subfolder (or each file) as a separate book. Only needed when a release can't be inspected before download."
-                      ><svg className="h-[13px] w-[13px] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.75} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3" /></svg><span className="truncate">Split</span></button>
+                      >
+                        <svg
+                          className="h-4 w-4 shrink-0"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3"
+                          />
+                        </svg>
+                        <span className="truncate">Split</span>
+                      </button>
                     )}
 
                     {/* Format picker toggle: choose which formats of a release to download */}
@@ -2115,66 +2316,202 @@ const ReleaseModalSession = ({
                       <button
                         type="button"
                         onClick={() => setChooseFormats((prev) => !prev)}
-                        className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 flex-1 items-center justify-center gap-0.5 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium text-zinc-600 transition-none after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 sm:w-auto sm:flex-none sm:gap-1 sm:px-2.5 sm:text-sm ${
+                        className={`hover-surface relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border border-transparent px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                           chooseFormats
-                            ? 'border-emerald-600/50 bg-emerald-500/15 text-emerald-700 dark:border-emerald-400/40 dark:bg-emerald-500/20 dark:text-emerald-300'
-                            : ''
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100'
                         }`}
                         aria-label="Choose formats"
                         aria-pressed={chooseFormats}
                         title="Choose formats: when a release has several formats, pick which ones to download."
-                      ><svg className="h-[13px] w-[13px] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.75} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" /></svg><span className="truncate">Formats</span></button>
+                      >
+                        <svg
+                          className="h-4 w-4 shrink-0"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
+                          />
+                        </svg>
+                        <span className="truncate">Formats</span>
+                      </button>
                     )}
 
                     {/* Manual query button */}
                     <button
                       type="button"
                       onClick={toggleManualQuery}
-                      className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 flex-1 items-center justify-center gap-0.5 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium text-zinc-600 transition-none after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 sm:w-auto sm:flex-none sm:gap-1 sm:px-2.5 sm:text-sm`}
+                      className={`hover-surface relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border border-transparent px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
+                        showManualQuery
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100'
+                      }`}
                       aria-label="Manual search query"
+                      aria-pressed={showManualQuery}
                       title="Manual query"
-                    ><svg className="h-[13px] w-[13px] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.75} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 0 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" /></svg><span className="truncate">Query</span></button>
+                    >
+                      <svg
+                        className="h-4 w-4 shrink-0"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="m16.862 4.487 1.687-1.688a1.875 1.875 0 0 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"
+                        />
+                      </svg>
+                      <span className="truncate">Query</span>
+                    </button>
 
-                    {/* Sort dropdown - show if source has sort options or multiple formats */}
-                    {(allSortOptions.length > 0 || availableFormats.length > 1) && (
-                      <Dropdown
-                        align="right"
-                        widthClassName="min-w-0 flex-1 basis-0 sm:w-auto sm:flex-none"
-                        panelClassName="w-56"
-                        detachedPanel
-                        renderTrigger={({ isOpen, toggle }) => (
+                    {/* Sort dropdown - always mounted so switching sources never reflows the toolbar */}
+                    <Dropdown
+                      align="right"
+                      widthClassName="min-w-0 flex-1 basis-0 sm:w-auto sm:flex-none"
+                      panelClassName="w-56"
+                      detachedPanel
+                      renderTrigger={({ isOpen, toggle }) => (
+                        <button
+                          type="button"
+                          onClick={toggle}
+                          disabled={sourceControlsLocked || !sortAvailable}
+                          className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-1 rounded-lg border border-transparent px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
+                            currentSort
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : `text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 ${
+                                  isOpen ? 'bg-(--hover-surface)' : ''
+                                }`
+                          }`}
+                          aria-label="Sort releases"
+                        >
+                          <svg
+                            className="h-4 w-4 shrink-0"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M3 7.5 7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5"
+                            />
+                          </svg>
+                          <span className="truncate">Sort by</span>
+                        </button>
+                      )}
+                    >
+                      {({ close }) => (
+                        <div className="px-1.5 py-2">
+                          {/* Default option - book-title best match */}
                           <button
                             type="button"
-                            onClick={toggle}
-                            className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-0.5 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium text-zinc-600 transition-none after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 sm:w-auto sm:flex-none sm:gap-1 sm:px-2.5 sm:text-sm ${
-                              currentSort
-                                ? 'border-emerald-600/50 text-emerald-700 dark:border-emerald-400/40 dark:text-emerald-300'
-                                : (isOpen ? 'bg-(--hover-surface)' : '')
+                            onClick={() => {
+                              handleSortChange(null, 'asc');
+                              setFormatSortExpanded(false);
+                              close();
+                            }}
+                            className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
+                              !currentSort
+                                ? 'font-medium text-(--text)'
+                                : 'text-zinc-700 dark:text-zinc-300'
                             }`}
-                            aria-label="Sort releases"
-                          ><svg className="h-[13px] w-[13px] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.75} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M3 7.5 7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5" /></svg><span className="truncate">Sort by</span></button>
-                        )}
-                      >
-                        {({ close }) => (
-                          <div className="px-1.5 py-2">
-                            {/* Default option - book-title best match */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                handleSortChange(null, 'asc');
-                                setFormatSortExpanded(false);
-                                close();
-                              }}
-                              className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
-                                !currentSort
-                                  ? 'font-medium text-(--text)'
-                                  : 'text-zinc-700 dark:text-zinc-300'
-                              }`}
-                            >
-                              <span>Best Match (Default)</span>
-                              {!currentSort && (
+                          >
+                            <span>Best Match (Default)</span>
+                            {!currentSort && (
+                              <svg
+                                className="ml-auto h-4 w-4 shrink-0 text-sky-500"
+                                fill="none"
+                                stroke="currentColor"
+                                viewBox="0 0 24 24"
+                                strokeWidth={2}
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  d="m4.5 12.75 6 6 9-13.5"
+                                />
+                              </svg>
+                            )}
+                          </button>
+                          {allSortOptions.map((opt) => {
+                            const isSelected = currentSort?.key === opt.sortKey;
+                            const direction = isSelected ? currentSort?.direction : null;
+                            return (
+                              <button
+                                key={opt.sortKey}
+                                type="button"
+                                onClick={() => {
+                                  handleSortChange(opt.sortKey, opt.defaultDirection);
+                                  setFormatSortExpanded(false);
+                                  // Don't close - allow toggling direction
+                                  if (!isSelected) close();
+                                }}
+                                className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
+                                  isSelected
+                                    ? 'font-medium text-(--text)'
+                                    : 'text-zinc-700 dark:text-zinc-300'
+                                }`}
+                              >
+                                <span>{opt.label}</span>
+                                {isSelected && direction && (
+                                  <svg
+                                    className="ml-auto h-4 w-4 shrink-0 text-sky-500"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    viewBox="0 0 24 24"
+                                    strokeWidth={2}
+                                  >
+                                    {direction === 'asc' ? (
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="M4.5 15.75l7.5-7.5 7.5 7.5"
+                                      />
+                                    ) : (
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                                      />
+                                    )}
+                                  </svg>
+                                )}
+                              </button>
+                            );
+                          })}
+
+                          {/* Format priority sort sub-menu */}
+                          {availableFormats.length > 1 && (
+                            <>
+                              {allSortOptions.length > 0 && <div className="h-1" />}
+                              <button
+                                type="button"
+                                onClick={() => setFormatSortExpanded((prev) => !prev)}
+                                className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
+                                  currentSort?.key === FORMAT_SORT_KEY
+                                    ? 'font-medium text-(--text)'
+                                    : 'text-zinc-700 dark:text-zinc-300'
+                                }`}
+                              >
+                                <span>
+                                  Format
+                                  {currentSort?.key === FORMAT_SORT_KEY && currentSort.value
+                                    ? ` (${currentSort.value.toUpperCase()})`
+                                    : ''}
+                                </span>
                                 <svg
-                                  className="ml-auto h-4 w-4 shrink-0 text-sky-500"
+                                  className={`h-4 w-4 transition-transform ${formatSortExpanded ? 'rotate-90' : ''}`}
                                   fill="none"
                                   stroke="currentColor"
                                   viewBox="0 0 24 24"
@@ -2183,207 +2520,142 @@ const ReleaseModalSession = ({
                                   <path
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
-                                    d="m4.5 12.75 6 6 9-13.5"
+                                    d="M8.25 4.5l7.5 7.5-7.5 7.5"
                                   />
                                 </svg>
-                              )}
-                            </button>
-                            {allSortOptions.map((opt) => {
-                              const isSelected = currentSort?.key === opt.sortKey;
-                              const direction = isSelected ? currentSort?.direction : null;
-                              return (
-                                <button
-                                  key={opt.sortKey}
-                                  type="button"
-                                  onClick={() => {
-                                    handleSortChange(opt.sortKey, opt.defaultDirection);
-                                    setFormatSortExpanded(false);
-                                    // Don't close - allow toggling direction
-                                    if (!isSelected) close();
-                                  }}
-                                  className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
-                                    isSelected
-                                      ? 'font-medium text-(--text)'
-                                      : 'text-zinc-700 dark:text-zinc-300'
-                                  }`}
-                                >
-                                  <span>{opt.label}</span>
-                                  {isSelected && direction && (
-                                    <svg
-                                      className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      viewBox="0 0 24 24"
-                                      strokeWidth={2}
+                              </button>
+                              {formatSortExpanded &&
+                                availableFormats.map((fmt) => {
+                                  const isSelected =
+                                    currentSort?.key === FORMAT_SORT_KEY &&
+                                    currentSort.value === fmt;
+                                  const direction = isSelected ? currentSort?.direction : null;
+                                  return (
+                                    <button
+                                      key={fmt}
+                                      type="button"
+                                      onClick={() => {
+                                        handleSortChange(FORMAT_SORT_KEY, 'asc', fmt);
+                                        if (!isSelected) close();
+                                      }}
+                                      className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg py-1.5 pr-3 pl-6 text-left text-sm transition-none md:min-h-0 ${
+                                        isSelected
+                                          ? 'font-medium text-(--text)'
+                                          : 'text-zinc-700 dark:text-zinc-300'
+                                      }`}
                                     >
-                                      {direction === 'asc' ? (
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          d="M4.5 15.75l7.5-7.5 7.5 7.5"
-                                        />
-                                      ) : (
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          d="M19.5 8.25l-7.5 7.5-7.5-7.5"
-                                        />
+                                      <span>{fmt.toUpperCase()}</span>
+                                      {isSelected && direction && (
+                                        <svg
+                                          className="ml-auto h-4 w-4 shrink-0 text-sky-500"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          viewBox="0 0 24 24"
+                                          strokeWidth={2}
+                                        >
+                                          {direction === 'asc' ? (
+                                            <path
+                                              strokeLinecap="round"
+                                              strokeLinejoin="round"
+                                              d="M4.5 15.75l7.5-7.5 7.5 7.5"
+                                            />
+                                          ) : (
+                                            <path
+                                              strokeLinecap="round"
+                                              strokeLinejoin="round"
+                                              d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                                            />
+                                          )}
+                                        </svg>
                                       )}
-                                    </svg>
-                                  )}
-                                </button>
-                              );
-                            })}
+                                    </button>
+                                  );
+                                })}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </Dropdown>
 
-                            {/* Format priority sort sub-menu */}
-                            {availableFormats.length > 1 && (
-                              <>
-                                {allSortOptions.length > 0 && <div className="h-1" />}
-                                <button
-                                  type="button"
-                                  onClick={() => setFormatSortExpanded((prev) => !prev)}
-                                  className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
-                                    currentSort?.key === FORMAT_SORT_KEY
-                                      ? 'font-medium text-(--text)'
-                                      : 'text-zinc-700 dark:text-zinc-300'
-                                  }`}
-                                >
-                                  <span>
-                                    Format
-                                    {currentSort?.key === FORMAT_SORT_KEY && currentSort.value
-                                      ? ` (${currentSort.value.toUpperCase()})`
-                                      : ''}
-                                  </span>
-                                  <svg
-                                    className={`h-4 w-4 transition-transform ${formatSortExpanded ? 'rotate-90' : ''}`}
-                                    fill="none"
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                    strokeWidth={2}
-                                  >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      d="M8.25 4.5l7.5 7.5-7.5 7.5"
-                                    />
-                                  </svg>
-                                </button>
-                                {formatSortExpanded &&
-                                  availableFormats.map((fmt) => {
-                                    const isSelected =
-                                      currentSort?.key === FORMAT_SORT_KEY &&
-                                      currentSort.value === fmt;
-                                    const direction = isSelected ? currentSort?.direction : null;
-                                    return (
-                                      <button
-                                        key={fmt}
-                                        type="button"
-                                        onClick={() => {
-                                          handleSortChange(FORMAT_SORT_KEY, 'asc', fmt);
-                                          if (!isSelected) close();
-                                        }}
-                                        className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg py-1.5 pr-3 pl-6 text-left text-sm transition-none md:min-h-0 ${
-                                          isSelected
-                                            ? 'font-medium text-(--text)'
-                                            : 'text-zinc-700 dark:text-zinc-300'
-                                        }`}
-                                      >
-                                        <span>{fmt.toUpperCase()}</span>
-                                        {isSelected && direction && (
-                                          <svg
-                                            className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            viewBox="0 0 24 24"
-                                            strokeWidth={2}
-                                          >
-                                            {direction === 'asc' ? (
-                                              <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                d="M4.5 15.75l7.5-7.5 7.5 7.5"
-                                              />
-                                            ) : (
-                                              <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                d="M19.5 8.25l-7.5 7.5-7.5-7.5"
-                                              />
-                                            )}
-                                          </svg>
-                                        )}
-                                      </button>
-                                    );
-                                  })}
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </Dropdown>
-                    )}
-
-                    {/* Filter funnel button - stays fixed */}
-                    {/* Only show filter button if source supports at least one filter type */}
-                    {((columnConfig.supported_filters?.includes('format') &&
-                      availableFormats.length > 0) ||
-                      (columnConfig.supported_filters?.includes('language') &&
-                        bookLanguages.length > 0) ||
-                      (columnConfig.supported_filters?.includes('indexer') &&
-                        availableIndexers.length > 1)) && (
-                      <Dropdown
-                        align="right"
-                        widthClassName="min-w-0 flex-1 basis-0 sm:w-auto sm:flex-none"
-                        panelClassName="w-56"
-                        panelRadius="1rem"
-                        detachedPanel
-                        maxMenuHeight={360}
-                        renderTrigger={({ isOpen, toggle }) => {
-                          // Active filter: format is set, language is not default, or indexers differ from defaults
-                          const hasLanguageFilter = !(
-                            languageFilter.length === 1 &&
-                            languageFilter[0] === LANGUAGE_OPTION_DEFAULT
-                          );
-                          const supportsIndexerFilter =
-                            columnConfig.supported_filters?.includes('indexer');
-                          // Check if indexer filter differs from defaults (only after initialization)
-                          // Don't show dot while loading or before filter is initialized from defaults
-                          const hasResults = releasesBySource[contentTab]?.releases !== undefined;
-                          const isInitialized = isIndexerFilterInitialized(contentTab);
-                          const defaultIndexers =
-                            indexerFilterDefaults[contentTab] ?? columnConfig.default_indexers ?? [];
-                          const indexersMatchDefault =
-                            indexerFilter.length === defaultIndexers.length &&
-                            indexerFilter.every((idx) => defaultIndexers.includes(idx));
-                          const hasIndexerFilter =
-                            supportsIndexerFilter &&
-                            hasResults &&
-                            isInitialized &&
-                            !indexersMatchDefault;
-                          const hasActiveFilter =
-                            formatFilter !== '' || hasLanguageFilter || hasIndexerFilter;
-                          return (
-                            <button
-                              type="button"
-                              onClick={toggle}
-                              disabled={sourceControlsLocked}
-                              className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-0.5 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium text-zinc-600 transition-none after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-zinc-300 dark:hover:text-zinc-100 sm:w-auto sm:flex-none sm:gap-1 sm:px-2.5 sm:text-sm ${
-                                hasActiveFilter
-                                  ? 'border-emerald-600/50 text-emerald-700 dark:border-emerald-400/40 dark:text-emerald-300'
-                                  : (isOpen ? 'bg-(--hover-surface)' : '')
-                              }`}
-                              aria-label="Filter releases"
-                            ><svg className="h-[13px] w-[13px] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.75} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z" /></svg><span className="truncate">Filter</span></button>
-                          );
-                        }}
-                      >
-                        {({ close }) => {
-                          const handleFilterSearch = () => {
-                            close();
-                            applyCurrentFilters();
-                          };
-                          return (
+                    {/* Filter funnel button - always mounted for a stable toolbar */}
+                    <Dropdown
+                      align="right"
+                      widthClassName="min-w-0 flex-1 basis-0 sm:w-auto sm:flex-none"
+                      panelClassName="w-56"
+                      panelRadius="1rem"
+                      detachedPanel
+                      positionStrategy="fixed"
+                      noScrollLimit
+                      renderTrigger={({ isOpen, toggle }) => {
+                        // Active filter: format is set, language is not default, or indexers differ from defaults
+                        const hasLanguageFilter = !(
+                          languageFilter.length === 1 &&
+                          languageFilter[0] === LANGUAGE_OPTION_DEFAULT
+                        );
+                        const supportsIndexerFilter =
+                          columnConfig.supported_filters?.includes('indexer');
+                        // Check if indexer filter differs from defaults (only after initialization)
+                        // Don't show dot while loading or before filter is initialized from defaults
+                        const hasResults = releasesBySource[contentTab]?.releases !== undefined;
+                        const isInitialized = isIndexerFilterInitialized(contentTab);
+                        const defaultIndexers =
+                          indexerFilterDefaults[contentTab] ?? columnConfig.default_indexers ?? [];
+                        const indexersMatchDefault =
+                          indexerFilter.length === defaultIndexers.length &&
+                          indexerFilter.every((idx) => defaultIndexers.includes(idx));
+                        const hasIndexerFilter =
+                          supportsIndexerFilter &&
+                          hasResults &&
+                          isInitialized &&
+                          !indexersMatchDefault;
+                        const hasActiveFilter =
+                          formatFilter !== '' || hasLanguageFilter || hasIndexerFilter;
+                        return (
+                          <button
+                            type="button"
+                            onClick={toggle}
+                            disabled={sourceControlsLocked || !filterAvailable}
+                            className={`hover-surface relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-1 rounded-lg border border-transparent px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
+                              hasActiveFilter
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : `text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 ${
+                                    isOpen ? 'bg-(--hover-surface)' : ''
+                                  }`
+                            }`}
+                            aria-label="Filter releases"
+                            title={
+                              filterAvailable
+                                ? undefined
+                                : 'Filtering is not available for this source'
+                            }
+                          >
+                            <svg
+                              className="h-4 w-4 shrink-0"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z"
+                              />
+                            </svg>
+                            <span className="truncate">Filter</span>
+                          </button>
+                        );
+                      }}
+                    >
+                      {({ close }) => {
+                        const handleFilterSearch = () => {
+                          close();
+                          applyCurrentFilters();
+                        };
+                        return (
                           <div
-                            className={`space-y-3 p-2 ${sourceControlsLocked ? 'pointer-events-none opacity-60' : ''}`}
+                            className={`space-y-2 p-2 ${sourceControlsLocked ? 'pointer-events-none opacity-60' : ''}`}
                             aria-disabled={sourceControlsLocked}
                           >
                             {columnConfig.supported_filters?.includes('format') &&
@@ -2397,7 +2669,7 @@ const ReleaseModalSession = ({
                                   }
                                   placeholder="All Formats"
                                   inline
-                                  maxMenuHeight={200}
+                                  maxMenuHeight={168}
                                 />
                               )}
                             {columnConfig.supported_filters?.includes('language') && (
@@ -2408,7 +2680,7 @@ const ReleaseModalSession = ({
                                 onChange={setLanguageFilter}
                                 defaultLanguageCodes={defaultLanguages}
                                 inline
-                                maxMenuHeight={200}
+                                maxMenuHeight={168}
                               />
                             )}
                             {columnConfig.supported_filters?.includes('indexer') &&
@@ -2432,7 +2704,7 @@ const ReleaseModalSession = ({
                                   }}
                                   placeholder="All Indexers"
                                   inline
-                                  maxMenuHeight={200}
+                                  maxMenuHeight={168}
                                 />
                               )}
                             {/* Apply button - re-fetch when the source supports server-side filters */}
@@ -2453,10 +2725,9 @@ const ReleaseModalSession = ({
                               </button>
                             )}
                           </div>
-                          );
-                        }}
-                      </Dropdown>
-                    )}
+                        );
+                      }}
+                    </Dropdown>
                   </div>
                 </div>
               )}
@@ -2466,38 +2737,39 @@ const ReleaseModalSession = ({
             <div className={`sheet-advanced-panel ${showManualQuery ? 'is-open' : ''}`}>
               <div className="sheet-advanced-panel-inner">
                 <div className="border-b border-(--border-muted) bg-(--bg) px-5 py-3">
-                <form
-                  className="flex items-center gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    runManualSearch();
-                  }}
-                >
-                  <input
-                    type="text"
-                    value={manualQuery}
-                    onChange={(e) => {
-                      const nextValue = e.target.value;
-                      setManualQuery(nextValue);
-                      if (!nextValue.trim()) {
-                        resetSubmittedManualQuery();
-                      }
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runManualSearch();
                     }}
-                    placeholder="Type a custom search query (overrides all sources)"
-                    aria-label="Custom search query"
-                    className="w-full rounded-xl border border-(--border-muted) bg-(--bg) px-3 py-2 text-base text-(--text) md:text-sm"                  />
-                  <button
-                    type="submit"
-                    disabled={currentTabLoading || !manualQuery.trim()}
-                    className={`rounded-xl px-3 py-2 text-sm font-medium text-white transition-colors ${
-                      currentTabLoading || !manualQuery.trim()
-                        ? 'cursor-not-allowed bg-emerald-600/60'
-                        : 'bg-emerald-600 hover:bg-emerald-700'
-                    }`}
                   >
-                    {currentTabLoading ? 'Searching…' : 'Search'}
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      value={manualQuery}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setManualQuery(nextValue);
+                        if (!nextValue.trim()) {
+                          resetSubmittedManualQuery();
+                        }
+                      }}
+                      placeholder="Type a custom search query (overrides all sources)"
+                      aria-label="Custom search query"
+                      className="w-full rounded-xl border border-(--border-muted) bg-(--bg) px-3 py-2 text-base text-(--text) md:text-sm"
+                    />
+                    <button
+                      type="submit"
+                      disabled={currentTabLoading || !manualQuery.trim()}
+                      className={`rounded-xl px-3 py-2 text-sm font-medium text-white transition-colors ${
+                        currentTabLoading || !manualQuery.trim()
+                          ? 'cursor-not-allowed bg-emerald-600/60'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      {currentTabLoading ? 'Searching…' : 'Search'}
+                    </button>
+                  </form>
                   <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
                     Manual query overrides ISBN/title/author/language expansion.
                   </p>
@@ -2633,7 +2905,11 @@ const ReleaseModalSession = ({
                           isSelected={
                             isCombinedMode && selectedRelease?.source_id === release.source_id
                           }
-                          onSelect={isCombinedMode && contentTab === activeTab ? () => setSelectedRelease(release) : undefined}
+                          onSelect={
+                            isCombinedMode && contentTab === activeTab
+                              ? () => setSelectedRelease(release)
+                              : undefined
+                          }
                         />
                       ))}
                     </div>
@@ -2784,14 +3060,30 @@ const ReleaseModalSession = ({
 export const ReleaseModal = ({ book, onClose, ...rest }: ReleaseModalProps) => {
   const [isClosing, setIsClosing] = useState(false);
   const [enterAnimation, setEnterAnimation] = useState(INITIAL_ENTER_ANIMATION);
+  const isMobile = useMediaQuery('(max-width: 639px)');
 
   const handleClose = useCallback(() => {
+    const surface =
+      isMobile && typeof document !== 'undefined'
+        ? document.querySelector<HTMLElement>('[data-release-modal-surface]')
+        : null;
+    if (surface && !prefersReducedMotion()) {
+      surface.style.pointerEvents = 'none';
+      surface.style.animation = 'none';
+      surface.style.willChange = 'transform';
+      surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+      surface.style.transform = 'translate3d(0, 100%, 0)';
+      window.setTimeout(() => {
+        onClose();
+      }, 240);
+      return;
+    }
     setIsClosing(true);
     setTimeout(() => {
       onClose();
       setIsClosing(false);
-    }, 150);
-  }, [onClose]);
+    }, 180);
+  }, [isMobile, onClose]);
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);

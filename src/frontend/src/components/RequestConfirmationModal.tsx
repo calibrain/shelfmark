@@ -110,7 +110,7 @@ function RequestConfirmationModalSession({
     setIsClosing(true);
     window.setTimeout(() => {
       onClose();
-    }, 150);
+    }, 180);
   }, [isSubmitting, onClose]);
 
   useBodyScrollLock(Boolean(payload));
@@ -209,7 +209,7 @@ function RequestConfirmationModalSession({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close request confirmation"
@@ -322,7 +322,8 @@ function RequestConfirmationModalSession({
                 onChange={(event) => setNote(truncateRequestNote(event.target.value))}
                 maxLength={MAX_REQUEST_NOTE_LENGTH}
                 rows={4}
-                className="min-h-[96px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-3 py-2 text-base focus:border-sky-500 md:text-sm focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden"                placeholder="Add context for admins reviewing this request..."
+                className="min-h-[96px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-3 py-2 text-base focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden md:text-sm"
+                placeholder="Add context for admins reviewing this request..."
                 disabled={isSubmitting}
               />
               <p className="text-right text-xs opacity-60">

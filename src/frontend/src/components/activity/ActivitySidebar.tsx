@@ -8,12 +8,13 @@ import {
   type WheelEvent,
 } from 'react';
 
-import { useEscapeKey } from '../../hooks/useEscapeKey';
-import { useDependencyEffect, useMountEffect } from '../../hooks/useMountEffect';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { useRejectedRequests } from '../../hooks/useRejectedRequests';
 import { useTabIndicator } from '../../hooks/ui/useTabIndicator';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useDependencyEffect, useMountEffect } from '../../hooks/useMountEffect';
+import { useRejectedRequests } from '../../hooks/useRejectedRequests';
 import type { RequestRecord, StatusData } from '../../types';
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion';
 import { stepSpring, SWIPE_SPRING_CONFIG, type SpringState } from '../../utils/springMotion';
 import { Dropdown } from '../Dropdown';
 import { ActivityCard } from './ActivityCard';
@@ -29,8 +30,6 @@ import type { DownloadStatusKey } from './activityMappers';
 import { downloadToActivityItem, linkedDownloadIdForRequest } from './activityMappers';
 import type { ActivityItem } from './activityTypes';
 import { getClearCompletedTargets } from './clearCompleted';
-import { prefersReducedMotion } from '../../utils/prefersReducedMotion';
-
 
 const activityHeaderIconBase =
   'inline-flex h-11 w-11 items-center justify-center rounded-full transition-none sm:h-10 sm:w-10';
@@ -364,9 +363,7 @@ export const ActivitySidebar = ({
           fill: 'both',
         },
       );
-      void animation.finished
-        .then(() => animation.cancel())
-        .catch(() => undefined);
+      void animation.finished.then(() => animation.cancel()).catch(() => undefined);
       rowAnimationsRef.current.push(animation);
     }
     return () => {
@@ -529,15 +526,13 @@ export const ActivitySidebar = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (
-      element?.closest(
-        'button, a, input, select, textarea, [role="button"], [data-no-swipe]',
-      )
-    ) {
+    if (element?.closest('button, a, input, select, textarea, [role="button"], [data-no-swipe]')) {
       swipeStartRef.current = null;
       return;
     }
-    const firstButton = Object.values(tabRefs.current).find((b): b is HTMLButtonElement => b !== null);
+    const firstButton = Object.values(tabRefs.current).find(
+      (b): b is HTMLButtonElement => b !== null,
+    );
     const containerRect = firstButton?.parentElement?.getBoundingClientRect();
     if (containerRect) {
       const metrics: Record<string, { left: number; width: number }> = {};
@@ -644,8 +639,7 @@ export const ActivitySidebar = ({
     if (samples.length >= 2) {
       const last = samples[samples.length - 1];
       const first =
-        samples.find((sample) => last.time - sample.time <= SWIPE_SAMPLE_WINDOW_MS) ??
-        samples[0];
+        samples.find((sample) => last.time - sample.time <= SWIPE_SAMPLE_WINDOW_MS) ?? samples[0];
       const sampleElapsed = last.time - first.time;
       if (sampleElapsed > 0) {
         releaseVelocity = (last.x - first.x) / sampleElapsed;
@@ -657,22 +651,14 @@ export const ActivitySidebar = ({
     const nextIndex = deltaX < 0 ? currentIndex + 1 : currentIndex - 1;
     const candidateNext = swipeTabOrder[nextIndex] ?? null;
     const passed =
-      horizontal &&
-      elapsed <= 800 &&
-      candidateNext !== null &&
-      (Math.abs(deltaX) >= 36 || flick);
+      horizontal && elapsed <= 800 && candidateNext !== null && (Math.abs(deltaX) >= 36 || flick);
     const nextTab = passed ? candidateNext : null;
     const toTab = nextTab ?? swipeNextTabRef.current ?? candidateNext ?? effectiveActiveTab;
     const initialProgress =
-      toTab === effectiveActiveTab
-        ? 0
-        : Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
+      toTab === effectiveActiveTab ? 0 : Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
     const initialOffset =
       axis === 'x'
-        ? Math.max(
-            -SWIPE_OFFSET_LIMIT,
-            Math.min(SWIPE_OFFSET_LIMIT, deltaX * SWIPE_OFFSET_FACTOR),
-          )
+        ? Math.max(-SWIPE_OFFSET_LIMIT, Math.min(SWIPE_OFFSET_LIMIT, deltaX * SWIPE_OFFSET_FACTOR))
         : 0;
     const viewport = scrollViewportRef.current;
     if (viewport && axis === 'x') {
@@ -687,10 +673,7 @@ export const ActivitySidebar = ({
     );
     const offsetVelocity = Math.max(
       -SWIPE_MAX_OFFSET_VELOCITY,
-      Math.min(
-        SWIPE_MAX_OFFSET_VELOCITY,
-        resolvedReleaseVelocity * SWIPE_OFFSET_FACTOR * 1000,
-      ),
+      Math.min(SWIPE_MAX_OFFSET_VELOCITY, resolvedReleaseVelocity * SWIPE_OFFSET_FACTOR * 1000),
     );
     swipeSamplesRef.current = [];
     if (prefersReducedMotion()) {
@@ -770,8 +753,7 @@ export const ActivitySidebar = ({
       if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
         return;
       }
-      const inward =
-        start.edge === 'left' ? deltaX > 0 : deltaX < 0;
+      const inward = start.edge === 'left' ? deltaX > 0 : deltaX < 0;
       if (inward && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
         closeSwipeAxisRef.current = 'x';
         closeSwipeActiveRef.current = true;
@@ -798,8 +780,7 @@ export const ActivitySidebar = ({
     if (!touch) {
       return;
     }
-    const distance =
-      start.edge === 'left' ? touch.clientX - start.x : start.x - touch.clientX;
+    const distance = start.edge === 'left' ? touch.clientX - start.x : start.x - touch.clientX;
     if (distance <= 0) {
       return;
     }
@@ -1046,10 +1027,7 @@ export const ActivitySidebar = ({
     [visibleItems, visibleRequestItems],
   );
 
-  const visibleCategoryOrder = useMemo(
-    () => getVisibleCategoryOrder(contentTab),
-    [contentTab],
-  );
+  const visibleCategoryOrder = useMemo(() => getVisibleCategoryOrder(contentTab), [contentTab]);
 
   const groupedVisibleItems = useMemo(() => {
     if (contentTab === 'history' || contentTab === 'rejected') {
@@ -1121,7 +1099,12 @@ export const ActivitySidebar = ({
                 aria-pressed={isPinned}
               >
                 {isPinned ? (
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
                     <path d="M15.804 2.276a.75.75 0 0 0-.336.195l-2 2a.75.75 0 0 0 0 1.062l.47.469-3.572 3.571c-.83-.534-1.773-.808-2.709-.691-1.183.148-2.32.72-3.187 1.587a.75.75 0 0 0 0 1.063L7.938 15l-5.467 5.467a.75.75 0 0 0 0 1.062.75.75 0 0 0 1.062 0L9 16.062l3.468 3.468a.75.75 0 0 0 1.062 0c.868-.868 1.44-2.004 1.588-3.187.117-.935-.158-1.879-.692-2.708L18 10.063l.469.469a.75.75 0 0 0 1.062 0l2-2a.75.75 0 0 0 0-1.062l-5-4.999a.75.75 0 0 0-.726-.195z" />
                   </svg>
                 ) : (
@@ -1335,81 +1318,83 @@ export const ActivitySidebar = ({
         )}
 
         {effectiveActiveTab !== 'history' && effectiveActiveTab !== 'rejected' && (
-          <div className="relative mt-2 flex gap-1">
-            <button
-              type="button"
-              ref={(el) => {
-                tabRefs.current.all = el;
-              }}
-              onClick={() => handleTabChange('all')}
-              className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
-                effectiveActiveTab === 'all'
-                  ? 'text-sky-700 dark:text-sky-300'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-              }`}
-              aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
-            >
-              <span>All</span>
-            </button>
-            <button
-              type="button"
-              ref={(el) => {
-                tabRefs.current.downloads = el;
-              }}
-              onClick={() => handleTabChange('downloads')}
-              className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
-                effectiveActiveTab === 'downloads'
-                  ? 'text-sky-700 dark:text-sky-300'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-              }`}
-              aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
-            >
-              <span>Downloads</span>
-              {mergedDownloadItems.length > 0 && (
-                <span
-                  className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold leading-none ${
-                    effectiveActiveTab === 'downloads'
-                      ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
-                      : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                  }`}
-                >
-                  {mergedDownloadItems.length}
-                </span>
-              )}
-            </button>
-            {showRequestsTab && (
+          <div className="-mx-4 mt-2 border-b border-(--border-muted) px-4">
+            <div className="relative flex gap-1">
               <button
                 type="button"
                 ref={(el) => {
-                  tabRefs.current.requests = el;
+                  tabRefs.current.all = el;
                 }}
-                onClick={() => handleTabChange('requests')}
-                className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
-                  effectiveActiveTab === 'requests'
+                onClick={() => handleTabChange('all')}
+                className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
+                  effectiveActiveTab === 'all'
                     ? 'text-sky-700 dark:text-sky-300'
                     : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
                 }`}
-                aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
+                aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
               >
-                <span>Requests</span>
-                {pendingRequestCount > 0 && (
+                <span>All</span>
+              </button>
+              <button
+                type="button"
+                ref={(el) => {
+                  tabRefs.current.downloads = el;
+                }}
+                onClick={() => handleTabChange('downloads')}
+                className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
+                  effectiveActiveTab === 'downloads'
+                    ? 'text-sky-700 dark:text-sky-300'
+                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+                }`}
+                aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
+              >
+                <span>Downloads</span>
+                {mergedDownloadItems.length > 0 && (
                   <span
-                    className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold leading-none ${
-                      effectiveActiveTab === 'requests'
-                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold ${
+                      effectiveActiveTab === 'downloads'
+                        ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                        : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
                     }`}
                   >
-                    {pendingRequestCount}
+                    {mergedDownloadItems.length}
                   </span>
                 )}
               </button>
-            )}
-            <span
-              ref={indicatorRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0.5 left-0 rounded-lg bg-sky-500/15 dark:bg-sky-500/20"
-            />
+              {showRequestsTab && (
+                <button
+                  type="button"
+                  ref={(el) => {
+                    tabRefs.current.requests = el;
+                  }}
+                  onClick={() => handleTabChange('requests')}
+                  className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
+                    effectiveActiveTab === 'requests'
+                      ? 'text-sky-700 dark:text-sky-300'
+                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+                  }`}
+                  aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
+                >
+                  <span>Requests</span>
+                  {pendingRequestCount > 0 && (
+                    <span
+                      className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold ${
+                        effectiveActiveTab === 'requests'
+                          ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {pendingRequestCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <span
+                ref={indicatorRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-sky-500"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -1508,8 +1493,7 @@ export const ActivitySidebar = ({
               {!collapsedGroups[group.key] && (
                 <div className="divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
                   {group.items.map((item) => {
-                    const showRequestActions =
-                      contentTab === 'requests' || contentTab === 'all';
+                    const showRequestActions = contentTab === 'requests' || contentTab === 'all';
                     const requestId = item.requestId;
                     const shouldShowRejectDialog =
                       showRequestActions &&
@@ -1608,9 +1592,7 @@ export const ActivitySidebar = ({
         })()}
       </div>
 
-      {(contentTab === 'downloads' ||
-        contentTab === 'all' ||
-        contentTab === 'requests') &&
+      {(contentTab === 'downloads' || contentTab === 'all' || contentTab === 'requests') &&
         clearCompletedTargets.length > 0 && (
           <div
             className="flex items-center justify-center border-t p-3"
@@ -1663,7 +1645,7 @@ export const ActivitySidebar = ({
 
     return (
       <aside
-        className="fixed right-0 z-30 hidden w-96 flex-col overflow-hidden rounded-2xl border border-(--border-muted) bg-(--bg) shadow-lg lg:flex"
+        className="fixed right-0 z-30 hidden w-96 flex-col overflow-hidden rounded-2xl border border-(--border-muted) bg-(--bg-soft) shadow-lg lg:flex"
         style={{
           top: `${pinnedTopOffset}px`,
           height: `calc(100dvh - ${pinnedTopOffset}px - 0.75rem)`,

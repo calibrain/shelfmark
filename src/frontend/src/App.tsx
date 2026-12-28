@@ -2374,7 +2374,10 @@ function App() {
     ) {
       return;
     }
-    legacyQueryTargetMigratedRef.current = true;
+    if (!legacyQueryTarget || Object.keys(scopedQueryTargets).length > 0) {
+      legacyQueryTargetMigratedRef.current = true;
+      return;
+    }
     const migratedScopes = migrateLegacySearchByScope({
       scopes: scopedQueryTargets,
       scope: searchByScope,
@@ -2383,9 +2386,12 @@ function App() {
       configLoaded: config !== null,
       scopeConfigResolved,
     });
-    if (!migratedScopes || !legacyQueryTarget) {
+    if (!migratedScopes) {
+      // Keep waiting: the scope's fields may not have arrived yet. Only record the
+      // migration once it actually applies so a later field load can still seed it.
       return;
     }
+    legacyQueryTargetMigratedRef.current = true;
     // Seed the first resolved scope with the legacy pre-scope choice so selecting a
     // target in another provider later cannot erase this provider's remembered target.
     // oxlint-disable-next-line react/set-state-in-effect
