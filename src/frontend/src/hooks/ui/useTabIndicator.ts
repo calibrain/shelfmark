@@ -35,17 +35,23 @@ export function useTabIndicator(
         return;
       }
 
-      setTabIndicatorStyle({
-        left: buttonRect.left - containerRect.left,
-        width: buttonRect.width,
-      });
+      const left = buttonRect.left - containerRect.left;
+      const width = buttonRect.width;
+      setTabIndicatorStyle((prev) => (prev.left === left && prev.width === width ? prev : { left, width }));
     };
 
     updateIndicator();
     window.addEventListener('resize', updateIndicator);
+    let resizeObserver: ResizeObserver | undefined;
+    const container = tabRefs.current[activeTab]?.parentElement;
+    if (container && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(updateIndicator);
+      resizeObserver.observe(container);
+    }
 
     return () => {
       window.removeEventListener('resize', updateIndicator);
+      resizeObserver?.disconnect();
     };
     // `tabsDependency` is never read here - it exists only to re-run the measurement when
     // the tab set changes (callers pass `allTabs` / `showRequestsTab`). The buttons move

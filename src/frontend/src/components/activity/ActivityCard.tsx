@@ -45,7 +45,7 @@ interface ActivityCardProps {
 }
 
 const BookFallback = () => (
-  <div className="flex h-18 w-12 items-center justify-center rounded-sm bg-gray-200 text-[8px] font-medium text-gray-500 dark:bg-gray-700 dark:text-gray-400">
+  <div className="flex h-18 w-12 items-center justify-center rounded-md bg-gray-200 text-[8px] font-medium text-gray-500 dark:bg-gray-700 dark:text-gray-400">
     No Cover
   </div>
 );
@@ -65,7 +65,7 @@ const IconButton = ({
     type="button"
     onClick={onClick}
     aria-label={title}
-    className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${className}`}
+    className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-none sm:h-10 sm:w-10 ${className}`}
   >
     {children}
   </button>
@@ -311,7 +311,7 @@ const hasAttachedReleaseData = (record: RequestRecord): boolean => {
 
 const DetailField = ({ label, value }: { label: string; value: string }) => (
   <div className="py-1">
-    <p className="text-[10px] tracking-wide uppercase opacity-60">{label}</p>
+    <p className="text-[10px] tracking-wide uppercase opacity-70">{label}</p>
     <p className="mt-0.5 text-xs font-medium wrap-break-word">{value}</p>
   </div>
 );
@@ -429,7 +429,7 @@ const ReviewInlinePanel = ({
           type="button"
           onClick={() => void handleReviewApprove()}
           disabled={isSubmitting}
-          className="rounded-md bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-green-700 disabled:opacity-60"
+          className="rounded-lg bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-green-700 disabled:opacity-60"
         >
           {isSubmitting ? 'Working...' : approveLabel}
         </button>
@@ -438,7 +438,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewManualApproval()}
             disabled={isSubmitting}
-            className="rounded-md border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
           >
             {isSubmitting ? 'Working...' : 'Manually Mark as Approved'}
           </button>
@@ -448,7 +448,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewBrowseAlternatives()}
             disabled={isSubmitting}
-            className="rounded-md border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
           >
             Browse Alternatives
           </button>
@@ -500,8 +500,7 @@ const RejectInlinePanel = ({
         rows={3}
         maxLength={MAX_ADMIN_NOTE_LENGTH}
         placeholder="Optional note shown to the user"
-        className="min-h-[72px] w-full resize-y rounded-md border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-xs focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden"
-        disabled={isSubmitting}
+        className="min-h-[72px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 md:text-xs focus:ring-2 focus:ring-red-500/30 focus:outline-hidden"        disabled={isSubmitting}
       />
       <div className="flex items-center justify-between">
         <span className="text-[11px] opacity-60">
@@ -512,7 +511,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={onRequestRejectClose}
             disabled={isSubmitting}
-            className="rounded-md px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
           >
             Cancel
           </button>
@@ -520,7 +519,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={() => void handleInlineRejectConfirm()}
             disabled={isSubmitting}
-            className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-60"
+            className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-60"
           >
             {isSubmitting ? 'Rejecting...' : 'Reject'}
           </button>
@@ -772,7 +771,7 @@ export const ActivityCard = ({
       <Tooltip content="Download file" position="top" delay={0}>
         <a
           href={withBasePath(`/api/localdownload?id=${encodeURIComponent(item.downloadBookId)}`)}
-          className="text-sky-600 hover:underline"
+          className="text-sky-600 hover:underline dark:text-sky-400"
         >
           {item.title}
         </a>
@@ -782,16 +781,19 @@ export const ActivityCard = ({
     );
 
   return (
-    <div className={`-mx-4 cursor-default px-4 py-2 ${isSelected ? 'relative' : 'hover-row'}`}>
+    <div
+      data-activity-row
+      className={`-mx-4 cursor-default px-4 py-2 ${isSelected ? 'relative bg-(--bg-soft)/50' : 'hover-row'}`}
+    >
       {isSelected && (
         <span
           aria-hidden="true"
-          className="absolute top-2 bottom-2 left-0 w-1 bg-gray-400/80 dark:bg-gray-500/80"
+          className="absolute top-1.5 bottom-1.5 left-0 w-1 rounded-full bg-gray-400/80 dark:bg-gray-500/80"
         />
       )}
       <div className="flex items-start gap-3">
         {/* Artwork */}
-        <div className="h-18 w-12 shrink-0 overflow-hidden rounded-sm bg-gray-200 dark:bg-gray-700">
+        <div className="h-18 w-12 shrink-0 overflow-hidden rounded-md bg-gray-200 dark:bg-gray-700">
           {coverPreview ? (
             <img
               src={coverPreview}
@@ -805,10 +807,9 @@ export const ActivityCard = ({
         </div>
 
         {/* Content */}
-        <div className="min-w-0 flex-1 py-0.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <Tooltip
+        <div className="flex min-w-0 flex-1 items-start gap-2 py-0.5">
+          <div className="min-w-0 flex-1">
+            <Tooltip
                 content={!isDetailsExpanded && titleOverflow ? titleAuthorLine : undefined}
                 delay={0}
                 position="bottom"
@@ -820,62 +821,17 @@ export const ActivityCard = ({
                   {item.author && <span className="text-xs opacity-60"> — {item.author}</span>}
                 </p>
               </Tooltip>
-            </div>
-            <div className="-my-1 inline-flex shrink-0 items-center gap-1">
-              {actions.map((action) => {
-                const config = actionUiConfig(action);
-                const icon =
-                  action.kind === 'request-approve' && isRetryAfterFailure ? 'retry' : config.icon;
-                const actionTitle =
-                  action.kind === 'request-approve' && isRetryAfterFailure ? 'Retry' : config.title;
-                return (
-                  <Tooltip
-                    key={actionKey(action)}
-                    content={actionTitle}
-                    delay={0}
-                    position="bottom"
-                  >
-                    <IconButton
-                      title={actionTitle}
-                      className={config.className}
-                      onClick={() => runAction(action)}
-                    >
-                      <ActionIcon icon={icon} />
-                    </IconButton>
-                  </Tooltip>
-                );
-              })}
-              {showRequestDetailsToggle && onRequestDetailsToggle && (
-                <IconButton
-                  title={isDetailsExpanded ? 'Hide details' : 'Show details'}
-                  className="hover-action text-gray-500"
-                  onClick={onRequestDetailsToggle}
-                >
-                  <svg
-                    className={`h-4 w-4 transition-transform ${isDetailsExpanded ? 'rotate-180' : ''}`}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
-                  </svg>
-                </IconButton>
-              )}
-            </div>
-          </div>
 
           {formatPill ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
               <span
-                className={`shrink-0 rounded px-1.5 py-px font-medium ${FORMAT_PILL_CLASSES[formatPill.kind]}`}
+                className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${FORMAT_PILL_CLASSES[formatPill.kind]}`}
               >
                 {formatPill.label}
               </span>
               {item.reattached && (
                 <span
-                  className={`shrink-0 rounded px-1.5 py-px font-medium ${REATTACHED_PILL_CLASSES}`}
+                  className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
                   title="Picked up where it left off instead of starting again"
                 >
                   Reattached
@@ -891,7 +847,7 @@ export const ActivityCard = ({
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
               {item.reattached && (
                 <span
-                  className={`shrink-0 rounded px-1.5 py-px font-medium ${REATTACHED_PILL_CLASSES}`}
+                  className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
                   title="Picked up where it left off instead of starting again"
                 >
                   Reattached
@@ -909,7 +865,7 @@ export const ActivityCard = ({
             </p>
           )}
 
-          <div className="mt-1.5 flex min-w-0 items-center gap-2">
+          <div className="mt-1 flex min-w-0 items-center gap-1.5">
             {model.badges.map((badge, index) => {
               const badgeId = `${badge.key}-${index}`;
               const badgeStyle = STATUS_BADGE_STYLES[badge.visualStatus];
@@ -937,15 +893,15 @@ export const ActivityCard = ({
                         delete badgeRefs.current[badgeId];
                       }
                     }}
-                    className={`relative truncate rounded-md px-2 py-0.5 text-[11px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
+                    className={`relative truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
                   >
                     {progressConfig && badgeStyle.fillColor && (
                       <span
-                        className="absolute inset-y-0 left-0 overflow-hidden rounded-md transition-[width] duration-300"
+                        className="absolute inset-y-0 left-0 overflow-hidden rounded transition-[width] duration-300"
                         style={{ width: `${progressConfig.percent}%` }}
                       >
                         <span
-                          className="absolute inset-0 rounded-md"
+                          className="absolute inset-0 rounded"
                           style={{ backgroundColor: badgeStyle.fillColor }}
                         />
                         <span
@@ -995,6 +951,50 @@ export const ActivityCard = ({
               onRequestRejectConfirm={rejectConfirmHandler}
             />
           ) : null}
+          </div>
+          <div className="-my-1 inline-flex shrink-0 items-start gap-1">
+            {actions.map((action) => {
+              const config = actionUiConfig(action);
+              const icon =
+                action.kind === 'request-approve' && isRetryAfterFailure ? 'retry' : config.icon;
+              const actionTitle =
+                action.kind === 'request-approve' && isRetryAfterFailure ? 'Retry' : config.title;
+              return (
+                <Tooltip
+                  key={actionKey(action)}
+                  content={actionTitle}
+                  delay={0}
+                  position="bottom"
+                >
+                  <IconButton
+                    title={actionTitle}
+                    className={config.className}
+                    onClick={() => runAction(action)}
+                  >
+                    <ActionIcon icon={icon} />
+                  </IconButton>
+                </Tooltip>
+              );
+            })}
+            {showRequestDetailsToggle && onRequestDetailsToggle && (
+              <IconButton
+                title={isDetailsExpanded ? 'Hide details' : 'Show details'}
+                className="hover-action text-gray-500"
+                onClick={onRequestDetailsToggle}
+              >
+                <svg
+                  className={`h-4 w-4 transition-transform ${isDetailsExpanded ? 'rotate-180' : ''}`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+                </svg>
+              </IconButton>
+            )}
+          </div>
         </div>
       </div>
     </div>

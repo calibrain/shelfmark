@@ -12,10 +12,12 @@ import {
   updateSelfUser,
 } from '../../services/api';
 import {
+  THEME_FIELD,
+  THEME_PREFERENCE_KEY,
   getStoredThemePreference,
   setThemePreference,
-  THEME_FIELD,
 } from '../../utils/themePreference';
+import { hasOpenFloatingDropdownWithin } from '../../utils/dialogFocus';
 import { SelectField } from './fields';
 import { FieldWrapper } from './shared';
 import {
@@ -134,7 +136,18 @@ const SelfSettingsModalSession = ({
   const [editPasswordConfirm, setEditPasswordConfirm] = useState('');
   const [editCurrentPassword, setEditCurrentPassword] = useState('');
 
-  const [themeValue, setThemeValue] = useState(getStoredThemePreference());
+  const [themeValue, setThemeValue] = useState<string>(getStoredThemePreference());
+
+  // Keep this selector in sync when the theme changes in another tab/window.
+  useMountEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_PREFERENCE_KEY || event.key === null) {
+        setThemeValue(getStoredThemePreference());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  });
 
   const preferenceGroups = useMemo(
     () => [deliveryPreferences, searchPreferences, notificationPreferences, hardcoverPreferences],
@@ -190,7 +203,15 @@ const SelfSettingsModalSession = ({
     onRequestClose();
   }, [isSaving, onRequestClose]);
 
-  useEscapeKey(isOpen, handleClose);
+  // Let an open dropdown owned by this modal consume Escape before the modal closes.
+  const handleEscape = useCallback(() => {
+    if (hasOpenFloatingDropdownWithin('[data-settings-surface]')) {
+      return;
+    }
+    handleClose();
+  }, [handleClose]);
+
+  useEscapeKey(isOpen, handleEscape);
   const dialogFocus = useDialogFocus();
 
   const hasProfileChanges = Boolean(
@@ -294,7 +315,7 @@ const SelfSettingsModalSession = ({
   const showInitialLoadErrorState = Boolean(loadError) && !hasCachedEditContext;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div data-settings-surface className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
         className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
@@ -304,7 +325,7 @@ const SelfSettingsModalSession = ({
       />
 
       <div
-        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
@@ -341,7 +362,7 @@ const SelfSettingsModalSession = ({
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-5">
           {(() => {
             if (showInitialLoadingState) {
               return (
@@ -360,7 +381,7 @@ const SelfSettingsModalSession = ({
                     onClick={() => {
                       void loadEditContext();
                     }}
-                    className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                    className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
                   >
                     Retry
                   </button>

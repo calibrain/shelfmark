@@ -19,9 +19,10 @@ import {
   type SettingsValues,
 } from '../utils/settingsValues';
 import {
+  THEME_FIELD,
+  THEME_PREFERENCE_KEY,
   getStoredThemePreference,
   setThemePreference,
-  THEME_FIELD,
 } from '../utils/themePreference';
 import { useLatestCallback } from './useLatestCallback';
 import { useMountEffect } from './useMountEffect';
@@ -197,6 +198,23 @@ export function useSettings(): UseSettingsReturn {
       silent: cachedSettingsResponse !== null,
       force: cachedSettingsResponse !== null,
     });
+  });
+
+  // Reflect cross-tab theme changes in the General settings selector and its baseline,
+  // preserving any other unsaved edits.
+  useMountEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_PREFERENCE_KEY && event.key !== null) {
+        return;
+      }
+      const stored = getStoredThemePreference();
+      const applyTheme = (prev: SettingsValues) =>
+        prev.general ? { ...prev, general: { ...prev.general, [THEME_FIELD.key]: stored } } : prev;
+      setValues(applyTheme);
+      setOriginalValues(applyTheme);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   });
 
   const updateValue = useCallback(

@@ -2,6 +2,8 @@ import type { CSSProperties } from 'react';
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
+import logoDataUrl from './assets/logo-256.webp?inline';
+
 import { ActivitySidebar, SeriesGapModal } from './components/activity';
 import { AdvancedFilters } from './components/AdvancedFilters';
 import { ConfigSetupBanner } from './components/ConfigSetupBanner';
@@ -9,6 +11,7 @@ import { DetailsModal } from './components/DetailsModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { MetadataConfigSession } from './components/MetadataConfigSession';
+import { MetadataConfigPrefetch } from './components/MetadataConfigPrefetch';
 import { OnBehalfConfirmationModal } from './components/OnBehalfConfirmationModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ReleaseModal } from './components/ReleaseModal';
@@ -34,7 +37,7 @@ import { useAuth } from './hooks/useAuth';
 import { useDownloadTracking } from './hooks/useDownloadTracking';
 import { useLatestCallback } from './hooks/useLatestCallback';
 import { useMediaQuery } from './hooks/useMediaQuery';
-import { useMountEffect } from './hooks/useMountEffect';
+import { useDependencyEffect, useMountEffect } from './hooks/useMountEffect';
 import { useRealtimeStatus } from './hooks/useRealtimeStatus';
 import { useRequestPolicy } from './hooks/useRequestPolicy';
 import { useRequests } from './hooks/useRequests';
@@ -58,6 +61,8 @@ import {
   createRequests,
   isApiResponseError,
   updateSelfUser,
+  updateAdminUser,
+  checkAuth,
   setBookTargetState,
 } from './services/api';
 import type {
@@ -82,7 +87,6 @@ import type {
 import { isMetadataBook } from './types';
 import { formatActingAsUserName } from './utils/actingAsUser';
 import { buildLoginRedirectPath, getReturnToFromSearch } from './utils/authRedirect';
-import { withBasePath } from './utils/basePath';
 import { emitBookTargetChange } from './utils/bookTargetEvents';
 import { bookSupportsTargets } from './utils/bookTargetLoader';
 import { mergeSeriesFields } from './utils/bookTransformers';
@@ -91,7 +95,10 @@ import { wasDownloadQueuedAfterResponseError } from './utils/downloadRecovery';
 import { getDynamicOptionGroup } from './utils/dynamicFieldOptions';
 import { retryRequestId } from './utils/failedDownloadButton';
 import { resolveDefaultLanguageCodes } from './utils/languageFilters';
-import { getConfiguredMetadataProviderForContentType } from './utils/metadataProviders';
+import {
+  getConfiguredMetadataProviderForContentType,
+  sameMetadataSearchFields,
+} from './utils/metadataProviders';
 import { getEffectiveMetadataSort } from './utils/metadataSort';
 import { isRecord } from './utils/objectHelpers';
 import { policyTrace } from './utils/policyTrace';
@@ -115,7 +122,14 @@ import {
   canRequestBookFromReleaseModal,
   shouldShowRequestsTab,
 } from './utils/requestPolicyUi';
-import { getSearchByPreference, setSearchByPreference } from './utils/searchByPreference';
+import {
+  clearSearchByScopes,
+  getSearchByPreference,
+  getSearchByScopes,
+  resolveSearchByScope,
+  setSearchByPreference,
+  setSearchByScopePreference,
+} from './utils/searchByPreference';
 import { buildUrlSearchHash } from './utils/urlSearchHash';
 
 // eslint-disable-next-line import/no-unassigned-import -- global app stylesheet is loaded for side effects
@@ -269,6 +283,8 @@ const AdminSettingsWarmupMount = () => {
   return null;
 };
 
+const EMPTY_SEARCH_FIELDS: MetadataSearchField[] = [];
+
 /** The application shell: search, results, the release modal, activity and settings. */
 function App() {
   const location = useLocation();
@@ -318,9 +334,8 @@ function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
 
   // Content type state (ebook vs audiobook) - defined before useSearch since it's passed to it
-  const { contentType, setContentType, combinedMode, setCombinedMode } = useContentTypePreferences(
-    config?.default_content_type,
-  );
+  const { contentType, setContentType, combinedMode, setCombinedMode, restoreCombinedMode } =
+    useContentTypePreferences(config?.default_content_type);
 
   const {
     policy: requestPolicy,
@@ -497,8 +512,6 @@ function App() {
     isSearching,
     searchInput,
     setSearchInput,
-    showAdvanced,
-    setShowAdvanced,
     advancedFilters,
     setAdvancedFilters,
     updateAdvancedFilters,
@@ -652,10 +665,26 @@ function App() {
   const [activeQueryTarget, setActiveQueryTarget] = useState(
     () => getSearchByPreference() || 'general',
   );
-  const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(false);
-  const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(() =>
-    getInitialPinnedPreference(),
+  // Per-provider Search By memory (scope -> target). Each provider (and Direct mode)
+  // keeps its own target so a provider switch never inherits an unsupported target.
+  const [scopedQueryTargets, setScopedQueryTargets] = useState<Record<string, string>>(() =>
+    getSearchByScopes(),
   );
+  // Transient target for programmatic picks (deep links, View Series) that must win over
+  // the remembered scope choice for this session without rewriting the user's memory.
+  const [queryTargetOverride, setQueryTargetOverride] = useState<string | null>(null);
+  const initialPinnedPreference = getInitialPinnedPreference();
+  const initialPinnedOpen =
+    initialPinnedPreference &&
+    typeof window !== 'undefined' &&
+    window.matchMedia('(min-width: 1024px)').matches;
+  const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(initialPinnedOpen);
+  const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(initialPinnedPreference);
+  useMountEffect(() => {
+    if (initialPinnedOpen) {
+      prefetchActivityHistory();
+    }
+  });
   const [headerHeight, setHeaderHeight] = useState(0);
   const headerObserverRef = useRef<ResizeObserver | null>(null);
   const isDesktopViewport = useMediaQuery('(min-width: 1024px)');
@@ -663,6 +692,137 @@ function App() {
     setDownloadsSidebarOpen(true);
     prefetchActivityHistory();
   }, [prefetchActivityHistory]);
+  const swipeOpenActivity = useLatestCallback(() => {
+    if (isDesktopViewport || downloadsSidebarOpen) {
+      return;
+    }
+    openDownloadsSidebar();
+  });
+  const canStartEdgeSwipe = useLatestCallback(
+    () => !isDesktopViewport && !downloadsSidebarOpen,
+  );
+  // Capture the signed-in account when a self-settings write is authorized so queued
+  // writes can never be dispatched under a successor session in the same SPA tab.
+  const getAuthIdentity = useLatestCallback(() =>
+    isAuthenticated ? (username ?? 'authenticated') : null,
+  );
+  const verifyAuthIdentity = useLatestCallback(
+    async (expected: string): Promise<'match' | 'mismatch' | 'error'> => {
+      try {
+        const response = await checkAuth();
+        if (!response.authenticated) {
+          return 'mismatch';
+        }
+        return (response.username ?? 'authenticated') === expected ? 'match' : 'mismatch';
+      } catch {
+        return 'error';
+      }
+    },
+  );
+  useMountEffect(() => {
+    const EDGE_ZONE_PX = 56;
+    let start: { x: number; y: number; time: number } | null = null;
+    let axis: 'none' | 'x' | 'y' = 'none';
+    let suppressClickUntil = 0;
+
+    const handleStart = (event: TouchEvent) => {
+      axis = 'none';
+      start = null;
+      if (event.touches.length !== 1) {
+        return;
+      }
+      if (!canStartEdgeSwipe()) {
+        return;
+      }
+      const touch = event.touches[0];
+      if (touch.clientX < window.innerWidth - EDGE_ZONE_PX) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"][aria-modal="true"], [data-focus-scope="floating"]',
+        )
+      ) {
+        return;
+      }
+      const target = event.target;
+      const element = target instanceof Element ? target : null;
+      if (element?.closest('input, select, textarea, [data-no-swipe]')) {
+        return;
+      }
+      start = { x: touch.clientX, y: touch.clientY, time: performance.now() };
+    };
+
+    const handleMove = (event: TouchEvent) => {
+      if (!start || event.touches.length !== 1) {
+        return;
+      }
+      const touch = event.touches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (axis === 'none') {
+        if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+          return;
+        }
+        if (deltaX < 0 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+          axis = 'x';
+          event.preventDefault();
+        } else {
+          start = null;
+        }
+        return;
+      }
+      event.preventDefault();
+    };
+
+    const handleEnd = (event: TouchEvent) => {
+      const activeStart = start;
+      const activeAxis = axis;
+      start = null;
+      axis = 'none';
+      if (!activeStart || activeAxis !== 'x') {
+        return;
+      }
+      const touch = event.changedTouches[0];
+      if (!touch) {
+        return;
+      }
+      const distance = activeStart.x - touch.clientX;
+      const elapsed = Math.max(performance.now() - activeStart.time, 1);
+      const flick = distance >= 18 && distance / elapsed > 0.4;
+      if (elapsed <= 800 && (distance >= 40 || flick) && canStartEdgeSwipe()) {
+        // Suppress the click that would otherwise fire on a button/link where the
+        // swipe started on the main page (e.g. a download icon near the right edge).
+        suppressClickUntil = performance.now() + 400;
+        swipeOpenActivity();
+      }
+    };
+
+    const handleCancel = () => {
+      start = null;
+      axis = 'none';
+    };
+
+    const handleClickCapture = (event: MouseEvent) => {
+      if (event.isTrusted && performance.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    document.addEventListener('touchstart', handleStart, { passive: true });
+    document.addEventListener('touchmove', handleMove, { passive: false });
+    document.addEventListener('touchend', handleEnd, { passive: true });
+    document.addEventListener('touchcancel', handleCancel, { passive: true });
+    document.addEventListener('click', handleClickCapture, true);
+    return () => {
+      document.removeEventListener('touchstart', handleStart);
+      document.removeEventListener('touchmove', handleMove);
+      document.removeEventListener('touchend', handleEnd);
+      document.removeEventListener('touchcancel', handleCancel);
+      document.removeEventListener('click', handleClickCapture, true);
+    };
+  });
   const toggleDownloadsSidebar = useCallback(() => {
     if (downloadsSidebarOpen) {
       setDownloadsSidebarOpen(false);
@@ -691,9 +851,15 @@ function App() {
 
   // Wire up logout callback to clear search state
   const handleLogoutWithCleanup = useCallback(async () => {
-    await handleLogout();
+    const loggedOut = await handleLogout();
+    if (!loggedOut) {
+      return;
+    }
     resetSearchResultsState();
     setActiveQueryTarget('general');
+    setScopedQueryTargets({});
+    setQueryTargetOverride(null);
+    clearSearchByScopes();
     setPendingRequestPayload(null);
     setPendingRequestExtraPayloads([]);
     setActingAsUser(null);
@@ -747,6 +913,56 @@ function App() {
   });
 
   const prevSearchModeRef = useRef<string | undefined>(undefined);
+  // Apply only the newest config load: an older in-flight reload must never overwrite
+  // newer state (e.g. rapid Search mode toggles flashing the UI back).
+  const configLoadSeqRef = useRef(0);
+  // Serialize rapid Search mode toggles: only the last click writes and reloads, so a
+  // stale save can neither land after a newer one nor flash the UI back before settling.
+  const searchModeSeqRef = useRef(0);
+  const authSessionGenerationRef = useRef(0);
+  const settingsSaveVersionRef = useRef(0);
+  const latestSearchModeRef = useRef<SearchMode | null>(null);
+  const confirmedSearchModeRef = useRef<SearchMode>('direct');
+  const confirmedProviderByKeyRef = useRef<Record<string, string | null>>({});
+  const pendingProviderByKeyRef = useRef<Record<string, string>>({});
+  const adminSelfUserIdRef = useRef<number | null>(null);
+  const searchModeSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  // Serialize rapid Metadata provider clicks the same way: only the last click writes
+  // and reloads, so cycling chips can't produce stale reload flashes or out-of-order saves.
+  const providerSaveSeqRef = useRef<Record<string, number>>({});
+  const providerSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  // Retire optimistic self-settings work when the signed-in account changes so a queued
+  // write or pending override from the previous user can never leak into the next session.
+  const authIdentityKey = isAuthenticated ? (username ?? 'authenticated') : null;
+  const previousAuthIdentityKeyRef = useRef<string | null>(authIdentityKey);
+  useDependencyEffect(() => {
+    const previousIdentity = previousAuthIdentityKeyRef.current;
+    previousAuthIdentityKeyRef.current = authIdentityKey;
+    // Initial auth resolution (null -> signed in) has no prior-session work to retire.
+    if (previousIdentity === null && authIdentityKey !== null) {
+      return undefined;
+    }
+    if (previousIdentity === authIdentityKey) {
+      return undefined;
+    }
+    authSessionGenerationRef.current += 1;
+    if (authIdentityKey === null) {
+      // Only logout needs to invalidate in-flight config loads here; an A→B switch
+      // remounts the bootstrap and its fresh load supersedes older loads via loadSeq.
+      settingsSaveVersionRef.current += 1;
+    }
+    searchModeSeqRef.current += 1;
+    latestSearchModeRef.current = null;
+    confirmedSearchModeRef.current = 'direct';
+    confirmedProviderByKeyRef.current = {};
+    pendingProviderByKeyRef.current = {};
+    adminSelfUserIdRef.current = null;
+    providerSaveSeqRef.current = {};
+    // Keep the existing chains so a newly queued write waits for any already-dispatched
+    // request from the previous session; generation checks make retired callbacks no-ops.
+    return undefined;
+  }, [authIdentityKey]);
 
   // Calculate status counts for header badges (memoized)
   const statusCounts = useMemo(() => {
@@ -808,12 +1024,31 @@ function App() {
 
   // Load config function
   const loadConfig = useCallback(
-    async (mode: 'initial' | 'settings-saved' = 'initial') => {
+    async (
+      mode: 'initial' | 'settings-saved' = 'initial',
+      options?: { modeRequestSeq?: number },
+    ) => {
+      const loadSeq = ++configLoadSeqRef.current;
+      const snapshotSaveVersion = settingsSaveVersionRef.current;
       try {
         const [cfg, metadataProviderState] = await Promise.all([
           getConfig(),
           getMetadataProviders(),
         ]);
+        if (loadSeq !== configLoadSeqRef.current) {
+          return;
+        }
+        if (snapshotSaveVersion !== settingsSaveVersionRef.current) {
+          return;
+        }
+        // A search-mode reload belongs to one click; drop it if a newer click superseded it
+        // so its stale payload cannot flash the UI back to the previous mode.
+        if (
+          options?.modeRequestSeq !== undefined &&
+          options.modeRequestSeq !== searchModeSeqRef.current
+        ) {
+          return;
+        }
         const nextCombinedModeAllowed =
           cfg.search_mode === 'universal' &&
           (cfg.show_combined_selector ?? true) &&
@@ -821,14 +1056,22 @@ function App() {
           getDefaultMode('audiobook') !== 'blocked';
         const nextEffectiveCombinedMode =
           nextCombinedModeAllowed && (combinedMode || cfg.force_combined_search);
+        const pendingProviderByKey = pendingProviderByKeyRef.current;
+        const configuredProvider =
+          pendingProviderByKey.METADATA_PROVIDER ?? metadataProviderState.configured_provider;
+        const configuredAudiobookProvider =
+          pendingProviderByKey.METADATA_PROVIDER_AUDIOBOOK ??
+          metadataProviderState.configured_provider_audiobook;
+        const configuredCombinedProvider =
+          pendingProviderByKey.METADATA_PROVIDER_COMBINED ??
+          metadataProviderState.configured_provider_combined;
         const activeConfiguredProvider =
-          nextEffectiveCombinedMode && metadataProviderState.configured_provider_combined
-            ? metadataProviderState.configured_provider_combined
+          nextEffectiveCombinedMode && configuredCombinedProvider
+            ? configuredCombinedProvider
             : getConfiguredMetadataProviderForContentType({
                 contentType: effectiveContentType,
-                configuredMetadataProvider: metadataProviderState.configured_provider,
-                configuredAudiobookMetadataProvider:
-                  metadataProviderState.configured_provider_audiobook,
+                configuredMetadataProvider: configuredProvider,
+                configuredAudiobookMetadataProvider: configuredAudiobookProvider,
               });
         let nextMetadataConfig: MetadataSearchConfig | null = null;
 
@@ -844,6 +1087,31 @@ function App() {
               metadataConfigError,
             );
           }
+          if (loadSeq !== configLoadSeqRef.current) {
+            return;
+          }
+          if (
+            options?.modeRequestSeq !== undefined &&
+            options.modeRequestSeq !== searchModeSeqRef.current
+          ) {
+            return;
+          }
+        }
+
+        // The server value is the last confirmed mode; optimistic UI state below must not
+        // overwrite it, or a failed save would roll back to a superseded optimistic click.
+        confirmedSearchModeRef.current = cfg.search_mode;
+        confirmedProviderByKeyRef.current = {
+          METADATA_PROVIDER: metadataProviderState.configured_provider ?? null,
+          METADATA_PROVIDER_AUDIOBOOK: metadataProviderState.configured_provider_audiobook ?? null,
+          METADATA_PROVIDER_COMBINED: metadataProviderState.configured_provider_combined ?? null,
+        };
+
+        // While a mode save is still in flight its optimistic choice wins over the fetched
+        // value, so any concurrent config reload cannot revert the toggle for a moment.
+        const pendingSearchMode = latestSearchModeRef.current;
+        if (pendingSearchMode) {
+          cfg.search_mode = pendingSearchMode;
         }
 
         const resolvedMetadataDefaultSort = getEffectiveMetadataSort({
@@ -866,9 +1134,9 @@ function App() {
           metadata_sort_options: nextMetadataConfig?.sort_options ?? cfg.metadata_sort_options,
         });
         setMetadataProviders(metadataProviderState.providers);
-        setConfiguredMetadataProvider(metadataProviderState.configured_provider);
-        setConfiguredAudiobookMetadataProvider(metadataProviderState.configured_provider_audiobook);
-        setConfiguredCombinedMetadataProvider(metadataProviderState.configured_provider_combined);
+        setConfiguredMetadataProvider(configuredProvider);
+        setConfiguredAudiobookMetadataProvider(configuredAudiobookProvider);
+        setConfiguredCombinedMetadataProvider(configuredCombinedProvider);
 
         // Show onboarding modal on first run (settings enabled but not completed yet)
         if (mode === 'initial' && cfg.settings_enabled && !cfg.onboarding_complete) {
@@ -938,6 +1206,14 @@ function App() {
         });
   const effectiveMetadataProvider =
     effectiveSearchMode === 'universal' ? defaultMetadataProviderForContentType || null : null;
+  // Search By memory key: each metadata provider per content type (or combined mode),
+  // plus Direct mode.
+  const searchByScope = resolveSearchByScope({
+    searchMode: effectiveSearchMode,
+    contentType: effectiveContentType,
+    combinedMode: effectiveCombinedMode,
+    metadataProvider: effectiveMetadataProvider,
+  });
   const metadataConfigSessionKey =
     isAuthenticated && effectiveSearchMode === 'universal'
       ? `${effectiveContentType}:${effectiveMetadataProvider ?? ''}`
@@ -968,10 +1244,6 @@ function App() {
       resolvedMetadataSortOptions,
     ],
   );
-
-  // Non-admins in universal mode have nothing in the advanced panel
-  const hasAdvancedContent = requestRoleIsAdmin || effectiveSearchMode === 'direct';
-  const effectiveShowAdvanced = hasAdvancedContent ? showAdvanced : false;
 
   const runSearchWithPolicyRefresh = useCallback(
     (opts: {
@@ -2009,7 +2281,7 @@ function App() {
     [config?.default_language, bookLanguages],
   );
 
-  const logoUrl = withBasePath('/logo.png');
+  const logoUrl = logoDataUrl;
 
   // Manual search is only allowed when the default policy permits browsing releases
   const universalDefaultMode = getUniversalDefaultPolicyMode();
@@ -2017,43 +2289,121 @@ function App() {
     effectiveSearchMode === 'universal' &&
     (universalDefaultMode === 'download' || universalDefaultMode === 'request_release');
 
-  // Keep the last known search fields so queryTargets doesn't collapse to
-  // [general] while the metadata config briefly reloads on content type switch.
-  // Held in state rather than a ref written during render: a ref read back in the same
-  // pass is what `react/refs` forbids, and this is the adjust-state-during-render shape
-  // React documents for exactly this - carry the previous value until a new one arrives.
-  const [stableSearchFields, setStableSearchFields] = useState<MetadataSearchField[]>(
-    () => activeMetadataConfig?.search_fields ?? [],
-  );
+  // Cache search fields per provider scope (contentType:provider). Switching to another
+  // provider must never show the previous provider's targets while the new provider's
+  // config loads; a scope seen before renders immediately from this cache instead.
+  const [searchFieldsByScope, setSearchFieldsByScope] = useState<
+    Record<string, MetadataSearchField[]>
+  >({});
+  const [lastResolvedSearchFields, setLastResolvedSearchFields] = useState<MetadataSearchField[]>([]);
   const incomingSearchFields = activeMetadataConfig?.search_fields;
-  if (incomingSearchFields && incomingSearchFields !== stableSearchFields) {
-    setStableSearchFields(incomingSearchFields);
+  const cachedScopeFields = metadataConfigSessionKey
+    ? searchFieldsByScope[metadataConfigSessionKey]
+    : undefined;
+  const incomingMatchesCached = useMemo(
+    () =>
+      Boolean(
+        cachedScopeFields &&
+          incomingSearchFields &&
+          sameMetadataSearchFields(cachedScopeFields, incomingSearchFields),
+      ),
+    [cachedScopeFields, incomingSearchFields],
+  );
+  if (
+    metadataConfigSessionKey &&
+    incomingSearchFields &&
+    cachedScopeFields !== incomingSearchFields &&
+    !incomingMatchesCached
+  ) {
+    setSearchFieldsByScope((prev) => ({
+      ...prev,
+      [metadataConfigSessionKey]: incomingSearchFields,
+    }));
+  }
+  const scopeConfigResolved =
+    !metadataConfigSessionKey ||
+    Boolean(cachedScopeFields) ||
+    Boolean(incomingSearchFields) ||
+    activeMetadataConfigState?.sessionKey === metadataConfigSessionKey;
+  const resolvedSearchFields =
+    cachedScopeFields ??
+    (metadataConfigSessionKey ? incomingSearchFields : undefined) ??
+    EMPTY_SEARCH_FIELDS;
+  const activeSearchFields =
+    !scopeConfigResolved && resolvedSearchFields.length === 0
+      ? lastResolvedSearchFields
+      : resolvedSearchFields;
+  if (resolvedSearchFields.length > 0 && resolvedSearchFields !== lastResolvedSearchFields) {
+    // Remember the latest resolved fields so a brief scope load keeps the Search by
+    // options on screen instead of collapsing and popping back in.
+    setLastResolvedSearchFields(resolvedSearchFields);
   }
 
   const queryTargets = useMemo<QueryTargetOption[]>(
     () =>
       buildQueryTargets({
         searchMode: effectiveSearchMode,
-        metadataSearchFields: stableSearchFields,
+        metadataSearchFields: activeSearchFields,
         manualSearchAllowed,
       }),
-    [effectiveSearchMode, stableSearchFields, manualSearchAllowed],
+    [effectiveSearchMode, activeSearchFields, manualSearchAllowed],
   );
+
+  // Remember a Search By choice for the current provider scope (in memory + localStorage)
+  // so each provider keeps its own target across switches and reloads.
+  const rememberQueryTargetForScope = useCallback(
+    (nextTarget: string) => {
+      setScopedQueryTargets((prev) =>
+        prev[searchByScope] === nextTarget ? prev : { ...prev, [searchByScope]: nextTarget },
+      );
+      setSearchByScopePreference(searchByScope, nextTarget);
+    },
+    [searchByScope],
+  );
+
   const effectiveActiveQueryTarget = useMemo(() => {
-    if (queryTargets.some((target) => target.key === activeQueryTarget)) {
+    const isAvailable = (key: string | undefined | null): key is string =>
+      Boolean(key) && queryTargets.some((target) => target.key === key);
+    if (isAvailable(queryTargetOverride)) {
+      return queryTargetOverride;
+    }
+    const scopedTarget = searchByScope ? scopedQueryTargets[searchByScope] : undefined;
+    if (scopedTarget !== undefined) {
+      // This provider remembers its own explicit choice; if that target disappeared from
+      // the provider's fields, fall back to the default instead of reviving an old one.
+      return isAvailable(scopedTarget) ? scopedTarget : getDefaultQueryTargetKey(queryTargets);
+    }
+    // Legacy single-value preference only migrates the first scope visited; once any
+    // per-scope choice exists, an untouched provider starts from the default (never
+    // inherits a target picked in a different provider).
+    if (
+      Object.keys(scopedQueryTargets).length === 0 &&
+      isAvailable(activeQueryTarget)
+    ) {
       return activeQueryTarget;
     }
     return getDefaultQueryTargetKey(queryTargets);
-  }, [queryTargets, activeQueryTarget]);
+  }, [
+    queryTargets,
+    activeQueryTarget,
+    scopedQueryTargets,
+    searchByScope,
+    queryTargetOverride,
+  ]);
 
   // Persist only what the user explicitly picked in the selector. Persisting the derived
   // `effectiveActiveQueryTarget` instead would overwrite the stored default with `general`
   // every time it collapses for reasons the user didn't choose: a cold load before the
   // metadata search fields resolve, the logo reset, logout, or a `view_series` browse.
-  const handleQueryTargetChange = useCallback((nextTarget: string) => {
-    setActiveQueryTarget(nextTarget);
-    setSearchByPreference(nextTarget);
-  }, []);
+  const handleQueryTargetChange = useCallback(
+    (nextTarget: string) => {
+      setActiveQueryTarget(nextTarget);
+      setQueryTargetOverride(null);
+      setSearchByPreference(nextTarget);
+      rememberQueryTargetForScope(nextTarget);
+    },
+    [rememberQueryTargetForScope],
+  );
 
   const activeQueryOption = useMemo(
     () =>
@@ -2213,40 +2563,273 @@ function App() {
     [activeQueryOption, setSearchInput, updateSearchFieldValue],
   );
 
+  const handleContentTypeChange = useCallback(
+    (nextContentType: ContentType) => {
+      setQueryTargetOverride(null);
+      setContentType(nextContentType);
+    },
+    [setContentType],
+  );
+
+  const handleCombinedModeChange = useCallback(
+    (nextCombinedMode: boolean) => {
+      setQueryTargetOverride(null);
+      setCombinedMode(nextCombinedMode);
+    },
+    [setCombinedMode],
+  );
+
+  const saveSelfSettings = useCallback(
+    async (settings: Record<string, unknown>) => {
+      const authGeneration = authSessionGenerationRef.current;
+      const authIdentity = getAuthIdentity();
+      const isSameSession = () =>
+        authGeneration === authSessionGenerationRef.current &&
+        getAuthIdentity() === authIdentity;
+      if (authIsAdmin && isAuthenticated && username) {
+        try {
+          let adminUserId = adminSelfUserIdRef.current;
+          if (adminUserId === null) {
+            const users = await getAdminUsers();
+            if (!isSameSession()) {
+              return;
+            }
+            const selfUser = users.find((user) => user.username === username);
+            if (selfUser) {
+              adminUserId = selfUser.id;
+              adminSelfUserIdRef.current = selfUser.id;
+            }
+          }
+          if (adminUserId !== null) {
+            if (!isSameSession()) {
+              return;
+            }
+            await updateAdminUser(adminUserId, { settings });
+            return;
+          }
+        } catch (error) {
+          if (!isSameSession()) {
+            return;
+          }
+          console.error('Admin self-settings save failed:', error);
+        }
+      }
+      if (!isSameSession()) {
+        return;
+      }
+      await updateSelfUser({ settings });
+    },
+    [authIsAdmin, isAuthenticated, username, getAuthIdentity],
+  );
+
   const handleSearchModeChange = useCallback(
     (nextMode: SearchMode) => {
+      // Re-selecting the active mode (or one already queued) must not clear the results.
+      if (nextMode === (latestSearchModeRef.current ?? effectiveSearchMode)) {
+        return;
+      }
+      const previousCombinedMode = combinedMode;
+      const previousContentType = contentType;
+      const requestSeq = ++searchModeSeqRef.current;
+      const authIdentity = getAuthIdentity();
+      if (authIdentity === null) {
+        return;
+      }
+      const authGeneration = authSessionGenerationRef.current;
+      latestSearchModeRef.current = nextMode;
+      setQueryTargetOverride(null);
       resetSearchResultsState();
       setConfig((prev) => (prev ? { ...prev, search_mode: nextMode } : prev));
       if (nextMode !== 'universal') {
         setCombinedMode(false);
       }
-      updateSelfUser({ settings: { SEARCH_MODE: nextMode } })
-        .then(() => loadConfig('settings-saved'))
-        .catch((err) => console.error('Failed to save search mode:', err));
+      if (!authRequired) {
+        // Auth-disabled deployments have no user profile to write to; keep the
+        // optimistic choice usable for this session without calling /users/me.
+        // There is no in-flight save, so do not let loadConfig treat this as pending.
+        latestSearchModeRef.current = null;
+        return;
+      }
+      // Queue behind any in-flight save so the server ends on the last click, and skip the
+      // config reload for superseded clicks so the UI cannot flash back to an older mode.
+      searchModeSaveChainRef.current = searchModeSaveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (requestSeq !== searchModeSeqRef.current) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          const authCheck = await verifyAuthIdentity(authIdentity);
+          if (authCheck === 'mismatch') {
+            void refreshAuth().then(() => {
+              if (authGeneration !== authSessionGenerationRef.current) return;
+              if (requestSeq !== searchModeSeqRef.current) return;
+              latestSearchModeRef.current = null;
+              void loadConfig('settings-saved');
+            });
+            return;
+          }
+          if (authCheck !== 'match') {
+            throw new Error('Could not verify the current session');
+          }
+          if (requestSeq !== searchModeSeqRef.current) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          await saveSelfSettings({ SEARCH_MODE: nextMode });
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          // The server has accepted this mode even if the follow-up config reload fails.
+          confirmedSearchModeRef.current = nextMode;
+          settingsSaveVersionRef.current += 1;
+          if (requestSeq !== searchModeSeqRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          latestSearchModeRef.current = null;
+          // Do not make a newer queued click wait for this config reload.
+          void loadConfig('settings-saved', { modeRequestSeq: requestSeq });
+        })
+        .catch((err) => {
+          console.error('Failed to save search mode:', err);
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          if (requestSeq === searchModeSeqRef.current) {
+            latestSearchModeRef.current = null;
+            // Revert the optimistic choice right away (works offline too), then resync from
+            // the server so a failed save can never leave the toggle stuck on an unsaved mode.
+            setConfig((prev) =>
+              prev ? { ...prev, search_mode: confirmedSearchModeRef.current } : prev,
+            );
+            if (nextMode !== 'universal') {
+              restoreCombinedMode(previousContentType, previousCombinedMode);
+            }
+            showToast('Failed to save search mode', 'error');
+            void loadConfig('settings-saved');
+          }
+        });
     },
-    [loadConfig, resetSearchResultsState, setCombinedMode],
+    [
+      loadConfig,
+      resetSearchResultsState,
+      setCombinedMode,
+      restoreCombinedMode,
+      saveSelfSettings,
+      combinedMode,
+      contentType,
+      showToast,
+      getAuthIdentity,
+      verifyAuthIdentity,
+      refreshAuth,
+      authRequired,
+      effectiveSearchMode,
+    ],
   );
 
   const handleMetadataProviderChange = useCallback(
     (provider: string) => {
-      if (effectiveCombinedMode) {
-        setConfiguredCombinedMetadataProvider(provider);
-      } else if (effectiveContentType === 'audiobook') {
-        setConfiguredAudiobookMetadataProvider(provider);
-      } else {
-        setConfiguredMetadataProvider(provider);
+      const authIdentity = getAuthIdentity();
+      if (authIdentity === null) {
+        return;
       }
+      const applyConfiguredProviderKey = (key: string, value: string | null) => {
+        if (key === 'METADATA_PROVIDER_COMBINED') {
+          setConfiguredCombinedMetadataProvider(value);
+        } else if (key === 'METADATA_PROVIDER_AUDIOBOOK') {
+          setConfiguredAudiobookMetadataProvider(value);
+        } else {
+          setConfiguredMetadataProvider(value);
+        }
+      };
       let key = 'METADATA_PROVIDER';
       if (effectiveCombinedMode) {
         key = 'METADATA_PROVIDER_COMBINED';
       } else if (effectiveContentType === 'audiobook') {
         key = 'METADATA_PROVIDER_AUDIOBOOK';
       }
-      updateSelfUser({ settings: { [key]: provider } })
-        .then(() => loadConfig('settings-saved'))
-        .catch((err) => console.error('Failed to save metadata provider:', err));
+      const pendingProvider = pendingProviderByKeyRef.current[key];
+      if (provider === (pendingProvider ?? effectiveMetadataProvider)) {
+        return;
+      }
+      const authGeneration = authSessionGenerationRef.current;
+      setQueryTargetOverride(null);
+      applyConfiguredProviderKey(key, provider);
+      if (!authRequired) {
+        // Auth-disabled deployments have no user profile to write to; keep the
+        // optimistic choice usable for this session without calling /users/me.
+        return;
+      }
+      // Sequence per settings key: rapid clicks on one provider list coalesce to the last
+      // click, while a save for a different content type/combined key is never cancelled.
+      const requestSeq = (providerSaveSeqRef.current[key] ?? 0) + 1;
+      providerSaveSeqRef.current[key] = requestSeq;
+      const isLatest = () => (providerSaveSeqRef.current[key] ?? 0) === requestSeq;
+      pendingProviderByKeyRef.current[key] = provider;
+      const clearPendingProvider = () => {
+        if (authGeneration === authSessionGenerationRef.current && isLatest()) {
+          delete pendingProviderByKeyRef.current[key];
+        }
+      };
+      providerSaveChainRef.current = providerSaveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (!isLatest()) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) {
+            clearPendingProvider();
+            return;
+          }
+          const authCheck = await verifyAuthIdentity(authIdentity);
+          if (authCheck === 'mismatch') {
+            clearPendingProvider();
+            void refreshAuth().then(() => {
+              if (authGeneration !== authSessionGenerationRef.current) return;
+              if (!isLatest()) return;
+              void loadConfig('settings-saved');
+            });
+            return;
+          }
+          if (authCheck !== 'match') {
+            throw new Error('Could not verify the current session');
+          }
+          if (!isLatest()) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) {
+            clearPendingProvider();
+            return;
+          }
+          await saveSelfSettings({ [key]: provider });
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          confirmedProviderByKeyRef.current[key] = provider;
+          settingsSaveVersionRef.current += 1;
+          if (!isLatest()) return;
+          if (getAuthIdentity() !== authIdentity) {
+            clearPendingProvider();
+            return;
+          }
+          clearPendingProvider();
+          void loadConfig('settings-saved');
+        })
+        .catch((err) => {
+          console.error('Failed to save metadata provider:', err);
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          if (isLatest()) {
+            clearPendingProvider();
+            // Roll back the optimistic choice to the last confirmed provider for this key,
+            // tell the user, and reconcile with the server.
+            applyConfiguredProviderKey(key, confirmedProviderByKeyRef.current[key] ?? null);
+            showToast('Failed to save metadata provider', 'error');
+            void loadConfig('settings-saved');
+          }
+        });
     },
-    [effectiveCombinedMode, effectiveContentType, loadConfig],
+    [
+      effectiveCombinedMode,
+      effectiveContentType,
+      effectiveMetadataProvider,
+      loadConfig,
+      saveSelfSettings,
+      showToast,
+      getAuthIdentity,
+      verifyAuthIdentity,
+      refreshAuth,
+      authRequired,
+    ],
   );
 
   const buildCurrentSearchRequest = useCallback(
@@ -2284,7 +2867,6 @@ function App() {
 
         const query = buildSearchQuery({
           searchInput: activeQueryOption?.source === 'general' ? searchInput : '',
-          showAdvanced: true,
           advancedFilters: directFilters,
           bookLanguages,
           defaultLanguage: defaultLanguageCodes,
@@ -2312,7 +2894,6 @@ function App() {
           activeQueryOption?.source === 'general' || activeQueryOption?.source === 'manual'
             ? searchInput
             : '',
-        showAdvanced: true,
         advancedFilters: nextFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2359,11 +2940,11 @@ function App() {
       setActiveResultsSort(seriesSort);
 
       setActiveQueryTarget(seriesTarget.key);
+      setQueryTargetOverride(seriesTarget.key);
       updateSearchFieldValue(seriesFieldKey, seriesId ? `id:${seriesId}` : seriesName, seriesName);
 
       const query = buildSearchQuery({
         searchInput: '',
-        showAdvanced: true,
         advancedFilters: seriesFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2510,6 +3091,20 @@ function App() {
     ? formatActingAsUserName(effectivePendingOnBehalfDownload.actingAsUser)
     : '';
 
+  // Direct-mode filters, rendered inside the search options menu (direct mode only).
+  const searchFiltersContent = (
+    <AdvancedFilters
+      visible
+      bookLanguages={bookLanguages}
+      defaultLanguage={defaultLanguageCodes}
+      filters={advancedFilters}
+      onFiltersChange={updateAdvancedFilters}
+      formClassName="grid grid-cols-1 gap-3 @sm:grid-cols-3"
+      renderWrapper={(form) => form}
+      positionStrategy="fixed"
+    />
+  );
+
   const mainAppContent = (
     <SearchModeProvider searchMode={effectiveSearchMode}>
       <div ref={headerRef} className="fixed top-0 right-0 left-0 z-40">
@@ -2539,6 +3134,7 @@ function App() {
           onLogoClick={() => {
             handleResetSearch(config);
             setActiveQueryTarget('general');
+            setQueryTargetOverride('general');
             setActiveResultsSort('');
           }}
           authRequired={authRequired}
@@ -2547,19 +3143,20 @@ function App() {
             void handleLogoutWithCleanup();
           }}
           onSearch={handleSearchDispatch}
-          onAdvancedToggle={
-            hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-          }
-          isAdvancedActive={effectiveShowAdvanced}
+          onSearchModeChange={handleSearchModeChange}
+          metadataProviders={metadataProviders}
+          activeMetadataProvider={effectiveMetadataProvider}
+          onMetadataProviderChange={handleMetadataProviderChange}
+          searchFiltersContent={searchFiltersContent}
           isLoading={isSearching}
           onShowToast={showToast}
           onRemoveToast={removeToast}
           contentType={effectiveContentType}
-          onContentTypeChange={setContentType}
+          onContentTypeChange={handleContentTypeChange}
           allowedContentTypes={allowedContentTypes}
           combinedMode={effectiveCombinedMode}
           combinedModeLocked={combinedModeLocked}
-          onCombinedModeChange={combinedModeAllowed ? setCombinedMode : undefined}
+          onCombinedModeChange={combinedModeAllowed ? handleCombinedModeChange : undefined}
           queryTargets={queryTargets}
           activeQueryTarget={effectiveActiveQueryTarget}
           onQueryTargetChange={handleQueryTargetChange}
@@ -2584,23 +3181,6 @@ function App() {
             : { paddingTop: `${headerHeight}px` }
         }
       >
-        <AdvancedFilters
-          visible={effectiveShowAdvanced && !isInitialState}
-          bookLanguages={bookLanguages}
-          defaultLanguage={defaultLanguageCodes}
-          filters={advancedFilters}
-          onFiltersChange={updateAdvancedFilters}
-          searchMode={effectiveSearchMode}
-          onSearchModeChange={handleSearchModeChange}
-          metadataProviders={metadataProviders}
-          activeMetadataProvider={effectiveMetadataProvider}
-          onMetadataProviderChange={handleMetadataProviderChange}
-          contentType={effectiveContentType}
-          combinedMode={effectiveCombinedMode}
-          isAdmin={requestRoleIsAdmin}
-          onClose={() => setShowAdvanced(false)}
-        />
-
         {!isInitialState && effectiveActiveQueryTarget === 'manual' && (
           <p className="px-4 pt-2 text-xs opacity-50 sm:px-6 lg:ml-16 lg:px-8">
             Manual search queries release sources directly. Some sources may return limited
@@ -2621,8 +3201,6 @@ function App() {
             isLoading={isSearching}
             isInitialState={isInitialState}
             searchPageTitle={config?.search_page_title || 'Shelfmark'}
-            bookLanguages={bookLanguages}
-            defaultLanguage={defaultLanguageCodes}
             logoUrl={logoUrl}
             queryValue={activeQueryValue}
             queryValueLabel={activeQueryValueLabel}
@@ -2630,24 +3208,18 @@ function App() {
             queryTargets={queryTargets}
             activeQueryTarget={effectiveActiveQueryTarget}
             onQueryTargetChange={handleQueryTargetChange}
-            showAdvanced={effectiveShowAdvanced}
-            onAdvancedToggle={
-              hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-            }
-            advancedFilters={advancedFilters}
-            onAdvancedFiltersChange={updateAdvancedFilters}
-            contentType={effectiveContentType}
-            onContentTypeChange={setContentType}
-            allowedContentTypes={allowedContentTypes}
-            combinedMode={effectiveCombinedMode}
-            combinedModeLocked={combinedModeLocked}
-            onCombinedModeChange={combinedModeAllowed ? setCombinedMode : undefined}
-            activeQueryField={activeQueryField}
-            searchMode={effectiveSearchMode}
             onSearchModeChange={handleSearchModeChange}
             metadataProviders={metadataProviders}
             activeMetadataProvider={effectiveMetadataProvider}
             onMetadataProviderChange={handleMetadataProviderChange}
+            filtersContent={searchFiltersContent}
+            contentType={effectiveContentType}
+            onContentTypeChange={handleContentTypeChange}
+            allowedContentTypes={allowedContentTypes}
+            combinedMode={effectiveCombinedMode}
+            combinedModeLocked={combinedModeLocked}
+            onCombinedModeChange={combinedModeAllowed ? handleCombinedModeChange : undefined}
+            activeQueryField={activeQueryField}
             isAdmin={requestRoleIsAdmin}
           />
 
@@ -2975,8 +3547,11 @@ function App() {
         setCombinedMode={setCombinedMode}
         setSearchInput={setSearchInput}
         setAdvancedFilters={setAdvancedFilters}
-        setShowAdvanced={setShowAdvanced}
-        setActiveQueryTarget={setActiveQueryTarget}
+        setActiveQueryTarget={(value) => {
+          // Deep links set a transient override, never the user's remembered provider target.
+          setActiveQueryTarget(value);
+          setQueryTargetOverride(value);
+        }}
         setSearchFieldValue={updateSearchFieldValue}
         runSearchWithPolicyRefresh={runSearchWithPolicyRefresh}
         onComplete={() => {
@@ -2998,6 +3573,32 @@ function App() {
       }}
     />
   ) : null;
+  // Prefetch every enabled provider's search fields for this content type so switching
+  // providers in the menu never collapses/pops the Search by targets while config loads.
+  const precacheSearchFields = useCallback(
+    (scope: string, fields: MetadataSearchField[]) => {
+      setSearchFieldsByScope((prev) => {
+        const existing = prev[scope];
+        if (existing && sameMetadataSearchFields(existing, fields)) {
+          return prev;
+        }
+        return { ...prev, [scope]: fields };
+      });
+    },
+    [],
+  );
+  const prefetchProviders = isAuthenticated && effectiveSearchMode === 'universal' ? metadataProviders.filter((provider) => provider.enabled).map((provider) => provider.name) : [];
+  const metadataConfigPrefetch =
+    prefetchProviders.length > 0 ? (
+      <MetadataConfigPrefetch
+        key={prefetchProviders.join(',')}
+        contentType={effectiveContentType}
+        metadataProviders={prefetchProviders}
+        skipProvider={effectiveMetadataProvider}
+        cachedScopes={searchFieldsByScope}
+        onResolved={precacheSearchFields}
+      />
+    ) : null;
 
   if (!authChecked) {
     return (
@@ -3005,6 +3606,7 @@ function App() {
         {authenticatedBootstrap}
         {adminSettingsWarmup}
         {metadataConfigSession}
+        {metadataConfigPrefetch}
         {urlSearchBootstrapMount}
         <div aria-live="polite" style={visuallyHiddenStyle}>
           Checking authentication…
@@ -3020,6 +3622,7 @@ function App() {
         {authenticatedBootstrap}
         {adminSettingsWarmup}
         {metadataConfigSession}
+        {metadataConfigPrefetch}
         {urlSearchBootstrapMount}
         <div aria-live="polite" style={visuallyHiddenStyle}>
           Loading configuration…
@@ -3039,6 +3642,7 @@ function App() {
       {authenticatedBootstrap}
       {adminSettingsWarmup}
       {metadataConfigSession}
+      {metadataConfigPrefetch}
       {urlSearchBootstrapMount}
       <Routes>
         <Route

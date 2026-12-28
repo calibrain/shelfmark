@@ -86,7 +86,7 @@ export const ConfigSetupBanner = ({
 
       {/* Modal */}
       <div
-        className={`relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
@@ -101,7 +101,7 @@ export const ConfigSetupBanner = ({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-lg p-1.5 transition-colors hover:bg-(--hover-surface)"
+            className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface)"
             aria-label="Close"
           >
             <svg
@@ -126,7 +126,7 @@ export const ConfigSetupBanner = ({
           </p>
 
           {/* Code snippet */}
-          <div className="overflow-hidden rounded-lg border border-(--border-muted)">
+          <div className="overflow-hidden rounded-xl border border-(--border-muted)">
             <div
               className="border-b border-(--border-muted) px-3 py-1.5 text-xs font-medium opacity-60"
               style={{ background: 'var(--bg-soft)' }}
@@ -163,14 +163,14 @@ export const ConfigSetupBanner = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
               >
                 Close
               </button>
               <button
                 type="button"
                 onClick={handleContinue}
-                className="rounded-lg bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
+                className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
               >
                 Continue to Settings
               </button>
@@ -179,7 +179,7 @@ export const ConfigSetupBanner = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-lg bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
+              className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
             >
               Got it
             </button>

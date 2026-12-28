@@ -2,14 +2,18 @@ import type { CustomSettingsFieldRendererProps } from './types';
 
 export const OidcEnvInfo = (_props: CustomSettingsFieldRendererProps) => {
   return (
-    <div className="overflow-hidden rounded-lg border border-(--border-muted)">
+    <div className="overflow-hidden rounded-xl border border-(--border-muted)">
       <div
         className="border-b border-(--border-muted) px-3 py-1.5 text-xs font-medium opacity-60"
         style={{ background: 'var(--bg-soft)' }}
       >
         docker-compose.yml
       </div>
-      <pre className="overflow-x-auto px-3 py-3 text-xs" style={{ background: 'var(--bg-soft)' }}>
+      <pre
+        className="overflow-x-auto px-3 py-3 text-xs"
+        data-no-swipe
+        style={{ background: 'var(--bg-soft)' }}
+      >
         <code>
           <span className="opacity-60">environment:</span>
           {'\n'}

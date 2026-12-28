@@ -478,6 +478,7 @@ def general_settings() -> list[SettingsField]:
             label="Test Calibre library",
             description="Check that Shelfmark can read the Calibre database and count the books.",
             callback=_test_calibre_library,
+            style="primary",
         ),
         CheckboxField(
             key="LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED",
@@ -515,6 +516,7 @@ def general_settings() -> list[SettingsField]:
             label="Test Audiobookshelf library",
             description="Check that Shelfmark can reach Audiobookshelf and count the items.",
             callback=_test_audiobookshelf_library,
+            style="primary",
         ),
         HeadingField(
             key="cross_format_heading",
@@ -549,6 +551,7 @@ def general_settings() -> list[SettingsField]:
             label="Preview Audiobookshelf tags",
             description="Count the pairs and list what would change, without writing anything.",
             callback=_preview_cross_format_tags,
+            style="primary",
         ),
         ActionButton(
             key="apply_cross_format_tags",
@@ -557,6 +560,7 @@ def general_settings() -> list[SettingsField]:
             label="Apply Audiobookshelf tags now",
             description="Write the tag changes now (uses saved settings; tagging must be on).",
             callback=_apply_cross_format_tags,
+            style="primary",
         ),
         HeadingField(
             key="search_defaults_heading",

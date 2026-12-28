@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useMemo } from 'react';
+import { useState, useCallback, useRef, useMemo, type TouchEvent as ReactTouchEvent } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
@@ -8,10 +8,12 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useMountEffect } from '../../hooks/useMountEffect';
 import { useSettings } from '../../hooks/useSettings';
 import { getAdminSettingsOverridesSummary, getSettingsTab } from '../../services/api';
+import { hasOpenFloatingDropdownWithin } from '../../utils/dialogFocus';
 import { getNextOidcScopes } from '../../utils/settingsValues';
 import { SettingsContent } from './SettingsContent';
 import { SettingsHeader } from './SettingsHeader';
 import { SettingsSidebar } from './SettingsSidebar';
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -58,6 +60,10 @@ export const SettingsModal = ({
   }, [onClose]);
 
   const handleEscape = useCallback(() => {
+    // Let an open dropdown owned by Settings consume Escape first.
+    if (hasOpenFloatingDropdownWithin('[data-settings-surface]')) {
+      return;
+    }
     if (isMobile && mobileDetailStateRef.current.isOpen) {
       mobileDetailStateRef.current.closeDetail?.();
       return;
@@ -147,6 +153,18 @@ const SettingsModalTabSync = ({
   return null;
 };
 
+const resetRootSwipeVisual = (root: HTMLDivElement | null, animate: boolean) => {
+  if (!root) {
+    return;
+  }
+  root.style.transition =
+    animate && !prefersReducedMotion()
+      ? 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)'
+      : '';
+  root.style.transform = '';
+  root.style.willChange = '';
+};
+
 const SettingsModalSession = ({
   isOpen,
   isClosing,
@@ -176,6 +194,13 @@ const SettingsModalSession = ({
   const { isUniversalMode } = useSearchMode();
 
   const [showMobileDetail, setShowMobileDetail] = useState(false);
+  const mobileDetailRef = useRef<HTMLDivElement | null>(null);
+  const detailSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const detailSwipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const detailSwipeExitTimerRef = useRef<number | null>(null);
+  const detailSwipeClosingRef = useRef(false);
+  const rootSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const rootSwipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
   const [securityAccessError, setSecurityAccessError] = useState<string | null>(null);
   const [tabOverrideSummaries, setTabOverrideSummaries] = useState<
     Record<
@@ -190,7 +215,8 @@ const SettingsModalSession = ({
   const dialogFocus = useDialogFocus();
 
   const handleClose = useCallback(() => {
-    setShowMobileDetail(false);
+    // Keep the current view (including an open sub-setting) mounted through the modal's
+    // fade-out; resetting showMobileDetail here would flash the root list behind the fade.
     onMobileDetailChange(false, null);
     onClose();
   }, [onClose, onMobileDetailChange]);
@@ -218,9 +244,250 @@ const SettingsModalSession = ({
   }, []);
 
   const handleBack = useCallback(() => {
+    if (detailSwipeExitTimerRef.current !== null) {
+      window.clearTimeout(detailSwipeExitTimerRef.current);
+      detailSwipeExitTimerRef.current = null;
+    }
+    detailSwipeClosingRef.current = false;
     setShowMobileDetail(false);
     onMobileDetailChange(false, null);
   }, [onMobileDetailChange]);
+
+  useMountEffect(() => () => {
+    if (detailSwipeExitTimerRef.current !== null) {
+      window.clearTimeout(detailSwipeExitTimerRef.current);
+      detailSwipeExitTimerRef.current = null;
+    }
+    detailSwipeClosingRef.current = false;
+  });
+
+  const resetDetailSwipeVisual = (animate: boolean) => {
+    const detail = mobileDetailRef.current;
+    if (!detail) {
+      return;
+    }
+    detail.style.transition =
+      animate && !prefersReducedMotion()
+        ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : '';
+    detail.style.transform = '';
+    detail.style.opacity = '';
+    detail.style.willChange = '';
+  };
+
+  const handleDetailTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    detailSwipeAxisRef.current = 'none';
+    if (
+      !showMobileDetail ||
+      detailSwipeClosingRef.current ||
+      event.touches.length !== 1
+    ) {
+      detailSwipeRef.current = null;
+      return;
+    }
+    const target = event.target;
+    const element = target instanceof Element ? target : null;
+    if (
+      element?.closest(
+        'button, a, input, select, textarea, [role="button"], [data-no-swipe]',
+      )
+    ) {
+      detailSwipeRef.current = null;
+      return;
+    }
+    const detail = mobileDetailRef.current;
+    if (detail) {
+      detail.style.animation = 'none';
+      detail.style.transition = '';
+      detail.style.transform = '';
+      detail.style.opacity = '';
+      detail.style.willChange = '';
+    }
+    const touch = event.touches[0];
+    detailSwipeRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: performance.now(),
+    };
+  };
+
+  const handleDetailTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = detailSwipeRef.current;
+    if (!start || event.touches.length !== 1 || detailSwipeAxisRef.current === 'y') {
+      return;
+    }
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (detailSwipeAxisRef.current === 'none') {
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaX > 0 && deltaX > Math.abs(deltaY) * 1.2) {
+        detailSwipeAxisRef.current = 'x';
+      } else {
+        detailSwipeAxisRef.current = 'y';
+        detailSwipeRef.current = null;
+        return;
+      }
+    }
+    const detail = mobileDetailRef.current;
+    if (!detail) {
+      return;
+    }
+    const offset = Math.min(36, deltaX * 0.3);
+    detail.style.willChange = 'transform';
+    detail.style.transform = `translate3d(${offset}px, 0, 0)`;
+  };
+
+  const handleDetailTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = detailSwipeRef.current;
+    detailSwipeRef.current = null;
+    const axis = detailSwipeAxisRef.current;
+    detailSwipeAxisRef.current = 'none';
+    if (!start) {
+      if (!detailSwipeClosingRef.current) {
+        resetDetailSwipeVisual(true);
+      }
+      return;
+    }
+    const touch = event.changedTouches[0];
+    const elapsed = Math.max(performance.now() - start.time, 1);
+    const deltaX = touch ? touch.clientX - start.x : 0;
+    const deltaY = touch ? touch.clientY - start.y : 0;
+    const horizontal = axis === 'x' || (deltaX > 0 && deltaX >= Math.abs(deltaY) * 1.5);
+    const flick = deltaX >= 20 && deltaX / elapsed > 0.5;
+    const passed =
+      showMobileDetail &&
+      horizontal &&
+      elapsed <= 800 &&
+      (deltaX >= 36 || flick);
+    if (!passed) {
+      resetDetailSwipeVisual(true);
+      return;
+    }
+    if (prefersReducedMotion()) {
+      resetDetailSwipeVisual(false);
+      handleBack();
+      return;
+    }
+    const detail = mobileDetailRef.current;
+    if (!detail) {
+      handleBack();
+      return;
+    }
+    detail.style.willChange = 'transform, opacity';
+    detail.style.transition =
+      'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out';
+    detail.style.transform = 'translate3d(100%, 0, 0)';
+    detail.style.opacity = '0';
+    detailSwipeClosingRef.current = true;
+    detailSwipeExitTimerRef.current = window.setTimeout(() => {
+      detailSwipeExitTimerRef.current = null;
+      detailSwipeClosingRef.current = false;
+      handleBack();
+    }, 220);
+  };
+
+  const handleDetailTouchCancel = () => {
+    detailSwipeRef.current = null;
+    detailSwipeAxisRef.current = 'none';
+    if (!detailSwipeClosingRef.current) {
+      resetDetailSwipeVisual(true);
+    }
+  };
+
+  const handleRootTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (showMobileDetail) {
+      return;
+    }
+    rootSwipeAxisRef.current = 'none';
+    if (event.touches.length !== 1) {
+      rootSwipeRef.current = null;
+      return;
+    }
+    const target = event.target;
+    const element = target instanceof Element ? target : null;
+    if (
+      element?.closest(
+        'button, a, input, select, textarea, [role="button"], [data-no-swipe]',
+      )
+    ) {
+      rootSwipeRef.current = null;
+      return;
+    }
+    const root = event.currentTarget;
+    root.style.transition = '';
+    root.style.transform = '';
+    root.style.willChange = '';
+    const touch = event.touches[0];
+    rootSwipeRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: performance.now(),
+    };
+  };
+
+  const handleRootTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = rootSwipeRef.current;
+    if (!start || showMobileDetail || event.touches.length !== 1 || rootSwipeAxisRef.current === 'y') {
+      return;
+    }
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (rootSwipeAxisRef.current === 'none') {
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaX > 0 && deltaX > Math.abs(deltaY) * 1.2) {
+        rootSwipeAxisRef.current = 'x';
+      } else {
+        rootSwipeAxisRef.current = 'y';
+        rootSwipeRef.current = null;
+        return;
+      }
+    }
+    const root = event.currentTarget;
+    const offset = Math.min(26, deltaX * 0.25);
+    root.style.willChange = 'transform';
+    root.style.transform = `translate3d(${offset}px, 0, 0)`;
+  };
+
+  const handleRootTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (showMobileDetail) {
+      return;
+    }
+    const start = rootSwipeRef.current;
+    rootSwipeRef.current = null;
+    const axis = rootSwipeAxisRef.current;
+    rootSwipeAxisRef.current = 'none';
+    if (!start) {
+      resetRootSwipeVisual(event.currentTarget, true);
+      return;
+    }
+    const touch = event.changedTouches[0];
+    const elapsed = Math.max(performance.now() - start.time, 1);
+    const deltaX = touch ? touch.clientX - start.x : 0;
+    const deltaY = touch ? touch.clientY - start.y : 0;
+    const horizontal = axis === 'x' || (deltaX > 0 && deltaX >= Math.abs(deltaY) * 1.5);
+    const flick = deltaX >= 20 && deltaX / elapsed > 0.5;
+    const passed =
+      !showMobileDetail && horizontal && elapsed <= 800 && (deltaX >= 36 || flick);
+    resetRootSwipeVisual(event.currentTarget, true);
+    if (passed) {
+      handleClose();
+    }
+  };
+
+  const handleRootTouchCancel = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (showMobileDetail) {
+      return;
+    }
+    rootSwipeRef.current = null;
+    rootSwipeAxisRef.current = 'none';
+    resetRootSwipeVisual(event.currentTarget, true);
+  };
 
   const handleSelectTab = useCallback(
     (tabName: string) => {
@@ -363,7 +630,7 @@ const SettingsModalSession = ({
           aria-label="Close settings"
         />
         <div
-          className="relative rounded-xl bg-(--bg) p-8 shadow-2xl"
+          className="relative rounded-2xl bg-(--bg) p-8 shadow-2xl"
           {...dialogFocus}
           style={{ background: 'var(--bg)' }}
           role="dialog"
@@ -407,7 +674,7 @@ const SettingsModalSession = ({
           aria-label="Close settings"
         />
         <div
-          className="relative max-w-md rounded-xl bg-(--bg) p-8 shadow-2xl"
+          className="relative max-w-md rounded-2xl bg-(--bg) p-8 shadow-2xl"
           {...dialogFocus}
           style={{ background: 'var(--bg)' }}
           role="dialog"
@@ -435,7 +702,7 @@ const SettingsModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
             >
               Close
             </button>
@@ -450,12 +717,17 @@ const SettingsModalSession = ({
       <>
         {tabSync}
         <div
-          className={`fixed inset-0 z-50 flex flex-col ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
+          data-settings-surface
+          className={`fixed inset-0 z-50 flex touch-pan-y touch-pinch-zoom flex-col ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
           {...dialogFocus}
           style={{ background: 'var(--bg)' }}
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
+          onTouchStart={handleRootTouchStart}
+          onTouchMove={handleRootTouchMove}
+          onTouchEnd={handleRootTouchEnd}
+          onTouchCancel={handleRootTouchCancel}
         >
           {!showMobileDetail ? (
             <>
@@ -469,7 +741,15 @@ const SettingsModalSession = ({
               />
             </>
           ) : (
-            <>
+            <div
+              key={selectedTab ?? 'settings-detail'}
+              ref={mobileDetailRef}
+              className="settings-detail-enter flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom flex-col"
+              onTouchStart={handleDetailTouchStart}
+              onTouchMove={handleDetailTouchMove}
+              onTouchEnd={handleDetailTouchEnd}
+              onTouchCancel={handleDetailTouchCancel}
+            >
               <SettingsHeader
                 title={currentTabDisplayName}
                 showBack
@@ -477,7 +757,7 @@ const SettingsModalSession = ({
                 onClose={handleClose}
               />
               {currentTabContent}
-            </>
+            </div>
           )}
         </div>
       </>
@@ -485,7 +765,7 @@ const SettingsModalSession = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div data-settings-surface className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {tabSync}
       <button
         type="button"
@@ -497,7 +777,7 @@ const SettingsModalSession = ({
       />
 
       <div
-        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
@@ -515,7 +795,14 @@ const SettingsModalSession = ({
             mode="sidebar"
           />
 
-          {currentTabContent ?? (
+          {currentTabContent ? (
+            <div
+              key={selectedTab ?? 'settings-tab'}
+              className="settings-tab-enter flex min-h-0 flex-1 flex-col"
+            >
+              {currentTabContent}
+            </div>
+          ) : (
             <div className="flex flex-1 items-center justify-center text-sm opacity-60">
               Select a category to configure
             </div>

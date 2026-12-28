@@ -410,7 +410,7 @@ const SeriesGapModalSession = ({
               onClick={() => {
                 void load(false);
               }}
-              className="rounded-lg border border-(--border-muted) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl border border-(--border-muted) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
             >
               Try again
             </button>
@@ -473,7 +473,7 @@ const SeriesGapModalSession = ({
 
       <div
         {...dialogFocus}
-        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         style={{ background: 'var(--bg)' }}
         role="dialog"
         aria-modal="true"
@@ -506,7 +506,7 @@ const SeriesGapModalSession = ({
                 void load(true);
               }}
               disabled={isLoading || isSubmitting}
-              className="rounded-lg border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
               title="Forget the cached Hardcover answers and ask again"
             >
               {isLoading ? 'Loading...' : 'Refresh'}
@@ -545,7 +545,7 @@ const SeriesGapModalSession = ({
               void handleRequestSelected();
             }}
             disabled={selectedItems.length === 0 || isSubmitting}
-            className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xl bg-sky-700 px-4 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? 'Requesting...' : requestLabel}
           </button>

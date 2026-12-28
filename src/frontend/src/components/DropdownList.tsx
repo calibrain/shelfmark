@@ -22,11 +22,16 @@ interface DropdownListProps {
   align?: 'left' | 'right' | 'auto';
   widthClassName?: string;
   buttonClassName?: string;
+  optionClassName?: string;
   panelClassName?: string;
   summaryFormatter?: (selected: DropdownListOption[], placeholder: string) => ReactNode;
   keepOpenOnSelect?: boolean;
   triggerChrome?: 'default' | 'minimal';
   positionStrategy?: 'absolute' | 'fixed';
+  /** Render the option panel in normal flow inside a containing panel instead of overlaying it. */
+  inline?: boolean;
+  detachedPanel?: boolean;
+  maxMenuHeight?: number;
   renderTrigger?: (props: { isOpen: boolean; toggle: () => void }) => ReactNode;
   onOpenChange?: (isOpen: boolean) => void;
 }
@@ -42,11 +47,15 @@ export const DropdownList = ({
   align,
   widthClassName,
   buttonClassName,
+  optionClassName = '',
   panelClassName,
   summaryFormatter,
   keepOpenOnSelect,
   triggerChrome = 'default',
   positionStrategy,
+  inline,
+  detachedPanel,
+  maxMenuHeight,
   renderTrigger,
   onOpenChange,
 }: DropdownListProps) => {
@@ -117,47 +126,80 @@ export const DropdownList = ({
       panelClassName={panelClassName}
       triggerChrome={triggerChrome}
       positionStrategy={positionStrategy}
+      inline={inline}
+      detachedPanel={detachedPanel}
+      maxMenuHeight={maxMenuHeight}
       renderTrigger={renderTrigger}
       onOpenChange={onOpenChange}
+      contentKey={options}
     >
       {({ close }) => {
         let lastGroup: string | undefined;
         return (
-          <div role="listbox" aria-multiselectable={multiple}>
+          <div role="listbox" aria-multiselectable={multiple} className="p-1">
             {options.map((option) => {
               const showGroupHeader = option.group != null && option.group !== lastGroup;
               if (option.group != null) lastGroup = option.group;
               return (
                 <div key={option.value}>
                   {showGroupHeader && (
-                    <div className="px-3 pt-2 pb-1 text-xs font-medium tracking-wide uppercase opacity-60 select-none">
+                    <div className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wider uppercase opacity-70 select-none">
                       {option.group}
                     </div>
                   )}
                   <button
                     type="button"
-                    className={`hover-surface flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
+                    className={`hover-surface flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
                       option.disabled ? 'cursor-not-allowed opacity-50' : ''
-                    }`}
+                    } ${optionClassName}`}
                     onClick={() => handleOptionClick(option, close)}
                     disabled={option.disabled}
+                    role="option"
+                    aria-selected={selectedValues.includes(option.value)}
                   >
                     {checkboxEnabled && (
-                      <input
-                        type="checkbox"
-                        checked={selectedValues.includes(option.value)}
-                        readOnly
-                        aria-label={option.label}
-                        className="pointer-events-none h-4 w-4 rounded-sm border-gray-300 text-sky-600 focus:ring-sky-500"
-                      />
+                      <span
+                        aria-hidden="true"
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${
+                          selectedValues.includes(option.value)
+                            ? 'border-sky-700 bg-sky-700 text-white'
+                            : 'border-(--border-muted)'
+                        }`}
+                      >
+                        {selectedValues.includes(option.value) && (
+                          <svg
+                            className="h-3 w-3"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                            strokeWidth="3"
+                          >
+                            <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                          </svg>
+                        )}
+                      </span>
                     )}
                     {option.icon}
-                    <div className="flex flex-col">
-                      <span>{option.label}</span>
-                      {option.description && (
-                        <span className="text-xs opacity-70">{option.description}</span>
-                      )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-col">
+                        <span>{option.label}</span>
+                        {option.description && (
+                          <span className="text-xs opacity-70">{option.description}</span>
+                        )}
+                      </div>
                     </div>
+                    {!multiple && selectedValues.includes(option.value) && (
+                      <svg
+                        className="ml-auto h-4 w-4 shrink-0 text-sky-500"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        strokeWidth="2"
+                        aria-hidden="true"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                      </svg>
+                    )}
                   </button>
                 </div>
               );

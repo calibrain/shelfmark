@@ -45,3 +45,33 @@ export function focusEscaped(target: EventTarget | null, dialog: HTMLElement): b
   }
   return target.closest(FLOATING_FOCUS_SCOPE) === null;
 }
+
+/**
+ * Whether an open floating dropdown belongs to one of the dialogs matching `rootSelector`.
+ * Absolute panels live inside the dialog; portalled panels are matched back to their
+ * trigger root by the shared Dropdown id.
+ */
+export function hasOpenFloatingDropdownWithin(rootSelector: string): boolean {
+  const roots = Array.from(document.querySelectorAll<HTMLElement>(rootSelector));
+  if (roots.length === 0) {
+    return false;
+  }
+  for (const panel of document.querySelectorAll<HTMLElement>(FLOATING_FOCUS_SCOPE)) {
+    if (roots.some((root) => root.contains(panel))) {
+      return true;
+    }
+    const dropdownId = panel.getAttribute('data-dropdown-id');
+    if (!dropdownId) {
+      continue;
+    }
+    for (const root of roots) {
+      const owners = root.querySelectorAll<HTMLElement>('[data-dropdown-root]');
+      if (
+        Array.from(owners).some((owner) => owner.getAttribute('data-dropdown-root') === dropdownId)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}

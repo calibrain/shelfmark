@@ -69,7 +69,7 @@ export const FormatReviewPanel = ({
                 <button
                   type="button"
                   onClick={() => setExpanded(expanded === group.format ? null : group.format)}
-                  className="hover-surface ml-auto rounded-md px-2 py-1 text-sm text-zinc-500 transition-colors dark:text-zinc-400"
+                  className="hover-surface ml-auto rounded-lg px-2 py-1 text-sm text-zinc-500 transition-colors dark:text-zinc-400"
                   aria-expanded={expanded === group.format}
                 >
                   {group.files.length} {group.files.length === 1 ? 'file' : 'files'}
@@ -77,7 +77,7 @@ export const FormatReviewPanel = ({
                 </button>
               </div>
               {expanded === group.format && (
-                <ul className="mt-2 max-h-40 overflow-y-auto rounded-md bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
+                <ul className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
                   {group.files.map((file) => (
                     <li key={file.path}>{file.path}</li>
                   ))}
@@ -93,7 +93,7 @@ export const FormatReviewPanel = ({
           type="button"
           onClick={onBack}
           disabled={isSubmitting}
-          className="hover-surface rounded-lg px-3 py-1.5 text-sm font-medium text-(--text) transition-colors disabled:opacity-50"
+          className="hover-surface rounded-xl px-3 py-1.5 text-sm font-medium text-(--text) transition-colors disabled:opacity-50"
         >
           &larr; Back
         </button>
@@ -101,7 +101,7 @@ export const FormatReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(ignoredForFormats(groups, selected))}
           disabled={!canConfirm}
-          className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting
             ? 'Queuing…'

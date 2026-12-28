@@ -4,7 +4,22 @@
 @source '../index.html';
 @source './**/*.{ts,tsx}';
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="oled"], [data-theme="oled"] *, [data-theme="midnight"], [data-theme="midnight"] *));
+
+/* Tailwind `hover:` utilities: real hover on pointer devices, plus the short-lived
+   `.is-pressed` class that pressFeedback.ts adds on touch press — so any control that
+   styles its hover state (hover:bg-forest-400, hover:bg-emerald-700, …) also shows that
+   feedback when tapped on a phone, without leaving a stuck hover state behind. */
+@custom-variant hover {
+  @media (hover: hover) {
+    &:hover {
+      @slot;
+    }
+  }
+  &.is-pressed {
+    @slot;
+  }
+}
 
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
@@ -25,6 +40,10 @@
 
   html {
     scrollbar-gutter: stable;
+    /* No default grey tap highlight: iOS flashes it on touchstart, even while a finger
+       is only scrubbing across buttons. Press feedback comes from the .is-pressed class
+       (touch) and :active (mouse) below. */
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -39,9 +58,10 @@
 /* Fonts */
 @font-face {
   font-family: 'Inter';
-  src: url('./assets/fonts/Inter-Variable.ttf') format('truetype');
+  src: url('./assets/fonts/Inter-Variable.woff2') format('woff2');
   font-weight: 100 900;
-  font-display: swap;
+  /* optional avoids a late font-swap flash/fade on startup; cached visits use Inter immediately */
+  font-display: optional;
   font-style: normal;
 }
 
@@ -58,24 +78,9 @@
     animation-duration: 0s !important;
   }
 
-  /* Smooth theme transitions for all elements using CSS variables */
-  header,
-  footer,
-  section,
-  input,
-  select,
-  textarea,
-  button,
-  .details-container,
-  .modal-overlay {
-    transition:
-      background-color 0.2s ease,
-      color 0.2s ease,
-      border-color 0.2s ease;
-  }
-
   :root {
     color-scheme: light;
+    accent-color: var(--color-emerald-500);
 
     /* Light theme variables */
     --primary-color: oklch(44.3% 0.11 240.79);
@@ -87,6 +92,8 @@
     --card-background: #fff;
     --input-background: #fff;
     --heading-color: #333;
+    --skeleton-base: #d1d5db;
+    --skeleton-highlight: #e5e7eb;
 
     /* Modern UI alias tokens */
     --bg: var(--background-color);
@@ -98,6 +105,33 @@
     --hover-row: rgba(15, 23, 42, 0.07);
     --scrollbar-thumb: rgba(15, 23, 42, 0.15);
     --scrollbar-thumb-hover: rgba(15, 23, 42, 0.25);
+
+    /* Shelfmark logo palette: sage green (#aacac6) and deep navy (#12374f).
+       Both accent ramps are muted and derived from the logo so green and blue
+       share the same tonal character across themes. */
+    --color-emerald-50: #eff9f6;
+    --color-emerald-100: #d8f0e9;
+    --color-emerald-200: #b2e0d4;
+    --color-emerald-300: #8fcdbf;
+    --color-emerald-400: #63b8a7;
+    --color-emerald-500: #42a18f;
+    --color-emerald-600: #2e8576;
+    --color-emerald-700: #236b5f;
+    --color-emerald-800: #1d554c;
+    --color-emerald-900: #18453e;
+    --color-emerald-950: #0b2622;
+
+    --color-sky-50: #eff7fb;
+    --color-sky-100: #d8ebf4;
+    --color-sky-200: #b4d7e8;
+    --color-sky-300: #88bfd6;
+    --color-sky-400: #5aa3c2;
+    --color-sky-500: #3785a7;
+    --color-sky-600: #276b8b;
+    --color-sky-700: #1e5571;
+    --color-sky-800: #18455d;
+    --color-sky-900: #12374f;
+    --color-sky-950: #0a2233;
   }
 
   [data-theme='dark'] {
@@ -110,11 +144,75 @@
     --card-background: #1e1e1e;
     --border-color: #404040;
     --input-background: #2d2d2d;
+    --skeleton-base: #374151;
+    --skeleton-highlight: #4b5563;
     --hover-surface: rgba(255, 255, 255, 0.05);
     --hover-action: rgba(255, 255, 255, 0.12);
     --hover-row: rgba(255, 255, 255, 0.08);
     --scrollbar-thumb: rgba(255, 255, 255, 0.15);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.25);
+  }
+
+  /* True Black theme: true-black background with near-black surfaces and subtle hairline
+     borders — minimal, high-contrast and power-friendly on OLED screens. */
+  [data-theme='oled'] {
+    color-scheme: dark;
+
+    --background-color: #000000;
+    --text-color: #f2f2f2;
+    --heading-color: #ffffff;
+    --card-background: #0a0a0a;
+    --border-color: #262626;
+    --input-background: #0f0f0f;
+    --skeleton-base: #1a1a1a;
+    --skeleton-highlight: #2a2a2a;
+    --loading-overlay: rgba(0, 0, 0, 0.8);
+    --hover-surface: rgba(255, 255, 255, 0.06);
+    --hover-action: rgba(255, 255, 255, 0.1);
+    --hover-row: rgba(255, 255, 255, 0.07);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+  }
+
+  /* Midnight theme: Hermes Agent-inspired deep navy (#000120) with indigo cards.
+     Accent ramps inherit the shared Shelfmark logo palette from :root. */
+  [data-theme='midnight'] {
+    color-scheme: dark;
+
+    --background-color: #000120;
+    --text-color: #e7e7f5;
+    --heading-color: #ffffff;
+    --card-background: #1f1f45;
+    --border-color: #30305a;
+    --input-background: #151538;
+    --skeleton-base: #151538;
+    --skeleton-highlight: #30305a;
+    --loading-overlay: rgba(0, 1, 32, 0.78);
+    --hover-surface: rgba(255, 255, 255, 0.06);
+    --hover-action: rgba(255, 255, 255, 0.11);
+    --hover-row: rgba(255, 255, 255, 0.07);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+  }
+
+  /* Sepia theme: warm aged-paper palette — clearly darker than the white Light theme. */
+  [data-theme='sepia'] {
+    color-scheme: light;
+
+    --background-color: #e8ddcc;
+    --text-color: #342c24;
+    --heading-color: #241d16;
+    --card-background: #f2e9da;
+    --border-color: #c9b8a0;
+    --input-background: #f5eee2;
+    --skeleton-base: #d8c9b3;
+    --skeleton-highlight: #ebe0cf;
+    --loading-overlay: rgba(42, 36, 30, 0.55);
+    --hover-surface: rgba(65, 50, 30, 0.07);
+    --hover-action: rgba(65, 50, 30, 0.12);
+    --hover-row: rgba(65, 50, 30, 0.09);
+    --scrollbar-thumb: rgba(65, 50, 30, 0.25);
+    --scrollbar-thumb-hover: rgba(65, 50, 30, 0.4);
   }
 
   /* Global scrollbar styling - thin, subtle, theme-aware */
@@ -160,6 +258,8 @@
     min-height: 100vh;
     margin: 0;
     padding: 0;
+    overflow-x: clip;
+    overscroll-behavior-y: none;
   }
 
   html {
@@ -237,17 +337,6 @@
 }
 
 /* Use translate3d() for GPU acceleration on iOS Safari */
-@keyframes slide-up {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 30px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 @keyframes pop-up {
   from {
     opacity: 0;
@@ -281,6 +370,26 @@
   }
 }
 
+/* Bottom sheet entry/exit: translate only on the compositor (no opacity fade — the
+   scrim handles dimming, so the sheet never enters/leaves semi-transparent). */
+@keyframes sheet-up {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheet-down {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
 @keyframes shimmer {
   0% {
     background-position: -200% 0;
@@ -309,6 +418,28 @@
   to {
     opacity: 0;
     transform: scale3d(0.95, 0.95, 1);
+  }
+}
+
+@keyframes settings-tab-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dropdown-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -346,14 +477,6 @@
 
   .activity-wave {
     animation: wave 2s linear infinite;
-  }
-
-  .animate-slide-up {
-    animation: slide-up 0.5s ease-out;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
-    -webkit-transform: translateZ(0);
-    transform: translateZ(0);
   }
 
   .animate-pop-up {
@@ -510,16 +633,42 @@
       color 0.2s ease;
   }
 
-  .hover-surface:hover {
+  /* Touch screens emulate :hover on tap and it sticks — only apply hover styles where
+     there is a real pointer that can hover. */
+  @media (hover: hover) {
+    .hover-surface:hover {
+      background-color: var(--hover-surface);
+    }
+
+    .hover-action:hover {
+      background-color: var(--hover-action);
+    }
+
+    .hover-row:hover {
+      background-color: var(--hover-row);
+    }
+  }
+
+  /* Press feedback: desktop mouse presses via :active; touch presses via the
+     .is-pressed class that pressFeedback.ts adds on pointerdown (iOS never shows
+     :active reliably). Both only match the control actually pressed — scrubbing
+     across other buttons leaves them alone. Instant press-in, since a 0.2 s fade
+     is invisible on a quick tap. */
+  .hover-surface:active,
+  .hover-surface.is-pressed,
+  .hover-action:active,
+  .hover-action.is-pressed {
+    transition-duration: 0.01s;
+  }
+
+  .hover-surface:active,
+  .hover-surface.is-pressed {
     background-color: var(--hover-surface);
   }
 
-  .hover-action:hover {
+  .hover-action:active,
+  .hover-action.is-pressed {
     background-color: var(--hover-action);
-  }
-
-  .hover-row:hover {
-    background-color: var(--hover-row);
   }
 
   .dropdown-trigger {
@@ -530,8 +679,10 @@
       border-radius 0.15s ease;
   }
 
-  .dropdown-trigger:hover {
-    background-color: color-mix(in srgb, var(--bg-soft) 95%, var(--text) 5%);
+  @media (hover: hover) {
+    .dropdown-trigger:hover {
+      background-color: color-mix(in srgb, var(--bg-soft) 95%, var(--text) 5%);
+    }
   }
 
   /* Search wrapper and input - base styles */
@@ -568,6 +719,16 @@
     animation: shimmer 2s ease-in-out infinite;
   }
 
+  .skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      var(--skeleton-base) 0%,
+      var(--skeleton-highlight) 50%,
+      var(--skeleton-base) 100%
+    );
+    background-size: 200% 100%;
+  }
+
   .settings-modal-enter {
     animation: settings-modal-enter 0.2s ease-out;
     -webkit-backface-visibility: hidden;
@@ -589,12 +750,60 @@
     transform: translateZ(0);
   }
 
+  .settings-detail-enter,
+  .settings-tab-enter {
+    animation: settings-tab-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dropdown-panel-enter {
+    animation: dropdown-panel-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   .animate-fade-in {
     animation: fade-in 0.2s ease-out;
   }
 
   .animate-fade-out {
-    animation: fade-out 0.15s ease-in;
+    animation: fade-out 0.15s ease-in forwards;
+  }
+
+  .animate-sheet-up {
+    animation: sheet-up 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .animate-sheet-down {
+    animation: sheet-down 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+
+  /* Advanced disclosure (search sheet) and Settings group expander: animates the
+     height (0fr <-> 1fr grid track) with a soft fade instead of snapping. Collapsed
+     content keeps no height and leaves hit-testing/tab order after the transition. */
+  .sheet-advanced-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sheet-advanced-panel.is-open {
+    grid-template-rows: 1fr;
+  }
+
+  .sheet-advanced-panel > .sheet-advanced-panel-inner {
+    min-height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity 0.22s ease-out,
+      visibility 0s linear 0.32s;
+  }
+
+  .sheet-advanced-panel.is-open > .sheet-advanced-panel-inner {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity 0.22s ease-out;
   }
 
   /* ============================================
@@ -671,11 +880,6 @@
     .search-initial-state {
       justify-content: flex-start;
       padding-top: 18vh; /* push the search UI toward the upper third */
-    }
-
-    /* When advanced filters are visible, pull the search bar to the very top */
-    .search-initial-state.search-advanced-visible {
-      padding-top: calc(env(safe-area-inset-top) + 1rem);
     }
 
     .book-card-content {
@@ -768,5 +972,55 @@
       width: 1rem;
       height: 1rem;
     }
+  }
+}
+/* Phone sheets: use the small viewport height where supported so iOS browser chrome never
+   pushes a tall/full-height sheet above the visible area (utility order for the duplicated
+   arbitrary values put the 100vh rule last, so vh silently won). Unlayered to beat utilities. */
+.sheet-max-height {
+  max-height: calc(100vh - 1rem);
+}
+
+@supports (height: 100svh) {
+  .sheet-max-height {
+    max-height: calc(100svh - 1rem);
+  }
+}
+
+/* Motion preferences (unlayered so they beat utility classes). The sheet also skips
+   its exit animation in JS, so reduced-motion users get an instant close, not a wait. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-up,
+  .animate-sheet-down,
+  .animate-fade-in,
+  .animate-fade-out,
+  .settings-modal-enter,
+  .settings-modal-exit,
+  .settings-detail-enter,
+  .settings-tab-enter,
+  .dropdown-panel-enter {
+    animation: none;
+  }
+
+  .sheet-advanced-panel,
+  .sheet-advanced-panel > .sheet-advanced-panel-inner {
+    transition: none;
+  }
+}
+
+/* iOS WebKit auto-zooms the page when a focused text control computes below 16px
+   (scale = 16 / fontSize; 14px -> ~1.14x). Keep all text controls at >=16px on iOS
+   instead of limiting the viewport with maximum-scale, so pinch-zoom stays available.
+   Component classes also use text-base md:text-sm so desktop keeps its compact sizes;
+   this unlayered rule is the safety net for any field we missed (needs !important to
+   beat utility classes on the element). */
+@supports (-webkit-touch-callout: none) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not(
+      [type='file']
+    ),
+  select,
+  textarea,
+  [contenteditable='true'] {
+    font-size: max(16px, 1rem) !important;
   }
 }

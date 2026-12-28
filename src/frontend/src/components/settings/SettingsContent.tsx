@@ -22,7 +22,12 @@ import {
   HeadingField,
   TableField,
 } from './fields';
+import { useMountEffect } from '../../hooks/useMountEffect';
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion';
 import { FieldWrapper, SettingsSaveBar } from './shared';
+import { SETTINGS_PRIMARY_BUTTON_CLASS } from './shared/SettingsSaveBar';
+
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
 interface SettingsContentProps {
   tab: SettingsTab;
@@ -344,6 +349,9 @@ function SettingsContentPanel({
   customFieldContext,
 }: SettingsContentProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastInteractedRef = useRef<HTMLElement | null>(null);
+  const saveBarWasVisibleRef = useRef(false);
+  const scrollRevealCleanupRef = useRef<(() => void) | null>(null);
   const [customFieldUiState, setCustomFieldUiState] = useState<
     Record<string, Record<string, unknown>>
   >({});
@@ -444,6 +452,108 @@ function SettingsContentPanel({
     ? Boolean(customSaveBar?.hasChanges && customSaveBar?.onSave)
     : hasChanges;
 
+  useLayoutEffect(() => {
+    const revealAboveSaveBar = (target: HTMLElement) => {
+      const scroll = scrollRef.current;
+      if (!scroll) {
+        return;
+      }
+      const scrollRect = scroll.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const margin = 16;
+      let delta = 0;
+      if (targetRect.bottom > scrollRect.bottom - margin) {
+        delta = targetRect.bottom - (scrollRect.bottom - margin);
+      } else if (targetRect.top < scrollRect.top + margin) {
+        delta = targetRect.top - (scrollRect.top + margin);
+      }
+      if (delta === 0) {
+        return;
+      }
+      const start = scroll.scrollTop;
+      const end = Math.max(
+        0,
+        Math.min(scroll.scrollHeight - scroll.clientHeight, start + delta),
+      );
+      scrollRevealCleanupRef.current?.();
+      scrollRevealCleanupRef.current = null;
+      if (prefersReducedMotion()) {
+        scroll.scrollTop = end;
+        return;
+      }
+      const duration = 220;
+      const startedAt = performance.now();
+      let frame = 0;
+      let cancelled = false;
+      const removeListeners = () => {
+        scroll.removeEventListener('wheel', cancelReveal);
+        scroll.removeEventListener('touchstart', cancelReveal);
+        scroll.removeEventListener('pointerdown', cancelReveal);
+        scroll.removeEventListener('keydown', cancelReveal);
+      };
+      const cancelReveal = () => {
+        cancelled = true;
+        if (frame !== 0) {
+          window.cancelAnimationFrame(frame);
+        }
+        removeListeners();
+        if (scrollRevealCleanupRef.current === cancelReveal) {
+          scrollRevealCleanupRef.current = null;
+        }
+      };
+      scrollRevealCleanupRef.current = cancelReveal;
+      scroll.addEventListener('wheel', cancelReveal, { passive: true });
+      scroll.addEventListener('touchstart', cancelReveal, { passive: true });
+      scroll.addEventListener('pointerdown', cancelReveal, { passive: true });
+      scroll.addEventListener('keydown', cancelReveal);
+      const step = () => {
+        if (cancelled) {
+          return;
+        }
+        const progress = Math.min(1, (performance.now() - startedAt) / duration);
+        scroll.scrollTop = start + (end - start) * easeOutCubic(progress);
+        if (progress < 1) {
+          frame = window.requestAnimationFrame(step);
+        } else {
+          cancelReveal();
+        }
+      };
+      frame = window.requestAnimationFrame(step);
+    };
+
+    const saveBarVisible = Boolean(saveBarHasChanges && saveBarOnSave);
+    if (saveBarVisible && !saveBarWasVisibleRef.current && !embedded) {
+      const target = lastInteractedRef.current;
+      if (target && target.isConnected && scrollRef.current?.contains(target)) {
+        revealAboveSaveBar(target);
+      }
+    }
+    saveBarWasVisibleRef.current = saveBarVisible;
+    return () => {
+      scrollRevealCleanupRef.current?.();
+      scrollRevealCleanupRef.current = null;
+    };
+  }, [embedded, saveBarHasChanges, saveBarOnSave]);
+
+  useMountEffect(() => {
+    const captureSettingsInteraction = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) {
+        return;
+      }
+      const scroll = scrollRef.current;
+      if (scroll && scroll.contains(target)) {
+        lastInteractedRef.current = target;
+      }
+    };
+    document.addEventListener('pointerdown', captureSettingsInteraction, true);
+    document.addEventListener('focusin', captureSettingsInteraction, true);
+    return () => {
+      document.removeEventListener('pointerdown', captureSettingsInteraction, true);
+      document.removeEventListener('focusin', captureSettingsInteraction, true);
+    };
+  });
+
   const renderedFields = (
     <div className="space-y-5">
       {visibleFields.map((field) => {
@@ -510,7 +620,7 @@ function SettingsContentPanel({
           void saveBarOnSave();
         }}
         disabled={saveBarIsSaving}
-        className="w-full rounded-lg bg-sky-600 px-4 py-2.5 font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className={SETTINGS_PRIMARY_BUTTON_CLASS}
       >
         {saveBarIsSaving ? (
           <span className="flex items-center justify-center gap-2">
@@ -552,9 +662,10 @@ function SettingsContentPanel({
       {/* Scrollable content area */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto p-6"
+        className="flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-2 md:p-6"
         style={{
           paddingBottom: saveBarHasChanges ? 'calc(5rem + env(safe-area-inset-bottom))' : '1.5rem',
+          scrollPaddingBottom: saveBarHasChanges ? '1rem' : undefined,
         }}
       >
         {renderedFields}

@@ -28,7 +28,7 @@ interface UseAuthReturn {
   setIsAuthenticated: (value: boolean) => void;
   refreshAuth: () => Promise<void>;
   handleLogin: (credentials: LoginCredentials) => Promise<void>;
-  handleLogout: () => Promise<void>;
+  handleLogout: () => Promise<boolean>;
 }
 
 export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
@@ -155,12 +155,12 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
     [navigate, applyAuthResponse, postLoginPath, refreshSocketSession],
   );
 
-  const handleLogout = useCallback(async () => {
+  const handleLogout = useCallback(async (): Promise<boolean> => {
     try {
       const { logout_url } = await logout();
       if (logout_url?.startsWith('https://') || logout_url?.startsWith('http://')) {
         window.location.href = logout_url;
-        return;
+        return true;
       }
       try {
         // Reload auth settings after session clear so /login has current auth-mode UI config.
@@ -175,9 +175,11 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
       refreshSocketSession();
       onLogoutSuccess?.();
       void navigate('/login', { replace: true });
+      return true;
     } catch (error) {
       console.error('Logout failed:', error);
       showToast?.('Logout failed', 'error');
+      return false;
     }
   }, [navigate, onLogoutSuccess, refreshSocketSession, showToast, applyAuthResponse]);
 

@@ -1,4 +1,4 @@
-import { useCallback, type RefCallback, type RefObject } from 'react';
+import { useCallback, useRef, type RefCallback, type RefObject } from 'react';
 
 import { FOCUSABLE_SELECTOR, focusEscaped, tabTarget } from '../utils/dialogFocus';
 
@@ -25,8 +25,11 @@ interface DialogFocusProps {
  * the only text box; the dialog is used when that ref is empty.
  */
 export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>): DialogFocusProps {
+  const cleanupRef = useRef<(() => void) | null>(null);
   const ref = useCallback<RefCallback<HTMLElement>>(
     (dialog) => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
       if (!dialog) {
         return undefined;
       }
@@ -72,7 +75,11 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
         }
         const focusable = Array.from(
           dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        ).filter((element) => element.getClientRects().length > 0);
+        ).filter(
+          (element) =>
+            element.getClientRects().length > 0 &&
+            getComputedStyle(element).visibility !== 'hidden',
+        );
         if (!inside) {
           event.preventDefault();
           const entry = event.shiftKey ? focusable.at(-1) : focusable[0];
@@ -95,7 +102,13 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
 
       document.addEventListener('keydown', handleKeyDown);
       document.addEventListener('focusin', handleFocusIn);
-      return () => {
+      const cleanup = () => {
+        if (!openDialogs.includes(dialog)) {
+          return;
+        }
+        if (cleanupRef.current === cleanup) {
+          cleanupRef.current = null;
+        }
         // A dialog that was covered when it closed leaves focus with the one on top.
         const wasTopmost = openDialogs.at(-1) === dialog;
         openDialogs.splice(openDialogs.indexOf(dialog), 1);
@@ -106,6 +119,8 @@ export function useDialogFocus(initialFocusRef?: RefObject<HTMLElement | null>):
           returnTarget()?.focus();
         }
       };
+      cleanupRef.current = cleanup;
+      return cleanup;
     },
     [initialFocusRef],
   );

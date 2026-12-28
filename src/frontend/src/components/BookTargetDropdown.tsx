@@ -251,7 +251,7 @@ const BookTargetDropdownSession = ({
         <button
           type="button"
           onClick={toggle}
-          className={`inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-100 focus:outline-hidden dark:bg-emerald-900/20 dark:text-emerald-400 dark:hover:bg-emerald-900/40`}
+          className={`inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/25 focus:outline-hidden dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30`}
         >
           <BookmarkIcon className="h-3 w-3" />
           Hardcover Lists{count > 0 ? ` (${count})` : ''}
@@ -296,6 +296,7 @@ const BookTargetDropdownSession = ({
       multiple
       showCheckboxes
       keepOpenOnSelect
+      detachedPanel
       positionStrategy={variant === 'icon' ? 'fixed' : 'absolute'}
       summaryFormatter={(selectedOptions) => renderSummary(selectedOptions)}
       renderTrigger={customTrigger}

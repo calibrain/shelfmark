@@ -242,7 +242,7 @@ export const OrderableListField = ({
               onDragOver={(e) => handleDragOver(e, index)}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              className={`flex items-center gap-3 rounded-lg border border-(--border-muted) p-3 transition-all duration-150 ${dragStateClassName} ${hoverStateClassName}`}
+              className={`flex items-center gap-3 rounded-xl border border-(--border-muted) p-3 transition-all duration-150 ${dragStateClassName} ${hoverStateClassName}`}
             >
               {/* Reorder Controls - hidden for pinned items */}
               {!isPinned ? (

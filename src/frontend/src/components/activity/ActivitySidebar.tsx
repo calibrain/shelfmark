@@ -1,10 +1,20 @@
-import { useCallback, useMemo, useRef, useState, type WheelEvent } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type TouchEvent as ReactTouchEvent,
+  type WheelEvent,
+} from 'react';
 
-import { useTabIndicator } from '../../hooks/ui/useTabIndicator';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
+import { useDependencyEffect, useMountEffect } from '../../hooks/useMountEffect';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useRejectedRequests } from '../../hooks/useRejectedRequests';
+import { useTabIndicator } from '../../hooks/ui/useTabIndicator';
 import type { RequestRecord, StatusData } from '../../types';
+import { stepSpring, SWIPE_SPRING_CONFIG, type SpringState } from '../../utils/springMotion';
 import { Dropdown } from '../Dropdown';
 import { ActivityCard } from './ActivityCard';
 import {
@@ -19,6 +29,32 @@ import type { DownloadStatusKey } from './activityMappers';
 import { downloadToActivityItem, linkedDownloadIdForRequest } from './activityMappers';
 import type { ActivityItem } from './activityTypes';
 import { getClearCompletedTargets } from './clearCompleted';
+import { prefersReducedMotion } from '../../utils/prefersReducedMotion';
+
+
+const activityHeaderIconBase =
+  'inline-flex h-11 w-11 items-center justify-center rounded-full transition-none sm:h-10 sm:w-10';
+
+const INDICATOR_TRANSITION =
+  'transform 240ms cubic-bezier(0.22, 1.15, 0.36, 1), width 240ms cubic-bezier(0.22, 1.15, 0.36, 1)';
+const SWIPE_PROGRESS_DISTANCE = 80;
+const SWIPE_OFFSET_FACTOR = 0.14;
+const SWIPE_OFFSET_LIMIT = 12;
+const SWIPE_SWAP_THRESHOLD = 0.88;
+const SWIPE_SWAP_OFFSET_PX = 1.5;
+const SWIPE_MAX_PROGRESS_VELOCITY = 4;
+const SWIPE_MAX_OFFSET_VELOCITY = 240;
+const SWIPE_SAMPLE_WINDOW_MS = 120;
+
+function activityHeaderIconClass(active: boolean, open = false): string {
+  if (active) {
+    return `${activityHeaderIconBase} bg-sky-500/15 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300`;
+  }
+  if (open) {
+    return `${activityHeaderIconBase} bg-(--hover-surface) text-zinc-900 dark:text-zinc-100`;
+  }
+  return `${activityHeaderIconBase} hover-action`;
+}
 
 interface ActivitySidebarProps {
   isOpen: boolean;
@@ -174,17 +210,76 @@ export const ActivitySidebar = ({
   const [isPinned, setIsPinned] = useState<boolean>(() => getInitialPinnedPreference());
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const [activeTab, setActiveTab] = useState<ActivityTabKey>('all');
+  const [contentTab, setContentTab] = useState<ActivityTabKey>('all');
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
   const [selectedUser, setSelectedUser] = useState(ALL_USERS_FILTER);
   const [rejectingRequest, setRejectingRequest] = useState<{ requestId: number } | null>(null);
   const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const rowAnimationsRef = useRef<Animation[]>([]);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const swipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const tabSwipeMetricsRef = useRef<Record<string, { left: number; width: number }>>({});
+  const swipeSamplesRef = useRef<Array<{ x: number; time: number }>>([]);
+  const swipeNextTabRef = useRef<ActivityTabKey | null>(null);
+  const swipeSpringRafRef = useRef<number | null>(null);
+  const swipeSpringRunningRef = useRef(false);
+  const closeSwipeRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    edge: 'left' | 'right';
+  } | null>(null);
+  const closeSwipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const closeSwipeActiveRef = useRef(false);
   const dismissedKeySet = useMemo(() => new Set(dismissedItemKeys), [dismissedItemKeys]);
   const { rejectedItems, rejectedLoading, loadRejected, setRejectedHidden } = useRejectedRequests();
   const [showHiddenRejected, setShowHiddenRejected] = useState(false);
   const hiddenRejectedCount = rejectedItems.filter((item) => item.hiddenInRejected).length;
+  const snapIndicatorToTab = useCallback((tab: ActivityTabKey) => {
+    const indicator = indicatorRef.current;
+    const button = tabRefs.current[tab];
+    const container = button?.parentElement;
+    if (!indicator || !button || !container) {
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const buttonRect = button.getBoundingClientRect();
+    indicator.style.transition = prefersReducedMotion() ? 'none' : INDICATOR_TRANSITION;
+    indicator.style.transform = `translate3d(${buttonRect.left - containerRect.left}px, 0, 0)`;
+    indicator.style.width = `${buttonRect.width}px`;
+  }, []);
+
+  const cancelSwipeSpring = useCallback(
+    (snapTab?: ActivityTabKey) => {
+      const wasRunning = swipeSpringRunningRef.current;
+      if (swipeSpringRafRef.current !== null) {
+        cancelAnimationFrame(swipeSpringRafRef.current);
+        swipeSpringRafRef.current = null;
+      }
+      swipeSpringRunningRef.current = false;
+      const viewport = scrollViewportRef.current;
+      if (viewport) {
+        viewport.style.transition = '';
+        viewport.style.transform = '';
+        viewport.style.willChange = '';
+      }
+      swipeNextTabRef.current = null;
+      swipeSamplesRef.current = [];
+      if (wasRunning && snapTab) {
+        snapIndicatorToTab(snapTab);
+      }
+    },
+    [snapIndicatorToTab],
+  );
+
   const handleTabChange = useCallback(
-    (nextTab: ActivityTabKey) => {
+    (nextTab: ActivityTabKey, options?: { fromSwipe?: boolean }) => {
+      if (!options?.fromSwipe) {
+        cancelSwipeSpring(nextTab);
+      }
       if (nextTab === 'downloads') {
         setRejectingRequest(null);
         setReviewingRequestId(null);
@@ -195,8 +290,16 @@ export const ActivitySidebar = ({
       setActiveTab(nextTab);
       onActiveTabChange?.(nextTab);
     },
-    [loadRejected, onActiveTabChange],
+    [cancelSwipeSpring, loadRejected, onActiveTabChange],
   );
+
+  useMountEffect(() => () => {
+    if (swipeSpringRafRef.current !== null) {
+      cancelAnimationFrame(swipeSpringRafRef.current);
+      swipeSpringRafRef.current = null;
+    }
+    swipeSpringRunningRef.current = false;
+  });
 
   const isPinnedOpen = isOpen && isDesktop && isPinned;
   let effectiveActiveTab = activeTab;
@@ -209,7 +312,507 @@ export const ActivitySidebar = ({
     setActiveTab(effectiveActiveTab);
   }
 
+  // Give the tab pill a brief head start before swapping lists so the new rows do
+  // not block the swipe animation; keep the longer settle for History/Rejected.
+  useDependencyEffect(() => {
+    if (contentTab === effectiveActiveTab) {
+      return undefined;
+    }
+    const isPrimaryTab =
+      effectiveActiveTab === 'all' ||
+      effectiveActiveTab === 'downloads' ||
+      effectiveActiveTab === 'requests';
+    let delay = 240;
+    if (prefersReducedMotion()) {
+      delay = 0;
+    } else if (isPrimaryTab) {
+      delay = 190;
+    }
+    const timer = window.setTimeout(() => setContentTab(effectiveActiveTab), delay);
+    return () => window.clearTimeout(timer);
+  }, [effectiveActiveTab, contentTab]);
+
+  // Start the top-to-bottom pop-in before paint so the new list never flashes fully
+  // opaque for one frame; replay it on every tab change so swiped lists load in.
+  const rowAnimationKey = isOpen ? contentTab : null;
+  useLayoutEffect(() => {
+    for (const animation of rowAnimationsRef.current) {
+      animation.cancel();
+    }
+    rowAnimationsRef.current = [];
+    const viewport = scrollViewportRef.current;
+    if (!viewport || rowAnimationKey === null || prefersReducedMotion()) {
+      return undefined;
+    }
+    const rows = Array.from(viewport.querySelectorAll<HTMLElement>('[data-activity-row]')).slice(
+      0,
+      24,
+    );
+    if (rows.length === 0) {
+      return undefined;
+    }
+    for (const [index, row] of rows.entries()) {
+      const animation = row.animate(
+        [
+          { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+        ],
+        {
+          duration: 350,
+          delay: Math.min(index * 50, 300),
+          easing: 'ease-out',
+          fill: 'both',
+        },
+      );
+      void animation.finished
+        .then(() => animation.cancel())
+        .catch(() => undefined);
+      rowAnimationsRef.current.push(animation);
+    }
+    return () => {
+      for (const animation of rowAnimationsRef.current) {
+        animation.cancel();
+      }
+      rowAnimationsRef.current = [];
+    };
+  }, [rowAnimationKey]);
+
+  const swipeTabOrder: ActivityTabKey[] = showRequestsTab
+    ? ['all', 'downloads', 'requests']
+    : ['all', 'downloads'];
+  const tabIndicatorStyle = useTabIndicator(tabRefs, effectiveActiveTab, showRequestsTab);
+
+  const applyIndicatorGeometry = useCallback(
+    (fromTab: ActivityTabKey, toTab: ActivityTabKey, progress: number) => {
+      const indicator = indicatorRef.current;
+      const fromButton = tabRefs.current[fromTab];
+      const toButton = tabRefs.current[toTab];
+      const container = fromButton?.parentElement;
+      if (!indicator || !fromButton || !toButton || !container) {
+        return;
+      }
+      const measure = (button: HTMLButtonElement) => {
+        const containerRect = container.getBoundingClientRect();
+        const buttonRect = button.getBoundingClientRect();
+        return { left: buttonRect.left - containerRect.left, width: buttonRect.width };
+      };
+      const metrics = tabSwipeMetricsRef.current;
+      const from = metrics[fromTab] ?? measure(fromButton);
+      const to = metrics[toTab] ?? measure(toButton);
+      const p = Math.max(-0.05, Math.min(1.05, progress));
+      indicator.style.transition = 'none';
+      indicator.style.transform = `translate3d(${from.left + (to.left - from.left) * p}px, 0, 0)`;
+      indicator.style.width = `${from.width + (to.width - from.width) * p}px`;
+    },
+    [],
+  );
+
+  // Non-swipe tab changes (clicks, resizes) use the CSS spring; swipe releases are
+  // driven frame-by-frame by runSwipeSpring below.
+  useLayoutEffect(() => {
+    if (swipeSpringRunningRef.current) {
+      return;
+    }
+    const indicator = indicatorRef.current;
+    if (!indicator) {
+      return;
+    }
+    indicator.style.transition = prefersReducedMotion() ? 'none' : INDICATOR_TRANSITION;
+    indicator.style.transform = `translate3d(${tabIndicatorStyle.left}px, 0, 0)`;
+    indicator.style.width = `${tabIndicatorStyle.width}px`;
+  }, [tabIndicatorStyle]);
+
+  const clearSwipeTransform = useCallback(() => {
+    const viewport = scrollViewportRef.current;
+    if (viewport) {
+      viewport.style.transition = '';
+      viewport.style.transform = '';
+      viewport.style.willChange = '';
+    }
+  }, []);
+
+  const runSwipeSpring = useCallback(
+    (args: {
+      fromTab: ActivityTabKey;
+      toTab: ActivityTabKey;
+      targetProgress: number;
+      initialProgress: number;
+      progressVelocity: number;
+      initialOffset: number;
+      offsetVelocity: number;
+      commitTab: ActivityTabKey | null;
+    }) => {
+      const {
+        fromTab,
+        toTab,
+        targetProgress,
+        initialProgress,
+        progressVelocity,
+        initialOffset,
+        offsetVelocity,
+        commitTab,
+      } = args;
+      if (swipeSpringRafRef.current !== null) {
+        cancelAnimationFrame(swipeSpringRafRef.current);
+        swipeSpringRafRef.current = null;
+      }
+      swipeSpringRunningRef.current = true;
+      const viewport = scrollViewportRef.current;
+      let progressState: SpringState = {
+        position: initialProgress,
+        velocity: progressVelocity,
+      };
+      let offsetState: SpringState = {
+        position: initialOffset,
+        velocity: offsetVelocity,
+      };
+      let committed = false;
+      const commit = () => {
+        if (committed || !commitTab) {
+          return;
+        }
+        committed = true;
+        setContentTab(commitTab);
+        handleTabChange(commitTab, { fromSwipe: true });
+      };
+      let lastTime = performance.now();
+      const finish = () => {
+        swipeSpringRunningRef.current = false;
+        swipeSpringRafRef.current = null;
+        applyIndicatorGeometry(fromTab, toTab, targetProgress);
+        clearSwipeTransform();
+        swipeNextTabRef.current = null;
+        swipeSamplesRef.current = [];
+      };
+      const tick = (now: number) => {
+        const dt = (now - lastTime) / 1000;
+        lastTime = now;
+        const progressStep = stepSpring(progressState, targetProgress, dt, SWIPE_SPRING_CONFIG);
+        progressState = { position: progressStep.position, velocity: progressStep.velocity };
+        applyIndicatorGeometry(fromTab, toTab, progressState.position);
+        const offsetStep = stepSpring(offsetState, 0, dt, {
+          ...SWIPE_SPRING_CONFIG,
+          restDelta: 0.05,
+          restSpeed: 0.5,
+        });
+        offsetState = { position: offsetStep.position, velocity: offsetStep.velocity };
+        if (viewport) {
+          viewport.style.transform = `translate3d(${offsetState.position}px, 0, 0)`;
+        }
+        const offsetDone = !viewport || offsetStep.done;
+        if (
+          targetProgress === 1 &&
+          !committed &&
+          progressState.position >= SWIPE_SWAP_THRESHOLD &&
+          Math.abs(offsetState.position) <= SWIPE_SWAP_OFFSET_PX
+        ) {
+          commit();
+        }
+        if (progressStep.done && offsetDone) {
+          finish();
+          return;
+        }
+        swipeSpringRafRef.current = requestAnimationFrame(tick);
+      };
+      swipeSpringRafRef.current = requestAnimationFrame(tick);
+    },
+    [applyIndicatorGeometry, clearSwipeTransform, handleTabChange],
+  );
+
+  const handleContentTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    swipeAxisRef.current = 'none';
+    swipeNextTabRef.current = null;
+    tabSwipeMetricsRef.current = {};
+    if (event.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = event.target;
+    const element = target instanceof Element ? target : null;
+    if (
+      element?.closest(
+        'button, a, input, select, textarea, [role="button"], [data-no-swipe]',
+      )
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const firstButton = Object.values(tabRefs.current).find((b): b is HTMLButtonElement => b !== null);
+    const containerRect = firstButton?.parentElement?.getBoundingClientRect();
+    if (containerRect) {
+      const metrics: Record<string, { left: number; width: number }> = {};
+      for (const [name, button] of Object.entries(tabRefs.current)) {
+        if (!button) continue;
+        const rect = button.getBoundingClientRect();
+        metrics[name] = { left: rect.left - containerRect.left, width: rect.width };
+      }
+      tabSwipeMetricsRef.current = metrics;
+    }
+    cancelSwipeSpring();
+    applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+    const viewport = scrollViewportRef.current;
+    if (viewport) {
+      viewport.style.transition = '';
+      viewport.style.transform = '';
+      viewport.style.willChange = 'transform';
+    }
+    const touch = event.touches[0];
+    const now = performance.now();
+    swipeSamplesRef.current = [{ x: touch.clientX, time: now }];
+    swipeStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: now,
+    };
+  };
+
+  const handleContentTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    if (!start || event.touches.length !== 1) {
+      return;
+    }
+    if (swipeAxisRef.current === 'y') {
+      return;
+    }
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (swipeAxisRef.current === 'none') {
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+        swipeAxisRef.current = 'x';
+      } else {
+        swipeAxisRef.current = 'y';
+        swipeStartRef.current = null;
+        return;
+      }
+    }
+    const now = performance.now();
+    swipeSamplesRef.current = [
+      ...swipeSamplesRef.current.slice(-5),
+      { x: touch.clientX, time: now },
+    ];
+    const offset = Math.max(
+      -SWIPE_OFFSET_LIMIT,
+      Math.min(SWIPE_OFFSET_LIMIT, deltaX * SWIPE_OFFSET_FACTOR),
+    );
+    const viewport = scrollViewportRef.current;
+    if (viewport) {
+      viewport.style.transform = `translate3d(${offset}px, 0, 0)`;
+    }
+
+    const currentIndex = swipeTabOrder.indexOf(effectiveActiveTab);
+    const nextTab = swipeTabOrder[currentIndex + (deltaX < 0 ? 1 : -1)];
+    swipeNextTabRef.current = nextTab ?? null;
+    if (currentIndex >= 0) {
+      if (nextTab) {
+        const progress = Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
+        applyIndicatorGeometry(effectiveActiveTab, nextTab, progress);
+      } else {
+        applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+      }
+    }
+  };
+
+  const handleContentTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const axis = swipeAxisRef.current;
+    swipeAxisRef.current = 'none';
+    if (!start) {
+      cancelSwipeSpring();
+      applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+      clearSwipeTransform();
+      return;
+    }
+    const touch = event.changedTouches[0];
+    const currentIndex = swipeTabOrder.indexOf(effectiveActiveTab);
+    if (!touch || currentIndex < 0) {
+      cancelSwipeSpring();
+      applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+      clearSwipeTransform();
+      return;
+    }
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    const now = performance.now();
+    const elapsed = Math.max(now - start.time, 1);
+    const samples = [...swipeSamplesRef.current, { x: touch.clientX, time: now }];
+    let releaseVelocity: number | null = null;
+    if (samples.length >= 2) {
+      const last = samples[samples.length - 1];
+      const first =
+        samples.find((sample) => last.time - sample.time <= SWIPE_SAMPLE_WINDOW_MS) ??
+        samples[0];
+      const sampleElapsed = last.time - first.time;
+      if (sampleElapsed > 0) {
+        releaseVelocity = (last.x - first.x) / sampleElapsed;
+      }
+    }
+    const resolvedReleaseVelocity = releaseVelocity ?? deltaX / elapsed;
+    const horizontal = axis === 'x' || Math.abs(deltaX) >= Math.abs(deltaY) * 1.5;
+    const flick = Math.abs(deltaX) >= 20 && Math.abs(deltaX) / elapsed > 0.5;
+    const nextIndex = deltaX < 0 ? currentIndex + 1 : currentIndex - 1;
+    const candidateNext = swipeTabOrder[nextIndex] ?? null;
+    const passed =
+      horizontal &&
+      elapsed <= 800 &&
+      candidateNext !== null &&
+      (Math.abs(deltaX) >= 36 || flick);
+    const nextTab = passed ? candidateNext : null;
+    const toTab = nextTab ?? swipeNextTabRef.current ?? candidateNext ?? effectiveActiveTab;
+    const initialProgress =
+      toTab === effectiveActiveTab
+        ? 0
+        : Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
+    const initialOffset =
+      axis === 'x'
+        ? Math.max(
+            -SWIPE_OFFSET_LIMIT,
+            Math.min(SWIPE_OFFSET_LIMIT, deltaX * SWIPE_OFFSET_FACTOR),
+          )
+        : 0;
+    const viewport = scrollViewportRef.current;
+    if (viewport && axis === 'x') {
+      viewport.style.transform = `translate3d(${initialOffset}px, 0, 0)`;
+    }
+    const direction = deltaX < 0 ? -1 : 1;
+    const rawProgressVelocity =
+      (direction * resolvedReleaseVelocity * 1000) / SWIPE_PROGRESS_DISTANCE;
+    const progressVelocity = Math.max(
+      -SWIPE_MAX_PROGRESS_VELOCITY,
+      Math.min(SWIPE_MAX_PROGRESS_VELOCITY, rawProgressVelocity),
+    );
+    const offsetVelocity = Math.max(
+      -SWIPE_MAX_OFFSET_VELOCITY,
+      Math.min(
+        SWIPE_MAX_OFFSET_VELOCITY,
+        resolvedReleaseVelocity * SWIPE_OFFSET_FACTOR * 1000,
+      ),
+    );
+    swipeSamplesRef.current = [];
+    if (prefersReducedMotion()) {
+      cancelSwipeSpring();
+      if (nextTab) {
+        applyIndicatorGeometry(nextTab, nextTab, 1);
+        setContentTab(nextTab);
+        handleTabChange(nextTab, { fromSwipe: true });
+      } else {
+        applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+      }
+      clearSwipeTransform();
+      swipeNextTabRef.current = null;
+      return;
+    }
+    runSwipeSpring({
+      fromTab: effectiveActiveTab,
+      toTab,
+      targetProgress: passed ? 1 : 0,
+      initialProgress,
+      progressVelocity,
+      initialOffset,
+      offsetVelocity,
+      commitTab: nextTab,
+    });
+  };
+
+  const handleContentTouchCancel = () => {
+    cancelSwipeSpring();
+    swipeStartRef.current = null;
+    swipeAxisRef.current = 'none';
+    applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+    clearSwipeTransform();
+  };
+
   useEscapeKey(isOpen && !isPinnedOpen, onClose);
+
+  const resetCloseSwipe = () => {
+    closeSwipeRef.current = null;
+    closeSwipeAxisRef.current = 'none';
+    closeSwipeActiveRef.current = false;
+  };
+
+  const handleCloseSwipeStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    resetCloseSwipe();
+    if (!isOpen || event.touches.length !== 1) {
+      return;
+    }
+    const touch = event.touches[0];
+    const edgeZone = 48;
+    let edge: 'left' | 'right' | null = null;
+    if (touch.clientX <= edgeZone) {
+      edge = 'left';
+    } else if (touch.clientX >= window.innerWidth - edgeZone) {
+      edge = 'right';
+    }
+    if (!edge) {
+      return;
+    }
+    closeSwipeRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: performance.now(),
+      edge,
+    };
+  };
+
+  const handleCloseSwipeMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = closeSwipeRef.current;
+    if (!start || event.touches.length !== 1) {
+      return;
+    }
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (closeSwipeAxisRef.current === 'none') {
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      const inward =
+        start.edge === 'left' ? deltaX > 0 : deltaX < 0;
+      if (inward && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+        closeSwipeAxisRef.current = 'x';
+        closeSwipeActiveRef.current = true;
+      } else {
+        resetCloseSwipe();
+        return;
+      }
+    }
+    if (closeSwipeAxisRef.current === 'x') {
+      event.stopPropagation();
+    }
+  };
+
+  const handleCloseSwipeEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = closeSwipeRef.current;
+    const axis = closeSwipeAxisRef.current;
+    const active = closeSwipeActiveRef.current;
+    resetCloseSwipe();
+    if (!start || axis !== 'x' || !active) {
+      return;
+    }
+    event.stopPropagation();
+    const touch = event.changedTouches[0];
+    if (!touch) {
+      return;
+    }
+    const distance =
+      start.edge === 'left' ? touch.clientX - start.x : start.x - touch.clientX;
+    if (distance <= 0) {
+      return;
+    }
+    const elapsed = Math.max(performance.now() - start.time, 1);
+    const flick = distance >= 20 && distance / elapsed > 0.4;
+    if (elapsed <= 800 && (distance >= 48 || flick)) {
+      onClose();
+    }
+  };
+
+  const handleCloseSwipeCancel = () => {
+    resetCloseSwipe();
+  };
 
   /** Reopen a rejected request, then reload the list whether or not the call succeeded. */
   const handleRejectedReopen = useCallback(
@@ -336,9 +939,9 @@ export const ActivitySidebar = ({
   }, [mergedDownloadItems, mergedRequestItems]);
 
   let baseVisibleItems = mergedDownloadItems;
-  if (effectiveActiveTab === 'all') {
+  if (contentTab === 'all') {
     baseVisibleItems = allItems;
-  } else if (effectiveActiveTab === 'requests') {
+  } else if (contentTab === 'requests') {
     baseVisibleItems = mergedRequestItems.filter((item) => {
       const requestStatus = item.requestRecord?.status;
       if (
@@ -350,23 +953,23 @@ export const ActivitySidebar = ({
       }
       return requestStatus === 'fulfilled' && item.kind === 'request';
     });
-  } else if (effectiveActiveTab === 'history') {
+  } else if (contentTab === 'history') {
     baseVisibleItems = historyItems;
-  } else if (effectiveActiveTab === 'rejected') {
+  } else if (contentTab === 'rejected') {
     baseVisibleItems = showHiddenRejected
       ? rejectedItems
       : rejectedItems.filter((item) => !item.hiddenInRejected);
   }
-  const isHistoryInitialLoad = effectiveActiveTab === 'history' && !historyLoaded;
+  const isHistoryInitialLoad = contentTab === 'history' && !historyLoaded;
   let emptyStateMessage = 'No activity';
-  if (effectiveActiveTab === 'requests') {
+  if (contentTab === 'requests') {
     emptyStateMessage = isRequestsLoading ? 'Loading requests...' : 'No requests';
-  } else if (effectiveActiveTab === 'history') {
+  } else if (contentTab === 'history') {
     emptyStateMessage =
       historyLoading || isHistoryInitialLoad ? 'Loading history...' : 'No history';
-  } else if (effectiveActiveTab === 'downloads') {
+  } else if (contentTab === 'downloads') {
     emptyStateMessage = 'No downloads';
-  } else if (effectiveActiveTab === 'rejected') {
+  } else if (contentTab === 'rejected') {
     if (rejectedLoading) {
       emptyStateMessage = 'Loading rejected requests...';
     } else if (hiddenRejectedCount > 0 && !showHiddenRejected) {
@@ -444,12 +1047,12 @@ export const ActivitySidebar = ({
   );
 
   const visibleCategoryOrder = useMemo(
-    () => getVisibleCategoryOrder(effectiveActiveTab),
-    [effectiveActiveTab],
+    () => getVisibleCategoryOrder(contentTab),
+    [contentTab],
   );
 
   const groupedVisibleItems = useMemo(() => {
-    if (effectiveActiveTab === 'history' || effectiveActiveTab === 'rejected') {
+    if (contentTab === 'history' || contentTab === 'rejected') {
       return [];
     }
 
@@ -475,7 +1078,7 @@ export const ActivitySidebar = ({
         items: (grouped.get(key) ?? []).toSorted((left, right) => right.timestamp - left.timestamp),
       }))
       .filter((group) => group.items.length > 0);
-  }, [effectiveActiveTab, isAdmin, visibleItems, visibleCategoryOrder]);
+  }, [contentTab, isAdmin, visibleItems, visibleCategoryOrder]);
 
   const handleTogglePinned = () => {
     const next = !isPinned;
@@ -488,62 +1091,62 @@ export const ActivitySidebar = ({
     }
   };
 
-  // Tab indicator (sliding underline, same pattern as ReleaseModal)
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const tabIndicatorStyle = useTabIndicator(tabRefs, effectiveActiveTab, showRequestsTab);
-
+  // Tab indicator removed in favour of the rounded segmented tab control.
   const panel = (
     <>
       <div
-        className="px-4 pt-4 pb-0"
+        className="px-4 pt-3 pb-0"
         style={{
           borderColor: 'var(--border-muted)',
-          paddingTop: 'calc(1rem + env(safe-area-inset-top))',
+          paddingTop: 'calc(0.75rem + env(safe-area-inset-top))',
         }}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold">
+            <h2 className="text-base font-semibold sm:text-lg">
               {effectiveActiveTab === 'history' && 'History'}
               {effectiveActiveTab === 'rejected' && 'Rejected'}
               {effectiveActiveTab !== 'history' && effectiveActiveTab !== 'rejected' && 'Activity'}
             </h2>
-            <button
-              type="button"
-              onClick={handleTogglePinned}
-              className="hover-action hidden h-9 w-9 items-center justify-center rounded-full transition-colors lg:inline-flex"
-              title={isPinned ? 'Unpin activity sidebar' : 'Pin activity sidebar'}
-              aria-label={isPinned ? 'Unpin activity sidebar' : 'Pin activity sidebar'}
-            >
-              {isPinned ? (
-                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M15.804 2.276a.75.75 0 0 0-.336.195l-2 2a.75.75 0 0 0 0 1.062l.47.469-3.572 3.571c-.83-.534-1.773-.808-2.709-.691-1.183.148-2.32.72-3.187 1.587a.75.75 0 0 0 0 1.063L7.938 15l-5.467 5.467a.75.75 0 0 0 0 1.062.75.75 0 0 0 1.062 0L9 16.062l3.468 3.468a.75.75 0 0 0 1.062 0c.868-.868 1.44-2.004 1.588-3.187.117-.935-.158-1.879-.692-2.708L18 10.063l.469.469a.75.75 0 0 0 1.062 0l2-2a.75.75 0 0 0 0-1.062l-5-4.999a.75.75 0 0 0-.726-.195z" />
-                </svg>
-              ) : (
-                <svg
-                  className="h-4 w-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  aria-hidden="true"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="m9 15-6 6M15 6l-1-1 2-2 5 5-2 2-1-1-4.5 4.5c1.5 1.5 1 4-.5 5.5l-8-8c1.5-1.5 4-2 5.5-.5z"
-                  />
-                </svg>
-              )}
-            </button>
           </div>
 
           <div className="flex items-center gap-1">
+            {isDesktop && (
+              <button
+                type="button"
+                onClick={handleTogglePinned}
+                className={activityHeaderIconClass(isPinned)}
+                title={isPinned ? 'Unpin activity sidebar' : 'Pin activity sidebar'}
+                aria-label={isPinned ? 'Unpin activity sidebar' : 'Pin activity sidebar'}
+                aria-pressed={isPinned}
+              >
+                {isPinned ? (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M15.804 2.276a.75.75 0 0 0-.336.195l-2 2a.75.75 0 0 0 0 1.062l.47.469-3.572 3.571c-.83-.534-1.773-.808-2.709-.691-1.183.148-2.32.72-3.187 1.587a.75.75 0 0 0 0 1.063L7.938 15l-5.467 5.467a.75.75 0 0 0 0 1.062.75.75 0 0 0 1.062 0L9 16.062l3.468 3.468a.75.75 0 0 0 1.062 0c.868-.868 1.44-2.004 1.588-3.187.117-.935-.158-1.879-.692-2.708L18 10.063l.469.469a.75.75 0 0 0 1.062 0l2-2a.75.75 0 0 0 0-1.062l-5-4.999a.75.75 0 0 0-.726-.195z" />
+                  </svg>
+                ) : (
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="m9 15-6 6M15 6l-1-1 2-2 5 5-2 2-1-1-4.5 4.5c1.5 1.5 1 4-.5 5.5l-8-8c1.5-1.5 4-2 5.5-.5z"
+                    />
+                  </svg>
+                )}
+              </button>
+            )}
             {isAdmin && onOpenSeriesGaps && (
               <button
                 type="button"
                 onClick={onOpenSeriesGaps}
-                className="hover-action inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors"
+                className={activityHeaderIconClass(false)}
                 title="Series gaps"
                 aria-label="Open the series gaps report"
               >
@@ -567,16 +1170,16 @@ export const ActivitySidebar = ({
               <Dropdown
                 align="right"
                 widthClassName="w-auto"
-                panelClassName="min-w-44"
+                panelClassName="w-40"
+                detachedPanel
                 renderTrigger={({ isOpen: isDropdownOpen, toggle }) => (
                   <button
                     type="button"
                     onClick={toggle}
-                    className={`hover-action inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
-                      isDropdownOpen || effectiveSelectedUser !== ALL_USERS_FILTER
-                        ? 'text-sky-600 dark:text-sky-400'
-                        : ''
-                    }`}
+                    className={activityHeaderIconClass(
+                      effectiveSelectedUser !== ALL_USERS_FILTER,
+                      isDropdownOpen,
+                    )}
                     title={
                       effectiveSelectedUser === ALL_USERS_FILTER
                         ? 'Filter by user'
@@ -607,7 +1210,7 @@ export const ActivitySidebar = ({
                 )}
               >
                 {({ close }) => (
-                  <div role="listbox">
+                  <div role="listbox" className="px-1.5 py-2">
                     {[ALL_USERS_FILTER, ...availableUsers].map((value) => {
                       const isSelected = effectiveSelectedUser === value;
                       const label = value === ALL_USERS_FILTER ? 'All users' : value;
@@ -615,9 +1218,7 @@ export const ActivitySidebar = ({
                         <button
                           type="button"
                           key={value}
-                          className={`hover-surface flex w-full items-center justify-between px-3 py-2 text-left text-sm ${
-                            isSelected ? 'text-sky-600 dark:text-sky-400' : ''
-                          }`}
+                          className="hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2"
                           onClick={() => {
                             setSelectedUser(value);
                             close();
@@ -626,11 +1227,12 @@ export const ActivitySidebar = ({
                           <span>{label}</span>
                           {isSelected && (
                             <svg
-                              className="h-4 w-4"
+                              className="ml-auto h-4 w-4 shrink-0 text-sky-500"
                               viewBox="0 0 24 24"
                               fill="none"
                               stroke="currentColor"
                               strokeWidth="2"
+                              aria-hidden="true"
                             >
                               <path
                                 strokeLinecap="round"
@@ -652,9 +1254,7 @@ export const ActivitySidebar = ({
                 onClick={() =>
                   handleTabChange(effectiveActiveTab === 'rejected' ? 'all' : 'rejected')
                 }
-                className={`hover-action relative inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
-                  effectiveActiveTab === 'rejected' ? 'text-sky-600 dark:text-sky-400' : ''
-                }`}
+                className={activityHeaderIconClass(effectiveActiveTab === 'rejected')}
                 title={
                   effectiveActiveTab === 'rejected' ? 'Back to activity' : 'Open rejected requests'
                 }
@@ -679,9 +1279,7 @@ export const ActivitySidebar = ({
             <button
               type="button"
               onClick={() => handleTabChange(effectiveActiveTab === 'history' ? 'all' : 'history')}
-              className={`hover-action relative inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
-                effectiveActiveTab === 'history' ? 'text-sky-600 dark:text-sky-400' : ''
-              }`}
+              className={activityHeaderIconClass(effectiveActiveTab === 'history')}
               title={effectiveActiveTab === 'history' ? 'Back to activity' : 'Open history'}
               aria-label={effectiveActiveTab === 'history' ? 'Back to activity' : 'Open history'}
               aria-pressed={effectiveActiveTab === 'history'}
@@ -706,7 +1304,7 @@ export const ActivitySidebar = ({
             <button
               type="button"
               onClick={onClose}
-              className="hover-action inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors"
+              className={activityHeaderIconClass(false)}
               aria-label="Close activity sidebar"
             >
               <svg
@@ -737,89 +1335,100 @@ export const ActivitySidebar = ({
         )}
 
         {effectiveActiveTab !== 'history' && effectiveActiveTab !== 'rejected' && (
-          <div className="-mx-4 mt-2 border-b border-(--border-muted) px-4">
-            <div className="relative flex gap-1">
-              {/* Sliding indicator */}
-              <div
-                className="absolute bottom-0 h-0.5 bg-sky-500 transition-all duration-300 ease-out"
-                style={{
-                  left: tabIndicatorStyle.left,
-                  width: tabIndicatorStyle.width,
-                }}
-              />
+          <div className="relative mt-2 flex gap-1">
+            <button
+              type="button"
+              ref={(el) => {
+                tabRefs.current.all = el;
+              }}
+              onClick={() => handleTabChange('all')}
+              className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
+                effectiveActiveTab === 'all'
+                  ? 'text-sky-700 dark:text-sky-300'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+              }`}
+              aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
+            >
+              <span>All</span>
+            </button>
+            <button
+              type="button"
+              ref={(el) => {
+                tabRefs.current.downloads = el;
+              }}
+              onClick={() => handleTabChange('downloads')}
+              className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
+                effectiveActiveTab === 'downloads'
+                  ? 'text-sky-700 dark:text-sky-300'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+              }`}
+              aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
+            >
+              <span>Downloads</span>
+              {mergedDownloadItems.length > 0 && (
+                <span
+                  className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold leading-none ${
+                    effectiveActiveTab === 'downloads'
+                      ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                      : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                  }`}
+                >
+                  {mergedDownloadItems.length}
+                </span>
+              )}
+            </button>
+            {showRequestsTab && (
               <button
                 type="button"
                 ref={(el) => {
-                  tabRefs.current.all = el;
+                  tabRefs.current.requests = el;
                 }}
-                onClick={() => handleTabChange('all')}
-                className={`border-b-2 border-transparent px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
-                  effectiveActiveTab === 'all'
-                    ? 'text-sky-600 dark:text-sky-400'
+                onClick={() => handleTabChange('requests')}
+                className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
+                  effectiveActiveTab === 'requests'
+                    ? 'text-sky-700 dark:text-sky-300'
                     : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
                 }`}
-                aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
+                aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
               >
-                All
-              </button>
-              <button
-                type="button"
-                ref={(el) => {
-                  tabRefs.current.downloads = el;
-                }}
-                onClick={() => handleTabChange('downloads')}
-                className={`border-b-2 border-transparent px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
-                  effectiveActiveTab === 'downloads'
-                    ? 'text-sky-600 dark:text-sky-400'
-                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-                }`}
-                aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
-              >
-                Downloads
-                {mergedDownloadItems.length > 0 && (
-                  <span className="ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-500/15 px-1 text-[11px] leading-none text-sky-700 dark:text-sky-300">
-                    {mergedDownloadItems.length}
+                <span>Requests</span>
+                {pendingRequestCount > 0 && (
+                  <span
+                    className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold leading-none ${
+                      effectiveActiveTab === 'requests'
+                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {pendingRequestCount}
                   </span>
                 )}
               </button>
-              {showRequestsTab && (
-                <button
-                  type="button"
-                  ref={(el) => {
-                    tabRefs.current.requests = el;
-                  }}
-                  onClick={() => handleTabChange('requests')}
-                  className={`border-b-2 border-transparent px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
-                    effectiveActiveTab === 'requests'
-                      ? 'text-sky-600 dark:text-sky-400'
-                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-                  }`}
-                  aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
-                >
-                  Requests
-                  {pendingRequestCount > 0 && (
-                    <span className="ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500/15 px-1 text-[11px] leading-none text-amber-700 dark:text-amber-300">
-                      {pendingRequestCount}
-                    </span>
-                  )}
-                </button>
-              )}
-            </div>
+            )}
+            <span
+              ref={indicatorRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0.5 left-0 rounded-lg bg-sky-500/15 dark:bg-sky-500/20"
+            />
           </div>
         )}
       </div>
 
       <div
         ref={scrollViewportRef}
-        className="flex-1 overflow-y-auto overscroll-y-contain p-4"
+        className="flex-1 touch-pan-y touch-pinch-zoom overflow-y-auto overscroll-y-contain px-4 pt-3"
         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
+        onTouchStart={handleContentTouchStart}
+        onTouchMove={handleContentTouchMove}
+        onTouchEnd={handleContentTouchEnd}
+        onTouchCancel={handleContentTouchCancel}
       >
         {(() => {
           if (visibleItems.length === 0) {
             return <p className="mt-8 text-center text-sm opacity-70">{emptyStateMessage}</p>;
           }
 
-          if (effectiveActiveTab === 'rejected') {
+          if (contentTab === 'rejected') {
             return (
               <div className="divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
                 {visibleItems.map((item) => (
@@ -835,7 +1444,7 @@ export const ActivitySidebar = ({
             );
           }
 
-          if (effectiveActiveTab === 'history') {
+          if (contentTab === 'history') {
             return (
               <div className="divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
                 {visibleItems.map((item) => (
@@ -852,7 +1461,7 @@ export const ActivitySidebar = ({
                       type="button"
                       onClick={() => onHistoryLoadMore?.()}
                       disabled={historyLoading}
-                      className="text-sm text-sky-600 hover:underline disabled:opacity-60 dark:text-sky-400"
+                      className="inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-sky-600 hover:underline disabled:opacity-60 dark:text-sky-400"
                     >
                       {historyLoading ? 'Loading...' : 'Load more'}
                     </button>
@@ -864,13 +1473,13 @@ export const ActivitySidebar = ({
 
           return groupedVisibleItems.map((group) => (
             <section key={group.key} className="mb-4 last:mb-0">
-              {effectiveActiveTab !== 'downloads' && (
+              {contentTab !== 'downloads' && (
                 <button
                   type="button"
                   onClick={() =>
                     setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                   }
-                  className="mb-2 flex w-full cursor-pointer items-center justify-between text-[11px] tracking-wide uppercase opacity-70 transition-opacity hover:opacity-100"
+                  className="mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity hover:opacity-100"
                 >
                   <div className="flex items-center gap-1.5">
                     <svg
@@ -888,19 +1497,19 @@ export const ActivitySidebar = ({
                     </svg>
                     <span>{group.label}</span>
                   </div>
-                  <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-gray-500/10 px-1 leading-none dark:bg-gray-400/10">
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-gray-500/10 px-1.5 text-[11px] leading-none dark:bg-gray-400/10">
                     {group.items.length}
                   </span>
                 </button>
               )}
               {group.hint && !collapsedGroups[group.key] && (
-                <p className="px-0 pb-1.5 text-[11px] leading-snug opacity-60">{group.hint}</p>
+                <p className="px-0 pb-1.5 text-xs leading-snug opacity-60">{group.hint}</p>
               )}
               {!collapsedGroups[group.key] && (
                 <div className="divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
                   {group.items.map((item) => {
                     const showRequestActions =
-                      effectiveActiveTab === 'requests' || effectiveActiveTab === 'all';
+                      contentTab === 'requests' || contentTab === 'all';
                     const requestId = item.requestId;
                     const shouldShowRejectDialog =
                       showRequestActions &&
@@ -999,9 +1608,9 @@ export const ActivitySidebar = ({
         })()}
       </div>
 
-      {(effectiveActiveTab === 'downloads' ||
-        effectiveActiveTab === 'all' ||
-        effectiveActiveTab === 'requests') &&
+      {(contentTab === 'downloads' ||
+        contentTab === 'all' ||
+        contentTab === 'requests') &&
         clearCompletedTargets.length > 0 && (
           <div
             className="flex items-center justify-center border-t p-3"
@@ -1013,14 +1622,14 @@ export const ActivitySidebar = ({
             <button
               type="button"
               onClick={() => onClearCompleted(clearCompletedTargets)}
-              className="text-sm text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
             >
               Clear Completed
             </button>
           </div>
         )}
 
-      {effectiveActiveTab === 'history' && historyItems.length > 0 && (
+      {contentTab === 'history' && historyItems.length > 0 && (
         <div
           className="flex items-center justify-center border-t p-3"
           style={{
@@ -1031,7 +1640,7 @@ export const ActivitySidebar = ({
           <button
             type="button"
             onClick={onClearHistory}
-            className="text-sm text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
           >
             Clear History
           </button>
@@ -1054,7 +1663,7 @@ export const ActivitySidebar = ({
 
     return (
       <aside
-        className="fixed right-0 z-30 hidden w-96 flex-col overflow-hidden rounded-2xl bg-(--bg-soft) shadow-lg lg:flex"
+        className="fixed right-0 z-30 hidden w-96 flex-col overflow-hidden rounded-2xl border border-(--border-muted) bg-(--bg) shadow-lg lg:flex"
         style={{
           top: `${pinnedTopOffset}px`,
           height: `calc(100dvh - ${pinnedTopOffset}px - 0.75rem)`,
@@ -1081,11 +1690,17 @@ export const ActivitySidebar = ({
       />
 
       <aside
-        className={`fixed top-0 right-0 z-50 flex h-full w-full flex-col shadow-2xl transition-transform duration-300 sm:w-96 ${
-          isOpen ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed top-0 right-0 z-50 flex h-full w-full flex-col transition-transform duration-300 sm:inset-y-3 sm:h-auto sm:w-96 sm:rounded-2xl sm:border sm:border-(--border-muted) ${
+          isOpen
+            ? 'translate-x-0 shadow-2xl sm:right-3'
+            : 'pointer-events-none translate-x-[calc(100%+1rem)] shadow-none sm:right-0'
         }`}
         style={{ background: 'var(--bg)' }}
         aria-hidden={!isOpen}
+        onTouchStartCapture={handleCloseSwipeStart}
+        onTouchMoveCapture={handleCloseSwipeMove}
+        onTouchEndCapture={handleCloseSwipeEnd}
+        onTouchCancelCapture={handleCloseSwipeCancel}
       >
         {panel}
       </aside>

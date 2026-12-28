@@ -107,8 +107,7 @@ export const NamingTemplateField = ({
           aria-label={boundField.placeholder || 'Naming Template'}
           maxLength={boundField.maxLength}
           disabled={fieldDisabled}
-          className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
-        />
+          className="w-full rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-base transition-colors md:text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"        />
       </div>
 
       {(hasPathSeparatorInFilename || preview.unknownTokens.length > 0) && (
@@ -125,7 +124,7 @@ export const NamingTemplateField = ({
         </div>
       )}
 
-      <div className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm leading-relaxed break-words">
+      <div className="w-full rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm leading-relaxed break-words">
         <span className="opacity-60">Preview:</span>{' '}
         <code className="font-mono text-(--text)">{preview.value}</code>
       </div>
@@ -134,10 +133,10 @@ export const NamingTemplateField = ({
         <summary className="cursor-pointer text-xs font-semibold text-sky-500 select-none hover:text-sky-400 dark:text-sky-400 dark:hover:text-sky-300">
           Insert variable
         </summary>
-        <div className="mt-1.5 space-y-3 rounded-lg border border-(--border-muted) bg-(--bg-soft) p-3">
+        <div className="mt-1.5 space-y-3 rounded-xl border border-(--border-muted) bg-(--bg-soft) p-3">
           {tokenGroups.map((group) => (
             <div key={group.group} className="min-w-0">
-              <div className="mb-1.5 text-[11px] font-medium tracking-wide text-zinc-500 uppercase dark:text-zinc-400">
+              <div className="mb-1.5 text-xs font-semibold tracking-wider uppercase opacity-60">
                 {group.group}
               </div>
               <div className="flex min-w-0 flex-wrap gap-1.5">

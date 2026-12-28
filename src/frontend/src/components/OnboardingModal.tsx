@@ -344,7 +344,7 @@ const OnboardingModalSession = ({
       <div className="fixed inset-0 z-50 flex items-center justify-center">
         <div className="absolute inset-0 bg-black/60" />
         <div
-          className="relative rounded-xl p-8 shadow-2xl"
+          className="relative rounded-2xl p-8 shadow-2xl"
           {...dialogFocus}
           role="dialog"
           aria-modal="true"
@@ -387,7 +387,7 @@ const OnboardingModalSession = ({
           aria-label="Close setup wizard"
         />
         <div
-          className="relative max-w-md rounded-xl p-8 shadow-2xl"
+          className="relative max-w-md rounded-2xl p-8 shadow-2xl"
           {...dialogFocus}
           role="dialog"
           aria-modal="true"
@@ -415,7 +415,7 @@ const OnboardingModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
             >
               Close
             </button>
@@ -438,7 +438,7 @@ const OnboardingModalSession = ({
 
       {/* Modal */}
       <div
-        className={`relative flex max-h-[min(85vh,750px)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative flex max-h-[min(85vh,750px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
         style={{ background: 'var(--bg)' }}
         role="dialog"
@@ -449,7 +449,7 @@ const OnboardingModalSession = ({
           {/* Header */}
           <div className="flex items-center justify-between border-b border-(--border-muted) px-6 py-4">
             <div className="flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-500/20 text-sm font-medium text-sky-500">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-500/20 text-sm font-medium text-sky-700 dark:text-sky-300">
                 {clampedStepIndex + 1}
               </div>
               <div>
@@ -462,7 +462,7 @@ const OnboardingModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-lg p-1.5 transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface)"
               aria-label="Close"
             >
               <svg
@@ -516,7 +516,7 @@ const OnboardingModalSession = ({
                 void handleSkip();
               }}
               disabled={isSaving || !isFirstStep}
-              className={`rounded-lg px-4 py-2 text-sm font-medium ${isFirstStep ? 'opacity-60 transition-opacity hover:opacity-100' : 'invisible'}`}
+              className={`rounded-xl px-4 py-2 text-sm font-medium ${isFirstStep ? 'opacity-60 transition-opacity hover:opacity-100' : 'invisible'}`}
             >
               Skip setup
             </button>
@@ -528,7 +528,7 @@ const OnboardingModalSession = ({
                 type="button"
                 onClick={handleBack}
                 disabled={isSaving}
-                className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Back
               </button>
@@ -541,7 +541,7 @@ const OnboardingModalSession = ({
                   void handleFinish();
                 }}
                 disabled={isSaving}
-                className="flex items-center gap-2 rounded-lg bg-sky-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSaving ? (
                   <>
@@ -572,7 +572,7 @@ const OnboardingModalSession = ({
                 type="button"
                 onClick={handleNext}
                 disabled={isSaving}
-                className="flex items-center gap-1 rounded-lg bg-sky-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex items-center gap-1 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
                 <svg
