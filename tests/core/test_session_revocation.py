@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 from werkzeug.security import generate_password_hash
 
+from shelfmark.core.cwa_user_sync import upsert_cwa_user
 from shelfmark.core.oidc_auth import provision_oidc_user
 from shelfmark.core.session_auth import SESSION_NONCE_KEY, revalidate_session
 from shelfmark.core.user_db import UserDB
@@ -74,6 +75,27 @@ def _signed_in(main_module, user: dict, password: str = PASSWORD):
 
 def _check(client) -> dict:
     return client.get("/api/auth/check").get_json()
+
+
+@pytest.mark.parametrize("matched_by", ["email", "username"])
+@pytest.mark.parametrize("old_role", ["user", "admin"])
+def test_a_cwa_login_that_takes_a_local_account_ends_its_sessions(
+    main_module, auth_mode, old_role, matched_by
+):
+    """The Calibre-Web user who gets the account may not be the local user who had it."""
+    user_db = main_module.user_db
+    user = _user(main_module, prefix="local", role=old_role)
+    email = f"{user['username']}@example.invalid"
+    user_db.update_user(user["id"], email=email)
+    client = _signed_in(main_module, user)
+    auth_mode.mode = "cwa"
+
+    name = user["username"]
+    login = (f"cwa-{name}", email) if matched_by == "email" else (name, None)
+    linked, _ = upsert_cwa_user(user_db, *login, "admin")
+
+    assert (linked["id"], linked["role"]) == (user["id"], "admin")
+    assert client.get("/api/users/me/edit-context").status_code == 401
 
 
 class TestDemotedAdmin:
