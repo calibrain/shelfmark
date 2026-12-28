@@ -90,17 +90,26 @@ def _get_current_user(
     return user_id, user, None
 
 
-def _get_self_edit_capabilities(user: Mapping[str, Any]) -> dict[str, Any]:
+def _get_self_edit_capabilities(user: Mapping[str, Any], auth_mode: str) -> dict[str, Any]:
+    """Return what the signed-in user may change on their own account."""
     auth_source = normalize_auth_source(
         user.get("auth_source"),
         user.get("oidc_subject"),
+    )
+
+    # OIDC and Calibre-Web logins find a local account by its address, so only an
+    # admin may set it while one of them is on.
+    email_links_logins = auth_mode in {AUTH_SOURCE_OIDC, AUTH_SOURCE_CWA}
+    can_edit_email = auth_source == AUTH_SOURCE_PROXY or (
+        auth_source == AUTH_SOURCE_BUILTIN
+        and (not email_links_logins or user.get("role") == "admin")
     )
 
     return {
         "authSource": auth_source,
         "canSetPassword": auth_source == AUTH_SOURCE_BUILTIN,
         "canEditRole": False,
-        "canEditEmail": auth_source in {AUTH_SOURCE_BUILTIN, AUTH_SOURCE_PROXY},
+        "canEditEmail": can_edit_email,
         "canEditDisplayName": auth_source != AUTH_SOURCE_OIDC,
     }
 
@@ -114,7 +123,7 @@ def _serialize_self_user(user: Mapping[str, Any], auth_mode: str) -> dict[str, A
         payload.get("oidc_subject"),
     )
     payload["is_active"] = is_user_active_for_auth_mode(payload, auth_mode)
-    payload["edit_capabilities"] = _get_self_edit_capabilities(payload)
+    payload["edit_capabilities"] = _get_self_edit_capabilities(payload, auth_mode)
     return payload
 
 
@@ -446,7 +455,7 @@ def register_self_user_routes(
         if not isinstance(data, dict):
             return jsonify({"error": "Request body must be a JSON object"}), 400
 
-        capabilities = _get_self_edit_capabilities(user)
+        capabilities = _get_self_edit_capabilities(user, g.auth_mode)
         auth_source = capabilities["authSource"]
 
         password = data.get("password", "")
@@ -498,6 +507,13 @@ def register_self_user_routes(
                     {
                         "error": "Cannot change email for CWA users",
                         "message": "Email is synced from Calibre-Web.",
+                    }
+                ), 400
+            if auth_source == AUTH_SOURCE_BUILTIN:
+                return jsonify(
+                    {
+                        "error": "Cannot change email",
+                        "message": "Ask an admin to change your email address.",
                     }
                 ), 400
             return jsonify(

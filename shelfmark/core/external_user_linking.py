@@ -137,7 +137,11 @@ def _build_updates(
     return updates
 
 
-def _drop_local_access(updates: dict[str, Any], user: dict[str, Any]) -> None:
+# Settings that send a user's books and notices somewhere.
+_DELIVERY_SETTINGS = ("EMAIL_RECIPIENT", "USER_NOTIFICATION_ROUTES")
+
+
+def _drop_local_access(user_db: UserDB, updates: dict[str, Any], user: dict[str, Any]) -> None:
     """Clear the password, which also ends open sessions, when a login first takes an account.
 
     Whoever used the account so far may be someone else: local users can set any email.
@@ -154,6 +158,9 @@ def _drop_local_access(updates: dict[str, Any], user: dict[str, Any]) -> None:
         keep = False
     if first_login and not keep:
         updates["password_hash"] = None
+        # Only an account with a password can have had another person choose these.
+        if user.get("password_hash"):
+            user_db.set_user_settings(user["id"], dict.fromkeys(_DELIVERY_SETTINGS))
 
 
 def _next_suffix_username(
@@ -326,7 +333,7 @@ def upsert_external_user(
         subject=subject,
     )
     if matched is not None:
-        _drop_local_access(updates, matched)
+        _drop_local_access(user_db, updates, matched)
         user_db.update_user(matched["id"], **updates)
         mapped = user_db.get_user(user_id=matched["id"]) or matched
         logger.info(
@@ -357,7 +364,7 @@ def upsert_external_user(
         alias_suffix=resolved_alias_suffix,
     )
     if takeover_target is not None:
-        _drop_local_access(updates, takeover_target)
+        _drop_local_access(user_db, updates, takeover_target)
         user_db.update_user(takeover_target["id"], **updates)
         mapped = user_db.get_user(user_id=takeover_target["id"]) or takeover_target
         logger.info(

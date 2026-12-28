@@ -512,10 +512,14 @@ const UserEditFields = ({
 
   let emailDisabledReason: string | undefined;
   if (!canEditEmail) {
-    emailDisabledReason =
-      authSource === 'cwa'
-        ? 'Email is synced from Calibre-Web.'
-        : 'Email is managed by your identity provider.';
+    if (authSource === 'builtin') {
+      emailDisabledReason = 'Ask an admin to change your email address.';
+    } else {
+      emailDisabledReason =
+        authSource === 'cwa'
+          ? 'Email is synced from Calibre-Web.'
+          : 'Email is managed by your identity provider.';
+    }
   }
 
   return (
