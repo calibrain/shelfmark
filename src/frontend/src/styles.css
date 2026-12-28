@@ -932,7 +932,7 @@
   .sheet-advanced-panel {
     display: grid;
     grid-template-rows: 0fr;
-    transition: grid-template-rows 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .sheet-advanced-panel.is-open {
@@ -945,16 +945,21 @@
     visibility: hidden;
     opacity: 0;
     pointer-events: none;
+    transform: translate3d(0, -4px, 0);
     transition:
-      opacity 0.22s ease-out,
-      visibility 0s linear 0.32s;
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0.22s;
   }
 
   .sheet-advanced-panel.is-open > .sheet-advanced-panel-inner {
     visibility: visible;
     opacity: 1;
     pointer-events: auto;
-    transition: opacity 0.22s ease-out;
+    transform: translate3d(0, 0, 0);
+    transition:
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* ============================================

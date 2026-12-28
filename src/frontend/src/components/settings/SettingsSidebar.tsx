@@ -341,13 +341,13 @@ export const SettingsSidebar = ({
     // Mobile: Clean list style with inset dividers
     return (
       <div
-        className="flex flex-1 flex-col gap-1 overflow-y-auto overscroll-contain px-3 pt-2"
+        className="flex flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3 pt-2"
         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
       >
         {sidebarItems.map((item) => {
           if (item.type === 'section') {
             return (
-              <div key={item.label} className="border-t border-(--border-muted) px-2 pt-4 pb-2">
+              <div key={item.label} className="border-t border-(--border-muted) px-2 pt-3 pb-1.5">
                 <span className="text-xs font-semibold tracking-wider uppercase opacity-70">
                   {item.label}
                 </span>
@@ -361,7 +361,8 @@ export const SettingsSidebar = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab(item.tab.name)}
-                  className="hover:bg-(--hover-surface) flex w-full items-center gap-4 rounded-xl px-3 py-3.5 text-left transition-none"
+                  data-no-ripple
+                  className="flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400"
                 >
                   <span className="opacity-60">{getIcon(item.tab.icon)}</span>
                   <span className="flex-1">{item.tab.displayName}</span>
@@ -378,7 +379,8 @@ export const SettingsSidebar = ({
                 type="button"
                 onClick={() => toggleGroup(item.group.name)}
                 aria-expanded={isExpanded}
-                className={`hover:bg-(--hover-surface) flex w-full items-center gap-4 rounded-xl px-3 py-3.5 text-left transition-none ${
+                data-no-ripple
+                className={`flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400 ${
                   isExpanded ? 'font-medium' : ''
                 }`}
               >
@@ -389,13 +391,14 @@ export const SettingsSidebar = ({
 
               <div className={`sheet-advanced-panel ${isExpanded ? 'is-open' : ''}`}>
                 <div className="sheet-advanced-panel-inner">
-                  <div className="mt-1 mb-1 ml-3 flex flex-col gap-1 border-l border-(--border-muted) pl-2">
+                  <div className="mt-0.5 mb-1 ml-3 flex flex-col gap-0.5 border-l border-(--border-muted) pl-2">
                     {item.tabs.map((tab) => (
                       <button
                         key={tab.name}
                         type="button"
                         onClick={() => onSelectTab(tab.name)}
-                        className="hover:bg-(--hover-surface) flex w-full items-center rounded-lg px-3 py-3 text-left text-sm transition-none"
+                        data-no-ripple
+                        className="flex min-h-11 w-full items-center rounded-lg px-2 py-2 text-left text-sm text-(--text) transition-none hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400"
                       >
                         <span>{tab.displayName}</span>
                       </button>
@@ -412,11 +415,11 @@ export const SettingsSidebar = ({
 
   // Desktop: Sidebar navigation
   return (
-    <nav className="flex w-60 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-(--border-muted) px-2 py-2">
+    <nav className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-(--border-muted) px-1.5 py-1.5">
       {sidebarItems.map((item) => {
         if (item.type === 'section') {
           return (
-            <div key={item.label} className="border-t border-(--border-muted) px-2 pt-4 pb-2">
+            <div key={item.label} className="border-t border-(--border-muted) px-2 pt-3 pb-1.5">
               <span className="text-xs font-semibold tracking-wider uppercase opacity-70">
                 {item.label}
               </span>
@@ -431,10 +434,11 @@ export const SettingsSidebar = ({
               type="button"
               onClick={() => onSelectTab(item.tab.name)}
               aria-current={selectedTab === item.tab.name ? 'page' : undefined}
-              className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition-none ${
+              data-no-ripple
+              className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm transition-none ${
                 selectedTab === item.tab.name
                   ? 'bg-sky-500/15 font-medium text-sky-800 dark:text-sky-400'
-                  : 'hover:bg-(--hover-surface)'
+                  : 'text-(--text) hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400'
               }`}
             >
               <span className="opacity-60">{getIcon(item.tab.icon)}</span>
@@ -448,14 +452,15 @@ export const SettingsSidebar = ({
         const hasSelectedTab = item.tabs.some((tab) => tab.name === selectedTab);
 
         return (
-          <div key={item.group.name} className="flex flex-col gap-1">
+          <div key={item.group.name} className="flex flex-col gap-0.5">
             <button
               type="button"
               onClick={() => toggleGroup(item.group.name)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition-none ${
+              data-no-ripple
+              className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm transition-none ${
                 hasSelectedTab && !isExpanded
                   ? 'bg-sky-500/10 font-medium text-sky-800 dark:text-sky-400'
-                  : 'hover:bg-(--hover-surface)'
+                  : 'text-(--text) hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400'
               }`}
             >
               <span className="opacity-60">{getIcon(item.group.icon)}</span>
@@ -464,17 +469,18 @@ export const SettingsSidebar = ({
             </button>
 
             {isExpanded && (
-              <div className="ml-3 flex flex-col gap-1 border-l border-(--border-muted) pl-2">
+              <div className="ml-3 flex flex-col gap-0.5 border-l border-(--border-muted) pl-2">
                 {item.tabs.map((tab) => (
                   <button
                     key={tab.name}
                     type="button"
                     onClick={() => onSelectTab(tab.name)}
                     aria-current={selectedTab === tab.name ? 'page' : undefined}
-                    className={`flex w-full items-center rounded-lg py-3 pr-2 pl-3 text-left text-sm transition-none ${
+                    data-no-ripple
+                    className={`flex min-h-10 w-full items-center rounded-lg py-2 pr-2 pl-2 text-left text-sm transition-none ${
                       selectedTab === tab.name
                         ? 'bg-sky-500/15 font-medium text-sky-800 dark:text-sky-400'
-                        : 'hover:bg-(--hover-surface)'
+                        : 'text-(--text) hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400'
                     }`}
                   >
                     <span>{tab.displayName}</span>
