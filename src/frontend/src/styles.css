@@ -768,15 +768,6 @@
     .hover-row:hover {
       background-color: var(--hover-row);
     }
-
-    .settings-nav-accent:hover {
-      color: var(--color-sky-800);
-    }
-
-    :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
-      .settings-nav-accent:hover {
-      color: var(--color-sky-400);
-    }
   }
 
   /* Touch press feedback on controls with hover styling: the swipe-guarded `.is-pressed`
@@ -1289,4 +1280,17 @@
     0 16px 40px -12px var(--tw-shadow-color), 0 6px 18px -8px var(--tw-shadow-color),
     inset 0 1px 0 rgb(255 255 255 / 0.05);
   box-shadow: var(--tw-shadow);
+}
+
+/* Settings sidebar desktop hover accent must stay unlayered so it beats the
+   `text-(--text)` utility on the same row (unlayered rules outrank layer utilities). */
+@media (hover: hover) {
+  .settings-nav-accent:hover {
+    color: var(--color-sky-800);
+  }
+
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+    .settings-nav-accent:hover {
+    color: var(--color-sky-400);
+  }
 }

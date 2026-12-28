@@ -1449,7 +1449,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               role="listbox"
               aria-label={`${effectiveInputAriaLabel} suggestions`}
             >
-              <div className="max-h-80 overflow-y-auto p-1 sm:max-h-64">
+              <div className="max-h-80 overflow-y-auto p-1 sm:max-h-[min(75dvh,40rem)]">
                 {activeQueryField?.key === 'series' && (
                   <div className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wider uppercase opacity-70 select-none">
                     Matching series
