@@ -30,6 +30,7 @@ from shelfmark.core.auth_modes import (
     load_active_auth_mode,
     normalize_auth_source,
 )
+from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
 from shelfmark.core.cross_format_routes import register_cross_format_routes
 from shelfmark.core.cwa_user_sync import connect_cwa_db, sync_cwa_users_from_rows
@@ -94,6 +95,7 @@ def _sanitize_user(user: dict) -> dict:
     sanitized = dict(user)
     sanitized.pop("password_hash", None)
     sanitized.pop(SESSION_NONCE_KEY, None)
+    sanitized["avatar_path"] = avatar_path(sanitized)
     sanitized.pop("avatar_url", None)
     return sanitized
 

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from flask import jsonify, request, session
 
+from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
 from shelfmark.core.cwa_user_sync import connect_cwa_db, upsert_cwa_user
 from shelfmark.core.logger import setup_logger
@@ -404,12 +405,14 @@ def register_auth_routes(
             is_admin = get_auth_check_admin_status(auth_mode, {}, session)
 
             display_name = None
+            picture_path = None
             user_db = get_user_db()
             if is_authenticated and session.get("db_user_id") and user_db is not None:
                 try:
                     db_user = user_db.get_user(user_id=session["db_user_id"])
                     if db_user:
                         display_name = db_user.get("display_name") or None
+                        picture_path = avatar_path(db_user)
                 except (sqlite3.Error, TypeError, ValueError) as exc:
                     logger.debug("Could not load display name for session user: %s", exc)
 
@@ -421,6 +424,8 @@ def register_auth_routes(
                 "username": session.get("user_id") if is_authenticated else None,
                 "display_name": display_name,
             }
+            if picture_path:
+                response_data["avatar_path"] = picture_path
 
             # Add logout URL for proxy auth if configured
             if auth_mode == "proxy" and app_config.get("PROXY_AUTH_USER_HEADER", ""):

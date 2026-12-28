@@ -3,7 +3,7 @@
 import pytest
 import requests
 
-from shelfmark.core.image_cache import ImageCacheService
+from shelfmark.core.image_cache import ImageCacheService, raster_content_type
 from shelfmark.download.network import get_public_session as _shared_session
 
 
@@ -114,7 +114,7 @@ def test_fetch_and_cache_closes_the_final_response_on_every_exit(
 ) -> None:
     cache = ImageCacheService(tmp_path)
     monkeypatch.setattr("shelfmark.core.image_cache.MAX_IMAGE_SIZE", 100)
-    monkeypatch.setattr(cache, "_prepare_safe_url", lambda url: url)
+    monkeypatch.setattr(cache, "_prepare_safe_url", lambda url, _trusted=None: url)
     monkeypatch.setattr(_shared_session(), "get", lambda *_a, **_k: response)
 
     cache.fetch_and_cache("cover-close", "https://example.com/cover.png")
@@ -171,3 +171,25 @@ def test_cache_hit_flushes_the_index_once_the_window_has_passed(tmp_path, monkey
     # The flush restarts the window.
     assert cache.get("cover-a") is not None
     assert saves == [1]
+
+
+def test_a_failed_fetch_is_remembered_until_it_expires(tmp_path, monkeypatch):
+    cache = ImageCacheService(tmp_path)
+    assert not cache.has_failed("key")
+
+    cache.put_negative("key")
+    assert cache.has_failed("key")
+
+    monkeypatch.setattr(ImageCacheService, "_is_negative_expired", lambda _self, _entry: True)
+    assert not cache.has_failed("key")
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+        (b"RIFF\x00\x00\x00\x00WAVEfmt ", None),
+    ],
+)
+def test_riff_data_is_an_image_only_when_it_is_webp(data, expected):
+    assert raster_content_type(data) == expected

@@ -20,6 +20,7 @@ interface UseAuthReturn {
   authMode: string;
   username: string | null;
   displayName: string | null;
+  avatarPath: string | null;
   oidcButtonLabel: string | null;
   hideLocalAuth: boolean;
   oidcAutoRedirect: boolean;
@@ -31,6 +32,7 @@ interface UseAuthReturn {
   handleLogout: () => Promise<void>;
 }
 
+/** The signed-in user's state, with login and logout. */
 export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
   const { onLogoutSuccess, showToast } = options;
   const location = useLocation();
@@ -45,12 +47,14 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
   const [authMode, setAuthMode] = useState('none');
   const [username, setUsername] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
+  const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [oidcButtonLabel, setOidcButtonLabel] = useState<string | null>(null);
   const [hideLocalAuth, setHideLocalAuth] = useState(false);
   const [oidcAutoRedirect, setOidcAutoRedirect] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  /** Copy an auth check's answer into state. */
   const applyAuthResponse = useCallback((response: Awaited<ReturnType<typeof checkAuth>>) => {
     setAuthRequired(response.auth_required !== false);
     setIsAuthenticated(response.authenticated || false);
@@ -58,6 +62,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
     setAuthMode(response.auth_mode || 'none');
     setUsername(response.username || null);
     setDisplayName(response.display_name || null);
+    setAvatarPath(response.avatar_path || null);
     setOidcButtonLabel(response.oidc_button_label || null);
     setHideLocalAuth(response.hide_local_auth || false);
     setOidcAutoRedirect(response.oidc_auto_redirect || false);
@@ -171,6 +176,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
         setIsAdmin(false);
         setUsername(null);
         setDisplayName(null);
+        setAvatarPath(null);
       }
       refreshSocketSession();
       onLogoutSuccess?.();
@@ -189,6 +195,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
     authMode,
     username,
     displayName,
+    avatarPath,
     oidcButtonLabel,
     hideLocalAuth,
     oidcAutoRedirect,

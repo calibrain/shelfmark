@@ -371,6 +371,7 @@ export interface AuthResponse {
   is_admin?: boolean;
   username?: string;
   display_name?: string | null;
+  avatar_path?: string | null;
   error?: string;
   logout_url?: string;
   oidc_button_label?: string;

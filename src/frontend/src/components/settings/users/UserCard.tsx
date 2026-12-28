@@ -9,6 +9,7 @@ import type {
 } from '../../../types/settings';
 import { DropdownList } from '../../DropdownList';
 import { Tooltip } from '../../shared/Tooltip';
+import { UserAvatar } from '../../shared/UserAvatar';
 import { PasswordField, SelectField, TextField } from '../fields';
 import { FieldWrapper } from '../shared';
 import type { CreateUserFormState } from './types';
@@ -187,11 +188,11 @@ export const UserIdentityHeader = ({
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3">
-      <div
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-medium ${user.role === 'admin' ? 'bg-sky-500/20 text-sky-600 dark:text-sky-400' : 'bg-zinc-500/20'}`}
-      >
-        {user.username.charAt(0).toUpperCase()}
-      </div>
+      <UserAvatar
+        path={user.avatar_path}
+        initials={user.username.charAt(0).toUpperCase()}
+        className={`h-8 w-8 text-sm font-medium ${user.role === 'admin' ? 'bg-sky-500/20 text-sky-600 dark:text-sky-400' : 'bg-zinc-500/20'}`}
+      />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium">{user.display_name || user.username}</span>
