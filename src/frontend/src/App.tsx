@@ -101,7 +101,11 @@ import {
 import { getEffectiveMetadataSort } from './utils/metadataSort';
 import { isRecord } from './utils/objectHelpers';
 import { policyTrace } from './utils/policyTrace';
-import { buildQueryTargets, findQueryTarget, getDefaultQueryTargetKey } from './utils/queryTargets';
+import {
+  buildQueryTargets,
+  findQueryTarget,
+  resolveRememberedQueryTarget,
+} from './utils/queryTargets';
 import { buildReleaseDownloadPayload, type ReleaseDownloadOptions } from './utils/releasePayload';
 import { applyRequestNoteToPayload } from './utils/requestConfirmation';
 import { buildPendingRequestKeys } from './utils/requestedBooks';
@@ -675,6 +679,23 @@ function App() {
   // Transient target for programmatic picks (deep links, View Series) that must win over
   // the remembered scope choice for this session without rewriting the user's memory.
   const [queryTargetOverride, setQueryTargetOverride] = useState<string | null>(null);
+  // Auto-exit for a View Series browse: series browsing is temporary, so the
+  // remembered Search By target (and a fresh query) must be ready again once the
+  // user moves on. Tracked in refs so download callbacks defined earlier can reset it.
+  const seriesBrowseActiveRef = useRef(false);
+  const seriesBrowseFieldKeyRef = useRef<string | null>(null);
+  const resetSeriesBrowse = useCallback((): boolean => {
+    const wasActive = seriesBrowseActiveRef.current;
+    if (wasActive) {
+      const fieldKey = seriesBrowseFieldKeyRef.current;
+      if (fieldKey) {
+        updateSearchFieldValue(fieldKey, '', '');
+      }
+    }
+    seriesBrowseActiveRef.current = false;
+    seriesBrowseFieldKeyRef.current = null;
+    return wasActive;
+  }, [updateSearchFieldValue]);
   const initialPinnedPreference = getInitialPinnedPreference();
   const initialPinnedOpen =
     initialPinnedPreference &&
@@ -854,6 +875,7 @@ function App() {
       return;
     }
     resetSearchResultsState();
+    resetSeriesBrowse();
     setActiveQueryTarget('general');
     setLegacyQueryTarget(null);
     setScopedQueryTargets({});
@@ -871,7 +893,7 @@ function App() {
     setSettingsOpen(false);
     setSelfSettingsOpen(false);
     setSeriesGapsOpen(false);
-  }, [handleLogout, resetActivity, resetSearchResultsState]);
+  }, [handleLogout, resetActivity, resetSearchResultsState, resetSeriesBrowse]);
 
   const handleSettingsClick = useCallback(() => {
     if (config?.settings_enabled) {
@@ -1467,6 +1489,9 @@ function App() {
         await downloadRelease(payload, onBehalfOfUserId);
         await fetchStatus();
         removeBookFromActiveList(book);
+        if (resetSeriesBrowse()) {
+          setQueryTargetOverride(null);
+        }
       } catch (error) {
         console.error('Download failed:', error);
         if (isPolicyGuardError(error)) {
@@ -1494,6 +1519,9 @@ function App() {
           ) {
             await fetchStatus();
             removeBookFromActiveList(book);
+            if (resetSeriesBrowse()) {
+              setQueryTargetOverride(null);
+            }
             showToast(CONFIRMED_DOWNLOAD_INTERRUPTED_MESSAGE, 'info');
             return;
           }
@@ -1509,6 +1537,7 @@ function App() {
       openRequestConfirmation,
       refreshRequestPolicy,
       removeBookFromActiveList,
+      resetSeriesBrowse,
       showToast,
     ],
   );
@@ -1565,6 +1594,9 @@ function App() {
         }
         await fetchStatus();
         removeBookFromActiveList(book);
+        if (resetSeriesBrowse()) {
+          setQueryTargetOverride(null);
+        }
       } catch (error) {
         console.error('Release download failed:', error);
         if (isPolicyGuardError(error)) {
@@ -1628,6 +1660,9 @@ function App() {
           ) {
             await fetchStatus();
             removeBookFromActiveList(book);
+            if (resetSeriesBrowse()) {
+              setQueryTargetOverride(null);
+            }
             showToast(CONFIRMED_DOWNLOAD_INTERRUPTED_MESSAGE, 'info');
             return;
           }
@@ -1647,6 +1682,7 @@ function App() {
       openRequestConfirmation,
       refreshRequestPolicy,
       removeBookFromActiveList,
+      resetSeriesBrowse,
       showToast,
       trackRelease,
     ],
@@ -2420,26 +2456,28 @@ function App() {
     [searchByScope],
   );
 
+  // The target the user would be on without any transient programmatic override
+  // (deep link / View Series). Used to restore the Search By context when a temporary
+  // series browse ends.
+  const fallbackQueryTarget = useMemo(
+    () =>
+      resolveRememberedQueryTarget({
+        targets: queryTargets,
+        scopedTargets: scopedQueryTargets,
+        scope: searchByScope,
+        legacyTarget: legacyQueryTarget,
+      }),
+    [queryTargets, legacyQueryTarget, scopedQueryTargets, searchByScope],
+  );
+
   const effectiveActiveQueryTarget = useMemo(() => {
     const isAvailable = (key: string | undefined | null): key is string =>
       Boolean(key) && queryTargets.some((target) => target.key === key);
     if (isAvailable(queryTargetOverride)) {
       return queryTargetOverride;
     }
-    const scopedTarget = searchByScope ? scopedQueryTargets[searchByScope] : undefined;
-    if (scopedTarget !== undefined) {
-      // This provider remembers its own explicit choice; if that target disappeared from
-      // the provider's fields, fall back to the default instead of reviving an old one.
-      return isAvailable(scopedTarget) ? scopedTarget : getDefaultQueryTargetKey(queryTargets);
-    }
-    // Legacy single-value preference only migrates the first scope visited; once any
-    // per-scope choice exists, an untouched provider starts from the default (never
-    // inherits a target picked in a different provider).
-    if (Object.keys(scopedQueryTargets).length === 0 && isAvailable(legacyQueryTarget)) {
-      return legacyQueryTarget;
-    }
-    return getDefaultQueryTargetKey(queryTargets);
-  }, [queryTargets, legacyQueryTarget, scopedQueryTargets, searchByScope, queryTargetOverride]);
+    return fallbackQueryTarget;
+  }, [queryTargets, queryTargetOverride, fallbackQueryTarget]);
 
   // Persist only what the user explicitly picked in the selector. Persisting the derived
   // `effectiveActiveQueryTarget` instead would overwrite the stored default with `general`
@@ -2447,12 +2485,13 @@ function App() {
   // metadata search fields resolve, the logo reset, logout, or a `view_series` browse.
   const handleQueryTargetChange = useCallback(
     (nextTarget: string) => {
+      resetSeriesBrowse();
       setActiveQueryTarget(nextTarget);
       setQueryTargetOverride(null);
       setSearchByPreference(nextTarget);
       rememberQueryTargetForScope(nextTarget);
     },
-    [rememberQueryTargetForScope],
+    [rememberQueryTargetForScope, resetSeriesBrowse],
   );
 
   const activeQueryOption = useMemo(
@@ -2479,6 +2518,7 @@ function App() {
     // inside the ternary, so that object is the dependency the compiler infers.
     [queryTargets, seriesBrowseCapability],
   );
+  const seriesBrowseFieldKey = seriesBrowseTarget?.field?.key ?? null;
 
   const activeQueryValue = useMemo(() => {
     if (
@@ -2495,6 +2535,12 @@ function App() {
     }
 
     if (activeQueryOption.field.type === 'TextSearchField') {
+      // A picked suggestion shows its human label while its value (e.g. `id:` for a
+      // series) is what gets searched. Only fall back to the shared typed input when
+      // no suggestion is selected.
+      if (searchFieldLabels[activeQueryOption.field.key]) {
+        return searchFieldValues[activeQueryOption.field.key] ?? searchInput;
+      }
       return searchInput;
     }
 
@@ -2505,7 +2551,7 @@ function App() {
     }
 
     return searchFieldValues[activeQueryOption.field.key] ?? '';
-  }, [activeQueryOption, searchInput, searchFieldValues]);
+  }, [activeQueryOption, searchInput, searchFieldLabels, searchFieldValues]);
 
   // The sort the app applies with no user choice, mirroring what loadConfig seeds
   // advancedFilters.sort with - a sort equal to it is a default, not a shared intent.
@@ -2584,6 +2630,40 @@ function App() {
 
   const handleActiveQueryValueChange = useCallback(
     (value: string | number | boolean, label?: string) => {
+      // View Series is a temporary browse: the first edit starts a fresh search, so exit
+      // the transient Series target and route the typed value to the user's normal target.
+      if (
+        seriesBrowseActiveRef.current &&
+        seriesBrowseFieldKey &&
+        activeQueryOption?.source === 'provider-field' &&
+        activeQueryOption.field?.key === seriesBrowseFieldKey &&
+        label === undefined
+      ) {
+        const fallbackOption =
+          queryTargets.find((target) => target.key === fallbackQueryTarget) ?? queryTargets[0];
+        resetSeriesBrowse();
+        setQueryTargetOverride(null);
+        const nextValue = typeof value === 'string' ? value : String(value ?? '');
+        if (
+          !fallbackOption ||
+          fallbackOption.source === 'general' ||
+          fallbackOption.source === 'manual' ||
+          fallbackOption.source === 'direct-field'
+        ) {
+          setSearchInput(nextValue);
+          return;
+        }
+        if (fallbackOption.field?.type === 'TextSearchField') {
+          setSearchInput(nextValue);
+          updateSearchFieldValue(fallbackOption.field.key, '');
+          return;
+        }
+        if (fallbackOption.field) {
+          updateSearchFieldValue(fallbackOption.field.key, value, label);
+        }
+        return;
+      }
+
       if (
         !activeQueryOption ||
         activeQueryOption.source === 'general' ||
@@ -2596,13 +2676,15 @@ function App() {
 
       if (activeQueryOption.field) {
         if (activeQueryOption.field.type === 'TextSearchField') {
-          setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
           if (label !== undefined) {
+            // A suggestion pick: store the canonical value + label without overwriting the
+            // shared typed query, so switching Search By starts from the user's own text.
             updateSearchFieldValue(activeQueryOption.field.key, value, label);
           } else {
             // Typing replaces a picked suggestion, so clear the pick. The typed text lives in
             // searchInput; a stale label would be shown over it on every keystroke, and a stale
             // value would be sent by searches that fall back to the stored field values.
+            setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
             updateSearchFieldValue(activeQueryOption.field.key, '');
           }
           return;
@@ -2610,23 +2692,33 @@ function App() {
         updateSearchFieldValue(activeQueryOption.field.key, value, label);
       }
     },
-    [activeQueryOption, setSearchInput, updateSearchFieldValue],
+    [
+      activeQueryOption,
+      fallbackQueryTarget,
+      queryTargets,
+      resetSeriesBrowse,
+      seriesBrowseFieldKey,
+      setSearchInput,
+      updateSearchFieldValue,
+    ],
   );
 
   const handleContentTypeChange = useCallback(
     (nextContentType: ContentType) => {
+      resetSeriesBrowse();
       setQueryTargetOverride(null);
       setContentType(nextContentType);
     },
-    [setContentType],
+    [resetSeriesBrowse, setContentType],
   );
 
   const handleCombinedModeChange = useCallback(
     (nextCombinedMode: boolean) => {
+      resetSeriesBrowse();
       setQueryTargetOverride(null);
       setCombinedMode(nextCombinedMode);
     },
-    [setCombinedMode],
+    [resetSeriesBrowse, setCombinedMode],
   );
 
   const saveSelfSettings = useCallback(
@@ -2706,6 +2798,7 @@ function App() {
       }
       const authGeneration = authSessionGenerationRef.current;
       latestSearchModeRef.current = nextMode;
+      resetSeriesBrowse();
       setQueryTargetOverride(null);
       resetSearchResultsState();
       setConfig((prev) => (prev ? { ...prev, search_mode: nextMode } : prev));
@@ -2775,6 +2868,7 @@ function App() {
     [
       loadConfig,
       resetSearchResultsState,
+      resetSeriesBrowse,
       setCombinedMode,
       restoreCombinedMode,
       saveSelfSettings,
@@ -2815,6 +2909,7 @@ function App() {
         return;
       }
       const authGeneration = authSessionGenerationRef.current;
+      resetSeriesBrowse();
       setQueryTargetOverride(null);
       applyConfiguredProviderKey(key, provider);
       if (!authRequired) {
@@ -2898,6 +2993,7 @@ function App() {
       verifyAuthIdentity,
       refreshAuth,
       authRequired,
+      resetSeriesBrowse,
     ],
   );
 
@@ -2999,8 +3095,8 @@ function App() {
         return;
       }
 
-      // Clear UI state
-      setSearchInput('');
+      // Clear UI state, keeping the user's typed query so the Series field still shows it
+      // and the matches list can offer other series to switch to.
       setSelectedBook(null);
       setReleaseBook(null);
       clearTracking();
@@ -3010,6 +3106,8 @@ function App() {
 
       setActiveQueryTarget(seriesTarget.key);
       setQueryTargetOverride(seriesTarget.key);
+      seriesBrowseActiveRef.current = true;
+      seriesBrowseFieldKeyRef.current = seriesFieldKey;
       updateSearchFieldValue(seriesFieldKey, seriesId ? `id:${seriesId}` : seriesName, seriesName);
 
       const query = buildSearchQuery({
@@ -3035,7 +3133,6 @@ function App() {
       effectiveMetadataProvider,
       effectiveSearchMode,
       runSearchWithPolicyRefresh,
-      setSearchInput,
       seriesBrowseCapability?.sort,
       seriesBrowseTarget,
       updateSearchFieldValue,
@@ -3185,6 +3282,7 @@ function App() {
           showSearch={!isInitialState}
           searchInput={activeQueryValue}
           searchInputLabel={activeQueryValueLabel}
+          typedQuery={searchInput}
           onSearchChange={handleActiveQueryValueChange}
           onDownloadsClick={toggleDownloadsSidebar}
           onSettingsClick={handleSettingsClick}
@@ -3203,6 +3301,7 @@ function App() {
           statusCounts={statusCounts}
           onLogoClick={() => {
             handleResetSearch(config);
+            resetSeriesBrowse();
             setActiveQueryTarget('general');
             setQueryTargetOverride('general');
             setActiveResultsSort('');
@@ -3274,6 +3373,7 @@ function App() {
             logoUrl={logoUrl}
             queryValue={activeQueryValue}
             queryValueLabel={activeQueryValueLabel}
+            typedQuery={searchInput}
             onQueryValueChange={handleActiveQueryValueChange}
             queryTargets={queryTargets}
             activeQueryTarget={effectiveActiveQueryTarget}

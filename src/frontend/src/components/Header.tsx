@@ -37,6 +37,7 @@ interface HeaderProps {
   showSearch?: boolean;
   searchInput?: string | number | boolean;
   searchInputLabel?: string;
+  typedQuery?: string;
   onSearchChange?: (value: string | number | boolean, label?: string) => void;
   onSearch?: () => void;
   onSearchModeChange?: (mode: SearchMode) => void;
@@ -101,6 +102,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       showSearch = false,
       searchInput = '',
       searchInputLabel,
+      typedQuery = '',
       onSearchChange,
       onSearch,
       onSearchModeChange,
@@ -841,6 +843,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                   className="flex-1 lg:w-[calc(50vw+5rem)] lg:flex-none"
                   value={searchInput}
                   valueLabel={searchInputLabel}
+                  typedQuery={typedQuery}
                   onChange={handleSearchChange}
                   onSubmit={handleHeaderSearch}
                   isAdmin={isAdmin}

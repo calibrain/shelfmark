@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MIN_PRESS_MS,
+  PRESS_ACTIVATION_DELAY_MS,
+  PRESS_MOVE_TOLERANCE_PX,
   findPressTarget,
   getPressHoldMs,
   initPressFeedback,
@@ -56,6 +58,10 @@ describe('findPressTarget', () => {
       closest: (selector: string) => {
         expect(selector).toContain('button');
         expect(selector).toContain('[role="button"]');
+        expect(selector).toContain('[role="tab"]');
+        expect(selector).toContain('[role="option"]');
+        expect(selector).toContain('[role="menuitem"]');
+        expect(selector).toContain('[role="switch"]');
         expect(selector).toContain('a[href]');
         expect(selector).toContain('summary');
         expect(selector).toContain('.hover-surface');
@@ -122,10 +128,18 @@ describe('isTrackedPointer', () => {
   });
 });
 
-const makePointerEvent = (pointerType: string, pointerId: number, target: unknown) => ({
+const makePointerEvent = (
+  pointerType: string,
+  pointerId: number,
+  target: unknown,
+  clientX = 0,
+  clientY = 0,
+) => ({
   pointerType,
   pointerId,
   target,
+  clientX,
+  clientY,
 });
 
 const createPressableControl = (disabled = false) => {
@@ -140,8 +154,7 @@ const createPressableControl = (disabled = false) => {
       },
     },
     matches: (selector) => disabled && selector === ':disabled',
-    closest: (selector) =>
-      selector === '[disabled], [aria-disabled="true"]' ? null : control,
+    closest: (selector) => (selector === '[disabled], [aria-disabled="true"]' ? null : control),
   };
   return { control, classes };
 };
@@ -198,7 +211,7 @@ describe('initPressFeedback listener sequencing', () => {
     const { control, classes } = createPressableControl();
 
     harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
-    expect(classes.has('is-pressed')).toBe(true);
+    expect(classes.has('is-pressed')).toBe(false);
 
     harness.advance(20);
     harness.dispatch('pointerup', makePointerEvent('touch', 1, control));
@@ -230,6 +243,7 @@ describe('initPressFeedback listener sequencing', () => {
     harness.dispatch('pointerdown', makePointerEvent('touch', 2, { closest: () => null }));
     harness.dispatch('pointerup', makePointerEvent('touch', 2, { closest: () => null }));
     harness.dispatch('pointercancel', makePointerEvent('touch', 2, control));
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
 
     expect(classes.has('is-pressed')).toBe(true);
     expect(harness.timers.size).toBe(0);
@@ -245,6 +259,7 @@ describe('initPressFeedback listener sequencing', () => {
 
     harness.dispatch('pointerdown', makePointerEvent('touch', 1, first.control));
     harness.dispatch('pointerdown', makePointerEvent('touch', 2, second.control));
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
 
     expect(first.classes.has('is-pressed')).toBe(true);
     expect(second.classes.has('is-pressed')).toBe(false);
@@ -271,8 +286,11 @@ describe('initPressFeedback listener sequencing', () => {
     harness.advance(10);
     harness.dispatch('pointerdown', makePointerEvent('touch', 2, second.control));
     expect(first.classes.has('is-pressed')).toBe(false);
+    expect(second.classes.has('is-pressed')).toBe(false);
+    expect(harness.timers.size).toBe(1);
+
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
     expect(second.classes.has('is-pressed')).toBe(true);
-    expect(harness.timers.size).toBe(0);
 
     // The cancelled first hold timer must not clear the new press.
     harness.advance(MIN_PRESS_MS);
@@ -290,6 +308,7 @@ describe('initPressFeedback listener sequencing', () => {
     expect(classes.has('is-pressed')).toBe(false);
 
     harness.dispatch('pointerdown', makePointerEvent('touch', 2, control));
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
     expect(classes.has('is-pressed')).toBe(true);
     harness.scroll();
     expect(classes.has('is-pressed')).toBe(false);
@@ -300,6 +319,77 @@ describe('initPressFeedback listener sequencing', () => {
     const { control, classes } = createPressableControl(true);
 
     harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
+    expect(classes.has('is-pressed')).toBe(false);
+  });
+
+  it('activates after the stationary delay and ignores jitter within tolerance', () => {
+    const harness = createPressHarness();
+    const { control, classes } = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
+    harness.dispatch(
+      'pointermove',
+      makePointerEvent('touch', 1, control, PRESS_MOVE_TOLERANCE_PX / 2, 0),
+    );
+    harness.advance(PRESS_ACTIVATION_DELAY_MS - 1);
+    expect(classes.has('is-pressed')).toBe(false);
+    harness.advance(1);
+    expect(classes.has('is-pressed')).toBe(true);
+  });
+
+  it('never flashes pressed when a swipe moves past the tolerance before activation', () => {
+    const harness = createPressHarness();
+    const { control, classes } = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
+    harness.advance(20);
+    harness.dispatch(
+      'pointermove',
+      makePointerEvent('touch', 1, control, PRESS_MOVE_TOLERANCE_PX + 1, 0),
+    );
+    harness.advance(PRESS_ACTIVATION_DELAY_MS + MIN_PRESS_MS);
+    expect(classes.has('is-pressed')).toBe(false);
+
+    harness.dispatch(
+      'pointerup',
+      makePointerEvent('touch', 1, control, PRESS_MOVE_TOLERANCE_PX + 1, 0),
+    );
+    expect(classes.has('is-pressed')).toBe(false);
+    expect(harness.timers.size).toBe(0);
+  });
+
+  it('clears an already active press when the finger swipes away', () => {
+    const harness = createPressHarness();
+    const { control, classes } = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
+    expect(classes.has('is-pressed')).toBe(true);
+    harness.dispatch('pointermove', makePointerEvent('touch', 1, control, 0, 16));
+    expect(classes.has('is-pressed')).toBe(false);
+  });
+
+  it('ignores pointer movement from another finger', () => {
+    const harness = createPressHarness();
+    const { control, classes } = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
+    harness.advance(PRESS_ACTIVATION_DELAY_MS);
+    harness.dispatch('pointermove', makePointerEvent('touch', 2, control, 80, 80));
+    expect(classes.has('is-pressed')).toBe(true);
+  });
+
+  it('still flashes a quick tap lifted before the activation delay', () => {
+    const harness = createPressHarness();
+    const { control, classes } = createPressableControl();
+
+    harness.dispatch('pointerdown', makePointerEvent('touch', 1, control));
+    harness.advance(30);
+    harness.dispatch('pointerup', makePointerEvent('touch', 1, control));
+    expect(classes.has('is-pressed')).toBe(true);
+    expect(harness.timers.size).toBe(1);
+    harness.advance(MIN_PRESS_MS - 30);
     expect(classes.has('is-pressed')).toBe(false);
   });
 });

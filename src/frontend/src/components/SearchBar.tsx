@@ -35,6 +35,8 @@ type SearchOptionsLayout = 'popover' | 'inline';
 interface SearchBarProps {
   value: string | number | boolean;
   valueLabel?: string;
+  /** The shared typed query, kept visible for series picks (e.g. typing `red rising`, then picking a series). */
+  typedQuery?: string;
   onChange: (value: string | number | boolean, label?: string) => void;
   onSubmit: () => void;
   isLoading?: boolean;
@@ -262,6 +264,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     {
       value,
       valueLabel,
+      typedQuery = '',
       onChange,
       onSubmit,
       isLoading = false,
@@ -371,6 +374,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const selectTriggerRef = useRef<HTMLButtonElement>(null);
     const selectPanelRef = useRef<HTMLDivElement>(null);
     const autocompletePanelRef = useRef<HTMLDivElement>(null);
+    const seriesToggleRef = useRef<HTMLButtonElement>(null);
     const optionsPanelId = useId();
     const optionsPanelRef = useRef<HTMLDivElement>(null);
     const optionsBodyRef = useRef<HTMLDivElement>(null);
@@ -443,8 +447,10 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       '[data-focus-scope="floating"]',
     );
     useDismiss(isSelectOpen, [selectPanelRef, selectTriggerRef], () => setIsSelectOpen(false));
-    useDismiss(isAutocompleteOpen, [autocompletePanelRef, inputRef], () =>
-      setIsAutocompleteOpen(false),
+    useDismiss(
+      isAutocompleteOpen,
+      [autocompletePanelRef, inputRef, seriesToggleRef, buttonRef],
+      () => setIsAutocompleteOpen(false),
     );
 
     // Fit the popover menu into the space below the search bar (the start-screen bar sits
@@ -524,6 +530,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       autocompleteEndpoint,
       autocompleteMinQueryLength,
       textInputValue: autocompleteTextInputValue,
+      autocompleteQueryValue,
       autocompleteEmptyMessage,
       setAutocompleteDraftValue,
       setAutocompleteSelection,
@@ -532,6 +539,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       field: textSearchField,
       value,
       valueLabel,
+      preserveQueryOnSelection: textSearchField?.key === 'series',
     });
     const dynamicOptions =
       dynamicEndpoint && dynamicOptionsState?.endpoint === dynamicEndpoint
@@ -539,11 +547,23 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
         : EMPTY_SORT_OPTIONS;
     const isDynamicLoading =
       dynamicEndpoint !== null && dynamicOptionsState?.endpoint !== dynamicEndpoint;
+    const isSeriesField = activeQueryField?.key === 'series';
+    const hasSelectedSuggestion = Boolean(valueLabel);
+    const preservedSeriesQuery =
+      isSeriesField && hasSelectedSuggestion && typedQuery.trim() !== '' ? typedQuery : '';
     let textInputValue = autocompleteTextInputValue;
-    if (!autocompleteEndpoint) {
+    if (preservedSeriesQuery) {
+      // Keep the user's original search (e.g. `red rising`) visible after a series pick so
+      // they can switch series without retyping.
+      textInputValue = preservedSeriesQuery;
+    } else if (!autocompleteEndpoint) {
       textInputValue = typeof value === 'string' ? value : String(value ?? '');
     }
-    const normalizedAutocompleteQuery = textInputValue.trim();
+    const normalizedAutocompleteQuery =
+      preservedSeriesQuery.trim() ||
+      (isSeriesField && hasSelectedSuggestion && autocompleteQueryValue.trim()
+        ? autocompleteQueryValue.trim()
+        : textInputValue.trim());
     const autocompleteRequestKey =
       autocompleteEndpoint &&
       isAutocompleteOpen &&
@@ -588,17 +608,6 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       },
     }));
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === 'Enter') {
-        if (disabled) {
-          e.preventDefault();
-          return;
-        }
-        onSubmit();
-        e.currentTarget.blur();
-      }
-    };
-
     const handleClearSearch = () => {
       onChange(getClearedValue(activeQueryField));
       setIsSelectOpen(false);
@@ -634,6 +643,22 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       }
     };
 
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter') {
+        if (disabled) {
+          e.preventDefault();
+          return;
+        }
+        if (canShowSeriesMatches && !hasSelectedSuggestion) {
+          e.preventDefault();
+          setIsAutocompleteOpen(true);
+          return;
+        }
+        onSubmit();
+        e.currentTarget.blur();
+      }
+    };
+
     const effectivePlaceholder = getDefaultPlaceholder(
       contentType,
       activeTarget,
@@ -649,6 +674,25 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       Boolean(autocompleteEndpoint) &&
       isAutocompleteOpen &&
       textInputValue.trim().length >= autocompleteMinQueryLength;
+    const canShowSeriesMatches = Boolean(
+      isSeriesField &&
+      autocompleteEndpoint &&
+      normalizedAutocompleteQuery.length >= autocompleteMinQueryLength,
+    );
+    const submitSearch = useLatestCallback(() => {
+      // A raw series name is ambiguous: open the collapsible matches panel instead of
+      // searching it by name. Selecting a suggestion (which carries its series id) or
+      // using "Search by name anyway" submits normally.
+      if (canShowSeriesMatches && !hasSelectedSuggestion) {
+        setIsAutocompleteOpen(true);
+        return;
+      }
+      onSubmit();
+    });
+    const submitSeriesByName = useLatestCallback(() => {
+      setIsAutocompleteOpen(false);
+      window.setTimeout(() => submitLatest(), 0);
+    });
     const wrapperClasses = [
       'relative flex items-center rounded-full border transition-none',
       isSearchFocused ? 'border-sky-500! ring-2 ring-sky-500/50' : '',
@@ -695,9 +739,14 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               }
               onChange(nextValue);
             }}
-            onFocus={() => {
+            onFocus={(e) => {
               setIsSearchFocused(true);
               rememberSearchFocusScroll();
+              if (hasSelectedSuggestion) {
+                // Make the picked label easy to replace: typing immediately starts a new
+                // series instead of appending to (or locking onto) the selected name.
+                e.currentTarget.select();
+              }
               if (
                 autocompleteEndpoint &&
                 textInputValue.trim().length >= autocompleteMinQueryLength
@@ -1227,6 +1276,50 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
           <div className="min-w-0 flex-1">{renderActiveInput()}</div>
 
           <div className={controlsClasses}>
+            {isSeriesField && autocompleteEndpoint && (
+              <button
+                ref={seriesToggleRef}
+                type="button"
+                onClick={() => {
+                  if (!canShowSeriesMatches) {
+                    return;
+                  }
+                  if (isAutocompleteOpen) {
+                    setIsAutocompleteOpen(false);
+                    return;
+                  }
+                  setIsSelectOpen(false);
+                  // Toggle the matches without summoning the keyboard: blur an already
+                  // focused input instead of focusing/selecting it.
+                  if (document.activeElement === inputRef.current) {
+                    inputRef.current?.blur();
+                  }
+                  setIsAutocompleteOpen(true);
+                }}
+                disabled={disabled || !canShowSeriesMatches}
+                className="hover-action flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-none disabled:cursor-not-allowed disabled:opacity-40"
+                style={{ color: 'var(--text)' }}
+                aria-label={isAutocompleteOpen ? 'Hide series matches' : 'Show series matches'}
+                aria-haspopup="listbox"
+                aria-expanded={isAutocompleteOpen}
+                title={canShowSeriesMatches ? 'Toggle series matches' : 'Type to search series'}
+              >
+                <svg
+                  className={`h-4 w-4 transition-transform duration-200 ${isAutocompleteOpen ? 'rotate-180' : ''}`}
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="m19.5 8.25-7.5 7.5-7.5-7.5"
+                  />
+                </svg>
+              </button>
+            )}
             {hasSearchQuery && (
               <button
                 type="button"
@@ -1252,7 +1345,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
             <button
               ref={buttonRef}
               type="button"
-              onClick={onSubmit}
+              onClick={submitSearch}
               className={`search-bar-button my-2 flex items-center justify-center rounded-full p-2 text-white transition-none disabled:cursor-not-allowed disabled:opacity-60 ${
                 searchMode === 'universal'
                   ? 'bg-emerald-600 hover:bg-emerald-700'
@@ -1356,7 +1449,12 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               role="listbox"
               aria-label={`${effectiveInputAriaLabel} suggestions`}
             >
-              <div className="max-h-[60dvh] overflow-y-auto p-1 sm:max-h-64">
+              <div className="max-h-80 overflow-y-auto p-1 sm:max-h-64">
+                {activeQueryField?.key === 'series' && (
+                  <div className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wider uppercase opacity-70 select-none">
+                    Matching series
+                  </div>
+                )}
                 {isAutocompleteLoading && (
                   <div className="px-3 py-3 text-sm opacity-70" style={{ color: 'var(--text)' }}>
                     Searching…
@@ -1400,6 +1498,19 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                       </button>
                     );
                   })}
+                {isSeriesField &&
+                  !isAutocompleteLoading &&
+                  !hasSelectedSuggestion &&
+                  normalizedAutocompleteQuery.length >= autocompleteMinQueryLength && (
+                    <button
+                      type="button"
+                      onClick={submitSeriesByName}
+                      className="hover-surface mt-1 flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-xs opacity-80 transition-none"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      Search “{normalizedAutocompleteQuery}” by name anyway
+                    </button>
+                  )}
               </div>
             </div>
           )}

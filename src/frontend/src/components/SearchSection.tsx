@@ -21,6 +21,7 @@ interface SearchSectionProps {
   logoUrl: string;
   queryValue: string | number | boolean;
   queryValueLabel?: string;
+  typedQuery?: string;
   onQueryValueChange: (value: string | number | boolean, label?: string) => void;
   queryTargets: QueryTargetOption[];
   activeQueryTarget: string;
@@ -47,6 +48,7 @@ export const SearchSection = ({
   logoUrl,
   queryValue,
   queryValueLabel,
+  typedQuery = '',
   onQueryValueChange,
   queryTargets,
   activeQueryTarget,
@@ -193,6 +195,7 @@ export const SearchSection = ({
           ref={searchBarRef}
           value={queryValue}
           valueLabel={queryValueLabel}
+          typedQuery={typedQuery}
           onChange={onQueryValueChange}
           onSubmit={onSearch}
           isLoading={isLoading}

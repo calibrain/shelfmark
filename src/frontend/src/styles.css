@@ -51,9 +51,8 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="oled"], [data-theme="oled"] *, [data-theme="midnight"], [data-theme="midnight"] *));
 
 /* Tailwind `hover:` utilities: real hover on pointer devices, plus the short-lived
-   `.is-pressed` class that pressFeedback.ts adds on touch press — so any control that
-   styles its hover state (hover:bg-forest-400, hover:bg-emerald-700, …) also shows that
-   feedback when tapped on a phone, without leaving a stuck hover state behind. */
+   `.is-pressed` class that pressFeedback.ts adds on a stationary touch press — so
+   controls with hover feedback show it on touch too, without leaving a stuck hover. */
 @custom-variant hover {
   @media (hover: hover) {
     &:hover {
@@ -153,31 +152,31 @@
     --scrollbar-thumb-hover: rgba(15, 23, 42, 0.25);
 
     /* Shelfmark logo palette: sage green (#aacac6) and deep navy (#12374f).
-       Both accent ramps are muted and derived from the logo so green and blue
-       share the same tonal character across themes. */
-    --color-emerald-50: #eff9f6;
-    --color-emerald-100: #d8f0e9;
-    --color-emerald-200: #b2e0d4;
-    --color-emerald-300: #8fcdbf;
-    --color-emerald-400: #63b8a7;
-    --color-emerald-500: #42a18f;
-    --color-emerald-600: #2e8576;
-    --color-emerald-700: #236b5f;
-    --color-emerald-800: #1d554c;
-    --color-emerald-900: #18453e;
-    --color-emerald-950: #0b2622;
+       Both accent ramps are lifted and derived from the logo so green and blue
+       stay vivid yet share the same tonal character across themes. */
+    --color-emerald-50: #effaf8;
+    --color-emerald-100: #dbf5f0;
+    --color-emerald-200: #bcebe3;
+    --color-emerald-300: #84dbcb;
+    --color-emerald-400: #51cdb6;
+    --color-emerald-500: #32ae97;
+    --color-emerald-600: #268473;
+    --color-emerald-700: #1e6759;
+    --color-emerald-800: #185348;
+    --color-emerald-900: #123f37;
+    --color-emerald-950: #09201c;
 
-    --color-sky-50: #eff7fb;
-    --color-sky-100: #d8ebf4;
-    --color-sky-200: #b4d7e8;
-    --color-sky-300: #88bfd6;
-    --color-sky-400: #5aa3c2;
-    --color-sky-500: #3785a7;
-    --color-sky-600: #276b8b;
-    --color-sky-700: #1e5571;
-    --color-sky-800: #18455d;
-    --color-sky-900: #12374f;
-    --color-sky-950: #0a2233;
+    --color-sky-50: #eef7fb;
+    --color-sky-100: #daedf7;
+    --color-sky-200: #b8deef;
+    --color-sky-300: #82c4e3;
+    --color-sky-400: #48a9d5;
+    --color-sky-500: #2a8ab7;
+    --color-sky-600: #216e91;
+    --color-sky-700: #195570;
+    --color-sky-800: #144257;
+    --color-sky-900: #0f3243;
+    --color-sky-950: #081921;
   }
 
   [data-theme='dark'] {
@@ -505,17 +504,6 @@
   }
 }
 
-@keyframes ui-ripple {
-  from {
-    transform: scale(0);
-    opacity: 0.18;
-  }
-  to {
-    transform: scale(1);
-    opacity: 0;
-  }
-}
-
 @keyframes mobile-modal-enter {
   from {
     transform: translate3d(0, 100%, 0);
@@ -780,28 +768,94 @@
     .hover-row:hover {
       background-color: var(--hover-row);
     }
+
+    .settings-nav-accent:hover {
+      color: var(--color-sky-800);
+    }
+
+    :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+      .settings-nav-accent:hover {
+      color: var(--color-sky-400);
+    }
   }
 
-  /* Press feedback: desktop mouse presses via :active; touch presses via the
-     .is-pressed class that pressFeedback.ts adds on pointerdown (iOS never shows
-     :active reliably). Both only match the control actually pressed — scrubbing
-     across other buttons leaves them alone. Instant press-in, since a 0.2 s fade
-     is invisible on a quick tap. */
-  .hover-surface:active,
+  /* Touch press feedback on controls with hover styling: the swipe-guarded `.is-pressed`
+     class shows the same hover feedback (Tailwind hover: utilities via the custom variant
+     above, plus the shared hover fills here). */
   .hover-surface.is-pressed,
-  .hover-action:active,
   .hover-action.is-pressed {
     transition-duration: 0.01s;
   }
 
-  .hover-surface:active,
   .hover-surface.is-pressed {
     background-color: var(--hover-surface);
   }
 
-  .hover-action:active,
   .hover-action.is-pressed {
     background-color: var(--hover-action);
+  }
+
+  /* Controls with no hover styling at all still need press feedback: give them a subtle
+     Apple-style press movement + dim instead. */
+  @media (hover: none) {
+    :is(
+        button,
+        [role='button'],
+        [role='tab'],
+        [role='option'],
+        [role='menuitem'],
+        [role='switch'],
+        a[href],
+        summary
+      ):not([class*='hover:']):not([class*='hover-']) {
+      transition:
+        scale 120ms cubic-bezier(0.2, 0, 0, 1),
+        opacity 120ms ease-out !important;
+    }
+
+    :is(
+        button,
+        [role='button'],
+        [role='tab'],
+        [role='option'],
+        [role='menuitem'],
+        [role='switch'],
+        a[href],
+        summary
+      ).is-pressed:not([class*='hover:']):not([class*='hover-']) {
+      scale: 0.97;
+      opacity: 0.85;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is(
+        button,
+        [role='button'],
+        [role='tab'],
+        [role='option'],
+        [role='menuitem'],
+        [role='switch'],
+        a[href],
+        summary
+      ).is-pressed:not([class*='hover:']):not([class*='hover-']) {
+      scale: none;
+    }
+  }
+
+  @media (hover: hover) {
+    .hover-surface:active,
+    .hover-action:active {
+      transition-duration: 0.01s;
+    }
+
+    .hover-surface:active {
+      background-color: var(--hover-surface);
+    }
+
+    .hover-action:active {
+      background-color: var(--hover-action);
+    }
   }
 
   .dropdown-trigger {

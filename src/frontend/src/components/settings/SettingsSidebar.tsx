@@ -361,8 +361,7 @@ export const SettingsSidebar = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab(item.tab.name)}
-                  data-no-ripple
-                  className="flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400"
+                  className="settings-nav-accent flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none"
                 >
                   <span className="opacity-60">{getIcon(item.tab.icon)}</span>
                   <span className="flex-1">{item.tab.displayName}</span>
@@ -379,8 +378,7 @@ export const SettingsSidebar = ({
                 type="button"
                 onClick={() => toggleGroup(item.group.name)}
                 aria-expanded={isExpanded}
-                data-no-ripple
-                className={`flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400 ${
+                className={`settings-nav-accent flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none ${
                   isExpanded ? 'font-medium' : ''
                 }`}
               >
@@ -397,8 +395,7 @@ export const SettingsSidebar = ({
                         key={tab.name}
                         type="button"
                         onClick={() => onSelectTab(tab.name)}
-                        data-no-ripple
-                        className="flex min-h-11 w-full items-center rounded-lg px-2 py-2 text-left text-sm text-(--text) transition-none hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400"
+                        className="settings-nav-accent flex min-h-11 w-full items-center rounded-lg px-2 py-2 text-left text-sm text-(--text) transition-none"
                       >
                         <span>{tab.displayName}</span>
                       </button>
@@ -434,11 +431,10 @@ export const SettingsSidebar = ({
               type="button"
               onClick={() => onSelectTab(item.tab.name)}
               aria-current={selectedTab === item.tab.name ? 'page' : undefined}
-              data-no-ripple
               className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm transition-none ${
                 selectedTab === item.tab.name
                   ? 'bg-sky-500/15 font-medium text-sky-800 dark:text-sky-400'
-                  : 'text-(--text) hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400'
+                  : 'settings-nav-accent text-(--text)'
               }`}
             >
               <span className="opacity-60">{getIcon(item.tab.icon)}</span>
@@ -456,11 +452,10 @@ export const SettingsSidebar = ({
             <button
               type="button"
               onClick={() => toggleGroup(item.group.name)}
-              data-no-ripple
               className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm transition-none ${
                 hasSelectedTab && !isExpanded
                   ? 'bg-sky-500/10 font-medium text-sky-800 dark:text-sky-400'
-                  : 'text-(--text) hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400'
+                  : 'settings-nav-accent text-(--text)'
               }`}
             >
               <span className="opacity-60">{getIcon(item.group.icon)}</span>
@@ -476,11 +471,10 @@ export const SettingsSidebar = ({
                     type="button"
                     onClick={() => onSelectTab(tab.name)}
                     aria-current={selectedTab === tab.name ? 'page' : undefined}
-                    data-no-ripple
                     className={`flex min-h-10 w-full items-center rounded-lg py-2 pr-2 pl-2 text-left text-sm transition-none ${
                       selectedTab === tab.name
                         ? 'bg-sky-500/15 font-medium text-sky-800 dark:text-sky-400'
-                        : 'text-(--text) hover:text-sky-800 active:text-sky-800 dark:hover:text-sky-400 dark:active:text-sky-400'
+                        : 'settings-nav-accent text-(--text)'
                     }`}
                   >
                     <span>{tab.displayName}</span>

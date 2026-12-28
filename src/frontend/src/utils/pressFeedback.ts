@@ -11,8 +11,12 @@
 // across buttons never highlights anything that was not pressed.
 
 const PRESS_CLASS = 'is-pressed';
+/** Touch must stay within this many pixels to count as a press instead of a swipe/scroll. */
+export const PRESS_MOVE_TOLERANCE_PX = 10;
+/** Wait briefly before showing touch press feedback so the start of a swipe never flashes it. */
+export const PRESS_ACTIVATION_DELAY_MS = 70;
 const PRESS_SELECTOR =
-  'button, [role="button"], a[href], summary, .hover-surface, .hover-action, .hover-row';
+  'button, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="switch"], a[href], summary, .hover-surface, .hover-action, .hover-row';
 export const MIN_PRESS_MS = 120;
 
 /** Minimal element surface needed to mark a control as pressed (keeps this testable). */
@@ -44,15 +48,15 @@ export const getPressHoldMs = (elapsedMs: number, minimumMs = MIN_PRESS_MS): num
   elapsedMs >= minimumMs ? null : Math.max(0, minimumMs - elapsedMs);
 
 /** Only the pointer that started the current press may release or cancel it. */
-export const isTrackedPointer = (
-  pointerId: number,
-  activePointerId: number | null,
-): boolean => activePointerId !== null && pointerId === activePointerId;
+export const isTrackedPointer = (pointerId: number, activePointerId: number | null): boolean =>
+  activePointerId !== null && pointerId === activePointerId;
 
 interface PointerEventLike {
   pointerType: string;
   pointerId: number;
   target: unknown;
+  clientX: number;
+  clientY: number;
 }
 
 const readPointerEvent = (event: unknown): PointerEventLike | null => {
@@ -66,13 +70,26 @@ const readPointerEvent = (event: unknown): PointerEventLike | null => {
   if (typeof pointerType !== 'string' || typeof pointerId !== 'number') {
     return null;
   }
-  return { pointerType, pointerId, target: 'target' in event ? event.target : null };
+  const readCoord = (key: 'clientX' | 'clientY'): number => {
+    if (!(key in event)) {
+      return 0;
+    }
+    const value = (event as Record<string, unknown>)[key];
+    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  };
+  return {
+    pointerType,
+    pointerId,
+    target: 'target' in event ? event.target : null,
+    clientX: readCoord('clientX'),
+    clientY: readCoord('clientY'),
+  };
 };
 
 /** Injectable environment so the listener sequencing can be unit-tested without a DOM. */
 export interface PressFeedbackDeps {
   addDocumentListener?: (
-    type: 'pointerdown' | 'pointerup' | 'pointercancel',
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
     listener: (event: unknown) => void,
     capture: boolean,
   ) => void;
@@ -109,11 +126,30 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
   const now: NonNullable<PressFeedbackDeps['now']> = deps.now ?? (() => performance.now());
 
   let pressed: PressableTarget | null = null;
+  let pending: {
+    target: PressableTarget;
+    pointerId: number;
+    startedAt: number;
+    startX: number;
+    startY: number;
+  } | null = null;
+  let pendingTimer: number | undefined;
   let pressStartedAt = 0;
   let activePointerId: number | null = null;
+  let startX = 0;
+  let startY = 0;
   let releaseTimer: number | undefined;
 
+  const cancelPending = () => {
+    if (pendingTimer !== undefined) {
+      cancel(pendingTimer);
+      pendingTimer = undefined;
+    }
+    pending = null;
+  };
+
   const clear = () => {
+    cancelPending();
     if (releaseTimer !== undefined) {
       cancel(releaseTimer);
       releaseTimer = undefined;
@@ -124,6 +160,22 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
     }
     activePointerId = null;
   };
+
+  const activatePending = () => {
+    pendingTimer = undefined;
+    if (!pending) {
+      return;
+    }
+    pressed = pending.target;
+    pressStartedAt = pending.startedAt;
+    startX = pending.startX;
+    startY = pending.startY;
+    pressed.classList.add(PRESS_CLASS);
+    pending = null;
+  };
+
+  const movedTooFar = (event: PointerEventLike): boolean =>
+    Math.hypot(event.clientX - startX, event.clientY - startY) > PRESS_MOVE_TOLERANCE_PX;
 
   addDocumentListener(
     'pointerdown',
@@ -139,14 +191,42 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
       // Another finger still holding its control keeps ownership of the feedback;
       // a new press may start once that pointer has released (even while the
       // minimum-hold timer is still pending).
-      if (pressed && activePointerId !== null) {
+      if ((pressed || pending) && activePointerId !== null) {
         return;
       }
       clear();
-      target.classList.add(PRESS_CLASS);
-      pressed = target;
+      pending = {
+        target,
+        pointerId: event.pointerId,
+        startedAt: now(),
+        startX: event.clientX,
+        startY: event.clientY,
+      };
       activePointerId = event.pointerId;
-      pressStartedAt = now();
+      startX = event.clientX;
+      startY = event.clientY;
+      // Delay activation so the beginning of a swipe/scroll never flashes press state.
+      pendingTimer = schedule(activatePending, PRESS_ACTIVATION_DELAY_MS);
+    },
+    true,
+  );
+
+  addDocumentListener(
+    'pointermove',
+    (raw) => {
+      const event = readPointerEvent(raw);
+      if (!event || !shouldTrackPress(event.pointerType)) {
+        return;
+      }
+      if (activePointerId === null || event.pointerId !== activePointerId) {
+        return;
+      }
+      if (!pressed && !pending) {
+        return;
+      }
+      if (movedTooFar(event)) {
+        clear();
+      }
     },
     true,
   );
@@ -155,11 +235,32 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
     'pointerup',
     (raw) => {
       const event = readPointerEvent(raw);
-      if (!event || !shouldTrackPress(event.pointerType) || !pressed) {
+      if (!event || !shouldTrackPress(event.pointerType)) {
         return;
       }
-      // A second finger lifting elsewhere must not shorten the held press.
-      if (!isTrackedPointer(event.pointerId, activePointerId)) {
+      if (!isTrackedPointer(event.pointerId, activePointerId) || (!pressed && !pending)) {
+        return;
+      }
+      if (pending && !pressed) {
+        // Quick tap lifted before the activation delay: still give it the minimum press
+        // feedback, then clear after the remaining hold time.
+        if (movedTooFar(event)) {
+          clear();
+          return;
+        }
+        const tapTarget = pending.target;
+        const tapStartedAt = pending.startedAt;
+        cancelPending();
+        activePointerId = null;
+        pressed = tapTarget;
+        pressStartedAt = tapStartedAt;
+        pressed.classList.add(PRESS_CLASS);
+        const holdMs = getPressHoldMs(now() - pressStartedAt);
+        if (holdMs === null) {
+          clear();
+          return;
+        }
+        releaseTimer = schedule(clear, holdMs);
         return;
       }
       activePointerId = null;

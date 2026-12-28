@@ -1,19 +1,22 @@
 import { useState } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { Book, ButtonStateInfo } from '../../types';
 import { getDownloadsCount } from '../../types';
 import { bookSupportsTargets } from '../../utils/bookTargetLoader';
 import type { PendingRequestKeys } from '../../utils/requestedBooks';
-import { NO_PENDING_REQUESTS } from '../../utils/requestedBooks';
+import { NO_PENDING_REQUESTS, requestedFormats } from '../../utils/requestedBooks';
 import { BookActionButton } from '../BookActionButton';
 import { BookTargetDropdown } from '../BookTargetDropdown';
-import { DisplayFieldBadges, DisplayFieldIcon, LibraryBadges, RequestedBadges } from '../shared';
+import {
+  DisplayFieldBadges,
+  DisplayFieldIcon,
+  LibraryBadges,
+  RequestedBadges,
+  ownedFormats,
+} from '../shared';
 
-const SkeletonLoader = () => (
-  <div className="h-full w-full animate-pulse skeleton-shimmer" />
-);
+const SkeletonLoader = () => <div className="skeleton-shimmer h-full w-full animate-pulse" />;
 
 interface CompactViewProps {
   book: Book;
@@ -47,10 +50,10 @@ export const CompactView = ({
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const hoverCapable = useMediaQuery('(hover: hover)');
-  const showControls = isHovered || dropdownOpen || isLoadingDetails || !hoverCapable;
   const targetProvider = book.provider;
   const targetBookId = book.provider_id;
+  const hasBadges =
+    ownedFormats(book.library).length > 0 || requestedFormats(book, pendingRequests).length > 0;
   const microphoneField = book.display_fields?.find((field) => field.icon === 'microphone');
   let zIndex: number | undefined;
   if (dropdownOpen) {
@@ -98,27 +101,6 @@ export const CompactView = ({
     >
       <div className="relative h-full w-[120px] shrink-0">
         <div className="absolute inset-0 overflow-hidden rounded-l-[.75rem]">
-          {/* Series position badge */}
-          {showSeriesPosition && book.series_position != null && (
-            <div
-              className="absolute top-2 left-2 z-10 rounded-md border border-emerald-700 bg-emerald-600 px-2 py-1 text-xs font-bold text-white"
-              style={{
-                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3)',
-                textShadow: '0 1px 2px rgba(0, 0, 0, 0.3)',
-              }}
-            >
-              #{book.series_position}
-            </div>
-          )}
-          <div className="absolute top-2 right-2 z-10 flex flex-col items-end gap-1">
-            <LibraryBadges library={book.library} overlay className="flex-col items-end" />
-            <RequestedBadges
-              book={book}
-              pendingRequests={pendingRequests}
-              overlay
-              className="flex-col items-end"
-            />
-          </div>
           {book.preview && !imageError ? (
             <>
               {!imageLoaded && (
@@ -155,50 +137,6 @@ export const CompactView = ({
             style={{ opacity: isHovered || dropdownOpen ? 0.02 : 0 }}
           />
         </div>
-
-        {!showDetailsButton && (
-          <div
-            className="absolute right-2 bottom-2 z-10 flex flex-col gap-1.5 transition-all duration-300"
-            style={{
-              opacity: showControls ? 1 : 0,
-              pointerEvents: showControls ? 'auto' : 'none',
-            }}
-          >
-            {bookSupportsTargets(book) && targetProvider && targetBookId && (
-              <BookTargetDropdown
-                provider={targetProvider}
-                bookId={targetBookId}
-                onShowToast={onShowToast}
-                variant="icon"
-                className="h-8 w-8 bg-white/95 shadow-lg hover:scale-110 dark:bg-neutral-800/95"
-                onOpenChange={setDropdownOpen}
-              />
-            )}
-            <button
-              type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/95 shadow-lg transition-all duration-300 hover:scale-110 dark:bg-neutral-800/95"
-              onClick={(e) => {
-                e.stopPropagation();
-                void handleDetails(book.id);
-              }}
-              disabled={isLoadingDetails}
-              aria-label="Book details"
-            >
-              {isLoadingDetails ? (
-                <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-              ) : (
-                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-              )}
-            </button>
-          </div>
-        )}
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col p-3 py-2">
@@ -207,11 +145,60 @@ export const CompactView = ({
             className="line-clamp-3 min-w-0 text-base leading-tight font-semibold"
             title={book.title || 'Untitled'}
           >
+            {showSeriesPosition && book.series_position != null && (
+              <span className="mr-1.5 inline-flex shrink-0 items-center rounded-md border border-emerald-700 bg-emerald-600 px-1.5 py-0.5 align-middle text-[10px] leading-none font-bold text-white">
+                #{book.series_position}
+              </span>
+            )}
             {book.title || 'Untitled'}
           </h3>
           <p className="min-w-0 truncate text-xs opacity-80">{book.author || 'Unknown author'}</p>
-          <div className="text-xs opacity-70">
-            <span>{book.year || '-'}</span>
+          <div className="flex items-center justify-between gap-2 text-xs max-sm:gap-1 max-sm:text-[10px]">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 max-sm:gap-x-1">
+              <span className="opacity-70">{book.year || '-'}</span>
+              {hasBadges && (
+                <div className="flex flex-wrap gap-1">
+                  <LibraryBadges library={book.library} />
+                  <RequestedBadges book={book} pendingRequests={pendingRequests} />
+                </div>
+              )}
+            </div>
+            <div className="hidden shrink-0 items-center gap-0.5 sm:flex">
+              {bookSupportsTargets(book) && targetProvider && targetBookId && (
+                <BookTargetDropdown
+                  provider={targetProvider}
+                  bookId={targetBookId}
+                  onShowToast={onShowToast}
+                  variant="icon"
+                  className="h-8 w-8 shrink-0 rounded-full text-(--text) opacity-75 hover:bg-(--hover-surface) hover:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden [&_svg]:h-4 [&_svg]:w-4"
+                  onOpenChange={setDropdownOpen}
+                />
+              )}
+              <button
+                type="button"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text) opacity-75 transition-none hover:bg-(--hover-surface) hover:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden disabled:opacity-50"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleDetails(book.id);
+                }}
+                disabled={isLoadingDetails}
+                aria-label="Book details"
+                title="Book details"
+              >
+                {isLoadingDetails ? (
+                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                ) : (
+                  <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.75}
+                      d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                    />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
         </div>
 

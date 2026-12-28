@@ -10,7 +10,7 @@ const LABELS: Record<ContentType, string> = {
 
 const TEXT: Record<ContentType, string> = {
   ebook: 'Ebook requested',
-  audiobook: 'Audiobook requested',
+  audiobook: 'Audio requested',
 };
 
 interface RequestedBadgesProps {
@@ -27,7 +27,7 @@ interface RequestedBadgesProps {
  *
  * Amber rather than the library pills' sky, because the two say different
  * things: one is settled, the other is waiting on an admin. Over cover art the
- * pill is the format icon and "Requested", since "Audiobook requested" does
+ * pill is the format icon and "Requested", since "Audio requested" does
  * not fit a 120px cover; the tooltip carries the full sentence either way.
  */
 export function RequestedBadges({

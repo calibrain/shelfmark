@@ -12,7 +12,7 @@ const COLLECTION_LABELS: Record<OwnedFormat, string> = {
   audiobook: 'Audiobook in your library, inside a collection',
 };
 
-const SHORT: Record<OwnedFormat, string> = { ebook: 'Ebook', audiobook: 'Audiobook' };
+const SHORT: Record<OwnedFormat, string> = { ebook: 'Ebook', audiobook: 'Audio' };
 
 /** Formats the library check reports as owned, in display order. */
 export function ownedFormats(library?: LibraryOwnership | null): OwnedFormat[] {
