@@ -10,7 +10,7 @@ import requests
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.utils import normalize_http_url
 from shelfmark.download.network import NetworkSession
-from shelfmark.release_sources.prowlarr.torznab import parse_torznab_xml
+from shelfmark.release_sources.prowlarr.torznab import parse_torznab_response
 
 logger = setup_logger(__name__)
 
@@ -126,7 +126,7 @@ class NewznabClient:
 
         try:
             response = self._get(params, accept_xml=True)
-            results = parse_torznab_xml(response.text)
+            results = parse_torznab_response(response)
             logger.debug("Newznab search '%s': %d results", query, len(results))
             if not results:
                 preview = response.text[:300].strip() if response.text else "<empty>"

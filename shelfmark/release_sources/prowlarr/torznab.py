@@ -6,10 +6,13 @@ isn't available via Prowlarr's JSON search endpoint.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
+
+if TYPE_CHECKING:
+    import requests
 
 
 def _local_name(tag: str) -> str:
@@ -60,16 +63,26 @@ def _strip_author_from_title(title: str, author: str | None) -> str:
     return title
 
 
-def parse_torznab_xml(xml_text: str) -> list[dict[str, Any]]:
+def parse_torznab_response(response: requests.Response) -> list[dict[str, Any]]:
+    """Parse a search response, decoded with the charset its headers name.
+
+    Prowlarr names none, and the one requests then guesses for ``.text`` can be wrong. The
+    parser gets the bytes instead and reads the encoding from the XML declaration.
+    """
+    names_charset = "charset=" in response.headers.get("Content-Type", "").lower()
+    return parse_torznab_xml(response.text if names_charset else response.content)
+
+
+def parse_torznab_xml(xml: str | bytes) -> list[dict[str, Any]]:
     """Parse a Torznab/Newznab XML response into Prowlarr-like result dicts.
 
     This keeps the parsed shape close to Prowlarr's JSON search results.
     """
-    if not xml_text or not xml_text.strip():
+    if not xml or not xml.strip():
         return []
 
     try:
-        root = DefusedElementTree.fromstring(xml_text)
+        root = DefusedElementTree.fromstring(xml)
     except DefusedElementTree.ParseError, DefusedXmlException:
         return []
 
