@@ -32,6 +32,7 @@ interface UseAuthReturn {
   handleLogout: () => Promise<void>;
 }
 
+/** The signed-in user's state, with login and logout. */
 export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
   const { onLogoutSuccess, showToast } = options;
   const location = useLocation();
@@ -53,6 +54,7 @@ export function useAuth(options: UseAuthOptions = {}): UseAuthReturn {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  /** Copy an auth check's answer into state. */
   const applyAuthResponse = useCallback((response: Awaited<ReturnType<typeof checkAuth>>) => {
     setAuthRequired(response.auth_required !== false);
     setIsAuthenticated(response.authenticated || false);

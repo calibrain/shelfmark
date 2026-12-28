@@ -59,7 +59,9 @@ def register_avatar_routes(
         # ask for any URL, never serves a picture fetched from a private address.
         key = f"avatar-{cover_cache_key(url)}"
         issuer = str(app_config.get("OIDC_DISCOVERY_URL", "") or "")
-        image = cache.get(key) or cache.fetch_and_cache(key, url, trusted_url=issuer)
+        image = cache.get(key)
+        if image is None and not cache.has_failed(key):
+            image = cache.fetch_and_cache(key, url, trusted_url=issuer)
         if image is None:
             return missing
 

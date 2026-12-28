@@ -19,6 +19,7 @@ class FakeCache:
 
     def __init__(self) -> None:
         self.data: bytes | None = PNG
+        self.failed = False
         self.fetched: list[str] = []
         self.keys: list[str] = []
         self.trusted: list[str | None] = []
@@ -26,9 +27,13 @@ class FakeCache:
     def get(self, _key: str) -> None:
         return None
 
+    def has_failed(self, _key: str) -> bool:
+        return self.failed
+
     def fetch_and_cache(
         self, key: str, url: str, *, trusted_url: str | None = None
     ) -> tuple[bytes, str] | None:
+        """Record the request and answer with ``data``."""
         self.keys.append(key)
         self.trusted.append(trusted_url)
         self.fetched.append(url)
@@ -87,6 +92,13 @@ def test_only_a_raster_image_is_served(user_db, user, cache, data):
     cache.data = data
 
     assert _get(user_db, user["id"], db_user_id=user["id"]).status_code == 404
+
+
+def test_a_picture_that_just_failed_is_not_fetched_again(user_db, user, cache):
+    cache.failed = True
+
+    assert _get(user_db, user["id"], db_user_id=user["id"]).status_code == 404
+    assert cache.fetched == []
 
 
 def test_the_provider_is_trusted_and_kept_apart_from_covers(user_db, user, cache, monkeypatch):

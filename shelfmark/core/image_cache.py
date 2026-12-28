@@ -30,7 +30,6 @@ IMAGE_SIGNATURES = {
     b"\x89PNG\r\n\x1a\n": ("image/png", "png"),
     b"GIF87a": ("image/gif", "gif"),
     b"GIF89a": ("image/gif", "gif"),
-    b"RIFF": ("image/webp", "webp"),  # WebP starts with RIFF
 }
 
 # HTTP headers for image fetching
@@ -370,6 +369,14 @@ class ImageCacheService:
             else:
                 self._hits += 1
                 return result
+
+    def has_failed(self, cache_id: str) -> bool:
+        """Return True while a failed fetch for this key is still remembered."""
+        with self._lock:
+            entry = self._index.get(cache_id)
+            if not entry or not entry.get("negative", False):
+                return False
+            return not self._is_negative_expired(entry)
 
     def put(self, cache_id: str, data: bytes, content_type: str) -> bool:
         """Store an image in the cache.

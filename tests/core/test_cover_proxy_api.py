@@ -51,6 +51,7 @@ def cover_client(main_module, tmp_path):
     fetched: list[str] = []
 
     def fake_fetch(_self, url: str, _trusted_url: str | None = None):
+        """Answer from ``images``, or with nothing for an unknown URL."""
         fetched.append(url)
         data = images.get(url)
         if data is None:
