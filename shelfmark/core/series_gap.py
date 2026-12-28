@@ -100,12 +100,16 @@ class LibrarySeries:
     def matches_author(self, credited: str) -> bool:
         if not self.author:
             return True
-        names = self.other_credits | {self.author}
+        credits_on_shelf = self.other_credits | {self.author}
         compact = _author_without_spaces(credited)
-        if any(_author_without_spaces(name) == compact for name in names):
+        if any(
+            _author_without_spaces(name) == compact
+            for credit in credits_on_shelf
+            for name in _credit_names(credit)
+        ):
             return True
         # A shared initial must not link two conflicting full names.
-        return all(_author_matches(name, credited) for name in names)
+        return all(_author_matches(credit, credited) for credit in credits_on_shelf)
 
 
 def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[LibrarySeries]:
@@ -248,6 +252,19 @@ def _author_without_spaces(author: str | None) -> str:
     return "".join((author or "").casefold().split())
 
 
+def _credit_names(credit: str) -> list[str]:
+    """Audiobookshelf joins authors with commas, also used in 'Last, First'."""
+    if "," not in credit:
+        return [credit]
+    names = [name.strip() for name in credit.split(",")]
+    for name in names:
+        words = name.split()
+        # Keep inverted names such as "Le Guin, Ursula K." intact.
+        if len(words) < 2 or len(words[-1].rstrip(".")) < 2:
+            return [credit]
+    return names
+
+
 def _given_names(author: str, surname: str) -> list[str]:
     family, comma, given = author.partition(",")
     if comma:
@@ -269,6 +286,14 @@ def _name_part_matches(left: str, right: str) -> bool:
 
 
 def _author_matches(author: str, credited: str) -> bool:
+    return any(
+        _individual_author_matches(left, right)
+        for left in _credit_names(author)
+        for right in _credit_names(credited)
+    )
+
+
+def _individual_author_matches(author: str, credited: str) -> bool:
     surname = author_surname(author)
     if surname is None:
         return True

@@ -10,7 +10,7 @@ import pytest
 
 from shelfmark.core import library_index, series_gap
 from shelfmark.core.cache import get_metadata_cache
-from shelfmark.core.library_providers import LibraryEntry
+from shelfmark.core.library_providers import LibraryEntry, audiobookshelf
 from shelfmark.core.text_match import tokens
 from shelfmark.core.user_db import UserDB
 from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions, SearchResult
@@ -314,6 +314,19 @@ class TestLibrarySeries:
 
         assert series.positions == {"ebook": {1.0}, "audiobook": {2.0}}
 
+    def test_a_single_author_and_joint_credit_share_positions_across_formats(self) -> None:
+        entries = {
+            "ebook": [_entry("One", author="Avery Lane", index=1)],
+            "audiobook": [_entry("Two", author="Avery Lane, Morgan Reed", index=2)],
+        }
+
+        (series,) = series_gap.library_series(entries)
+
+        assert series.positions == {"ebook": {1.0}, "audiobook": {2.0}}
+        assert series.matches_author("Avery Lane")
+        assert series.matches_author("Morgan Reed")
+        assert not series.matches_author("Morgan Lane")
+
     def test_an_entry_without_a_series_is_not_a_series(self) -> None:
         assert series_gap.library_series({"ebook": [_entry("Lone Book", series=None)]}) == []
 
@@ -594,6 +607,37 @@ class TestBuildReport:
         assert report["series"][0]["hardcover"]["id"] == 2
         assert hardcover.fetches == [2]
 
+    @pytest.mark.parametrize("via_books", [False, True])
+    @pytest.mark.parametrize(
+        ("shelf_credit", "credited"),
+        [
+            ("Terry Pratchett, Stephen Baxter", "Terry Pratchett"),
+            ("Terry Pratchett, Stephen Baxter", "Stephen Baxter"),
+            ("Pratchett, Terry", "Terry Pratchett"),
+            ("Le Guin, Ursula K.", "Ursula K. Le Guin"),
+        ],
+    )
+    def test_audiobookshelf_author_credit_matches_hardcover(
+        self, libraries, user_db, shelf_credit: str, credited: str, via_books: bool
+    ) -> None:
+        metadata = {"title": "Book", "authorName": shelf_credit, "seriesName": "Legacy #1"}
+        entry = audiobookshelf._item_to_entry({"media": {"metadata": metadata}})
+        libraries.append(_Library("abs", "audiobook", [entry]))
+        book = _volume(1, "Book", 1, author=credited, series="Legacy")
+        hit = {"id": 77, "name": "Legacy", "author_name": credited}
+        provider = _Hardcover(
+            hits={} if via_books else {"Legacy": [hit]},
+            book_hits=[book] if via_books else [],
+            volumes={77: [book]},
+        )
+
+        (row,) = series_gap.build_report(user_db, provider)["series"]
+
+        assert row["author"] == shelf_credit
+        assert row["status"] == "ok"
+        assert row["volumes"][0]["statuses"]["audiobook"] == "owned"
+        assert provider.book_searches == (["Legacy"] if via_books else [])
+
     def test_ambiguous_initial_leaves_the_listing_unresolved(self, libraries, user_db) -> None:
         authors = ["Jane Smith", "John Smith", "J. Smith"]
         entries = [_entry("Book", author=author, series="Legacy") for author in authors]
@@ -695,6 +739,9 @@ class TestBuildReport:
             ("J. R. R. Tolkien", "John Michael Reuel Tolkien"),
             ("Ursula K. Le Guin", "Ursula M. Le Guin"),
             ("Ursula K. Le Guin", "Kate Le Guin"),
+            ("Terry Pratchett, Stephen Baxter", "Stephen Pratchett"),
+            ("Terry Pratchett, Stephen Baxter", "Terry Baxter"),
+            ("Pratchett, Terry", "Other Pratchett"),
         ],
     )
     def test_book_fallback_rejects_conflicting_given_names(self, author, credited) -> None:
