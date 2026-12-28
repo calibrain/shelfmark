@@ -35,6 +35,7 @@ def enabled_providers(
 def get_unavailable_reason(
     providers: Sequence[DirectDownloadProvider] | None = None,
 ) -> str | None:
+    """Return why Direct Download cannot search, or None when it can."""
     if not config.get("DIRECT_DOWNLOAD_ENABLED", False):
         return "Direct Download is disabled. Enable the source in Settings."
     if not enabled_providers(providers):
