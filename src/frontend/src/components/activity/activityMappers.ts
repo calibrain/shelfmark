@@ -170,6 +170,8 @@ export const downloadToActivityItem = (book: Book, statusKey: DownloadStatusKey)
     timestamp: toEpochMillis(book.added_time),
     username: toOptionalText(book.username),
     downloadBookId: book.id,
+    detailsProvider: toOptionalText(book.provider),
+    detailsProviderId: toOptionalText(book.provider_id),
     downloadRetryAvailable,
     downloadPath: toOptionalText(book.download_path),
     sizeRaw: toOptionalText(book.size),
@@ -247,6 +249,9 @@ export const requestToActivityItem = (
     timestamp,
     username: toOptionalText(record.username),
     requestId: record.id,
+    detailsProvider: toOptionalText(bookData.provider) || toOptionalText(releaseData.provider),
+    detailsProviderId:
+      toOptionalText(bookData.provider_id) || toOptionalText(releaseData.provider_id),
     requestLevel: record.request_level,
     requestNote: toOptionalText(record.note),
     requestRecord: record,

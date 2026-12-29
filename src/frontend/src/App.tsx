@@ -1459,6 +1459,36 @@ function App() {
     setSelectedBook(null);
   }, []);
 
+  const handleActivityBookDetails = useCallback(
+    async (provider: string, providerId: string): Promise<void> => {
+      const availableProvider = metadataProviders.some(
+        (entry) => entry.name === provider && entry.enabled && entry.available,
+      );
+      if (!availableProvider) {
+        showToast('Book info is unavailable for this activity item', 'error');
+        return;
+      }
+      const requestSeq = similarBookRequestSeqRef.current + 1;
+      similarBookRequestSeqRef.current = requestSeq;
+      setDetailsStack([]);
+      setDetailsDirection(null);
+      try {
+        const fullBook = await getMetadataBookInfo(provider, providerId);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        setSelectedBook(fullBook);
+      } catch (error) {
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        console.error('Failed to load activity book details:', error);
+        showToast('Failed to load book info', 'error');
+      }
+    },
+    [metadataProviders, showToast],
+  );
+
   const submitRequests = useCallback(
     async (payloads: CreateRequestPayload[], successMessage: string): Promise<boolean> => {
       try {
@@ -3717,6 +3747,7 @@ function App() {
           void handleRetry(id);
         }}
         onDownloadDismiss={handleDownloadDismiss}
+        onShowBookDetails={handleActivityBookDetails}
         requestItems={requestItems}
         dismissedItemKeys={dismissedActivityKeys}
         historyItems={historyItems}

@@ -64,6 +64,7 @@ interface ActivitySidebarProps {
   onCancel: (id: string) => void;
   onRetry?: (id: string) => void;
   onDownloadDismiss?: (bookId: string, linkedRequestId?: number) => void;
+  onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
   requestItems: ActivityItem[];
   dismissedItemKeys?: string[];
   historyItems?: ActivityItem[];
@@ -185,6 +186,7 @@ export const ActivitySidebar = ({
   onCancel,
   onRetry,
   onDownloadDismiss,
+  onShowBookDetails,
   requestItems,
   dismissedItemKeys = EMPTY_KEYS,
   historyItems = EMPTY_ITEMS,
@@ -1329,7 +1331,7 @@ export const ActivitySidebar = ({
                 className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                   effectiveActiveTab === 'all'
                     ? 'text-sky-700 dark:text-sky-300'
-                    : 'text-gray-600 press-gray-text dark:text-gray-400'
+                    : 'press-gray-text text-gray-600 dark:text-gray-400'
                 }`}
                 aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
               >
@@ -1344,7 +1346,7 @@ export const ActivitySidebar = ({
                 className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                   effectiveActiveTab === 'downloads'
                     ? 'text-sky-700 dark:text-sky-300'
-                    : 'text-gray-600 press-gray-text dark:text-gray-400'
+                    : 'press-gray-text text-gray-600 dark:text-gray-400'
                 }`}
                 aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
               >
@@ -1371,7 +1373,7 @@ export const ActivitySidebar = ({
                   className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                     effectiveActiveTab === 'requests'
                       ? 'text-sky-700 dark:text-sky-300'
-                      : 'text-gray-600 press-gray-text dark:text-gray-400'
+                      : 'press-gray-text text-gray-600 dark:text-gray-400'
                   }`}
                   aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
                 >
@@ -1421,6 +1423,7 @@ export const ActivitySidebar = ({
                     key={item.id}
                     item={item}
                     isAdmin={isAdmin}
+                    onShowBookDetails={onShowBookDetails}
                     onRequestReopen={onRequestReopen ? handleRejectedReopen : undefined}
                     onRequestSetHidden={setRejectedHidden}
                   />
@@ -1437,6 +1440,7 @@ export const ActivitySidebar = ({
                     key={item.id}
                     item={item}
                     isAdmin={isAdmin}
+                    onShowBookDetails={onShowBookDetails}
                     onRequestReopen={onRequestReopen}
                   />
                 ))}
@@ -1446,7 +1450,7 @@ export const ActivitySidebar = ({
                       type="button"
                       onClick={() => onHistoryLoadMore?.()}
                       disabled={historyLoading}
-                      className="inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-sky-600 press-link disabled:opacity-60 dark:text-sky-400"
+                      className="press-link inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-sky-600 disabled:opacity-60 dark:text-sky-400"
                     >
                       {historyLoading ? 'Loading...' : 'Load more'}
                     </button>
@@ -1464,7 +1468,7 @@ export const ActivitySidebar = ({
                   onClick={() =>
                     setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                   }
-                  className="mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity press-opacity"
+                  className="press-opacity mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity"
                 >
                   <div className="flex items-center gap-1.5">
                     <svg
@@ -1517,6 +1521,7 @@ export const ActivitySidebar = ({
                         <ActivityCard
                           item={item}
                           isAdmin={isAdmin}
+                          onShowBookDetails={onShowBookDetails}
                           onDownloadCancel={onCancel}
                           onDownloadRetry={onRetry}
                           onDownloadDismiss={onDownloadDismiss}
@@ -1604,7 +1609,7 @@ export const ActivitySidebar = ({
             <button
               type="button"
               onClick={() => onClearCompleted(clearCompletedTargets)}
-              className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none press-gray-soft-text dark:text-gray-400"
+              className="hover-surface press-gray-soft-text inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none dark:text-gray-400"
             >
               Clear Completed
             </button>
@@ -1622,7 +1627,7 @@ export const ActivitySidebar = ({
           <button
             type="button"
             onClick={onClearHistory}
-            className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none press-gray-soft-text dark:text-gray-400"
+            className="hover-surface press-gray-soft-text inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none dark:text-gray-400"
           >
             Clear History
           </button>

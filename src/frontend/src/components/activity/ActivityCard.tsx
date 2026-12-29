@@ -42,6 +42,7 @@ interface ActivityCardProps {
   isRequestRejectOpen?: boolean;
   onRequestRejectClose?: () => void;
   isSelected?: boolean;
+  onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
 }
 
 const BookFallback = () => (
@@ -136,8 +137,7 @@ const actionUiConfig = (
     case 'request-approve':
       return {
         title: 'Approve',
-        className:
-          'text-green-600 dark:text-green-400 press-green-soft',
+        className: 'text-green-600 dark:text-green-400 press-green-soft',
         icon: 'check',
       };
     case 'request-reject':
@@ -429,7 +429,7 @@ const ReviewInlinePanel = ({
           type="button"
           onClick={() => void handleReviewApprove()}
           disabled={isSubmitting}
-          className="rounded-lg bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors press-primary-green disabled:opacity-60"
+          className="press-primary-green rounded-lg bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors disabled:opacity-60"
         >
           {isSubmitting ? 'Working...' : approveLabel}
         </button>
@@ -438,7 +438,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewManualApproval()}
             disabled={isSubmitting}
-            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors press-hover-surface disabled:opacity-50"
+            className="press-hover-surface rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50"
           >
             {isSubmitting ? 'Working...' : 'Manually Mark as Approved'}
           </button>
@@ -448,7 +448,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewBrowseAlternatives()}
             disabled={isSubmitting}
-            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors press-hover-surface disabled:opacity-50"
+            className="press-hover-surface rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50"
           >
             Browse Alternatives
           </button>
@@ -512,7 +512,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={onRequestRejectClose}
             disabled={isSubmitting}
-            className="rounded-lg px-2.5 py-1.5 text-xs transition-colors press-hover-surface disabled:opacity-50"
+            className="press-hover-surface rounded-lg px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
@@ -520,7 +520,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={() => void handleInlineRejectConfirm()}
             disabled={isSubmitting}
-            className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors press-primary-red disabled:opacity-60"
+            className="press-primary-red rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors disabled:opacity-60"
           >
             {isSubmitting ? 'Rejecting...' : 'Reject'}
           </button>
@@ -553,6 +553,7 @@ export const ActivityCard = ({
   isRequestRejectOpen = false,
   onRequestRejectClose,
   isSelected = false,
+  onShowBookDetails,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
   const { coverPreview, onCoverError } = useCoverPreview(item.preview);
@@ -767,12 +768,26 @@ export const ActivityCard = ({
     Boolean(item.downloadBookId) &&
     Boolean(item.downloadPath);
 
+  const detailsProvider = item.detailsProvider;
+  const detailsProviderId = item.detailsProviderId;
+  const canOpenDetails = Boolean(onShowBookDetails && detailsProvider && detailsProviderId);
+  const posterContent = coverPreview ? (
+    <img
+      src={coverPreview}
+      alt={`${item.title} cover`}
+      className="h-full w-full object-cover object-top"
+      onError={onCoverError}
+    />
+  ) : (
+    <BookFallback />
+  );
+
   const titleNode =
     canShowDownloadLink && item.downloadBookId ? (
       <Tooltip content="Download file" position="top" delay={0}>
         <a
           href={withBasePath(`/api/localdownload?id=${encodeURIComponent(item.downloadBookId)}`)}
-          className="text-sky-600 press-link dark:text-sky-400"
+          className="press-link text-sky-600 dark:text-sky-400"
         >
           {item.title}
         </a>
@@ -794,18 +809,25 @@ export const ActivityCard = ({
       )}
       <div className="flex items-start gap-3">
         {/* Artwork */}
-        <div className="h-18 w-12 shrink-0 overflow-hidden rounded-md bg-gray-200 dark:bg-gray-700">
-          {coverPreview ? (
-            <img
-              src={coverPreview}
-              alt={`${item.title} cover`}
-              className="h-full w-full object-cover object-top"
-              onError={onCoverError}
-            />
-          ) : (
-            <BookFallback />
-          )}
-        </div>
+        {canOpenDetails ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (onShowBookDetails && detailsProvider && detailsProviderId) {
+                void onShowBookDetails(detailsProvider, detailsProviderId);
+              }
+            }}
+            aria-label={`Book info for ${item.title}`}
+            title="Book info"
+            className="release-secondary-control h-18 w-12 shrink-0 overflow-hidden rounded-md border-0 bg-gray-200 p-0 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 dark:bg-gray-700"
+          >
+            {posterContent}
+          </button>
+        ) : (
+          <div className="h-18 w-12 shrink-0 overflow-hidden rounded-md bg-gray-200 dark:bg-gray-700">
+            {posterContent}
+          </div>
+        )}
 
         {/* Content */}
         <div className="min-w-0 flex-1 py-0.5">

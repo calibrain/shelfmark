@@ -102,15 +102,24 @@ const DetailsCover = ({
   height: string;
 }) => {
   const [loaded, setLoaded] = useState(() => isCoverLoaded(preview));
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const imageRef = useRef<HTMLImageElement>(null);
 
   useLayoutEffect(() => {
     const image = imageRef.current;
-    if (image?.complete && image.naturalWidth > 0) {
+    if (image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
       markCoverLoaded(preview);
       setLoaded(true);
+      setAspectRatio(image.naturalWidth / image.naturalHeight);
     }
   }, [preview]);
+
+  const heightUnit = height.replace(/^[0-9.]+/, '');
+  const parsedHeight = Number.parseFloat(height);
+  const frameWidth =
+    aspectRatio && Number.isFinite(parsedHeight) && heightUnit
+      ? `${(parsedHeight * aspectRatio).toFixed(4)}${heightUnit}`
+      : width;
 
   if (!preview) {
     return (
@@ -124,7 +133,7 @@ const DetailsCover = ({
   }
 
   return (
-    <div className="relative" style={{ width, height }}>
+    <div className="relative" style={{ width: frameWidth, height }}>
       {!loaded && (
         <div
           className="absolute inset-0 animate-pulse rounded-lg bg-(--bg-soft) sm:rounded-xl"
@@ -135,9 +144,13 @@ const DetailsCover = ({
         ref={imageRef}
         src={preview}
         onError={onError}
-        onLoad={() => {
+        onLoad={(event) => {
+          const image = event.currentTarget;
           markCoverLoaded(preview);
           setLoaded(true);
+          if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+            setAspectRatio(image.naturalWidth / image.naturalHeight);
+          }
         }}
         loading="eager"
         decoding="sync"
@@ -146,6 +159,43 @@ const DetailsCover = ({
           loaded ? 'opacity-100' : 'opacity-0'
         }`}
       />
+    </div>
+  );
+};
+
+const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean }) => {
+  const [ratioState, setRatioState] = useState<{ src: string; ratio: number } | null>(null);
+  const ratio = src && ratioState?.src === src ? ratioState.ratio : null;
+  if (!src) {
+    return (
+      <div className="flex aspect-[2/3] w-full items-center justify-center rounded-md border border-(--border-muted) bg-(--panel-bg) p-1 text-center text-[9px] text-gray-500">
+        No cover
+      </div>
+    );
+  }
+  return (
+    <div
+      className="relative w-full overflow-hidden rounded-md border border-(--border-muted) bg-(--panel-bg)"
+      style={{ aspectRatio: ratio ?? '2 / 3' }}
+    >
+      <img
+        src={src}
+        alt=""
+        loading="eager"
+        decoding="async"
+        onLoad={(event) => {
+          const image = event.currentTarget;
+          if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+            setRatioState({ src, ratio: image.naturalWidth / image.naturalHeight });
+          }
+        }}
+        className={`h-full w-full object-contain ${isLoading ? 'opacity-40' : ''}`}
+      />
+      {isLoading && (
+        <div className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-gray-600 dark:text-gray-300">
+          Loading…
+        </div>
+      )}
     </div>
   );
 };
@@ -798,26 +848,7 @@ export const DetailsModal = ({
         aria-busy={isLoadingSimilar}
         className="release-secondary-control group flex w-28 shrink-0 flex-col gap-1 rounded-lg border-0 p-1.5 text-left transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-wait sm:w-auto"
       >
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md border border-(--border-muted) bg-(--panel-bg)">
-          {similar.cover_url ? (
-            <img
-              src={similar.cover_url}
-              alt=""
-              loading="eager"
-              decoding="async"
-              className={`h-full w-full object-contain ${isLoadingSimilar ? 'opacity-40' : ''}`}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center p-1 text-center text-[9px] text-gray-500">
-              No cover
-            </div>
-          )}
-          {isLoadingSimilar && (
-            <div className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-gray-600 dark:text-gray-300">
-              Loading…
-            </div>
-          )}
-        </div>
+        <SimilarBookCover src={similar.cover_url} isLoading={isLoadingSimilar} />
         <span className="line-clamp-2 text-xs leading-snug font-medium break-words text-gray-900 dark:text-gray-100">
           {similar.title}
         </span>
