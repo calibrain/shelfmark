@@ -106,6 +106,10 @@ query GetListBooksById($id: Int!, $limit: Int!, $offset: Int!) {
                 headline
                 description
                 pages
+                audio_seconds
+                default_audio_edition {
+                    audio_seconds
+                }
                 rating
                 ratings_count
                 users_count
@@ -195,6 +199,10 @@ query GetCurrentUserBooksByStatus($statusId: Int!, $limit: Int!, $offset: Int!) 
                 headline
                 description
                 pages
+                audio_seconds
+                default_audio_edition {
+                    audio_seconds
+                }
                 rating
                 ratings_count
                 users_count
@@ -392,6 +400,10 @@ query GetSeriesBooks($seriesId: Int!) {
                 headline
                 description
                 pages
+                audio_seconds
+                default_audio_edition {
+                    audio_seconds
+                }
                 rating
                 ratings_count
                 users_count
@@ -449,6 +461,10 @@ query GetAuthorBooks($authorId: Int!, $limit: Int!, $offset: Int!) {
                 headline
                 description
                 pages
+                audio_seconds
+                default_audio_edition {
+                    audio_seconds
+                }
                 rating
                 ratings_count
                 users_count
@@ -2691,6 +2707,21 @@ class HardcoverProvider(MetadataProvider):
                         continue
                 candidates.append((item, _matched_alternative_title(hit, item)))
 
+            audio_ids: set[int] = set()
+            for item, _matched_title in candidates:
+                if not item.get("has_audiobook") or coerce_int(item.get("audio_seconds"), 0) > 0:
+                    continue
+                book_id = coerce_int(item.get("id"), 0)
+                if book_id > 0:
+                    audio_ids.add(book_id)
+            if audio_ids:
+                audio_seconds_by_id = self._fetch_search_audio_seconds(sorted(audio_ids))
+                for item, _matched_title in candidates:
+                    book_id = coerce_int(item.get("id"), 0)
+                    audio_seconds = audio_seconds_by_id.get(book_id, 0)
+                    if audio_seconds > 0 and coerce_int(item.get("audio_seconds"), 0) <= 0:
+                        item["audio_seconds"] = audio_seconds
+
             books = []
             for item, matched_title in candidates:
                 book = self._parse_search_result(item, matched_title=matched_title)
@@ -2715,6 +2746,47 @@ class HardcoverProvider(MetadataProvider):
         except AttributeError, KeyError, TypeError, ValueError:
             logger.exception("Hardcover search error")
             return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+
+    def _fetch_search_audio_seconds(self, book_ids: list[int]) -> dict[int, int]:
+        """Batch-fetch audiobook lengths for search hits that advertise an audiobook."""
+        if not book_ids:
+            return {}
+        graphql_query = """
+        query SearchAudioSeconds($ids: [Int!]!) {
+            books(where: {id: {_in: $ids}}, limit: 100) {
+                id
+                audio_seconds
+                default_audio_edition {
+                    audio_seconds
+                }
+            }
+        }
+        """
+        try:
+            result = self._execute_query(graphql_query, {"ids": book_ids})
+        except Exception:
+            logger.exception("Hardcover search audio length lookup failed")
+            return {}
+        if not isinstance(result, dict):
+            return {}
+        books = result.get("books")
+        if not isinstance(books, list):
+            return {}
+        audio_by_id: dict[int, int] = {}
+        for entry in books:
+            if not isinstance(entry, dict):
+                continue
+            book_id = coerce_int(entry.get("id"), 0)
+            if book_id <= 0:
+                continue
+            edition = entry.get("default_audio_edition")
+            edition_audio = (
+                coerce_int(edition.get("audio_seconds"), 0) if isinstance(edition, dict) else 0
+            )
+            audio_seconds = max(coerce_int(entry.get("audio_seconds"), 0), edition_audio)
+            if audio_seconds > 0:
+                audio_by_id[book_id] = audio_seconds
+        return audio_by_id
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="hardcover:book")
     def get_book(self, book_id: str) -> BookMetadata | None:
@@ -3025,6 +3097,10 @@ class HardcoverProvider(MetadataProvider):
                     headline
                     description
                     pages
+                    audio_seconds
+                    default_audio_edition {
+                        audio_seconds
+                    }
                     cached_image
                     cached_tags
                     contributions(where: {contribution: {_eq: "Author"}}) {

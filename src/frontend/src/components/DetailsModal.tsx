@@ -73,21 +73,129 @@ const formatPublicationDate = (value: string): string => {
   });
 };
 
-const computeVisibleChipCount = (
-  values: string[],
-  maxCount: number,
-  charBudget: number,
-): number => {
-  let count = 0;
-  let charCount = 0;
-  for (const value of values) {
-    if (count >= maxCount || (count > 0 && charCount + value.length > charBudget)) {
-      break;
+const detailSectionHeadingClass =
+  'text-[10px] font-semibold tracking-wider text-gray-500 uppercase sm:text-[11px] dark:text-gray-400';
+const chipClassName =
+  'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300';
+const chipToggleClassName =
+  'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400';
+
+const ExpandableChipRow = ({
+  label,
+  values,
+  expanded,
+  compactToggle = false,
+  onToggle,
+}: {
+  label: string;
+  values: string[];
+  expanded: boolean;
+  compactToggle?: boolean;
+  onToggle: () => void;
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const [visibleCount, setVisibleCount] = useState(values.length);
+  const [canToggle, setCanToggle] = useState(false);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const measure = measureRef.current;
+    if (!container || !measure) {
+      return undefined;
     }
-    charCount += value.length;
-    count += 1;
+    const compute = () => {
+      const available = container.clientWidth;
+      const heading = measure.querySelector<HTMLElement>('[data-chip-heading]');
+      const chips = Array.from(measure.querySelectorAll<HTMLElement>('[data-chip-item]'));
+      const toggle = measure.querySelector<HTMLElement>('[data-chip-toggle]');
+      if (!heading || !toggle || available <= 0 || chips.length === 0) {
+        return;
+      }
+      const gap = 6;
+      const headingWidth = heading.getBoundingClientRect().width;
+      const toggleWidth = toggle.getBoundingClientRect().width;
+      const chipWidths = chips.map((chip) => chip.getBoundingClientRect().width);
+      const totalWidth = headingWidth + chipWidths.reduce((total, width) => total + gap + width, 0);
+      if (totalWidth <= available) {
+        setCanToggle(false);
+        setVisibleCount(values.length);
+        return;
+      }
+      let used = headingWidth;
+      let count = 0;
+      for (const width of chipWidths) {
+        if (used + gap + width + gap + toggleWidth > available) {
+          break;
+        }
+        used += gap + width;
+        count += 1;
+      }
+      setCanToggle(true);
+      setVisibleCount(Math.max(1, count));
+    };
+    compute();
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new ResizeObserver(compute);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [values]);
+
+  const visibleValues = expanded ? values : values.slice(0, visibleCount);
+  const showToggle = expanded || canToggle;
+  let toggleLabel = 'Show more';
+  if (expanded) {
+    toggleLabel = 'Show less';
+  } else if (compactToggle) {
+    toggleLabel = `+${values.length - visibleValues.length}`;
   }
-  return Math.max(1, count);
+  const rowClass = `flex items-center gap-1.5 ${expanded ? 'flex-wrap' : 'flex-nowrap'}`;
+  const content = (
+    <>
+      <span className={`${detailSectionHeadingClass} shrink-0`}>{label}</span>
+      {visibleValues.map((value) => (
+        <span key={value} className={chipClassName}>
+          {value}
+        </span>
+      ))}
+      {showToggle && <span className={chipToggleClassName}>{toggleLabel}</span>}
+    </>
+  );
+  return (
+    <div ref={containerRef} className="relative w-full">
+      <div
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute inset-x-0 top-0 flex flex-nowrap items-center gap-1.5"
+      >
+        <span data-chip-heading className={`${detailSectionHeadingClass} shrink-0`}>
+          {label}
+        </span>
+        {values.map((value) => (
+          <span key={value} data-chip-item className={chipClassName}>
+            {value}
+          </span>
+        ))}
+        <span data-chip-toggle className={chipToggleClassName}>
+          {compactToggle ? '+99' : 'Show more'}
+        </span>
+      </div>
+      {showToggle ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          className={`${rowClass} relative w-full p-0 text-left after:absolute after:-inset-y-2.5 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50`}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className={rowClass}>{content}</div>
+      )}
+    </div>
+  );
 };
 
 const DetailsCover = ({
@@ -665,8 +773,6 @@ export const DetailsModal = ({
     (book.provider ? book.provider.charAt(0).toUpperCase() + book.provider.slice(1) : '');
   const heroPosterWidth = isMobile ? '5.5rem' : '9rem';
   const heroPosterHeight = isMobile ? '8.25rem' : '13.5rem';
-  const detailSectionHeadingClass =
-    'text-[10px] font-semibold tracking-wider text-gray-500 uppercase sm:text-[11px] dark:text-gray-400';
   const infoLabelClass =
     'text-[10px] tracking-wide text-gray-500 uppercase sm:text-[11px] dark:text-gray-400';
   const infoValueClass = 'break-words text-gray-900 dark:text-gray-100';
@@ -695,13 +801,7 @@ export const DetailsModal = ({
           ).values(),
         )
       : [];
-  const visibleGenreCount = isMobile
-    ? computeVisibleChipCount(genreLabels, 3, 22)
-    : computeVisibleChipCount(genreLabels, 4, 36);
-  const visibleGenreLabels = genresExpanded ? genreLabels : genreLabels.slice(0, visibleGenreCount);
   const moodLabels = book.moods ?? [];
-  const visibleMoodCount = computeVisibleChipCount(moodLabels, 3, 28);
-  const visibleMoodLabels = moodsExpanded ? moodLabels : moodLabels.slice(0, visibleMoodCount);
   const ratingCounts = isMetadata && book.rating_counts?.length === 5 ? book.rating_counts : [];
   const ratingTotal = ratingCounts.reduce((sum, count) => sum + count, 0);
   const ratingMax = Math.max(...ratingCounts, 1);
@@ -783,64 +883,6 @@ export const DetailsModal = ({
     } finally {
       setSimilarLoadingId(null);
     }
-  };
-
-  const renderGenreChips = (mobileLayout: boolean) => {
-    const canToggle = genreLabels.length > visibleGenreCount;
-    let toggleLabel = 'Show more';
-    if (genresExpanded) {
-      toggleLabel = 'Show less';
-    } else if (mobileLayout) {
-      toggleLabel = `+${genreLabels.length - visibleGenreCount}`;
-    }
-    const chipClassName =
-      'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300';
-    const tileRow = (
-      <>
-        <span className={`${detailSectionHeadingClass} shrink-0`}>Genres</span>
-        {visibleGenreLabels.map((genre) => (
-          <span key={genre} className={chipClassName}>
-            {genre}
-          </span>
-        ))}
-        {canToggle && (
-          <span className="shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-            {toggleLabel}
-          </span>
-        )}
-      </>
-    );
-    if (mobileLayout && canToggle) {
-      return (
-        <button
-          type="button"
-          onClick={() => setGenresExpandedBookId((current) => (current === bookId ? null : bookId))}
-          aria-expanded={genresExpanded}
-          className={`flex w-full items-center gap-1.5 p-0 text-left focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
-            genresExpanded ? 'flex-wrap' : 'flex-nowrap'
-          }`}
-        >
-          {tileRow}
-        </button>
-      );
-    }
-    return (
-      <div className={`flex items-center gap-1.5 ${genresExpanded ? 'flex-wrap' : 'flex-nowrap'}`}>
-        {tileRow}
-        {!mobileLayout && canToggle && (
-          <button
-            type="button"
-            onClick={() =>
-              setGenresExpandedBookId((current) => (current === bookId ? null : bookId))
-            }
-            aria-expanded={genresExpanded}
-            className="release-link-control shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
-          >
-            {genresExpanded ? 'Show less' : 'Show more'}
-          </button>
-        )}
-      </div>
-    );
   };
 
   const renderSimilarCard = (similar: SimilarBook) => {
@@ -1078,41 +1120,40 @@ export const DetailsModal = ({
                       </div>
                     )}
                   </div>
-
-                  {!isMobile && genreLabels.length > 0 && renderGenreChips(false)}
+                  {!isMobile && genreLabels.length > 0 && (
+                    <ExpandableChipRow
+                      label="Genres"
+                      values={genreLabels}
+                      expanded={genresExpanded}
+                      onToggle={() =>
+                        setGenresExpandedBookId((current) => (current === bookId ? null : bookId))
+                      }
+                    />
+                  )}
                   {!isMobile && moodLabels.length > 0 && (
-                    <div
-                      className={`flex items-center gap-1.5 ${moodsExpanded ? 'flex-wrap' : 'flex-nowrap'}`}
-                    >
-                      <span className={detailSectionHeadingClass}>Moods</span>
-                      {visibleMoodLabels.map((mood) => (
-                        <span
-                          key={mood}
-                          className="shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300"
-                        >
-                          {mood}
-                        </span>
-                      ))}
-                      {moodLabels.length > visibleMoodCount && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMoodsExpandedBookId((current) =>
-                              current === bookId ? null : bookId,
-                            )
-                          }
-                          aria-expanded={moodsExpanded}
-                          className="release-link-control shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
-                        >
-                          {moodsExpanded ? 'Show less' : 'Show more'}
-                        </button>
-                      )}
-                    </div>
+                    <ExpandableChipRow
+                      label="Moods"
+                      values={moodLabels}
+                      expanded={moodsExpanded}
+                      onToggle={() =>
+                        setMoodsExpandedBookId((current) => (current === bookId ? null : bookId))
+                      }
+                    />
                   )}
                 </div>
               </section>
 
-              {isMobile && genreLabels.length > 0 && renderGenreChips(true)}
+              {isMobile && genreLabels.length > 0 && (
+                <ExpandableChipRow
+                  label="Genres"
+                  values={genreLabels}
+                  expanded={genresExpanded}
+                  compactToggle
+                  onToggle={() =>
+                    setGenresExpandedBookId((current) => (current === bookId ? null : bookId))
+                  }
+                />
+              )}
 
               <div
                 className={`grid gap-3 sm:gap-5 lg:gap-8 ${ratingTotal > 0 || showMoreInfo || showAvailabilitySection || showBookSourceLink ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(15rem,1fr)]' : 'lg:grid-cols-1'}`}
@@ -1317,9 +1358,9 @@ export const DetailsModal = ({
                   )}
                 </div>
 
-                <aside className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-(--border-muted) lg:pl-6">
+                <aside className="flex min-w-0 flex-col gap-3 sm:gap-5 lg:border-l lg:border-(--border-muted) lg:pl-6">
                   {ratingTotal > 0 && (
-                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5">
+                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 sm:px-4 sm:py-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                         <h4 className={detailSectionHeadingClass}>Ratings</h4>
                         <span className="text-[10px] text-gray-500 dark:text-gray-400">
@@ -1357,7 +1398,7 @@ export const DetailsModal = ({
                     </section>
                   )}
                   {showMoreInfo && (
-                    <section className="hidden min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 lg:block">
+                    <section className="hidden min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 sm:px-4 sm:py-3.5 lg:block">
                       <h4 className={detailSectionHeadingClass}>More info</h4>
                       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
                         {moreInfoRows.map((row) => (
@@ -1373,7 +1414,7 @@ export const DetailsModal = ({
                   )}
 
                   {showAvailabilitySection && (
-                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5">
+                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 sm:px-4 sm:py-3.5">
                       <h4 className={detailSectionHeadingClass}>Availability</h4>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                         <span className="font-medium text-emerald-700 dark:text-emerald-300">
@@ -1396,7 +1437,7 @@ export const DetailsModal = ({
                   )}
 
                   {showBookSourceLink && (
-                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5">
+                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 sm:px-4 sm:py-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <h4 className={detailSectionHeadingClass}>External</h4>
                         <a
