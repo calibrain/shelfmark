@@ -913,6 +913,25 @@ def _strip_parenthetical_suffix(title: str) -> str:
     return re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
 
 
+def _search_author_credits(item: dict) -> list[str] | None:
+    """Return None when the search hit has credits whose roles cannot be aligned."""
+    names = item.get("author_names") or []
+    roles = item.get("contribution_types") or []
+    if isinstance(names, str):
+        names = [names]
+    if not isinstance(names, list) or not isinstance(roles, list) or len(names) != len(roles):
+        return None
+    authors = []
+    for name, role in zip(names, roles, strict=True):
+        if not isinstance(role, str) or not role.strip():
+            return None
+        if role == "Author":
+            if not isinstance(name, str) or not name.strip():
+                return None
+            authors.append(" ".join(name.split()))
+    return authors
+
+
 def _simplify_author_for_search(author: str) -> str | None:
     """Return a looser author string for indexer searches.
 
@@ -2678,6 +2697,7 @@ class HardcoverProvider(MetadataProvider):
             )
             current_year = datetime.now(UTC).year
             books = []
+            unverified_credits = []
             for hit in hits:
                 item = _unwrap_hit_document(hit)
                 if item is None:
@@ -2693,6 +2713,10 @@ class HardcoverProvider(MetadataProvider):
                 )
                 if book:
                     books.append(book)
+                    if not book.authors and _search_author_credits(item) is None:
+                        unverified_credits.append(book)
+
+            self._fill_search_author_credits(unverified_credits)
 
             logger.info(
                 "Hardcover search '%s' (fields=%s) returned %s results",
@@ -2712,6 +2736,51 @@ class HardcoverProvider(MetadataProvider):
         except AttributeError, KeyError, TypeError, ValueError:
             logger.exception("Hardcover search error")
             return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+
+    def _fill_search_author_credits(self, books: list[BookMetadata]) -> None:
+        """Resolve ambiguous search hits with one author-only lookup for the page."""
+        ids = dict.fromkeys(coerce_int(book.provider_id, 0) for book in books)
+        ids.pop(0, None)
+        if not ids:
+            return
+
+        query = """
+        query SearchBookAuthors($ids: [Int!]!) {
+            books(where: {id: {_in: $ids}}) {
+                id
+                contributions(where: {contribution: {_eq: "Author"}}) {
+                    author { name }
+                }
+            }
+        }
+        """
+        result = self._execute_query(query, {"ids": list(ids)})
+        rows = result.get("books") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            return
+
+        authors_by_id: dict[int, list[str]] = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            book_id = coerce_int(row.get("id"), 0)
+            contributions = row.get("contributions")
+            if book_id not in ids or not isinstance(contributions, list):
+                continue
+            names = []
+            for contribution in contributions:
+                author = contribution.get("author") if isinstance(contribution, dict) else None
+                if isinstance(author, dict) and (
+                    name := normalize_optional_text(author.get("name"))
+                ):
+                    names.append(" ".join(name.split()))
+            if names:
+                authors_by_id[book_id] = list(dict.fromkeys(names))
+
+        for book in books:
+            if authors := authors_by_id.get(coerce_int(book.provider_id, 0)):
+                book.authors = authors
+                book.search_author = _simplify_author_for_search(authors[0])
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="hardcover:book")
     def get_book(self, book_id: str) -> BookMetadata | None:
@@ -3109,27 +3178,7 @@ class HardcoverProvider(MetadataProvider):
             if not book_id or not title:
                 return None
 
-            # Extract authors - use contribution_types to filter author_names if available
-            authors = []
-
-            author_names = item.get("author_names", [])
-            if isinstance(author_names, str):
-                author_names = [author_names]
-
-            contribution_types = item.get("contribution_types", [])
-
-            # If we have parallel arrays, filter to only "Author" contributions
-            if contribution_types and len(contribution_types) == len(author_names):
-                for name, contrib_type in zip(author_names, contribution_types, strict=True):
-                    if contrib_type == "Author":
-                        authors.append(name)
-            elif author_names:
-                # No contribution_types or length mismatch - use all names as fallback
-                authors = author_names
-
-            # Normalize whitespace in author names (some API data has multiple spaces)
-            authors = [" ".join(name.split()) for name in authors]
-
+            authors = _search_author_credits(item) or []
             search_author = _simplify_author_for_search(authors[0]) if authors else None
 
             cover_url = _extract_cover_url(item, "image")
