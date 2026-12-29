@@ -821,7 +821,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 logger.debug(
                     "Download client returned empty path for %s %s", client.name, download_id
                 )
-            return _CompletedPathResolution(None, message, retryable=False)
+            # SABnzbd calls a job completed a moment before it reports the folder, so ask again.
+            return _CompletedPathResolution(None, message, retryable=True)
 
         from shelfmark.core.path_mappings import (
             get_client_host_identifier,
