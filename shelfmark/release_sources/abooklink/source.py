@@ -37,6 +37,8 @@ logger = setup_logger(__name__)
 
 SOURCE_NAME = "abooklink"
 DEFAULT_LIMIT = 20
+# The catalogue API rejects q/title/author text longer than 120 characters.
+SEARCH_TEXT_MAX_LEN = 120
 # Detail lookups (format/narrator/size/cover) cost one free GET /books/{id} each.
 DETAIL_LOOKUP_LIMIT = 12
 # Raised when the release search budget runs out (search_deadline) mid-catalogue call.
@@ -162,7 +164,17 @@ def _build_search_params(plan: ReleaseSearchPlan, book: BookMetadata) -> list[di
     candidates: list[dict] = []
 
     def add(params: dict) -> None:
-        cleaned = {k: str(v).strip() for k, v in params.items() if str(v or "").strip()}
+        cleaned: dict[str, str] = {}
+        for key, value in params.items():
+            text = str(value or "").strip()
+            if len(text) > SEARCH_TEXT_MAX_LEN:
+                # Stay within abook.link's text-field limit and avoid cutting a word in half.
+                shortened = text[:SEARCH_TEXT_MAX_LEN].rstrip()
+                if " " in shortened:
+                    shortened = shortened.rsplit(" ", 1)[0].rstrip(" ,;:-")
+                text = shortened or text[:SEARCH_TEXT_MAX_LEN]
+            if text:
+                cleaned[key] = text
         if cleaned and cleaned not in candidates:
             candidates.append(cleaned)
 

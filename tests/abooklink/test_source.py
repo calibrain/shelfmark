@@ -348,6 +348,36 @@ class TestSearch:
         assert first_call.get("query") == "hail mary"
         assert "q" not in first_call
 
+    def test_long_manual_query_is_trimmed_to_api_limit(self, abook_config, fake_client):
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        book = _make_book()
+        plan = ReleaseSearchPlan(
+            languages=["en"],
+            isbn_candidates=[],
+            author="Andy Weir",
+            title_variants=[],
+            grouped_title_variants=[],
+            manual_query="Project Hail Mary " + "long narrator name " * 12,
+        )
+
+        releases = src.AbookLinkSource().search(book, plan, content_type="audiobook")
+
+        assert len(releases) == 1
+        query = fake_client.instances[0].search_calls[0]["query"]
+        assert len(query) <= src.SEARCH_TEXT_MAX_LEN
+        assert query == "Project Hail Mary " + "long narrator name " * 5 + "long"
+
+    def test_long_author_is_trimmed_to_api_limit(self, abook_config, fake_client):
+        fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
+        book = _make_book(authors=["Bram Stoker, " + "Long Narrator, " * 12])
+
+        releases = src.AbookLinkSource().search(book, _make_plan(book), content_type="audiobook")
+
+        assert len(releases) == 1
+        first_call = fake_client.instances[0].search_calls[0]
+        assert len(first_call["author"]) <= src.SEARCH_TEXT_MAX_LEN
+        assert first_call["author"].startswith("Bram Stoker,")
+
     def test_outside_a_deadline_no_cancel_flag_is_passed(self, abook_config, fake_client):
         fake_client.search_responses = [{"items": [SEARCH_ITEM]}]
         book = _make_book()
