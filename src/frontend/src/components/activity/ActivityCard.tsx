@@ -43,6 +43,7 @@ interface ActivityCardProps {
   onRequestRejectClose?: () => void;
   isSelected?: boolean;
   onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
+  canOpenBookDetails?: (provider: string) => boolean;
 }
 
 const BookFallback = () => (
@@ -554,6 +555,7 @@ export const ActivityCard = ({
   onRequestRejectClose,
   isSelected = false,
   onShowBookDetails,
+  canOpenBookDetails,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
   const { coverPreview, onCoverError } = useCoverPreview(item.preview);
@@ -563,6 +565,7 @@ export const ActivityCard = ({
   const titleLineRef = useRef<HTMLParagraphElement | null>(null);
   const [badgeOverflow, setBadgeOverflow] = useState<Record<string, boolean>>({});
   const [titleOverflow, setTitleOverflow] = useState(false);
+  const [isOpeningDetails, setIsOpeningDetails] = useState(false);
 
   useLayoutEffect(() => {
     const measureBadgeOverflow = () => {
@@ -770,7 +773,23 @@ export const ActivityCard = ({
 
   const detailsProvider = item.detailsProvider;
   const detailsProviderId = item.detailsProviderId;
-  const canOpenDetails = Boolean(onShowBookDetails && detailsProvider && detailsProviderId);
+  const canOpenDetails = Boolean(
+    onShowBookDetails &&
+    detailsProvider &&
+    detailsProviderId &&
+    (!canOpenBookDetails || canOpenBookDetails(detailsProvider)),
+  );
+  const handleOpenDetails = async () => {
+    if (!onShowBookDetails || !detailsProvider || !detailsProviderId || isOpeningDetails) {
+      return;
+    }
+    setIsOpeningDetails(true);
+    try {
+      await onShowBookDetails(detailsProvider, detailsProviderId);
+    } finally {
+      setIsOpeningDetails(false);
+    }
+  };
   const posterContent = coverPreview ? (
     <img
       src={coverPreview}
@@ -813,15 +832,27 @@ export const ActivityCard = ({
           <button
             type="button"
             onClick={() => {
-              if (onShowBookDetails && detailsProvider && detailsProviderId) {
-                void onShowBookDetails(detailsProvider, detailsProviderId);
-              }
+              void handleOpenDetails();
             }}
-            aria-label={`Book info for ${item.title}`}
-            title="Book info"
-            className="release-secondary-control h-18 w-12 shrink-0 overflow-hidden rounded-md border-0 bg-gray-200 p-0 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 dark:bg-gray-700"
+            disabled={isOpeningDetails}
+            aria-busy={isOpeningDetails}
+            aria-label={
+              isOpeningDetails
+                ? `Loading book info for ${item.title}`
+                : `Book info for ${item.title}`
+            }
+            title={isOpeningDetails ? 'Loading book info…' : 'Book info'}
+            className="release-secondary-control relative h-18 w-12 shrink-0 overflow-hidden rounded-md border-0 bg-gray-200 p-0 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-wait dark:bg-gray-700"
           >
             {posterContent}
+            {isOpeningDetails && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 flex items-center justify-center bg-gray-900/35"
+              >
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              </span>
+            )}
           </button>
         ) : (
           <div className="h-18 w-12 shrink-0 overflow-hidden rounded-md bg-gray-200 dark:bg-gray-700">

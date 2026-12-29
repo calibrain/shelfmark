@@ -1459,12 +1459,17 @@ function App() {
     setSelectedBook(null);
   }, []);
 
+  const canOpenMetadataBookDetails = useCallback(
+    (provider: string): boolean =>
+      metadataProviders.some(
+        (entry) => entry.name === provider && entry.enabled && entry.available,
+      ),
+    [metadataProviders],
+  );
+
   const handleActivityBookDetails = useCallback(
     async (provider: string, providerId: string): Promise<void> => {
-      const availableProvider = metadataProviders.some(
-        (entry) => entry.name === provider && entry.enabled && entry.available,
-      );
-      if (!availableProvider) {
+      if (!canOpenMetadataBookDetails(provider)) {
         showToast('Book info is unavailable for this activity item', 'error');
         return;
       }
@@ -1477,6 +1482,10 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
+        await preloadBookCover(fullBook.preview);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
         setSelectedBook(fullBook);
       } catch (error) {
         if (requestSeq !== similarBookRequestSeqRef.current) {
@@ -1486,7 +1495,7 @@ function App() {
         showToast('Failed to load book info', 'error');
       }
     },
-    [metadataProviders, showToast],
+    [canOpenMetadataBookDetails, showToast],
   );
 
   const submitRequests = useCallback(
@@ -3748,6 +3757,8 @@ function App() {
         }}
         onDownloadDismiss={handleDownloadDismiss}
         onShowBookDetails={handleActivityBookDetails}
+        canOpenBookDetails={canOpenMetadataBookDetails}
+        suppressEscape={Boolean(selectedBook)}
         requestItems={requestItems}
         dismissedItemKeys={dismissedActivityKeys}
         historyItems={historyItems}

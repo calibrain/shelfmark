@@ -561,6 +561,8 @@ export type DownloadReleasePayload = {
   seeders?: number;
   extra?: Record<string, unknown>;
   preview?: string; // Book cover from metadata provider
+  provider?: string; // Metadata provider, for Activity -> Book Info links
+  provider_id?: string;
   content_type?: string; // "ebook" or "audiobook" - for directory routing
   series_name?: string;
   series_position?: number;

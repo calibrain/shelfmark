@@ -165,7 +165,16 @@ const DetailsCover = ({
 
 const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean }) => {
   const [ratioState, setRatioState] = useState<{ src: string; ratio: number } | null>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   const ratio = src && ratioState?.src === src ? ratioState.ratio : null;
+
+  useLayoutEffect(() => {
+    const image = imageRef.current;
+    if (src && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
+      setRatioState({ src, ratio: image.naturalWidth / image.naturalHeight });
+    }
+  }, [src]);
+
   if (!src) {
     return (
       <div className="flex aspect-[2/3] w-full items-center justify-center rounded-md border border-(--border-muted) bg-(--panel-bg) p-1 text-center text-[9px] text-gray-500">
@@ -179,6 +188,7 @@ const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean
       style={{ aspectRatio: ratio ?? '2 / 3' }}
     >
       <img
+        ref={imageRef}
         src={src}
         alt=""
         loading="eager"

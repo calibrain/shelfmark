@@ -85,6 +85,8 @@ export const buildReleaseDataFromMetadataRelease = (
     seeders: release.seeders,
     extra: release.extra,
     preview: book.preview,
+    provider: book.provider,
+    provider_id: book.provider_id,
     content_type: contentType,
     series_name: book.series_name,
     series_position: book.series_position,
@@ -121,6 +123,8 @@ export const buildReleaseDataFromDirectBook = (book: Book) => {
     download_url: book.source_url,
     downloads,
     preview: book.preview,
+    provider: book.provider,
+    provider_id: book.provider_id,
     content_type: 'ebook' as const,
     // Browsing a source directly means the book record IS the release record.
     language: book.language,

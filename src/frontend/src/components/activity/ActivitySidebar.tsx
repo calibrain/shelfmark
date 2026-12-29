@@ -65,6 +65,8 @@ interface ActivitySidebarProps {
   onRetry?: (id: string) => void;
   onDownloadDismiss?: (bookId: string, linkedRequestId?: number) => void;
   onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
+  canOpenBookDetails?: (provider: string) => boolean;
+  suppressEscape?: boolean;
   requestItems: ActivityItem[];
   dismissedItemKeys?: string[];
   historyItems?: ActivityItem[];
@@ -118,6 +120,15 @@ const mergeRequestWithDownload = (
   requestItem: ActivityItem,
   downloadItem: ActivityItem,
 ): ActivityItem => {
+  const requestDetails =
+    requestItem.detailsProvider && requestItem.detailsProviderId
+      ? { provider: requestItem.detailsProvider, id: requestItem.detailsProviderId }
+      : null;
+  const downloadDetails =
+    downloadItem.detailsProvider && downloadItem.detailsProviderId
+      ? { provider: downloadItem.detailsProvider, id: downloadItem.detailsProviderId }
+      : null;
+  const details = requestDetails ?? downloadDetails;
   return {
     ...downloadItem,
     id: requestItem.id,
@@ -133,6 +144,8 @@ const mergeRequestWithDownload = (
     requestLevel: requestItem.requestLevel,
     requestNote: requestItem.requestNote,
     requestRecord: requestItem.requestRecord,
+    detailsProvider: details?.provider,
+    detailsProviderId: details?.id,
   };
 };
 
@@ -187,6 +200,8 @@ export const ActivitySidebar = ({
   onRetry,
   onDownloadDismiss,
   onShowBookDetails,
+  canOpenBookDetails,
+  suppressEscape = false,
   requestItems,
   dismissedItemKeys = EMPTY_KEYS,
   historyItems = EMPTY_ITEMS,
@@ -711,7 +726,7 @@ export const ActivitySidebar = ({
     clearSwipeTransform();
   };
 
-  useEscapeKey(isOpen && !isPinnedOpen, onClose);
+  useEscapeKey(isOpen && !isPinnedOpen && !suppressEscape, onClose);
 
   const resetCloseSwipe = () => {
     closeSwipeRef.current = null;
@@ -1424,6 +1439,7 @@ export const ActivitySidebar = ({
                     item={item}
                     isAdmin={isAdmin}
                     onShowBookDetails={onShowBookDetails}
+                    canOpenBookDetails={canOpenBookDetails}
                     onRequestReopen={onRequestReopen ? handleRejectedReopen : undefined}
                     onRequestSetHidden={setRejectedHidden}
                   />
@@ -1441,6 +1457,7 @@ export const ActivitySidebar = ({
                     item={item}
                     isAdmin={isAdmin}
                     onShowBookDetails={onShowBookDetails}
+                    canOpenBookDetails={canOpenBookDetails}
                     onRequestReopen={onRequestReopen}
                   />
                 ))}
@@ -1522,6 +1539,7 @@ export const ActivitySidebar = ({
                           item={item}
                           isAdmin={isAdmin}
                           onShowBookDetails={onShowBookDetails}
+                          canOpenBookDetails={canOpenBookDetails}
                           onDownloadCancel={onCancel}
                           onDownloadRetry={onRetry}
                           onDownloadDismiss={onDownloadDismiss}
