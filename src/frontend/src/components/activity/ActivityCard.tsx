@@ -5,9 +5,8 @@ import { useCoverPreview } from '../../hooks/useCoverPreview';
 import type { RequestRecord } from '../../types';
 import {
   buildLocalDownloadUrl,
-  isIosStandalone,
   shareDownloadedFile,
-  supportsFileShare,
+  shouldShareIosDownloads,
 } from '../../utils/iosStandaloneDownloads';
 import { Tooltip } from '../shared/Tooltip';
 import type { ActivityCardAction } from './activityCardModel';
@@ -810,7 +809,7 @@ export const ActivityCard = ({
   const downloadHref =
     canShowDownloadLink && item.downloadBookId ? buildLocalDownloadUrl(item.downloadBookId) : '';
   const handleDownloadClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (!isIosStandalone() || !supportsFileShare()) {
+    if (!shouldShareIosDownloads()) {
       return;
     }
     event.preventDefault();

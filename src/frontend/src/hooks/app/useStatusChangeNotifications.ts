@@ -3,9 +3,8 @@ import { useEffect, useEffectEvent, useRef } from 'react';
 import type { AppConfig, StatusData } from '../../types';
 import {
   buildLocalDownloadUrl,
-  isIosStandalone,
   shareDownloadedFile,
-  supportsFileShare,
+  shouldShareIosDownloads,
   triggerBrowserDownload,
 } from '../../utils/iosStandaloneDownloads';
 
@@ -72,7 +71,7 @@ export const useStatusChangeNotifications = ({
 
           if (book.download_path && canAutoDownloadContentType(book.content_type)) {
             const downloadUrl = buildLocalDownloadUrl(bookId);
-            if (isIosStandalone() && supportsFileShare()) {
+            if (shouldShareIosDownloads()) {
               void shareDownloadedFile(downloadUrl, book.title || 'download')
                 .then((result) => {
                   if (result === 'unsupported') {

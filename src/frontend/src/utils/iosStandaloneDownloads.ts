@@ -23,12 +23,27 @@ export function isIosStandalone(): boolean {
   );
 }
 
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const userAgent = navigator.userAgent ?? '';
+  const platform = navigator.platform ?? '';
+  return (
+    /iPad|iPhone|iPod/.test(userAgent) || (platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 export function supportsFileShare(): boolean {
   return (
     typeof navigator.share === 'function' &&
     typeof navigator.canShare === 'function' &&
     typeof File === 'function'
   );
+}
+
+export function shouldShareIosDownloads(): boolean {
+  return isIosDevice() && supportsFileShare();
 }
 
 function sanitizeFilename(name: string): string {
