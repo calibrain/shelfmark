@@ -6,6 +6,8 @@ import sys
 from threading import Event
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from shelfmark.core.models import DownloadTask
 from shelfmark.download.clients import DownloadState, DownloadStatus
 from shelfmark.download.clients.qbittorrent import _non_negative_int
@@ -61,6 +63,7 @@ def _poll(
     ticks = iter(clock)
     with (
         patch.object(ProwlarrHandler, "_poll_interval", return_value=0.0),
+        patch.object(cancel, "wait", side_effect=lambda timeout=None: cancel.is_set()),
         patch.object(ProwlarrHandler, "_no_seeders_wait_seconds", return_value=wait_minutes * 60.0),
         patch.object(ProwlarrHandler, "_min_seeders", return_value=min_seeders),
         patch.object(bh.time, "monotonic", side_effect=lambda: next(ticks)),
@@ -226,6 +229,26 @@ def test_no_seed_is_not_judged_when_the_minimum_is_zero() -> None:
 
 def test_it_gives_up_only_once_a_torrent_that_lost_its_seeds_stops_moving() -> None:
     statuses = [_status(50.0, seeders=1), _status(50.0, seeders=0), _status(50.0, seeders=0)]
-    events, _client, _result = _poll(statuses, [0.0, 100.0, 400.0], min_seeders=3)
+    # The first status makes progress and has a seed, so it does not start either clock.
+    events, client, _result = _poll(statuses, [100.0, 400.0], min_seeders=3)
 
+    assert events[-1] == ("error", "No seeders: 0 found, 3 needed, for 5 min (50% downloaded)")
+    client.remove.assert_called_once_with("hash", delete_files=True)
+
+
+@pytest.mark.parametrize("seeds", [0, 1])
+def test_client_outage_restarts_both_no_seeder_windows(seeds: int) -> None:
+    status = _status(seeders=seeds)
+    outage = DownloadStatus.error("Client unavailable", transport_unavailable=True)
+    events, client, _result = _poll(
+        [status, outage, status, status, status], [0.0, 301.0, 600.0, 601.0], min_seeders=2
+    )
+
+    assert _messages(events) == [
+        f"0% · {seeds} {'seed' if seeds == 1 else 'seeds'}, giving up in 5m",
+        "qbittorrent is unavailable. Retrying in 5s.",
+        f"0% · {seeds} {'seed' if seeds == 1 else 'seeds'}, giving up in 5m",
+        f"0% · {seeds} {'seed' if seeds == 1 else 'seeds'}, giving up in 1m",
+    ]
     assert events[-1][0] == "error"
+    client.remove.assert_called_once_with("hash", delete_files=True)

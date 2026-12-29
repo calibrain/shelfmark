@@ -1404,6 +1404,9 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     # on a dead torrent, remove a failed job) is the newer attempt's call now.
                     break
                 if status.transport_unavailable:
+                    # Seed counts are unknown until the client answers again.
+                    no_seeders_since = None
+                    zero_seeds_since = None
                     delay = next(transport_delays, None)
                     if delay is None:
                         status_callback(
