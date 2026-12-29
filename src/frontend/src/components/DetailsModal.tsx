@@ -1156,7 +1156,7 @@ export const DetailsModal = ({
               )}
 
               <div
-                className={`grid gap-3 sm:gap-5 lg:gap-8 ${ratingTotal > 0 || showMoreInfo || showAvailabilitySection || showBookSourceLink ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(15rem,1fr)]' : 'lg:grid-cols-1'}`}
+                className={`grid gap-3 sm:gap-5 lg:gap-6 ${ratingTotal > 0 || showMoreInfo || showAvailabilitySection || showBookSourceLink ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(15rem,1fr)]' : 'lg:grid-cols-1'}`}
               >
                 <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
                   {book.description && (
