@@ -1714,3 +1714,59 @@ class TestEbookMaxSize:
         releases = self._search(monkeypatch, [5 * self.MB, 4000 * self.MB], limit="lots")
 
         assert len(releases) == 2
+
+
+class _MixedProtocolClient(_MultiIndexerClient):
+    """Indexer 1 is usenet, 2 is a torrent tracker, 3 does not say."""
+
+    PROTOCOLS = {1: "usenet", 2: "torrent"}
+
+    def __init__(self):
+        super().__init__({1: [], 2: [], 3: []})
+        self.queries: list[tuple[int, str]] = []
+
+    def get_enabled_indexers_detailed(self, *, raise_on_error=False):
+        indexers = super().get_enabled_indexers_detailed(raise_on_error=raise_on_error)
+        return [{**idx, "protocol": self.PROTOCOLS.get(idx["id"])} for idx in indexers]
+
+    def torznab_search(self, *, indexer_id, query, **_):
+        self.queries.append((indexer_id, query))
+        return []
+
+
+class TestUsenetApostrophes:
+    """Usenet release names drop the apostrophe; torrent indexers keep real titles."""
+
+    def _queries(self, monkeypatch, title, *, manual_query=None, auto_expand=False):
+        import shelfmark.release_sources.prowlarr.source as prowlarr_source
+        from shelfmark.core.search_plan import build_release_search_plan
+
+        values = {"PROWLARR_INDEXERS": "", "PROWLARR_AUTO_EXPAND": auto_expand}
+        monkeypatch.setattr(
+            prowlarr_source.config, "get", lambda key, default=None: values.get(key, default)
+        )
+        client = _MixedProtocolClient()
+        source = ProwlarrSource()
+        monkeypatch.setattr(source, "_get_client", lambda: client)
+        book = BookMetadata(provider="hardcover", provider_id="123", title=title)
+        source.search(
+            book, build_release_search_plan(book, languages=["en"], manual_query=manual_query)
+        )
+        return client.queries
+
+    @pytest.mark.parametrize("title", ["Ender's Game", "Ender\u2019s Game"])
+    def test_only_usenet_indexers_are_searched_without_apostrophes(self, monkeypatch, title):
+        assert self._queries(monkeypatch, title) == [(1, "Enders Game"), (2, title), (3, title)]
+
+    def test_title_without_apostrophe_is_unchanged(self, monkeypatch):
+        assert self._queries(monkeypatch, "Dune") == [(1, "Dune"), (2, "Dune"), (3, "Dune")]
+
+    def test_auto_expand_keeps_the_usenet_query(self, monkeypatch):
+        queries = self._queries(monkeypatch, "Ender's Game", auto_expand=True)
+
+        assert queries == [(1, "Enders Game"), (2, "Ender's Game"), (3, "Ender's Game")] * 2
+
+    def test_manual_query_is_sent_as_typed(self, monkeypatch):
+        queries = self._queries(monkeypatch, "Dune", manual_query="Ender's Game")
+
+        assert {query for _, query in queries} == {"Ender's Game"}

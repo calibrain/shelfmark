@@ -2013,6 +2013,57 @@ def _tolkien(title, **overrides):
     return _book(**fields)
 
 
+class TestApostrophesInTitles:
+    """A usenet release name drops the apostrophe: "It's" is posted as "Its"."""
+
+    @pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+    @pytest.mark.parametrize(
+        ("title", "author", "release_title"),
+        [
+            (
+                "It's Hard to Be an Animal",
+                "Robert Isaacs",
+                "Robert Isaacs - Its Hard to Be an Animal (2026) (epub)",
+            ),
+            ("Ender's Game", "Orson Scott Card", "Orson Scott Card - Enders Game (epub)"),
+            ("Ender's Game", "Orson Scott Card", "Orson Scott Card - Ender's Game (epub)"),
+            # Enough words match either way; "Hitchhikers" must not read as another work.
+            (
+                "The Hitchhiker's Guide to the Galaxy Trilogy Five Parts One Volume",
+                "Douglas Adams",
+                "Douglas Adams - The Hitchhikers Guide to the Galaxy Trilogy Five Parts One "
+                "Volume (epub)",
+            ),
+        ],
+    )
+    def test_release_with_or_without_the_apostrophe_matches(
+        self, apostrophe, title, author, release_title
+    ):
+        book = _book(title=title.replace("'", apostrophe), authors=[author])
+        release = _release(title=release_title, format=None, protocol=ReleaseProtocol.NZB)
+
+        assert auto_download.strict_match(
+            release, book, content_type="ebook", ebook_formats={"epub"}
+        )
+
+    @pytest.mark.parametrize(
+        "release_title",
+        [
+            "Orson Scott Card - Enders Shadow (epub)",
+            "Orson Scott Card - Enders Game Alive (epub)",
+            "Orson Scott Card - Enders Game Summary (epub)",
+            "Someone Else - Enders Game (epub)",
+        ],
+    )
+    def test_another_work_is_still_rejected(self, release_title):
+        book = _book(title="Ender's Game", authors=["Orson Scott Card"])
+        release = _release(title=release_title, format=None, protocol=ReleaseProtocol.NZB)
+
+        assert not auto_download.strict_match(
+            release, book, content_type="ebook", ebook_formats={"epub"}
+        )
+
+
 class TestAccentedTitles:
     """A provider's accents and a release's need not agree: Húrin is Hurin."""
 

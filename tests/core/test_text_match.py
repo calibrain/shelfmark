@@ -83,6 +83,18 @@ def test_strip_alternate_title(title, expected):
     assert text_match.strip_alternate_title(title) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("It's Hard to Be an Animal", "Its Hard to Be an Animal"),
+        ("It\u2019s Hard to Be an Animal", "Its Hard to Be an Animal"),
+        ("Dune", "Dune"),
+    ],
+)
+def test_drop_apostrophes(text, expected):
+    assert text_match.drop_apostrophes(text) == expected
+
+
 def test_significant_tokens_drops_stopwords_and_single_letters_but_keeps_numbers():
     assert text_match.significant_tokens("The Way of Kings, Part A 2") == [
         "way",

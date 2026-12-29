@@ -50,6 +50,7 @@ from shelfmark.core.text_match import (
     PACKAGING_MARKERS,
     STOPWORDS,
     author_surname,
+    drop_apostrophes,
     extra_work_tokens,
     is_bundle_title,
     normalize_numerals,
@@ -464,6 +465,28 @@ def strict_match(
     )
 
 
+def _names_the_book(release: Release, book: BookMetadata) -> bool:
+    """Every strict-match rule on the release's name, for the book's titles as spelled."""
+    return (
+        _title_match(book, release.title or "")
+        and not _names_other_work(book, release.title)
+        and not _names_derivative(book, release.title)
+        and not is_bundle_title(release.title, book.search_title or book.title)
+        and not _listing_is_bundle(release, book)
+    )
+
+
+def _without_apostrophes(book: BookMetadata) -> BookMetadata:
+    """The book with its titles spelled the way usenet release names spell them."""
+    return replace(
+        book,
+        title=drop_apostrophes(book.title or ""),
+        search_title=drop_apostrophes(book.search_title or ""),
+        subtitle=drop_apostrophes(book.subtitle or ""),
+        series_name=drop_apostrophes(book.series_name or ""),
+    )
+
+
 def _matches_besides_author(
     release: Release,
     book: BookMetadata,
@@ -478,11 +501,7 @@ def _matches_besides_author(
     audio = audiobook_formats if audiobook_formats is not None else _audiobook_formats()
     ebook = ebook_formats if ebook_formats is not None else _ebook_formats()
     return (
-        _title_match(book, release.title or "")
-        and not _names_other_work(book, release.title)
-        and not _names_derivative(book, release.title)
-        and not is_bundle_title(release.title, book.search_title or book.title)
-        and not _listing_is_bundle(release, book)
+        (_names_the_book(release, book) or _names_the_book(release, _without_apostrophes(book)))
         and _format_match(release, content_type, audio, ebook)
         and _seeders_ok(release, min_seeders)
         and _language_ok(release, languages)

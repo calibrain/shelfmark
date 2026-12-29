@@ -64,6 +64,14 @@ def fold(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).translate(_LETTER_FOLD)
 
 
+_APOSTROPHES = str.maketrans("", "", "'\u2019")
+
+
+def drop_apostrophes(text: str) -> str:
+    """Text the way a usenet release name spells it: "It's" is posted as "Its"."""
+    return text.translate(_APOSTROPHES)
+
+
 # Small numbers the way titles write them. "Part II", "Part Two" and "Part 2" name the
 # same part, and a shelf, a provider and a release rarely agree on which to use.
 _ROMAN = [

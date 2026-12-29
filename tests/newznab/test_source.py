@@ -683,3 +683,59 @@ def test_unselected_indexer_regular_results_do_not_skip_aliases(monkeypatch):
     results = source.search(book, plan)
     assert [result.title for result in results] == ["Wanted.epub"]
     assert calls == ["Dune", "Dune alternate"]
+
+
+class TestApostrophes:
+    """Usenet release names drop the apostrophe: "It's" is posted as "Its"."""
+
+    def _queries(self, monkeypatch, book, *, manual_query=None, results=(), auto_expand=False):
+        import shelfmark.release_sources.newznab.source as mod
+
+        client = MagicMock()
+        client.search.return_value = list(results)
+        monkeypatch.setattr(
+            mod.config,
+            "get",
+            lambda key, default=None: auto_expand if key == "NEWZNAB_AUTO_EXPAND" else default,
+        )
+        src = NewznabSource()
+        monkeypatch.setattr(src, "_get_client", lambda: client)
+        releases = src.search(book, _make_plan(book, manual_query=manual_query))
+        return [call.kwargs["query"] for call in client.search.call_args_list], releases
+
+    @pytest.mark.parametrize(
+        ("title", "query"),
+        [
+            ("It's Hard to Be an Animal", "Its Hard to Be an Animal"),
+            ("It\u2019s Hard to Be an Animal", "Its Hard to Be an Animal"),
+            ("Dune", "Dune"),
+        ],
+    )
+    def test_title_is_searched_once_without_apostrophes(self, monkeypatch, title, query):
+        name = "Robert.Isaacs.Its.Hard.to.Be.an.Animal.2026.RETAiL.EPUB.eBook-GRP"
+
+        queries, releases = self._queries(
+            monkeypatch, _make_book(title=title), results=[_make_result(title=name)]
+        )
+
+        assert queries == [query]
+        assert [r.title for r in releases] == [name]
+
+    def test_auto_expand_retries_the_same_query(self, monkeypatch):
+        queries, _ = self._queries(monkeypatch, _make_book(title="Ender's Game"), auto_expand=True)
+
+        assert queries == ["Enders Game", "Enders Game"]
+
+    def test_titles_that_differ_only_by_apostrophe_are_searched_once(self, monkeypatch):
+        book = _make_book(
+            title="Ender's Game", edition_titles={"ebook": {"en": ["Enders Game", "Ender Wiggin"]}}
+        )
+
+        queries, _ = self._queries(monkeypatch, book)
+
+        assert queries == ["Enders Game", "Ender Wiggin"]
+
+    def test_manual_query_is_sent_as_typed(self, monkeypatch):
+        queries, _ = self._queries(monkeypatch, _make_book(), manual_query="Ender's Game")
+
+        assert queries == ["Ender's Game"]

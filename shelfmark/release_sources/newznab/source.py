@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.text_match import drop_apostrophes
 from shelfmark.core.utils import normalize_http_url
 from shelfmark.release_sources import (
     ColumnAlign,
@@ -379,6 +380,16 @@ class NewznabSource(ReleaseSource):
         ]
         if not required_queries and not edition_queries:
             required_queries = list(plan.isbn_candidates)
+
+        # Usenet release names leave apostrophes out, so a title is searched without them.
+        # A manual query is the user's own words and goes out untouched.
+        if not plan.manual_query:
+            required_queries = list(dict.fromkeys(map(drop_apostrophes, required_queries)))
+            edition_queries = [
+                query
+                for query in dict.fromkeys(map(drop_apostrophes, edition_queries))
+                if query not in required_queries
+            ]
 
         if not required_queries and not edition_queries:
             logger.warning("Newznab: no search query available")

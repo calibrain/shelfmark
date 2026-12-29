@@ -21,6 +21,7 @@ from shelfmark.core.languages import normalize_language
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_int, normalize_optional_text
 from shelfmark.core.search_plan import ReleaseSearchVariant
+from shelfmark.core.text_match import drop_apostrophes
 from shelfmark.core.utils import AUDIOBOOK_FORMATS as CORE_AUDIOBOOK_FORMATS
 from shelfmark.core.utils import normalize_http_url
 from shelfmark.release_sources import (
@@ -1216,6 +1217,11 @@ class ProwlarrSource(ReleaseSource):
                 if is_myanonamouse_indexer(indexer)
                 and (indexer_id := _coerce_indexer_id(indexer.get("id"))) is not None
             }
+            usenet_indexer_ids = {
+                _coerce_indexer_id(indexer.get("id"))
+                for indexer in enabled_indexers
+                if str(indexer.get("protocol") or "").lower() == "usenet"
+            }
             indexer_seed_settings = (
                 _fetch_indexer_seed_settings(client, indexer_ids)
                 if config.get("PROWLARR_USE_SEED_PREFERENCES", False)
@@ -1266,7 +1272,9 @@ class ProwlarrSource(ReleaseSource):
                 costs a release its position rather than its existence.
 
                 MyAnonamouse gets ``mam_query`` instead when one is given: the same
-                title without the series words MAM's own titles leave out.
+                title without the series words MAM's own titles leave out. Usenet indexers
+                get the title without apostrophes, which release names leave out, unless
+                the query is the user's own.
                 """
                 outcome = _IndexerSearchOutcome(results=[])
                 target_indexer_ids = self._get_search_indexer_ids(client, indexer_ids, cats)
@@ -1284,6 +1292,11 @@ class ProwlarrSource(ReleaseSource):
                         outcome.skipped += 1
                         unanswered_indexer_ids.add(indexer_id)
                         continue
+                    indexer_query = query
+                    if mam_query and indexer_id in mam_indexers:
+                        indexer_query = mam_query
+                    elif indexer_id in usenet_indexer_ids and not plan.manual_query:
+                        indexer_query = drop_apostrophes(query)
                     try:
                         # A fallback that runs out of budget keeps what it found, and its
                         # requests may only use what is left of the budget.
@@ -1298,7 +1311,7 @@ class ProwlarrSource(ReleaseSource):
                         outcome.attempted += 1
                         raw = torznab_search(
                             indexer_id=indexer_id,
-                            query=mam_query if mam_query and indexer_id in mam_indexers else query,
+                            query=indexer_query,
                             categories=cats,
                             search_type="book",
                         )
