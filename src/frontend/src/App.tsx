@@ -35,6 +35,7 @@ import { useActivity } from './hooks/useActivity';
 import { useAuth } from './hooks/useAuth';
 import { useBackButtonHandler } from './hooks/useBackButton';
 import { useDownloadTracking } from './hooks/useDownloadTracking';
+import { useIosStandaloneViewport } from './hooks/useIosStandaloneViewport';
 import { useLatestCallback } from './hooks/useLatestCallback';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useDependencyEffect, useMountEffect } from './hooks/useMountEffect';
@@ -296,6 +297,7 @@ function App() {
   const location = useLocation();
   const { toasts, showToast, removeToast } = useToast();
   const { socket } = useSocket();
+  useIosStandaloneViewport();
 
   // Realtime status with WebSocket and polling fallback
   // Socket connection is managed by SocketProvider in main.tsx

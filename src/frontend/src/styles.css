@@ -396,6 +396,19 @@
     background-color: var(--background-color);
   }
 
+  /* iOS Home Screen apps launch short by the status-bar height when the root matches
+     the small viewport. The large viewport (100vh) makes WebKit grow the installed app
+     to full screen. The class is set before paint from navigator.standalone as well as
+     display-mode, since iOS does not always report display-mode without a manifest. */
+  html.ios-standalone {
+    height: 100vh;
+  }
+
+  html.ios-standalone body,
+  html.ios-standalone #root {
+    min-height: 100vh;
+  }
+
   main {
     flex: 1;
     background: var(--background-color);

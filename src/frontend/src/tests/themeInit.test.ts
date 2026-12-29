@@ -11,11 +11,16 @@ interface ThemeInitResult {
   attributes: Record<string, string>;
   colorScheme: string;
   preload: boolean;
+  standalone: boolean;
   metaThemeColor: string | null;
   styleText: string | null;
 }
 
-function runThemeInit(options: { theme?: string; prefersDark?: boolean }): ThemeInitResult {
+function runThemeInit(options: {
+  theme?: string;
+  prefersDark?: boolean;
+  standalone?: boolean;
+}): ThemeInitResult {
   const attributes: Record<string, string> = {};
   const classes = new Set<string>();
   const style: Record<string, string> = {};
@@ -66,6 +71,7 @@ function runThemeInit(options: { theme?: string; prefersDark?: boolean }): Theme
     localStorage: localStorageMock,
     window: {
       matchMedia: () => ({ matches: Boolean(options.prefersDark) }),
+      navigator: { standalone: options.standalone === true },
     },
   });
 
@@ -73,6 +79,7 @@ function runThemeInit(options: { theme?: string; prefersDark?: boolean }): Theme
     attributes,
     colorScheme: typeof style.colorScheme === 'string' ? style.colorScheme : '',
     preload: classes.has('preload'),
+    standalone: classes.has('ios-standalone'),
     metaThemeColor: meta.content,
     styleText: injectedStyles[0]?.textContent ?? null,
   };
@@ -127,5 +134,15 @@ describe('theme-init pre-paint script', () => {
     const result = runThemeInit({ theme: 'neon', prefersDark: true });
     expect(result.attributes).toEqual({ 'data-theme': 'dark' });
     expect(result.metaThemeColor).toBe('#121212');
+  });
+
+  it('marks iOS Home Screen standalone launches before paint', () => {
+    const result = runThemeInit({ standalone: true });
+    expect(result.standalone).toBe(true);
+  });
+
+  it('does not mark regular browser tabs as standalone', () => {
+    const result = runThemeInit({});
+    expect(result.standalone).toBe(false);
   });
 });

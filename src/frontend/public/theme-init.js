@@ -42,5 +42,13 @@
   s.textContent = 'html,body,#root{background:' + colors.bg + ';color:' + colors.fg + '}';
   document.head.appendChild(s);
 
+  var isStandalone =
+    (window.navigator && window.navigator.standalone === true) ||
+    (window.matchMedia &&
+      window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches);
+  if (isStandalone) {
+    document.documentElement.classList.add('ios-standalone');
+  }
+
   document.documentElement.classList.add('preload');
 })();
