@@ -1,3 +1,4 @@
+import { isIosStandalone } from '../utils/iosStandaloneDownloads';
 import { useMountEffect } from './useMountEffect';
 
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
@@ -5,13 +6,6 @@ const SCROLLABLE_SELECTOR =
   '[data-app-scroll-container], [class*="overflow-y-auto"], [class*="overflow-auto"], [class*="overflow-y-scroll"]';
 const STUCK_GAP_PX = 4;
 const HEAL_DELAY_MS = 160;
-
-function isStandaloneWebApp(): boolean {
-  return (
-    document.documentElement.classList.contains('ios-standalone') ||
-    window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches
-  );
-}
 
 function currentViewportHeight(): number {
   const visualHeight = window.visualViewport?.height;
@@ -34,7 +28,7 @@ function measuredHeight(): number {
  */
 export function useIosStandaloneViewport(): void {
   useMountEffect(() => {
-    if (typeof window === 'undefined' || !isStandaloneWebApp()) {
+    if (typeof window === 'undefined' || !isIosStandalone()) {
       return undefined;
     }
 

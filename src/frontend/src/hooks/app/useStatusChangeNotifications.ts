@@ -1,7 +1,13 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 
 import type { AppConfig, StatusData } from '../../types';
-import { withBasePath } from '../../utils/basePath';
+import {
+  buildLocalDownloadUrl,
+  isIosStandalone,
+  shareDownloadedFile,
+  supportsFileShare,
+  triggerBrowserDownload,
+} from '../../utils/iosStandaloneDownloads';
 
 interface UseStatusChangeNotificationsOptions {
   currentStatus: StatusData;
@@ -65,12 +71,18 @@ export const useStatusChangeNotifications = ({
           showToast(`${book.title || 'Book'} completed`, 'success');
 
           if (book.download_path && canAutoDownloadContentType(book.content_type)) {
-            const link = document.createElement('a');
-            link.href = withBasePath(`/api/localdownload?id=${encodeURIComponent(bookId)}`);
-            link.download = '';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const downloadUrl = buildLocalDownloadUrl(bookId);
+            if (isIosStandalone() && supportsFileShare()) {
+              void shareDownloadedFile(downloadUrl, book.title || 'download')
+                .then((result) => {
+                  if (result === 'unsupported') {
+                    triggerBrowserDownload(downloadUrl);
+                  }
+                })
+                .catch(() => undefined);
+            } else {
+              triggerBrowserDownload(downloadUrl);
+            }
           }
 
           Object.entries(bookToReleaseMap).forEach(([metadataBookId, releaseIds]) => {

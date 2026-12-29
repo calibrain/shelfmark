@@ -1,9 +1,14 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useCoverPreview } from '../../hooks/useCoverPreview';
 import type { RequestRecord } from '../../types';
-import { withBasePath } from '../../utils/basePath';
+import {
+  buildLocalDownloadUrl,
+  isIosStandalone,
+  shareDownloadedFile,
+  supportsFileShare,
+} from '../../utils/iosStandaloneDownloads';
 import { Tooltip } from '../shared/Tooltip';
 import type { ActivityCardAction } from './activityCardModel';
 import { buildActivityCardModel } from './activityCardModel';
@@ -566,6 +571,7 @@ export const ActivityCard = ({
   const [badgeOverflow, setBadgeOverflow] = useState<Record<string, boolean>>({});
   const [titleOverflow, setTitleOverflow] = useState(false);
   const [isOpeningDetails, setIsOpeningDetails] = useState(false);
+  const [isPreparingDownload, setIsPreparingDownload] = useState(false);
 
   useLayoutEffect(() => {
     const measureBadgeOverflow = () => {
@@ -801,12 +807,37 @@ export const ActivityCard = ({
     <BookFallback />
   );
 
+  const downloadHref =
+    canShowDownloadLink && item.downloadBookId ? buildLocalDownloadUrl(item.downloadBookId) : '';
+  const handleDownloadClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (!isIosStandalone() || !supportsFileShare()) {
+      return;
+    }
+    event.preventDefault();
+    if (isPreparingDownload) {
+      return;
+    }
+    const href = event.currentTarget.href;
+    setIsPreparingDownload(true);
+    void shareDownloadedFile(href, item.title)
+      .then((result) => {
+        if (result === 'unsupported') {
+          window.location.assign(href);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        setIsPreparingDownload(false);
+      });
+  };
   const titleNode =
     canShowDownloadLink && item.downloadBookId ? (
       <Tooltip content="Download file" position="top" delay={0}>
         <a
-          href={withBasePath(`/api/localdownload?id=${encodeURIComponent(item.downloadBookId)}`)}
-          className="press-link text-sky-600 dark:text-sky-400"
+          href={downloadHref}
+          onClick={handleDownloadClick}
+          aria-busy={isPreparingDownload ? true : undefined}
+          className={`press-link text-sky-600 dark:text-sky-400${isPreparingDownload ? ' opacity-60' : ''}`}
         >
           {item.title}
         </a>
