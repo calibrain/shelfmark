@@ -572,6 +572,7 @@ function App() {
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const similarBookRequestSeqRef = useRef(0);
+  const activityDetailsOriginRef = useRef(false);
   const [detailsStack, setDetailsStack] = useState<Book[]>([]);
   const [detailsDirection, setDetailsDirection] = useState<'forward' | 'back' | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
@@ -1214,6 +1215,7 @@ function App() {
 
   // Show book details
   const handleShowDetails = async (id: string): Promise<void> => {
+    activityDetailsOriginRef.current = false;
     const requestSeq = similarBookRequestSeqRef.current + 1;
     similarBookRequestSeqRef.current = requestSeq;
     setDetailsStack([]);
@@ -1316,6 +1318,7 @@ function App() {
   }, [detailsStack]);
 
   const handleDetailsClose = useCallback(() => {
+    activityDetailsOriginRef.current = false;
     similarBookRequestSeqRef.current += 1;
     setDetailsStack([]);
     setDetailsDirection(null);
@@ -1336,6 +1339,7 @@ function App() {
         showToast('Book info is unavailable for this activity item', 'error');
         return;
       }
+      activityDetailsOriginRef.current = false;
       const requestSeq = similarBookRequestSeqRef.current + 1;
       similarBookRequestSeqRef.current = requestSeq;
       setDetailsStack([]);
@@ -1349,6 +1353,7 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
+        activityDetailsOriginRef.current = true;
         setSelectedBook(fullBook);
       } catch (error) {
         if (requestSeq !== similarBookRequestSeqRef.current) {
@@ -3123,6 +3128,11 @@ function App() {
         return;
       }
 
+      if (activityDetailsOriginRef.current) {
+        activityDetailsOriginRef.current = false;
+        setDownloadsSidebarOpen(false);
+      }
+
       // Clear UI state, keeping the user's typed query so the Series field still shows it
       // and the matches list can offer other series to switch to.
       setDetailsStack([]);
@@ -3549,6 +3559,7 @@ function App() {
               showReleaseSourceLinks={config?.show_release_source_links !== false}
               onShowToast={showToast}
               onOpenDetails={(book) => {
+                activityDetailsOriginRef.current = false;
                 similarBookRequestSeqRef.current += 1;
                 setDetailsStack([]);
                 setDetailsDirection(null);
