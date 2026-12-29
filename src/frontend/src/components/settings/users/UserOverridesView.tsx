@@ -39,7 +39,7 @@ export const UserOverridesView = ({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 rounded-xl border border-(--border-muted) bg-(--bg) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+          className="inline-flex items-center gap-2 rounded-xl border border-(--border-muted) bg-(--bg) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
         >
           <svg
             className="h-4 w-4"

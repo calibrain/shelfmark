@@ -1,5 +1,5 @@
 export const SETTINGS_PRIMARY_BUTTON_CLASS =
-  'h-12 w-full rounded-xl bg-sky-700 text-[15px] font-semibold text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50';
+  'h-12 w-full rounded-xl bg-sky-700 text-[15px] font-semibold text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50';
 
 interface SettingsSaveBarProps {
   onSave: () => void | Promise<void>;

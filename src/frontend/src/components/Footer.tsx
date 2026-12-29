@@ -24,7 +24,7 @@ export const Footer = ({ buildVersion, releaseVersion, debug }: FooterProps) => 
           href="https://github.com/calibrain/shelfmark"
           target="_blank"
           rel="noopener noreferrer"
-          className="text-sm font-medium opacity-70 transition-opacity hover:opacity-100"
+          className="text-sm font-medium opacity-70 transition-opacity press-opacity"
         >
           Shelfmark
         </a>

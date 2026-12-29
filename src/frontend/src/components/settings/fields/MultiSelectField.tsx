@@ -305,7 +305,7 @@ const MultiSelectPillsField = ({
                 className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-none disabled:cursor-not-allowed disabled:opacity-60 ${
                   isSelected
                     ? 'border-sky-700 bg-sky-700 text-white'
-                    : 'border-(--border-muted) bg-transparent hover:bg-(--hover-surface)'
+                    : 'border-(--border-muted) bg-transparent press-hover-surface'
                 }`}
               >
                 {opt.label}
@@ -330,7 +330,7 @@ const MultiSelectPillsField = ({
         <button
           type="button"
           onClick={() => setIsExpanded(!isExpanded)}
-          className="mt-2 flex items-center gap-1 text-sm text-sky-600 transition-colors hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+          className="mt-2 flex items-center gap-1 text-sm text-sky-600 transition-colors press-sky-text dark:text-sky-400"
         >
           {isExpanded ? (
             <>

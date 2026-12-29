@@ -4,6 +4,7 @@ import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { getMetadataBookInfo } from '../services/api';
 import type { CreateRequestPayload } from '../types';
@@ -115,9 +116,10 @@ function RequestConfirmationModalSession({
 
   useBodyScrollLock(Boolean(payload));
   useEscapeKey(Boolean(payload), handleClose);
-  // The note is the only text box, so the cursor starts there when notes are allowed.
+  // Focus the note on desktop, but keep phones/tablets from popping the keyboard on open.
+  const isTouchOrCompact = useMediaQuery('(hover: none), (max-width: 767px)');
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  const dialogFocus = useDialogFocus(noteRef);
+  const dialogFocus = useDialogFocus(isTouchOrCompact ? undefined : noteRef);
 
   const basePreview = useMemo(() => {
     return payload ? buildRequestConfirmationPreview(payload) : null;
@@ -206,7 +208,7 @@ function RequestConfirmationModalSession({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
       <button
         type="button"
         className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
@@ -230,7 +232,7 @@ function RequestConfirmationModalSession({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="release-icon-control inline-flex h-11 w-11 items-center justify-center rounded-xl text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:w-9"
             aria-label="Close request confirmation"
             disabled={isSubmitting}
           >
@@ -338,7 +340,7 @@ function RequestConfirmationModalSession({
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="release-secondary-control min-h-11 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-10"
           >
             Cancel
           </button>
@@ -348,7 +350,7 @@ function RequestConfirmationModalSession({
               void submit();
             }}
             disabled={confirmDisabled}
-            className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60"
+            className="release-sky-primary-control inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-10"
           >
             {isSubmitting ? (
               <>

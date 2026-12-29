@@ -46,9 +46,9 @@ export const ActionButton = ({ field, onAction, disabled }: ActionButtonProps) =
 
   const styleClasses = {
     default:
-      'bg-(--bg-soft) border border-(--border-muted) text-(--text) enabled:hover:border-sky-500/50 enabled:hover:bg-(--hover-action)',
-    primary: 'bg-sky-700 text-white enabled:hover:bg-sky-800',
-    danger: 'bg-red-700 text-white enabled:hover:bg-red-800',
+      'bg-(--bg-soft) border border-(--border-muted) text-(--text) press-hover-action press-hover-border',
+    primary: 'bg-sky-700 text-white press-primary-sky',
+    danger: 'bg-red-700 text-white press-primary-red-deep',
   };
 
   return (

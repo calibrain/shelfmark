@@ -43,6 +43,7 @@ from shelfmark.metadata_providers import (
     SearchField,
     SearchResult,
     SearchType,
+    SimilarBook,
     SortOrder,
     TextSearchField,
     register_provider,
@@ -2677,7 +2678,7 @@ class HardcoverProvider(MetadataProvider):
                 default=False,
             )
             current_year = datetime.now(UTC).year
-            books = []
+            candidates: list[tuple[dict[str, Any], str | None]] = []
             for hit in hits:
                 item = _unwrap_hit_document(hit)
                 if item is None:
@@ -2688,9 +2689,11 @@ class HardcoverProvider(MetadataProvider):
                     release_year = item.get("release_year")
                     if release_year is not None and release_year > current_year:
                         continue
-                book = self._parse_search_result(
-                    item, matched_title=_matched_alternative_title(hit, item)
-                )
+                candidates.append((item, _matched_alternative_title(hit, item)))
+
+            books = []
+            for item, matched_title in candidates:
+                book = self._parse_search_result(item, matched_title=matched_title)
                 if book:
                     books.append(book)
 
@@ -2736,6 +2739,14 @@ class HardcoverProvider(MetadataProvider):
                 headline
                 description
                 pages
+                audio_seconds
+                rating
+                ratings_count
+                users_count
+                ratings_distribution
+                editions_count
+                literary_type_id
+                cached_similar_book_ids
                 cached_image
                 cached_tags
                 cached_contributors
@@ -2747,6 +2758,28 @@ class HardcoverProvider(MetadataProvider):
                 default_physical_edition {
                     isbn_10
                     isbn_13
+                    pages
+                    publisher {
+                        name
+                    }
+                    language {
+                        language
+                    }
+                }
+                default_ebook_edition {
+                    pages
+                    publisher {
+                        name
+                    }
+                    language {
+                        language
+                    }
+                }
+                default_audio_edition {
+                    audio_seconds
+                    language {
+                        language
+                    }
                 }
                 featured_book_series {
                     position
@@ -2803,6 +2836,10 @@ class HardcoverProvider(MetadataProvider):
                 return None
 
             book = books[0]
+            if isinstance(book, dict):
+                similar_ids = book.get("cached_similar_book_ids") or []
+                if isinstance(similar_ids, list):
+                    book = {**book, "_similar_books": self._fetch_similar_books(similar_ids)}
             if isinstance(book, dict) and isinstance(book.get("release_editions"), list):
                 book = {
                     **book,
@@ -2822,6 +2859,86 @@ class HardcoverProvider(MetadataProvider):
         except AttributeError, KeyError, TypeError:
             logger.exception("Hardcover get_book error")
             return None
+
+    def _fetch_similar_books(self, raw_ids: list[Any], limit: int = 8) -> list[SimilarBook]:
+        """Fetch minimal records for Hardcover's cached similar-book ids."""
+        ids: list[int] = []
+        for raw_id in raw_ids:
+            parsed = coerce_int(raw_id, 0)
+            if parsed > 0 and parsed not in ids:
+                ids.append(parsed)
+            if len(ids) >= limit:
+                break
+        if not ids:
+            return []
+        query = """
+        query SimilarBooks($ids: [Int!]!) {
+            books(where: {id: {_in: $ids}}, limit: 50) {
+                id
+                title
+                slug
+                release_date
+                cached_image
+                cached_contributors
+                contributions(where: {contribution: {_eq: "Author"}}) {
+                    author {
+                        name
+                    }
+                }
+            }
+        }
+        """
+        try:
+            result = self._execute_query(query, {"ids": ids})
+        except Exception:
+            logger.debug("Hardcover similar-books lookup failed", exc_info=True)
+            return []
+        if not isinstance(result, dict):
+            return []
+        rows = result.get("books")
+        if not isinstance(rows, list):
+            return []
+        by_id: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            if isinstance(row, dict):
+                row_id = coerce_int(row.get("id"), 0)
+                if row_id > 0:
+                    by_id[row_id] = row
+        similar: list[SimilarBook] = []
+        for wanted_id in ids:
+            row = by_id.get(wanted_id)
+            if not row:
+                continue
+            title = str(row.get("title") or "").strip()
+            if not title:
+                continue
+            authors: list[str] = []
+            for contribution in row.get("contributions") or []:
+                if isinstance(contribution, dict):
+                    author = contribution.get("author")
+                    if isinstance(author, dict) and author.get("name"):
+                        authors.append(str(author["name"]))
+            if not authors:
+                for contributor in row.get("cached_contributors") or []:
+                    if isinstance(contributor, dict):
+                        author = contributor.get("author")
+                        if isinstance(author, dict) and author.get("name"):
+                            authors.append(str(author["name"]))
+                        elif contributor.get("name"):
+                            authors.append(str(contributor["name"]))
+                    elif isinstance(contributor, str):
+                        authors.append(contributor)
+            similar.append(
+                SimilarBook(
+                    provider_id=str(wanted_id),
+                    title=title,
+                    authors=[" ".join(name.split()) for name in authors],
+                    cover_url=_extract_cover_url(row, "cached_image", "image"),
+                    publish_year=_extract_publish_year(row),
+                    source_url=_build_source_url(row.get("slug", "")),
+                )
+            )
+        return similar
 
     def _fetch_remaining_release_editions(
         self, book_id_int: int, initial_rows: list[Any]
@@ -3151,8 +3268,30 @@ class HardcoverProvider(MetadataProvider):
             # Readers (users who have this book)
             users_count = item.get("users_count")
             if users_count:
+                try:
+                    readers_value = f"{int(users_count):,}"
+                except TypeError, ValueError:
+                    readers_value = str(users_count)
                 display_fields.append(
-                    DisplayField(label="Readers", value=f"{users_count:,}", icon="users")
+                    DisplayField(label="Readers", value=readers_value, icon="users")
+                )
+
+            pages = coerce_int(item.get("pages"), 0)
+            if pages:
+                display_fields.append(DisplayField(label="Pages", value=f"{pages:,}", icon="book"))
+
+            audio_seconds = coerce_int(item.get("audio_seconds"), 0)
+            if audio_seconds > 0:
+                hours, remainder = divmod(audio_seconds, 3600)
+                minutes = remainder // 60
+                if hours and minutes:
+                    audio_value = f"{hours}h {minutes}m"
+                elif hours:
+                    audio_value = f"{hours}h"
+                else:
+                    audio_value = f"{max(minutes, 1)}m"
+                display_fields.append(
+                    DisplayField(label="Audiobook", value=audio_value, icon="clock")
                 )
 
             # Combine headline and description if both present
@@ -3233,13 +3372,55 @@ class HardcoverProvider(MetadataProvider):
         cover_url = _extract_cover_url(book, "cached_image", "image")
         publish_year = _extract_publish_year(book)
 
-        # Extract genres from cached_tags
+        # Extract genres from cached_tags. Hardcover returns a category map
+        # (Genre, Mood, Tag, ...) whose entries are tag objects sorted by votes.
+        raw_genres: list[str] = []
+        cached_tags = book.get("cached_tags")
+        if isinstance(cached_tags, dict):
+            for category in ("Genre", "Tag"):
+                for tag in cached_tags.get(category) or []:
+                    if isinstance(tag, dict) and tag.get("tag"):
+                        raw_genres.append(str(tag["tag"]))
+                    elif isinstance(tag, str):
+                        raw_genres.append(tag)
+                if raw_genres:
+                    break
+        elif isinstance(cached_tags, list):
+            for tag in cached_tags:
+                if isinstance(tag, dict) and tag.get("tag"):
+                    raw_genres.append(str(tag["tag"]))
+                elif isinstance(tag, str):
+                    raw_genres.append(tag)
+
         genres = []
-        for tag in book.get("cached_tags", []):
-            if isinstance(tag, dict) and tag.get("tag"):
-                genres.append(tag["tag"])
-            elif isinstance(tag, str):
-                genres.append(tag)
+        seen_genres: set[str] = set()
+        for raw_genre in raw_genres:
+            genre = " ".join(raw_genre.split())
+            normalized = genre.lower()
+            if not genre or normalized in seen_genres:
+                continue
+            # Drop compound duplicates whose parts are already covered.
+            parts = [part.strip().lower() for part in genre.split("&") if part.strip()]
+            if len(parts) > 1 and all(part in seen_genres for part in parts):
+                continue
+            seen_genres.add(normalized)
+            genres.append(genre)
+
+        moods: list[str] = []
+        if isinstance(cached_tags, dict):
+            seen_moods: set[str] = set()
+            for tag in cached_tags.get("Mood") or []:
+                if isinstance(tag, dict) and tag.get("tag"):
+                    mood = " ".join(str(tag["tag"]).split())
+                elif isinstance(tag, str):
+                    mood = " ".join(tag.split())
+                else:
+                    continue
+                normalized_mood = mood.lower()
+                if not mood or normalized_mood in seen_moods:
+                    continue
+                seen_moods.add(normalized_mood)
+                moods.append(mood)
 
         # Get ISBN from direct fields, default_physical_edition, or editions
         isbn_10 = book.get("isbn_10")
@@ -3261,6 +3442,38 @@ class HardcoverProvider(MetadataProvider):
                         isbn_13 = ed["isbn_13"]
                     if isbn_10 and isbn_13:
                         break
+
+        physical_edition = book.get("default_physical_edition")
+        physical_edition = physical_edition if isinstance(physical_edition, dict) else {}
+        ebook_edition = book.get("default_ebook_edition")
+        ebook_edition = ebook_edition if isinstance(ebook_edition, dict) else {}
+        audio_edition = book.get("default_audio_edition")
+        audio_edition = audio_edition if isinstance(audio_edition, dict) else {}
+
+        publisher = None
+        for edition in (physical_edition, ebook_edition):
+            publisher_data = edition.get("publisher")
+            if isinstance(publisher_data, dict) and publisher_data.get("name"):
+                publisher = str(publisher_data["name"]).strip() or None
+                if publisher:
+                    break
+
+        book_language = None
+        for edition in (physical_edition, ebook_edition, audio_edition):
+            language_data = edition.get("language")
+            if isinstance(language_data, dict) and language_data.get("language"):
+                book_language = str(language_data["language"]).strip() or None
+                if book_language:
+                    break
+
+        pages = coerce_int(book.get("pages"), 0)
+        if not pages:
+            pages = coerce_int(physical_edition.get("pages"), 0) or coerce_int(
+                ebook_edition.get("pages"), 0
+            )
+        audio_seconds = coerce_int(book.get("audio_seconds"), 0) or coerce_int(
+            audio_edition.get("audio_seconds"), 0
+        )
 
         source_url = _build_source_url(book.get("slug", ""))
 
@@ -3350,6 +3563,47 @@ class HardcoverProvider(MetadataProvider):
                 readers_value = str(users_count)
             display_fields.append(DisplayField(label="Readers", value=readers_value, icon="users"))
 
+        if pages:
+            display_fields.append(DisplayField(label="Pages", value=f"{pages:,}", icon="book"))
+
+        if audio_seconds > 0:
+            hours, remainder = divmod(audio_seconds, 3600)
+            minutes = remainder // 60
+            if hours and minutes:
+                audio_value = f"{hours}h {minutes}m"
+            elif hours:
+                audio_value = f"{hours}h"
+            else:
+                audio_value = f"{max(minutes, 1)}m"
+            display_fields.append(DisplayField(label="Audiobook", value=audio_value, icon="clock"))
+
+        raw_release_date = book.get("release_date")
+        publication_date = (
+            str(raw_release_date).strip() if isinstance(raw_release_date, str) else None
+        )
+        literary_type_id = coerce_int(book.get("literary_type_id"), 0)
+        literary_type = {1: "Fiction", 2: "Nonfiction"}.get(literary_type_id)
+        edition_count = coerce_int(book.get("editions_count"), 0) or None
+
+        rating_counts = [0, 0, 0, 0, 0]
+        raw_distribution = book.get("ratings_distribution")
+        if isinstance(raw_distribution, list):
+            for entry in raw_distribution:
+                if not isinstance(entry, dict):
+                    continue
+                rating_value = entry.get("rating")
+                count_value = coerce_int(entry.get("count"), 0)
+                if rating_value is None or count_value <= 0:
+                    continue
+                try:
+                    normalized_rating = float(rating_value)
+                except TypeError, ValueError:
+                    continue
+                if normalized_rating <= 0:
+                    continue
+                bucket = min(5, max(1, math.ceil(normalized_rating)))
+                rating_counts[bucket - 1] += count_value
+
         return BookMetadata(
             provider="hardcover",
             provider_id=str(book["id"]),
@@ -3363,7 +3617,9 @@ class HardcoverProvider(MetadataProvider):
             isbn_13=isbn_13,
             cover_url=cover_url,
             description=full_description,
+            publisher=publisher,
             publish_year=publish_year,
+            language=book_language,
             genres=genres,
             source_url=source_url,
             series_id=series_id,
@@ -3373,6 +3629,12 @@ class HardcoverProvider(MetadataProvider):
             titles_by_language=titles_by_language,
             edition_titles=edition_titles,
             display_fields=display_fields,
+            rating_counts=rating_counts,
+            moods=moods,
+            similar_books=book.get("_similar_books") or [],
+            publication_date=publication_date or None,
+            literary_type=literary_type,
+            edition_count=edition_count,
         )
 
 

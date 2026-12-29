@@ -70,10 +70,10 @@ export const BookGetButton = ({
   // Determine button styling based on state
   const getButtonClasses = () => {
     if (isCompleted) {
-      return isIconVariant ? 'bg-green-600 text-white' : 'bg-green-600 hover:bg-green-700';
+      return isIconVariant ? 'bg-green-600 text-white' : 'bg-green-600 press-primary-green';
     }
     if (hasError) {
-      return isIconVariant ? 'bg-red-600 text-white opacity-75' : 'bg-red-600 hover:bg-red-700';
+      return isIconVariant ? 'bg-red-600 text-white opacity-75' : 'bg-red-600 press-primary-red';
     }
     if (isBlocked) {
       return isIconVariant
@@ -86,12 +86,12 @@ export const BookGetButton = ({
     }
     if (isInProgress) {
       // Show progress state but keep it clickable
-      return isIconVariant ? 'bg-sky-700 text-white' : 'bg-sky-700 hover:bg-sky-800';
+      return isIconVariant ? 'bg-sky-700 text-white' : 'bg-sky-700 press-primary-sky';
     }
     // Default state - icon variant has no background
     return isIconVariant
       ? 'text-gray-600 dark:text-gray-200 hover-action'
-      : 'bg-emerald-600 hover:bg-emerald-700';
+      : 'bg-emerald-600 press-primary-emerald';
   };
 
   const handleClick = () => {

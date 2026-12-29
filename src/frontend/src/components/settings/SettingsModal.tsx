@@ -758,7 +758,7 @@ const SettingsModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
             >
               Close
             </button>

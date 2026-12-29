@@ -67,8 +67,8 @@ export const ResultsSection = ({
   const { searchMode } = useSearchMode();
   const activeViewClasses =
     searchMode === 'universal'
-      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-      : 'bg-sky-700 text-white hover:bg-sky-800';
+      ? 'bg-emerald-600 text-white press-primary-emerald'
+      : 'bg-sky-700 text-white press-primary-sky';
   const [viewMode, setViewMode] = useState<'card' | 'compact' | 'list'>(() => {
     if (typeof window === 'undefined') {
       return 'compact';
@@ -111,7 +111,7 @@ export const ResultsSection = ({
               href={resultsSourceUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="animate-pop-up inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
+              className="animate-pop-up press-gray-text inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-600 transition-colors dark:text-gray-400"
             >
               View list on Hardcover
               <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -278,10 +278,10 @@ export const ResultsSection = ({
                 key={book.id}
                 book={book}
                 onDetails={onDetails}
+                showDetailsButton={!isDesktop}
                 onDownload={onDownload}
                 onGetReleases={onGetReleases}
                 buttonState={buttonState}
-                showDetailsButton={!isDesktop}
                 animationDelay={animationDelay}
                 showSeriesPosition={sortValue === 'series_order'}
                 onShowToast={onShowToast}
@@ -303,7 +303,7 @@ export const ResultsSection = ({
             className={`rounded-full px-3 py-2 text-sm font-medium transition-all duration-200 ${
               isLoadingMore
                 ? 'cursor-wait bg-gray-300 text-gray-500 dark:bg-gray-600 dark:text-gray-400'
-                : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'press-primary-emerald bg-emerald-600 text-white'
             }`}
           >
             {isLoadingMore ? (

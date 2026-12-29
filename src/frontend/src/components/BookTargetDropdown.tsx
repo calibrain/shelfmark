@@ -245,16 +245,31 @@ const BookTargetDropdownSession = ({
 
   let customTrigger: ((props: { isOpen: boolean; toggle: () => void }) => ReactNode) | undefined;
   if (variant === 'pill') {
-    customTrigger = ({ toggle }: { isOpen: boolean; toggle: () => void }) => {
+    customTrigger = ({ isOpen, toggle }: { isOpen: boolean; toggle: () => void }) => {
       const count = selectedValues.length;
+      const accessibleLabel = count > 0 ? `Hardcover Lists, ${count} selected` : 'Hardcover Lists';
+      let stateClass = 'border-(--border-muted) bg-(--bg-soft) text-(--text)';
+      if (isOpen) {
+        stateClass = 'border-(--border-muted) bg-(--hover-surface) text-(--text)';
+      } else if (count > 0) {
+        stateClass = 'border-emerald-600/40 bg-(--bg-soft) text-emerald-700 dark:text-emerald-300';
+      }
       return (
         <button
           type="button"
           onClick={toggle}
-          className={`inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/25 focus:outline-hidden dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30`}
+          aria-label={accessibleLabel}
+          aria-haspopup="listbox"
+          aria-expanded={isOpen}
+          title={accessibleLabel}
+          className={`release-secondary-control relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-(--text) transition-none after:absolute after:-inset-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 ${stateClass}`}
         >
-          <BookmarkIcon className="h-3 w-3" />
-          Hardcover Lists{count > 0 ? ` (${count})` : ''}
+          <BookmarkIcon className="h-4 w-4" />
+          {count > 0 && (
+            <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-emerald-600 px-1 text-[10px] font-semibold text-white">
+              {count > 99 ? '99+' : count}
+            </span>
+          )}
         </button>
       );
     };
@@ -289,15 +304,16 @@ const BookTargetDropdownSession = ({
       value={selectedValues}
       onChange={handleChange}
       placeholder={isLoading ? 'Loading…' : 'Hardcover'}
-      widthClassName={variant !== 'default' ? 'w-auto' : widthClassName}
+      widthClassName={variant === 'icon' ? 'w-auto' : widthClassName}
       buttonClassName={variant !== 'default' ? '' : 'py-1.5 leading-none'}
-      panelClassName={variant !== 'default' ? 'w-56' : undefined}
+      panelClassName={variant !== 'default' ? 'w-[min(18rem,calc(100vw-24px))]' : undefined}
       align={align}
       multiple
       showCheckboxes
       keepOpenOnSelect
       detachedPanel
-      positionStrategy={variant === 'icon' ? 'fixed' : 'absolute'}
+      maxMenuHeight={240}
+      positionStrategy={variant === 'icon' || variant === 'pill' ? 'fixed' : 'absolute'}
       summaryFormatter={(selectedOptions) => renderSummary(selectedOptions)}
       renderTrigger={customTrigger}
       onOpenChange={onOpenChange}

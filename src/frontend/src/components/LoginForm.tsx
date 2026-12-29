@@ -183,7 +183,7 @@ const PasswordLoginForm = ({
         type="submit"
         name="submit"
         disabled={isLoading}
-        className="w-full rounded-xl bg-sky-700 px-4 py-2.5 font-medium text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-sky-700"
+        className="w-full rounded-xl bg-sky-700 px-4 py-2.5 font-medium text-white transition-colors press-primary-sky disabled:cursor-not-allowed disabled:opacity-50 "
         aria-label="Sign in"
       >
         {isLoading ? (
@@ -283,7 +283,7 @@ export const LoginForm = ({
         <>
           <a
             href={oidcLoginUrl}
-            className="block w-full rounded-xl bg-sky-700 px-4 py-2.5 text-center font-medium text-white transition-colors hover:bg-sky-800"
+            className="block w-full rounded-xl bg-sky-700 px-4 py-2.5 text-center font-medium text-white transition-colors press-primary-sky"
           >
             {oidcButtonLabel || 'Sign in with OIDC'}
           </a>
@@ -295,7 +295,7 @@ export const LoginForm = ({
                 <button
                   type="button"
                   onClick={() => setShowPasswordLogin((prev) => !prev)}
-                  className="px-3 text-sm opacity-60 transition-opacity hover:opacity-100"
+                  className="px-3 text-sm opacity-60 transition-opacity press-opacity"
                 >
                   {showPasswordLogin ? 'Hide' : 'Use password'}
                 </button>

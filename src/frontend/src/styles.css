@@ -59,7 +59,8 @@
       @slot;
     }
   }
-  &.is-pressed {
+  &.is-pressed,
+  &[data-pressed='true'] {
     @slot;
   }
 }
@@ -692,10 +693,15 @@
       background: var(--background-color);
     }
 
+    .modal-overlay {
+      height: 100dvh;
+      max-height: 100dvh;
+    }
+
     .details-container {
       max-width: none;
-      max-height: none;
-      height: 100%;
+      max-height: 100dvh;
+      height: 100dvh;
       /* Add safe area padding for iOS notch/home indicator */
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
@@ -774,15 +780,19 @@
      class shows the same hover feedback (Tailwind hover: utilities via the custom variant
      above, plus the shared hover fills here). */
   .hover-surface.is-pressed,
-  .hover-action.is-pressed {
+  .hover-surface[data-pressed='true'],
+  .hover-action.is-pressed,
+  .hover-action[data-pressed='true'] {
     transition-duration: 0.01s;
   }
 
-  .hover-surface.is-pressed {
+  .hover-surface.is-pressed,
+  .hover-surface[data-pressed='true'] {
     background-color: var(--hover-surface);
   }
 
-  .hover-action.is-pressed {
+  .hover-action.is-pressed,
+  .hover-action[data-pressed='true'] {
     background-color: var(--hover-action);
   }
 
@@ -798,7 +808,7 @@
         [role='switch'],
         a[href],
         summary
-      ):not([class*='hover:']):not([class*='hover-']) {
+      ):not([class*='hover:']):not(.hover-surface):not(.hover-action):not(.hover-row) {
       transition:
         scale 120ms cubic-bezier(0.2, 0, 0, 1),
         opacity 120ms ease-out !important;
@@ -813,7 +823,9 @@
         [role='switch'],
         a[href],
         summary
-      ).is-pressed:not([class*='hover:']):not([class*='hover-']) {
+      ):is(.is-pressed, [data-pressed='true']):not([class*='hover:']):not(.hover-surface):not(
+        .hover-action
+      ):not(.hover-row) {
       scale: 0.97;
       opacity: 0.85;
     }
@@ -829,7 +841,9 @@
         [role='switch'],
         a[href],
         summary
-      ).is-pressed:not([class*='hover:']):not([class*='hover-']) {
+      ):is(.is-pressed, [data-pressed='true']):not([class*='hover:']):not(.hover-surface):not(
+        .hover-action
+      ):not(.hover-row) {
       scale: none;
     }
   }
@@ -1011,6 +1025,77 @@
     transition:
       opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
       transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @keyframes details-enter-right {
+    from {
+      opacity: 0;
+      transform: translate3d(18px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes details-enter-left {
+    from {
+      opacity: 0;
+      transform: translate3d(-18px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .details-enter-right {
+    animation: details-enter-right 190ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .details-enter-left {
+    animation: details-enter-left 190ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .press-link {
+    cursor: pointer;
+    transition: opacity 0.12s ease;
+  }
+
+  .press-link:active {
+    opacity: 0.55;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .press-link {
+      transition: none;
+    }
+  }
+
+  /* Smooth, non-bouncy disclosure used by Details sections */
+  .details-reveal {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .details-reveal.is-open {
+    grid-template-rows: 1fr;
+  }
+
+  .details-reveal > .details-reveal-inner {
+    min-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    transform: translate3d(0, -2px, 0);
+    transition:
+      opacity 0.18s ease-out,
+      transform 0.18s ease-out;
+  }
+
+  .details-reveal.is-open > .details-reveal-inner {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 
   /* ============================================
@@ -1237,8 +1322,15 @@
   }
 
   .sheet-advanced-panel,
-  .sheet-advanced-panel > .sheet-advanced-panel-inner {
+  .sheet-advanced-panel > .sheet-advanced-panel-inner,
+  .details-reveal,
+  .details-reveal > .details-reveal-inner {
     transition: none;
+  }
+
+  .details-enter-right,
+  .details-enter-left {
+    animation: none;
   }
 }
 
@@ -1293,4 +1385,172 @@
     .settings-nav-accent:hover {
     color: var(--color-sky-400);
   }
+}
+
+/* Release Finder controls: desktop hover lives in CSS (not hover utility classes) so
+   touch presses use the app-wide movement/dim feedback instead of sticky hover flashes. */
+@media (hover: hover) {
+  .release-toolbar-control:not(:disabled):hover {
+    background-color: var(--hover-surface);
+  }
+
+  .release-toolbar-control[data-active='true']:not(:disabled):hover {
+    background-color: color-mix(in srgb, var(--color-emerald-500) 25%, transparent);
+  }
+
+  .release-primary-control:not(:disabled):hover {
+    background-color: var(--color-emerald-800);
+  }
+
+  .release-secondary-control:not(:disabled):hover {
+    background-color: var(--hover-action);
+    border-color: color-mix(in srgb, var(--color-sky-500) 50%, transparent);
+  }
+
+  .release-link-control:hover {
+    text-decoration-line: underline;
+  }
+
+  .release-icon-control:not(:disabled):hover {
+    background-color: var(--hover-action);
+    color: var(--text);
+  }
+
+  .release-sky-primary-control:not(:disabled):hover {
+    background-color: var(--color-sky-800);
+  }
+
+  .release-tab-control:hover {
+    color: var(--color-zinc-900);
+  }
+
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+    .release-tab-control:hover {
+    color: var(--color-zinc-100);
+  }
+}
+
+
+/* PhaseChip: swap the checkmark for the clear icon while pressed on touch. */
+.release-link-control.group:is(.is-pressed, [data-pressed='true']) .group-press-opacity {
+  opacity: 1;
+}
+.release-link-control.group:is(.is-pressed, [data-pressed='true']) .phase-chip-check {
+  opacity: 0;
+}
+
+/* Button hover styles handled in CSS (not Tailwind hover: utilities) so touch controls
+   keep the app-wide swipe-guarded press movement while desktop keeps hover feedback. */
+@media (hover: hover) {
+  .press-hover-surface:not(:disabled):hover {
+    background-color: var(--hover-surface);
+  }
+  .press-hover-action:not(:disabled):hover {
+    background-color: var(--hover-action);
+  }
+  .press-hover-border:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--color-sky-500) 50%, transparent);
+  }
+  .press-primary-sky:not(:disabled):hover {
+    background-color: var(--color-sky-800);
+  }
+  .press-primary-emerald:not(:disabled):hover {
+    background-color: var(--color-emerald-700);
+  }
+  .press-primary-green:not(:disabled):hover {
+    background-color: var(--color-green-700);
+  }
+  .press-primary-red:not(:disabled):hover {
+    background-color: var(--color-red-700);
+  }
+  .press-primary-red-deep:not(:disabled):hover {
+    background-color: var(--color-red-800);
+  }
+  .press-primary-current:not(:disabled):hover {
+    background-color: var(--primary-dark);
+  }
+  .press-danger-soft:hover {
+    background-color: var(--color-red-100);
+  }
+  .press-sky-soft:hover {
+    background-color: var(--color-sky-100);
+  }
+  .press-green-soft:hover {
+    background-color: var(--color-green-100);
+  }
+  .press-neutral-soft:hover {
+    background-color: var(--color-gray-100);
+  }
+  .press-zinc-soft:hover {
+    background-color: color-mix(in srgb, var(--color-zinc-500) 25%, transparent);
+  }
+  .press-danger-ghost:hover {
+    background-color: color-mix(in srgb, var(--color-red-500) 10%, transparent);
+  }
+  .press-sky-text:hover {
+    color: var(--color-sky-700);
+  }
+  .press-gray-text:hover {
+    color: var(--color-gray-900);
+  }
+  .press-gray-soft-text:hover {
+    color: var(--color-gray-700);
+  }
+  .press-red-text:hover {
+    color: var(--color-red-600);
+  }
+  .press-sky-link:hover {
+    color: var(--color-sky-400);
+  }
+  .press-link:hover {
+    text-decoration-line: underline;
+  }
+  .press-opacity:hover {
+    opacity: 1;
+  }
+  .release-link-control.group:hover .group-press-opacity {
+    opacity: 1;
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+    .press-danger-soft:hover {
+    background-color: color-mix(in srgb, var(--color-red-900) 30%, transparent);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-sky-soft:hover {
+    background-color: color-mix(in srgb, var(--color-sky-900) 30%, transparent);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+    .press-green-soft:hover {
+    background-color: color-mix(in srgb, var(--color-green-900) 30%, transparent);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+    .press-neutral-soft:hover {
+    background-color: var(--color-gray-700);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-sky-text:hover {
+    color: var(--color-sky-300);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-gray-text:hover {
+    color: var(--color-gray-100);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+    .press-gray-soft-text:hover {
+    color: var(--color-gray-200);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-sky-link:hover {
+    color: var(--color-sky-300);
+  }
+}
+
+/* Fallback focus ring for controls that do not specify their own focus-visible ring. */
+:where(
+    button,
+    a[href],
+    [role='button'],
+    [role='tab'],
+    [role='option'],
+    [role='menuitem'],
+    summary
+  ):focus-visible:not([class*='focus-visible:']) {
+  outline: 2px solid color-mix(in srgb, var(--color-sky-500) 70%, transparent);
+  outline-offset: 2px;
 }

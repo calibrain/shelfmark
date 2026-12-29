@@ -185,7 +185,7 @@ const ResetActionButton = ({
     type="button"
     onClick={onClick}
     disabled={disabled}
-    className="shrink-0 text-xs font-medium text-sky-600 transition-none hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400 dark:hover:text-sky-300"
+    className="shrink-0 text-xs font-medium text-sky-600 transition-none press-sky-text disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400"
   >
     {label}
   </button>

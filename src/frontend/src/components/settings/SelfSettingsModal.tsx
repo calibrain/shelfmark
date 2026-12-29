@@ -345,7 +345,7 @@ const SelfSettingsModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="hover-action rounded-full p-2 text-gray-500 transition-colors hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-100"
+              className="hover-action rounded-full p-2 text-gray-500 transition-colors press-gray-text disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
               aria-label="Close account settings"
               disabled={isSaving}
             >
@@ -381,7 +381,7 @@ const SelfSettingsModalSession = ({
                     onClick={() => {
                       void loadEditContext();
                     }}
-                    className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                    className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
                   >
                     Retry
                   </button>

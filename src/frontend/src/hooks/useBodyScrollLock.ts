@@ -5,6 +5,7 @@ type OverflowStyle = { overflow: string };
 let activeLocks = 0;
 let overflowBeforeLock = '';
 let savedHtmlOverflow: string | null = null;
+let savedScrollTargets: { el: HTMLElement; overflow: string; overscrollBehavior: string }[] = [];
 
 // Modals can overlap (e.g. a confirmation opened from the releases modal), so count
 // the open locks and restore the original overflow only when the last one is released.
@@ -21,6 +22,18 @@ export function lockBodyScroll(style: OverflowStyle): () => void {
     if (hasDocument) {
       savedHtmlOverflow = document.documentElement.style.overflow;
       document.documentElement.style.overflow = 'hidden';
+      savedScrollTargets = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-app-scroll-container]'),
+      ).map((el) => {
+        const saved = {
+          el,
+          overflow: el.style.overflow,
+          overscrollBehavior: el.style.overscrollBehavior,
+        };
+        el.style.overflow = 'hidden';
+        el.style.overscrollBehavior = 'none';
+        return saved;
+      });
     }
   }
   activeLocks += 1;
@@ -39,6 +52,11 @@ export function lockBodyScroll(style: OverflowStyle): () => void {
         document.documentElement.style.overflow = savedHtmlOverflow;
         savedHtmlOverflow = null;
       }
+      for (const target of savedScrollTargets) {
+        target.el.style.overflow = target.overflow;
+        target.el.style.overscrollBehavior = target.overscrollBehavior;
+      }
+      savedScrollTargets = [];
     }
   };
 }

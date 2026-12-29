@@ -130,7 +130,7 @@ export const NamingTemplateField = ({
       </div>
 
       <details className="min-w-0">
-        <summary className="cursor-pointer text-xs font-semibold text-sky-500 select-none hover:text-sky-400 dark:text-sky-400 dark:hover:text-sky-300">
+        <summary className="cursor-pointer text-xs font-semibold text-sky-500 select-none press-sky-link dark:text-sky-400">
           Insert variable
         </summary>
         <div className="mt-1.5 space-y-3 rounded-xl border border-(--border-muted) bg-(--bg-soft) p-3">
@@ -147,7 +147,7 @@ export const NamingTemplateField = ({
                     onClick={() => insertToken(token.token)}
                     disabled={fieldDisabled}
                     title={`${token.description}: ${token.value}`}
-                    className="inline-flex min-h-8 max-w-full items-center rounded-md bg-zinc-500/15 px-2.5 py-1 font-mono text-xs transition-colors hover:bg-zinc-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex min-h-8 max-w-full items-center rounded-md bg-zinc-500/15 px-2.5 py-1 font-mono text-xs transition-colors press-zinc-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {`{${token.token}}`}
                   </button>

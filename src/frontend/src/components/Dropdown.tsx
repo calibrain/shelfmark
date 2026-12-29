@@ -277,8 +277,15 @@ export const Dropdown = ({
       return;
     }
 
-    // Fixed-position panels need explicit viewport coordinates.
-    const panelGap = detachedPanel && !renderTrigger ? 4 : DROPDOWN_GAP_PX;
+    // Absolute panels use mt-1/mb-1 for detached panels and mt-2/mb-2 for attached
+    // renderTrigger panels. Fixed panels must use the same offset, or they appear
+    // to "drop" farther than the absolute Sort menu beside them.
+    let panelGap = 0;
+    if (detachedPanel) {
+      panelGap = 4;
+    } else if (renderTrigger) {
+      panelGap = DROPDOWN_GAP_PX;
+    }
     const usesGap = renderTrigger || detachedPanel;
     let top: number;
     if (shouldOpenUp) {
@@ -302,6 +309,10 @@ export const Dropdown = ({
     } else {
       left = rect.left;
     }
+
+    // Keep fixed panels inside the horizontal viewport as well; a right-aligned
+    // panel under a left-side trigger could otherwise start off-screen.
+    left = Math.min(Math.max(left, 12), Math.max(12, boundaryRight - panelWidth - 12));
 
     panelElement.style.top = `${top}px`;
     panelElement.style.left = `${left}px`;

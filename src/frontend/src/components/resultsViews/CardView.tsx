@@ -90,10 +90,7 @@ export const CardView = ({
       }}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <div
-        className="relative w-full max-sm:h-full max-sm:w-[120px] max-sm:shrink-0 sm:w-full"
-        style={{ aspectRatio: book.cover_aspect === 'square' ? '1/1' : '2/3' }}
-      >
+      <div className="relative aspect-[2/3] w-full max-sm:h-full max-sm:w-[120px] max-sm:shrink-0 sm:w-full">
         <div className="absolute inset-0 overflow-hidden max-sm:rounded-l-[.75rem] sm:rounded-t-[.75rem]">
           {book.preview && !imageError ? (
             <>
@@ -136,7 +133,7 @@ export const CardView = ({
       <div className="flex flex-col gap-2 p-4 max-sm:min-w-0 max-sm:flex-1 max-sm:justify-between max-sm:gap-2 max-sm:p-3 max-sm:py-2 sm:flex sm:flex-1 sm:flex-col sm:justify-end">
         <div className="min-w-0">
           <h3
-            className="line-clamp-2 text-base leading-tight font-semibold max-sm:line-clamp-3 max-sm:min-w-0"
+            className="line-clamp-2 text-base leading-tight font-semibold max-sm:min-w-0"
             title={book.title || 'Untitled'}
           >
             {showSeriesPosition && book.series_position != null && (
@@ -166,20 +163,20 @@ export const CardView = ({
                   bookId={targetBookId}
                   onShowToast={onShowToast}
                   variant="icon"
-                  className="h-8 w-8 shrink-0 rounded-full text-(--text) opacity-75 hover:bg-(--hover-surface) hover:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden [&_svg]:h-4 [&_svg]:w-4"
+                  className="press-hover-surface press-opacity h-8 w-8 shrink-0 rounded-full text-(--text) opacity-75 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden [&_svg]:h-4 [&_svg]:w-4"
                   onOpenChange={setDropdownOpen}
                 />
               )}
               <button
                 type="button"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text) opacity-75 transition-none hover:bg-(--hover-surface) hover:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden disabled:opacity-50"
+                className="press-hover-surface press-opacity inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text) opacity-75 transition-none focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden disabled:opacity-50"
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleDetails(book.id);
                 }}
                 disabled={isLoadingDetails}
-                aria-label="Book details"
-                title="Book details"
+                aria-label="Book info"
+                title="Book info"
               >
                 {isLoadingDetails ? (
                   <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
@@ -196,10 +193,20 @@ export const CardView = ({
               </button>
             </div>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs opacity-70 max-sm:gap-1 max-sm:text-[10px]">
+        </div>
+
+        <div className="mt-auto flex w-full flex-col gap-2">
+          <div
+            className={`w-full ${
+              searchMode === 'universal' && book.display_fields && book.display_fields.length > 0
+                ? ''
+                : 'mt-1 flex flex-wrap items-center gap-2 text-xs opacity-70 max-sm:gap-1 max-sm:text-[10px]'
+            }`}
+          >
             {searchMode === 'universal' && book.display_fields && book.display_fields.length > 0 ? (
               <DisplayFieldBadges
                 fields={book.display_fields.filter((f) => f.icon !== 'editions')}
+                pairLayout
               />
             ) : (
               <>
@@ -225,34 +232,43 @@ export const CardView = ({
               </>
             )}
           </div>
-        </div>
-
-        <div className="flex gap-1.5 sm:hidden">
-          <button
-            type="button"
-            className="flex flex-1 items-center justify-center gap-1 rounded-sm border px-2 py-1.5 text-xs"
-            onClick={() => {
-              void handleDetails(book.id);
-            }}
-            style={{ borderColor: 'var(--border-muted)' }}
-            disabled={isLoadingDetails}
-          >
-            <span className="details-button-text">{isLoadingDetails ? 'Loading' : 'Details'}</span>
-            <div
-              className={`details-spinner h-3 w-3 rounded-full border-2 border-current border-t-transparent ${isLoadingDetails ? '' : 'hidden'}`}
+          <div className="flex items-center gap-1.5 sm:hidden">
+            {bookSupportsTargets(book) && targetProvider && targetBookId && (
+              <BookTargetDropdown
+                provider={targetProvider}
+                bookId={targetBookId}
+                onShowToast={onShowToast}
+                variant="icon"
+                className="press-hover-surface press-opacity inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text) opacity-75 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden [&_svg]:h-4 [&_svg]:w-4"
+                onOpenChange={setDropdownOpen}
+              />
+            )}
+            <button
+              type="button"
+              className="flex flex-1 items-center justify-center gap-1 rounded-sm border px-2 py-1.5 text-xs"
+              onClick={() => {
+                void handleDetails(book.id);
+              }}
+              style={{ borderColor: 'var(--border-muted)' }}
+              disabled={isLoadingDetails}
+            >
+              <span className="details-button-text">{isLoadingDetails ? 'Loading' : 'Info'}</span>
+              <div
+                className={`details-spinner h-3 w-3 rounded-full border-2 border-current border-t-transparent ${isLoadingDetails ? '' : 'hidden'}`}
+              />
+            </button>
+            <BookActionButton
+              book={book}
+              buttonState={buttonState}
+              onDownload={onDownload}
+              onGetReleases={(selectedBook) => {
+                void handleGetReleases(selectedBook);
+              }}
+              isLoadingReleases={isLoadingReleases}
+              size="sm"
+              className="flex-1"
             />
-          </button>
-          <BookActionButton
-            book={book}
-            buttonState={buttonState}
-            onDownload={onDownload}
-            onGetReleases={(selectedBook) => {
-              void handleGetReleases(selectedBook);
-            }}
-            isLoadingReleases={isLoadingReleases}
-            size="sm"
-            className="flex-1"
-          />
+          </div>
         </div>
       </div>
 

@@ -13,6 +13,15 @@ export interface DisplayField {
   icon?: string; // Icon name: "star", "book", "users", "editions"
 }
 
+export interface SimilarBook {
+  provider_id: string;
+  title: string;
+  authors?: string[];
+  cover_url?: string;
+  publish_year?: number;
+  source_url?: string;
+}
+
 // Book data types
 export interface Book {
   id: string;
@@ -44,6 +53,12 @@ export interface Book {
   genres?: string[];
   source_url?: string; // Link to book on provider's site
   display_fields?: DisplayField[]; // Provider-specific display data
+  rating_counts?: number[]; // Rating distribution bucketed 1..5 stars
+  moods?: string[];
+  similar_books?: SimilarBook[];
+  publication_date?: string;
+  literary_type?: string;
+  edition_count?: number;
   cover_aspect?: 'portrait' | 'square'; // Cover art aspect ratio hint
   // Series info (if book is part of a series)
   series_id?: string; // Provider-specific series ID

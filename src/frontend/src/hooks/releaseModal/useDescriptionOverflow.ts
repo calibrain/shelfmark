@@ -21,8 +21,10 @@ export function useDescriptionOverflow({
     }
 
     const updateOverflow = () => {
+      // When expanded there is nothing to clamp, so measuring would report no overflow and
+      // remove the Show less control. Keep the collapsed measurement until it is collapsed
+      // again (the effect re-runs then and re-measures the full paragraph).
       if (descriptionExpanded) {
-        setDescriptionOverflows(false);
         return;
       }
 

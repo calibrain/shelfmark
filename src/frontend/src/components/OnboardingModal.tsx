@@ -415,7 +415,7 @@ const OnboardingModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
             >
               Close
             </button>
@@ -462,7 +462,7 @@ const OnboardingModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface)"
+              className="rounded-xl p-1.5 transition-colors press-hover-surface"
               aria-label="Close"
             >
               <svg
@@ -516,7 +516,7 @@ const OnboardingModalSession = ({
                 void handleSkip();
               }}
               disabled={isSaving || !isFirstStep}
-              className={`rounded-xl px-4 py-2 text-sm font-medium ${isFirstStep ? 'opacity-60 transition-opacity hover:opacity-100' : 'invisible'}`}
+              className={`rounded-xl px-4 py-2 text-sm font-medium ${isFirstStep ? 'opacity-60 transition-opacity press-opacity' : 'invisible'}`}
             >
               Skip setup
             </button>
@@ -528,7 +528,7 @@ const OnboardingModalSession = ({
                 type="button"
                 onClick={handleBack}
                 disabled={isSaving}
-                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Back
               </button>
@@ -541,7 +541,7 @@ const OnboardingModalSession = ({
                   void handleFinish();
                 }}
                 disabled={isSaving}
-                className="flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSaving ? (
                   <>
@@ -572,7 +572,7 @@ const OnboardingModalSession = ({
                 type="button"
                 onClick={handleNext}
                 disabled={isSaving}
-                className="flex items-center gap-1 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex items-center gap-1 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
                 <svg

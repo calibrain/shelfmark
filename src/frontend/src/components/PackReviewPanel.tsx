@@ -210,7 +210,7 @@ export const PackReviewPanel = ({
           <button
             type="button"
             onClick={() => setShowIgnored(!showIgnored)}
-            className="text-xs text-zinc-500 underline-offset-2 hover:underline dark:text-zinc-400"
+            className="text-xs text-zinc-500 underline-offset-2 press-link dark:text-zinc-400"
             aria-expanded={showIgnored}
           >
             {plan.ignored.length} {plan.ignored.length === 1 ? 'file' : 'files'} ignored (not a book
@@ -239,7 +239,7 @@ export const PackReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(singleBook ? null : payloadBooks, [...userIgnored])}
           disabled={!canConfirm}
-          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors press-primary-emerald disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting ? 'Queuing…' : confirmLabel}
         </button>

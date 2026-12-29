@@ -766,7 +766,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                         <button
                           type="button"
                           onClick={() => void onLoadAdminUsers?.()}
-                          className="text-xs font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+                          className="text-xs font-medium text-sky-600 press-sky-text dark:text-sky-400"
                         >
                           Retry
                         </button>

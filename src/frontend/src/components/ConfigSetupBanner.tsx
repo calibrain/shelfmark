@@ -101,7 +101,7 @@ export const ConfigSetupBanner = ({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-xl p-1.5 transition-colors hover:bg-(--hover-surface)"
+            className="rounded-xl p-1.5 transition-colors press-hover-surface"
             aria-label="Close"
           >
             <svg
@@ -163,14 +163,14 @@ export const ConfigSetupBanner = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
               >
                 Close
               </button>
               <button
                 type="button"
                 onClick={handleContinue}
-                className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
+                className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors press-primary-current"
               >
                 Continue to Settings
               </button>
@@ -179,7 +179,7 @@ export const ConfigSetupBanner = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
+              className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors press-primary-current"
             >
               Got it
             </button>

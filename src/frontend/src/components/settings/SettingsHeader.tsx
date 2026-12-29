@@ -21,7 +21,7 @@ export const SettingsHeader = ({
       <button
         type="button"
         onClick={onBack}
-        className="-ml-2 inline-flex h-11 w-11 items-center justify-center rounded-full transition-none hover:bg-(--hover-action) sm:h-10 sm:w-10"
+        className="-ml-2 inline-flex h-11 w-11 items-center justify-center rounded-full transition-none press-hover-action sm:h-10 sm:w-10"
         aria-label="Go back"
       >
         <svg
@@ -41,7 +41,7 @@ export const SettingsHeader = ({
       <button
         type="button"
         onClick={onClose}
-        className="inline-flex h-11 w-11 items-center justify-center rounded-full transition-none hover:bg-(--hover-action) sm:h-10 sm:w-10"
+        className="inline-flex h-11 w-11 items-center justify-center rounded-full transition-none press-hover-action sm:h-10 sm:w-10"
         aria-label="Close settings"
       >
         <svg

@@ -1329,7 +1329,7 @@ export const ActivitySidebar = ({
                 className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                   effectiveActiveTab === 'all'
                     ? 'text-sky-700 dark:text-sky-300'
-                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+                    : 'text-gray-600 press-gray-text dark:text-gray-400'
                 }`}
                 aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
               >
@@ -1344,7 +1344,7 @@ export const ActivitySidebar = ({
                 className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                   effectiveActiveTab === 'downloads'
                     ? 'text-sky-700 dark:text-sky-300'
-                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+                    : 'text-gray-600 press-gray-text dark:text-gray-400'
                 }`}
                 aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
               >
@@ -1371,7 +1371,7 @@ export const ActivitySidebar = ({
                   className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                     effectiveActiveTab === 'requests'
                       ? 'text-sky-700 dark:text-sky-300'
-                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+                      : 'text-gray-600 press-gray-text dark:text-gray-400'
                   }`}
                   aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
                 >
@@ -1446,7 +1446,7 @@ export const ActivitySidebar = ({
                       type="button"
                       onClick={() => onHistoryLoadMore?.()}
                       disabled={historyLoading}
-                      className="inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-sky-600 hover:underline disabled:opacity-60 dark:text-sky-400"
+                      className="inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-sky-600 press-link disabled:opacity-60 dark:text-sky-400"
                     >
                       {historyLoading ? 'Loading...' : 'Load more'}
                     </button>
@@ -1464,7 +1464,7 @@ export const ActivitySidebar = ({
                   onClick={() =>
                     setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                   }
-                  className="mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity hover:opacity-100"
+                  className="mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity press-opacity"
                 >
                   <div className="flex items-center gap-1.5">
                     <svg
@@ -1604,7 +1604,7 @@ export const ActivitySidebar = ({
             <button
               type="button"
               onClick={() => onClearCompleted(clearCompletedTargets)}
-              className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none press-gray-soft-text dark:text-gray-400"
             >
               Clear Completed
             </button>
@@ -1622,7 +1622,7 @@ export const ActivitySidebar = ({
           <button
             type="button"
             onClick={onClearHistory}
-            className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            className="hover-surface inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none press-gray-soft-text dark:text-gray-400"
           >
             Clear History
           </button>

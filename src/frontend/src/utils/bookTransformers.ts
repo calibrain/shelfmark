@@ -1,4 +1,4 @@
-import type { Book, LibraryOwnership, Release } from '../types';
+import type { Book, LibraryOwnership, Release, SimilarBook } from '../types';
 import { isRecord, isStringArray } from './objectHelpers';
 
 /**
@@ -27,6 +27,12 @@ export interface MetadataBookData {
     value: string;
     icon?: string;
   }>;
+  rating_counts?: number[];
+  moods?: string[];
+  similar_books?: SimilarBook[];
+  publication_date?: string;
+  literary_type?: string;
+  edition_count?: number;
   // Series info
   series_id?: string;
   series_name?: string;
@@ -94,6 +100,12 @@ export function transformMetadataToBook(data: MetadataBookData): Book {
     genres: data.genres,
     source_url: data.source_url,
     display_fields: data.display_fields,
+    rating_counts: data.rating_counts,
+    moods: data.moods,
+    similar_books: data.similar_books,
+    publication_date: data.publication_date,
+    literary_type: data.literary_type,
+    edition_count: data.edition_count,
     series_id: data.series_id,
     series_name: data.series_name,
     series_position: data.series_position,
@@ -122,6 +134,27 @@ type SeriesFields = Pick<Book, 'series_id' | 'series_name' | 'series_position' |
  * as it does in a series view, it is kept so the modals and the download name
  * match what is on screen. The full record only fills what is missing.
  */
+export function mergeMetadataBookFields(book: Book, fullBook: Book): Partial<Book> {
+  return {
+    description: fullBook.description || book.description,
+    subtitle: fullBook.subtitle || book.subtitle,
+    publisher: fullBook.publisher || book.publisher,
+    language: fullBook.language || book.language,
+    year: fullBook.year || book.year,
+    genres: fullBook.genres?.length ? fullBook.genres : book.genres,
+    isbn_10: fullBook.isbn_10 || book.isbn_10,
+    isbn_13: fullBook.isbn_13 || book.isbn_13,
+    display_fields: fullBook.display_fields?.length ? fullBook.display_fields : book.display_fields,
+    rating_counts: fullBook.rating_counts?.length ? fullBook.rating_counts : book.rating_counts,
+    moods: fullBook.moods?.length ? fullBook.moods : book.moods,
+    similar_books: fullBook.similar_books?.length ? fullBook.similar_books : book.similar_books,
+    publication_date: fullBook.publication_date || book.publication_date,
+    literary_type: fullBook.literary_type || book.literary_type,
+    edition_count: fullBook.edition_count ?? book.edition_count,
+    ...mergeSeriesFields(book, fullBook),
+  };
+}
+
 export function mergeSeriesFields(book: SeriesFields, fullBook: SeriesFields): SeriesFields {
   if (!book.series_id && !book.series_name) {
     return {

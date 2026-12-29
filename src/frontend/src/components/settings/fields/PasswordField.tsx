@@ -97,7 +97,7 @@ export const PasswordField = ({
           void toggleVisibility();
         }}
         disabled={isDisabled || isRevealing}
-        className="absolute top-1/2 right-1 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-xl transition-none hover:bg-(--hover-action) disabled:cursor-not-allowed disabled:opacity-60"
+        className="absolute top-1/2 right-1 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-xl transition-none press-hover-action disabled:cursor-not-allowed disabled:opacity-60"
         tabIndex={-1}
         aria-label={isShowing ? 'Hide password' : 'Show password'}
       >
@@ -152,7 +152,7 @@ export const PasswordField = ({
         <button
           type="button"
           onClick={removal.pending ? removal.onUndo : removal.onRemove}
-          className="inline-flex min-h-11 items-center text-xs underline opacity-70 transition-opacity hover:opacity-100"
+          className="inline-flex min-h-11 items-center text-xs underline opacity-70 transition-opacity press-opacity"
         >
           {removal.pending ? 'Keep the saved value' : 'Remove saved value'}
         </button>

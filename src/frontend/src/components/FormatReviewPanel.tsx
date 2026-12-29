@@ -101,7 +101,7 @@ export const FormatReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(ignoredForFormats(groups, selected))}
           disabled={!canConfirm}
-          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors press-primary-emerald disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting
             ? 'Queuing…'

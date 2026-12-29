@@ -151,7 +151,7 @@ export const RequestPolicyGrid = ({
             type="button"
             onClick={onClearOverrides}
             disabled={clearOverridesDisabled}
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold transition-none hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold transition-none press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
           >
             Clear all overrides
           </button>
@@ -217,7 +217,7 @@ export const RequestPolicyGrid = ({
                     type="button"
                     onClick={() => onDefaultModeReset(contentType)}
                     disabled={isDisabled}
-                    className="shrink-0 text-xs text-sky-600 transition-colors hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400 dark:hover:text-sky-300"
+                    className="shrink-0 text-xs text-sky-600 transition-colors press-sky-text disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400"
                   >
                     Reset
                   </button>
@@ -338,7 +338,7 @@ export const RequestPolicyGrid = ({
                       <button
                         type="button"
                         onClick={() => resetCellRule(sourceRow.source, contentType)}
-                        className="shrink-0 text-xs text-sky-600 transition-colors hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+                        className="shrink-0 text-xs text-sky-600 transition-colors press-sky-text dark:text-sky-400"
                         aria-label={`Reset ${sourceRow.displayName} ${contentType} override`}
                       >
                         Reset

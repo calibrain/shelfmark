@@ -108,7 +108,7 @@ export const UserListView = ({
               <button
                 type="button"
                 onClick={onRetryLoadUsers}
-                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
               >
                 Retry
               </button>
@@ -251,7 +251,7 @@ export const UserListView = ({
             <button
               type="button"
               onClick={onCreate}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none hover:bg-sky-800 sm:w-auto"
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none press-primary-sky sm:w-auto"
             >
               Create Local User
             </button>
@@ -267,7 +267,7 @@ export const UserListView = ({
               void onSyncCwa();
             }}
             disabled={syncingCwa}
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
           >
             {syncingCwa ? 'Syncing with CWA...' : 'Sync with CWA'}
           </button>

@@ -119,7 +119,7 @@ export const TagListField = ({
                   e.stopPropagation();
                   removeAt(tagIndex);
                 }}
-                className="rounded-sm p-0.5 hover:bg-(--hover-surface)"
+                className="rounded-sm p-0.5 press-hover-surface"
                 aria-label={`Remove ${tag}`}
               >
                 <svg

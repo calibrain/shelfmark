@@ -25,8 +25,8 @@ const sizeClasses: Record<ButtonSize, string> = {
 };
 
 const iconVariantSizeClasses: Record<ButtonSize, string> = {
-  sm: 'p-2 sm:p-1.5 aspect-square',
-  md: 'p-2.5 sm:p-2 aspect-square',
+  sm: 'min-h-11 min-w-11 p-2 aspect-square sm:min-h-0 sm:min-w-0 sm:p-1.5',
+  md: 'min-h-11 min-w-11 p-2.5 aspect-square sm:min-h-0 sm:min-w-0 sm:p-2',
 };
 
 const primaryIconSizes: Record<ButtonSize, string> = {
@@ -77,7 +77,7 @@ export const BookDownloadButton = ({
   const primaryActionIconPath = isRequestAction
     ? 'M12 4.5v15m7.5-7.5h-15'
     : 'M12 4v12m0 0l-4-4m4 4 4-4M6 20h12';
-  let primaryStateClasses = 'bg-sky-700 hover:bg-sky-800';
+  let primaryStateClasses = 'release-sky-primary-control bg-sky-700';
   if (isCompleted) {
     primaryStateClasses = 'bg-green-600 cursor-not-allowed';
   } else if (hasError) {
@@ -88,7 +88,7 @@ export const BookDownloadButton = ({
     primaryStateClasses = 'bg-gray-500 cursor-not-allowed opacity-75';
   }
 
-  let iconStateClasses = 'text-gray-600 dark:text-gray-200 hover-action';
+  let iconStateClasses = 'release-icon-control text-gray-600 dark:text-gray-200';
   if (isCompleted) {
     iconStateClasses = 'bg-green-600 text-white cursor-not-allowed';
   } else if (hasError) {
@@ -104,8 +104,8 @@ export const BookDownloadButton = ({
 
   const baseClasses =
     variant === 'icon'
-      ? 'flex items-center justify-center rounded-full transition-all duration-200 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500'
-      : 'inline-flex items-center justify-center gap-1.5 rounded-sm text-white transition-all duration-200 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500';
+      ? 'flex min-h-11 min-w-11 items-center justify-center rounded-full transition-all duration-200 sm:min-h-0 sm:min-w-0 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500'
+      : 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-sm text-white transition-all duration-200 sm:min-h-0 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500';
 
   const sizeClass = variant === 'icon' ? iconVariantSizeClasses[size] : sizeClasses[size];
   const iconSizes = variant === 'icon' ? iconVariantIconSizes[size] : undefined;

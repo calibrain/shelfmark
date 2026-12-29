@@ -47,8 +47,8 @@ import { useExternalHashChange, useSyncUrlSearchHash, useUrlSearch } from './hoo
 import { primeUsersCache } from './hooks/useUsersFetch';
 import { LoginPage } from './pages/LoginPage';
 import {
-  getSourceRecordInfo,
   getMetadataBookInfo,
+  getSourceRecordInfo,
   downloadRelease,
   cancelDownload,
   retryDownload,
@@ -88,8 +88,9 @@ import { formatActingAsUserName } from './utils/actingAsUser';
 import { buildLoginRedirectPath, getReturnToFromSearch } from './utils/authRedirect';
 import { emitBookTargetChange } from './utils/bookTargetEvents';
 import { bookSupportsTargets } from './utils/bookTargetLoader';
-import { mergeSeriesFields } from './utils/bookTransformers';
+import { mergeMetadataBookFields } from './utils/bookTransformers';
 import { buildSearchQuery } from './utils/buildSearchQuery';
+import { isCoverLoaded, markCoverLoaded } from './utils/coverCache';
 import { wasDownloadQueuedAfterResponseError } from './utils/downloadRecovery';
 import { getDynamicOptionGroup } from './utils/dynamicFieldOptions';
 import { retryRequestId } from './utils/failedDownloadButton';
@@ -190,6 +191,37 @@ const getErrorMessage = (error: unknown, fallback: string): string => {
     return error.message;
   }
   return fallback;
+};
+
+const preloadBookCover = async (url?: string): Promise<void> => {
+  if (!url) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const image = new Image();
+    let settled = false;
+    let timeoutId: number | undefined;
+    const finish = (loaded: boolean) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+      if (loaded) {
+        markCoverLoaded(url);
+      }
+      resolve();
+    };
+    image.addEventListener('load', () => finish(true), { once: true });
+    image.addEventListener('error', () => finish(false), { once: true });
+    timeoutId = window.setTimeout(() => finish(false), 1200);
+    image.src = url;
+    if (image.complete) {
+      finish(image.naturalWidth > 0);
+    }
+  });
 };
 
 const isQueuedDownloadResult = (value: unknown): value is QueuedDownloadResult => {
@@ -553,6 +585,7 @@ function App() {
   const [pendingRequestExtraPayloads, setPendingRequestExtraPayloads] = useState<
     CreateRequestPayload[]
   >([]);
+  const [pendingRequestFromReleaseModal, setPendingRequestFromReleaseModal] = useState(false);
   const [actingAsUser, setActingAsUser] = useState<ActingAsUserSelection | null>(null);
   const [adminUsers, setAdminUsers] = useState<ActingAsUserSelection[]>([]);
   const [isAdminUsersLoading, setIsAdminUsersLoading] = useState(false);
@@ -566,11 +599,16 @@ function App() {
     contentType: ContentType;
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
+  const similarBookRequestSeqRef = useRef(0);
+  const [detailsStack, setDetailsStack] = useState<Book[]>([]);
+  const [detailsDirection, setDetailsDirection] = useState<'forward' | 'back' | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
   const [activeResultsSort, setActiveResultsSort] = useState('');
 
   const resetSearchResultsState = useCallback(() => {
     setBooks([]);
+    setDetailsStack([]);
+    setDetailsDirection(null);
     setSelectedBook(null);
     setReleaseBook(null);
     setActiveResultsSort('');
@@ -883,6 +921,7 @@ function App() {
     clearSearchByScopes();
     setPendingRequestPayload(null);
     setPendingRequestExtraPayloads([]);
+    setPendingRequestFromReleaseModal(false);
     setActingAsUser(null);
     setAdminUsers([]);
     setAdminUsersError(null);
@@ -1312,18 +1351,27 @@ function App() {
 
   // Show book details
   const handleShowDetails = async (id: string): Promise<void> => {
+    const requestSeq = similarBookRequestSeqRef.current + 1;
+    similarBookRequestSeqRef.current = requestSeq;
+    setDetailsStack([]);
+    setDetailsDirection(null);
     const book = books.find((entry) => entry.id === id);
     const metadataBook = book && isMetadataBook(book) ? book : null;
 
     if (metadataBook) {
       try {
         const fullBook = await getMetadataBookInfo(metadataBook.provider, metadataBook.provider_id);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
         setSelectedBook({
           ...metadataBook,
-          description: fullBook.description || metadataBook.description,
-          ...mergeSeriesFields(metadataBook, fullBook),
+          ...mergeMetadataBookFields(metadataBook, fullBook),
         });
       } catch (error) {
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
         console.error('Failed to load book description, using search data:', error);
         setSelectedBook(metadataBook);
       }
@@ -1333,17 +1381,83 @@ function App() {
           throw new Error('Book is missing source context');
         }
         const fullBook = await getSourceRecordInfo(book.source, id);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
         setSelectedBook(fullBook);
       } catch (error) {
-        console.error('Failed to load book details, using search data:', error);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        console.error('Failed to load book info, using search data:', error);
         if (book) {
           setSelectedBook(book);
         } else {
-          showToast('Failed to load book details', 'error');
+          showToast('Failed to load book info', 'error');
         }
       }
     }
   };
+
+  const handleOpenSimilarBook = useCallback(
+    async (providerId: string): Promise<void> => {
+      const requestSeq = similarBookRequestSeqRef.current + 1;
+      similarBookRequestSeqRef.current = requestSeq;
+      try {
+        const similarBook = await getMetadataBookInfo(
+          selectedBook?.provider || 'hardcover',
+          providerId,
+        );
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        await preloadBookCover(similarBook.preview);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        if (selectedBook) {
+          setDetailsStack((prev) => [...prev, selectedBook]);
+        }
+        setDetailsDirection('forward');
+        setSelectedBook(similarBook);
+      } catch (error) {
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        console.error('Failed to load similar book details:', error);
+        showToast('Failed to load book info', 'error');
+      }
+    },
+    [selectedBook, showToast],
+  );
+
+  const handleDetailsBack = useCallback(() => {
+    const requestSeq = similarBookRequestSeqRef.current + 1;
+    similarBookRequestSeqRef.current = requestSeq;
+    if (detailsStack.length === 0) {
+      return;
+    }
+    const previousBook = detailsStack[detailsStack.length - 1];
+    setDetailsStack(detailsStack.slice(0, -1));
+    setDetailsDirection('back');
+    if (isCoverLoaded(previousBook.preview)) {
+      setSelectedBook(previousBook);
+      return;
+    }
+    void preloadBookCover(previousBook.preview).then(() => {
+      if (requestSeq !== similarBookRequestSeqRef.current) {
+        return;
+      }
+      setSelectedBook(previousBook);
+    });
+  }, [detailsStack]);
+
+  const handleDetailsClose = useCallback(() => {
+    similarBookRequestSeqRef.current += 1;
+    setDetailsStack([]);
+    setDetailsDirection(null);
+    setSelectedBook(null);
+  }, []);
 
   const submitRequests = useCallback(
     async (payloads: CreateRequestPayload[], successMessage: string): Promise<boolean> => {
@@ -1409,9 +1523,20 @@ function App() {
 
       setPendingRequestPayload(null);
       setPendingRequestExtraPayloads([]);
+      if (pendingRequestFromReleaseModal) {
+        setCombinedState(null);
+        setReleaseBook(null);
+        setFulfillingRequest(null);
+        setPendingRequestFromReleaseModal(false);
+      }
       return true;
     },
-    [allowRequestNotes, pendingRequestExtraPayloads, submitRequests],
+    [
+      allowRequestNotes,
+      pendingRequestExtraPayloads,
+      pendingRequestFromReleaseModal,
+      submitRequests,
+    ],
   );
 
   const getDirectPolicyMode = useCallback(
@@ -1989,8 +2114,7 @@ function App() {
         const fullBook = await getMetadataBookInfo(book.provider, book.provider_id);
         setReleaseBook({
           ...book,
-          description: fullBook.description || book.description,
-          ...mergeSeriesFields(book, fullBook),
+          ...mergeMetadataBookFields(book, fullBook),
         });
       } catch (error) {
         console.error('Failed to load book description, using search data:', error);
@@ -2043,6 +2167,7 @@ function App() {
     async (book: Book, release: Release, releaseContentType: ContentType): Promise<void> => {
       void refreshRequestPolicy();
       const normalizedContentType = toContentType(releaseContentType);
+      setPendingRequestFromReleaseModal(true);
       openRequestConfirmation({
         book_data: buildMetadataBookRequestData(book, normalizedContentType),
         release_data: buildReleaseDataFromMetadataRelease(book, release, normalizedContentType),
@@ -2060,6 +2185,7 @@ function App() {
     async (book: Book, modalContentType: ContentType): Promise<void> => {
       void refreshRequestPolicy();
       const normalizedContentType = toContentType(modalContentType);
+      setPendingRequestFromReleaseModal(true);
       openRequestConfirmation({
         book_data: buildMetadataBookRequestData(book, normalizedContentType),
         release_data: null,
@@ -3097,6 +3223,8 @@ function App() {
 
       // Clear UI state, keeping the user's typed query so the Series field still shows it
       // and the matches list can offer other series to switch to.
+      setDetailsStack([]);
+      setDetailsDirection(null);
       setSelectedBook(null);
       setReleaseBook(null);
       clearTracking();
@@ -3334,6 +3462,7 @@ function App() {
       </div>
 
       <div
+        data-app-scroll-container
         className={`flex flex-col${
           usePinnedMainScrollContainer ? ' min-h-0 overflow-y-auto overscroll-y-contain' : ' flex-1'
         }`}
@@ -3448,14 +3577,20 @@ function App() {
             <DetailsModal
               book={selectedBook}
               pendingRequests={pendingRequests}
-              onClose={() => setSelectedBook(null)}
+              onClose={handleDetailsClose}
+              onBack={detailsStack.length > 0 ? handleDetailsBack : undefined}
+              transitionDirection={detailsDirection}
               onDownload={handleDownload}
               onShowToast={showToast}
               onFindDownloads={(book) => {
+                similarBookRequestSeqRef.current += 1;
+                setDetailsStack([]);
+                setDetailsDirection(null);
                 setSelectedBook(null);
                 void handleGetReleases(book);
               }}
               onSearchSeries={canSearchSeriesForBook(selectedBook) ? handleSearchSeries : undefined}
+              onOpenSimilarBook={handleOpenSimilarBook}
               buttonState={
                 isMetadataBook(selectedBook)
                   ? getUniversalActionButtonState(selectedBook.id)
@@ -3505,6 +3640,13 @@ function App() {
               isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
               showReleaseSourceLinks={config?.show_release_source_links !== false}
               onShowToast={showToast}
+              onOpenDetails={(book) => {
+                similarBookRequestSeqRef.current += 1;
+                setDetailsStack([]);
+                setDetailsDirection(null);
+                setSelectedBook(book);
+              }}
+              suppressEscape={Boolean(pendingRequestPayload) || Boolean(selectedBook)}
               combinedMode={
                 effectiveCombinedState
                   ? {
@@ -3537,6 +3679,7 @@ function App() {
               onClose={() => {
                 setPendingRequestPayload(null);
                 setPendingRequestExtraPayloads([]);
+                setPendingRequestFromReleaseModal(false);
               }}
             />
           )}

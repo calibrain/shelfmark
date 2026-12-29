@@ -24,6 +24,8 @@ export interface PressableTarget {
   classList: { add(token: string): void; remove(token: string): void };
   matches(selector: string): boolean;
   closest(selector: string): PressableTarget | null;
+  setAttribute?(name: string, value: string): void;
+  removeAttribute?(name: string): void;
 }
 
 const hasClosest = (value: unknown): value is Pick<PressableTarget, 'closest'> =>
@@ -156,6 +158,7 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
     }
     if (pressed) {
       pressed.classList.remove(PRESS_CLASS);
+      pressed.removeAttribute?.('data-pressed');
       pressed = null;
     }
     activePointerId = null;
@@ -171,6 +174,7 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
     startX = pending.startX;
     startY = pending.startY;
     pressed.classList.add(PRESS_CLASS);
+    pressed.setAttribute?.('data-pressed', 'true');
     pending = null;
   };
 
@@ -255,6 +259,7 @@ export function initPressFeedback(deps: PressFeedbackDeps = {}): void {
         pressed = tapTarget;
         pressStartedAt = tapStartedAt;
         pressed.classList.add(PRESS_CLASS);
+        pressed.setAttribute?.('data-pressed', 'true');
         const holdMs = getPressHoldMs(now() - pressStartedAt);
         if (holdMs === null) {
           clear();

@@ -514,6 +514,18 @@ def register_metadata_routes(
                 cache_id = f"{provider}_{book_id}"
                 book_dict["cover_url"] = transform_cover_url(book_dict["cover_url"], cache_id)
 
+            similar_books = book_dict.get("similar_books")
+            if isinstance(similar_books, list):
+                for similar in similar_books:
+                    if not isinstance(similar, dict) or not similar.get("cover_url"):
+                        continue
+                    similar_id = str(similar.get("provider_id") or "").strip()
+                    if not similar_id:
+                        continue
+                    similar["cover_url"] = transform_cover_url(
+                        similar["cover_url"], f"{provider}_{similar_id}"
+                    )
+
             return jsonify(book_dict)
         except ValueError as e:
             return error_response(str(e), 400)

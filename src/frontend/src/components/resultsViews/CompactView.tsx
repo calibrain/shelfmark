@@ -8,13 +8,7 @@ import type { PendingRequestKeys } from '../../utils/requestedBooks';
 import { NO_PENDING_REQUESTS, requestedFormats } from '../../utils/requestedBooks';
 import { BookActionButton } from '../BookActionButton';
 import { BookTargetDropdown } from '../BookTargetDropdown';
-import {
-  DisplayFieldBadges,
-  DisplayFieldIcon,
-  LibraryBadges,
-  RequestedBadges,
-  ownedFormats,
-} from '../shared';
+import { DisplayFieldBadges, LibraryBadges, RequestedBadges, ownedFormats } from '../shared';
 
 const SkeletonLoader = () => <div className="skeleton-shimmer h-full w-full animate-pulse" />;
 
@@ -54,7 +48,6 @@ export const CompactView = ({
   const targetBookId = book.provider_id;
   const hasBadges =
     ownedFormats(book.library).length > 0 || requestedFormats(book, pendingRequests).length > 0;
-  const microphoneField = book.display_fields?.find((field) => field.icon === 'microphone');
   let zIndex: number | undefined;
   if (dropdownOpen) {
     zIndex = 20;
@@ -142,7 +135,7 @@ export const CompactView = ({
       <div className="flex min-w-0 flex-1 flex-col p-3 py-2">
         <div className="min-w-0 space-y-0.5">
           <h3
-            className="line-clamp-3 min-w-0 text-base leading-tight font-semibold"
+            className="line-clamp-2 min-w-0 text-base leading-tight font-semibold"
             title={book.title || 'Untitled'}
           >
             {showSeriesPosition && book.series_position != null && (
@@ -170,20 +163,20 @@ export const CompactView = ({
                   bookId={targetBookId}
                   onShowToast={onShowToast}
                   variant="icon"
-                  className="h-8 w-8 shrink-0 rounded-full text-(--text) opacity-75 hover:bg-(--hover-surface) hover:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden [&_svg]:h-4 [&_svg]:w-4"
+                  className="press-hover-surface press-opacity h-8 w-8 shrink-0 rounded-full text-(--text) opacity-75 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden [&_svg]:h-4 [&_svg]:w-4"
                   onOpenChange={setDropdownOpen}
                 />
               )}
               <button
                 type="button"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text) opacity-75 transition-none hover:bg-(--hover-surface) hover:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden disabled:opacity-50"
+                className="press-hover-surface press-opacity inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text) opacity-75 transition-none focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden disabled:opacity-50"
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleDetails(book.id);
                 }}
                 disabled={isLoadingDetails}
-                aria-label="Book details"
-                title="Book details"
+                aria-label="Book info"
+                title="Book info"
               >
                 {isLoadingDetails ? (
                   <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
@@ -203,44 +196,36 @@ export const CompactView = ({
         </div>
 
         <div className="mt-auto flex flex-col gap-2">
-          {searchMode === 'universal' && book.display_fields && book.display_fields.length > 0 ? (
-            <>
+          <div className="w-full">
+            {searchMode === 'universal' && book.display_fields && book.display_fields.length > 0 ? (
               <DisplayFieldBadges
-                fields={book.display_fields.filter(
-                  (f) => f.icon !== 'editions' && f.icon !== 'microphone',
-                )}
+                fields={book.display_fields.filter((f) => f.icon !== 'editions')}
                 className="text-xs opacity-70"
+                pairLayout
               />
-              {microphoneField && (
-                <div className="flex items-center gap-0.5 text-xs opacity-70">
-                  <DisplayFieldIcon icon="microphone" />
-                  <span>{microphoneField.value}</span>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-wrap gap-1 text-xs opacity-70">
-              <span>{book.language || '-'}</span>
-              <span>•</span>
-              <span>{book.format || '-'}</span>
-              {book.size && (
-                <>
-                  <span>•</span>
-                  <span>{book.size}</span>
-                </>
-              )}
-              {(() => {
-                const d = getDownloadsCount(book);
-                return d != null && d > 0 ? (
+            ) : (
+              <div className="flex flex-wrap gap-1 text-xs opacity-70">
+                <span>{book.language || '-'}</span>
+                <span>•</span>
+                <span>{book.format || '-'}</span>
+                {book.size && (
                   <>
-                    {' '}
-                    <span>•</span> <span>{d.toLocaleString()}</span>{' '}
+                    <span>•</span>
+                    <span>{book.size}</span>
                   </>
-                ) : null;
-              })()}
-            </div>
-          )}
-
+                )}
+                {(() => {
+                  const d = getDownloadsCount(book);
+                  return d != null && d > 0 ? (
+                    <>
+                      {' '}
+                      <span>•</span> <span>{d.toLocaleString()}</span>{' '}
+                    </>
+                  ) : null;
+                })()}
+              </div>
+            )}
+          </div>
           {showDetailsButton ? (
             <div className="flex gap-1.5">
               <button
@@ -252,9 +237,7 @@ export const CompactView = ({
                 style={{ borderColor: 'var(--border-muted)' }}
                 disabled={isLoadingDetails}
               >
-                <span className="details-button-text">
-                  {isLoadingDetails ? 'Loading' : 'Details'}
-                </span>
+                <span className="details-button-text">{isLoadingDetails ? 'Loading' : 'Info'}</span>
                 {isLoadingDetails && (
                   <div className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
                 )}

@@ -38,6 +38,14 @@ const getKeyedDisplayFields = (fields: DisplayField[]) => {
   });
 };
 
+const mobileFieldPriority = (icon?: string) => {
+  if (icon === 'star') return 0;
+  if (icon === 'clock' || icon === 'book') return 1;
+  if (icon === 'microphone') return 2;
+  if (icon === 'users') return 3;
+  return 4;
+};
+
 const ListViewThumbnail = ({
   preview,
   title,
@@ -123,9 +131,12 @@ export const ListView = ({
   const hasYearColumn = books.some((book) => Boolean(book.year));
   const hasRatingColumn =
     isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'star'));
-  const hasLengthColumn =
-    isUniversal &&
-    books.some((book) => book.display_fields?.some((f) => f.icon === 'clock' || f.icon === 'book'));
+  const hasReadersColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'users'));
+  const hasPagesColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'book'));
+  const hasAudioColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'clock'));
   const hasNarratorColumn =
     isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'microphone'));
   const hasLanguageColumn = !isUniversal && books.some((book) => Boolean(book.language));
@@ -143,9 +154,11 @@ export const ListView = ({
     ...(hasYearColumn ? ['minmax(50px,0.25fr)'] : []),
     ...(isUniversal
       ? [
-          ...(hasRatingColumn ? ['minmax(90px,0.5fr)'] : []),
-          ...(hasLengthColumn ? ['minmax(90px,0.5fr)'] : []),
-          ...(hasNarratorColumn ? ['minmax(120px,0.7fr)'] : []),
+          ...(hasRatingColumn ? ['minmax(72px,0.5fr)'] : []),
+          ...(hasReadersColumn ? ['minmax(56px,0.4fr)'] : []),
+          ...(hasPagesColumn ? ['minmax(56px,0.4fr)'] : []),
+          ...(hasAudioColumn ? ['minmax(64px,0.45fr)'] : []),
+          ...(hasNarratorColumn ? ['minmax(92px,0.7fr)'] : []),
         ]
       : [
           ...(hasLanguageColumn ? ['minmax(60px,0.3fr)'] : []),
@@ -176,16 +189,22 @@ export const ListView = ({
             searchMode === 'universal' ? getUniversalButtonState(book.id) : getButtonState(book.id);
           const isLoadingDetails = detailsLoadingId === book.id;
           const ratingField = book.display_fields?.find((field) => field.icon === 'star');
-          const lengthField = book.display_fields?.find(
-            (field) => field.icon === 'clock' || field.icon === 'book',
-          );
+          const readersField = book.display_fields?.find((field) => field.icon === 'users');
+          const pagesField = book.display_fields?.find((field) => field.icon === 'book');
+          const audioField = book.display_fields?.find((field) => field.icon === 'clock');
           const narratorField = book.display_fields?.find((field) => field.icon === 'microphone');
           const targetProvider = book.provider;
           const targetBookId = book.provider_id;
           const mobileDisplayFields =
             searchMode === 'universal' && book.display_fields
               ? getKeyedDisplayFields(
-                  book.display_fields.filter((field) => field.icon !== 'editions').slice(0, 2),
+                  book.display_fields
+                    .filter((field) => field.icon !== 'editions')
+                    .toSorted(
+                      (left, right) =>
+                        mobileFieldPriority(left.icon) - mobileFieldPriority(right.icon),
+                    )
+                    .slice(0, 3),
                 )
               : [];
 
@@ -268,37 +287,71 @@ export const ListView = ({
                 {/* Year - Desktop only, omitted when no row has a year */}
                 {hasYearColumn && (
                   <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
-                    {book.year || ''}
+                    {book.year || (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
 
                 {/* Universal mode: Display fields as separate columns - Desktop only */}
                 {isUniversal && hasRatingColumn && (
                   <div className="hidden justify-start sm:flex">
-                    {ratingField ? <DisplayFieldBadge field={ratingField} /> : null}
+                    {ratingField ? (
+                      <DisplayFieldBadge field={ratingField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
-                {isUniversal && hasLengthColumn && (
+                {isUniversal && hasReadersColumn && (
                   <div className="hidden justify-start sm:flex">
-                    {lengthField ? <DisplayFieldBadge field={lengthField} /> : null}
+                    {readersField ? (
+                      <DisplayFieldBadge field={readersField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
+                {isUniversal && hasPagesColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {pagesField ? (
+                      <DisplayFieldBadge field={pagesField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
+                {isUniversal && hasAudioColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {audioField ? (
+                      <DisplayFieldBadge field={audioField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
                 {isUniversal && hasNarratorColumn && (
                   <div className="hidden justify-start sm:flex">
-                    {narratorField ? <DisplayFieldBadge field={narratorField} /> : null}
+                    {narratorField ? (
+                      <DisplayFieldBadge field={narratorField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
 
                 {/* Direct mode: Language Badge - Desktop only */}
                 {hasLanguageColumn && (
                   <div className="hidden justify-center sm:flex">
-                    {book.language && (
+                    {book.language ? (
                       <span
                         className={`${languageColor.bg} ${languageColor.text} rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase`}
                         title={book.language}
                       >
                         {book.language}
                       </span>
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
                     )}
                   </div>
                 )}
@@ -306,13 +359,15 @@ export const ListView = ({
                 {/* Direct mode: Format Badge - Desktop only */}
                 {hasFormatColumn && (
                   <div className="hidden justify-center sm:flex">
-                    {book.format && (
+                    {book.format ? (
                       <span
                         className={`${formatColor.bg} ${formatColor.text} rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase`}
                         title={book.format}
                       >
                         {book.format}
                       </span>
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
                     )}
                   </div>
                 )}
@@ -320,7 +375,9 @@ export const ListView = ({
                 {/* Direct mode: Size - Desktop only */}
                 {hasSizeColumn && (
                   <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
-                    {book.size || ''}
+                    {book.size || (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
 
@@ -329,7 +386,7 @@ export const ListView = ({
                   <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
                     {(() => {
                       const d = getDownloadsCount(book);
-                      return d != null && d > 0 ? d.toLocaleString() : '';
+                      return d != null && d > 0 ? d.toLocaleString() : '-';
                     })()}
                   </div>
                 )}
@@ -352,7 +409,7 @@ export const ListView = ({
                       void handleDetails(book.id);
                     }}
                     disabled={isLoadingDetails}
-                    aria-label={`View details for ${book.title || 'this book'}`}
+                    aria-label={`View info for ${book.title || 'this book'}`}
                   >
                     {isLoadingDetails ? (
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent sm:h-5 sm:w-5" />

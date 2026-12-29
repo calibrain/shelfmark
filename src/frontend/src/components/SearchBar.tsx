@@ -24,6 +24,7 @@ import type {
   SearchMode,
   SortOption,
 } from '../types';
+import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import { SearchBarAutocompleteSession } from './SearchBarAutocompleteSession';
 import { SearchBarDynamicOptionsSession } from './SearchBarDynamicOptionsSession';
 import type { SearchOptionsSheetHandle } from './SearchOptionsSheet';
@@ -374,6 +375,8 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const selectTriggerRef = useRef<HTMLButtonElement>(null);
     const selectPanelRef = useRef<HTMLDivElement>(null);
     const autocompletePanelRef = useRef<HTMLDivElement>(null);
+    const autocompleteContentRef = useRef<HTMLDivElement>(null);
+    const autocompletePanelHeightRef = useRef<number | null>(null);
     const seriesToggleRef = useRef<HTMLButtonElement>(null);
     const optionsPanelId = useId();
     const optionsPanelRef = useRef<HTMLDivElement>(null);
@@ -674,6 +677,59 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       Boolean(autocompleteEndpoint) &&
       isAutocompleteOpen &&
       textInputValue.trim().length >= autocompleteMinQueryLength;
+
+    // Smoothly animate the suggestions panel height when loading resolves into options
+    // (and as option counts change) instead of letting the panel jump down abruptly.
+    useLayoutEffect(() => {
+      const panel = autocompletePanelRef.current;
+      const content = autocompleteContentRef.current;
+      if (!panel || !content) {
+        autocompletePanelHeightRef.current = null;
+        return undefined;
+      }
+      const nextHeight = content.getBoundingClientRect().height;
+      const previousHeight = autocompletePanelHeightRef.current;
+      autocompletePanelHeightRef.current = nextHeight;
+      if (
+        previousHeight === null ||
+        Math.abs(previousHeight - nextHeight) < 1 ||
+        prefersReducedMotion()
+      ) {
+        panel.style.height = '';
+        panel.style.transition = '';
+        return undefined;
+      }
+      panel.style.transition = 'none';
+      panel.style.height = `${previousHeight}px`;
+      panel.getBoundingClientRect();
+      panel.style.transition = 'height 240ms cubic-bezier(0.22, 1, 0.36, 1)';
+      panel.style.height = `${nextHeight}px`;
+      let finished = false;
+      const finish = () => {
+        if (finished) {
+          return;
+        }
+        finished = true;
+        panel.style.transition = '';
+        panel.style.height = '';
+      };
+      const onTransitionEnd = (event: TransitionEvent) => {
+        if (event.target === panel && event.propertyName === 'height') {
+          finish();
+        }
+      };
+      const timer = window.setTimeout(finish, 300);
+      panel.addEventListener('transitionend', onTransitionEnd);
+      return () => {
+        window.clearTimeout(timer);
+        panel.removeEventListener('transitionend', onTransitionEnd);
+        if (!finished) {
+          panel.style.transition = '';
+          panel.style.height = '';
+        }
+      };
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    }, [autocompleteDropdownOpen, autocompleteRequestState, isAutocompleteLoading]);
     const canShowSeriesMatches = Boolean(
       isSeriesField &&
       autocompleteEndpoint &&
@@ -1348,8 +1404,8 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               onClick={submitSearch}
               className={`search-bar-button my-2 flex items-center justify-center rounded-full p-2 text-white transition-none disabled:cursor-not-allowed disabled:opacity-60 ${
                 searchMode === 'universal'
-                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'bg-sky-700 hover:bg-sky-800'
+                  ? 'press-primary-emerald bg-emerald-600'
+                  : 'press-primary-sky bg-sky-700'
               }`}
               aria-label={searchButtonLabel}
               title={searchButtonTitle}
@@ -1449,7 +1505,10 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
               role="listbox"
               aria-label={`${effectiveInputAriaLabel} suggestions`}
             >
-              <div className="max-h-80 overflow-y-auto p-1 sm:max-h-[min(75dvh,40rem)]">
+              <div
+                ref={autocompleteContentRef}
+                className="max-h-80 overflow-y-auto p-1 sm:max-h-[min(75dvh,40rem)]"
+              >
                 {activeQueryField?.key === 'series' && (
                   <div className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wider uppercase opacity-70 select-none">
                     Matching series

@@ -112,74 +112,74 @@ const actionUiConfig = (
     case 'download-remove':
       return {
         title: 'Remove from queue',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'cross',
       };
     case 'download-stop':
       return {
         title: 'Stop download',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'stop',
       };
     case 'download-dismiss':
       return {
         title: 'Clear',
-        className: 'text-gray-500 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-gray-500 press-red-text press-danger-soft',
         icon: 'cross',
       };
     case 'download-retry':
       return {
         title: 'Retry',
-        className: 'text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/30',
+        className: 'text-sky-600 dark:text-sky-400 press-sky-soft',
         icon: 'retry',
       };
     case 'request-approve':
       return {
         title: 'Approve',
         className:
-          'text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/30',
+          'text-green-600 dark:text-green-400 press-green-soft',
         icon: 'check',
       };
     case 'request-reject':
       return {
         title: 'Reject',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'cross',
       };
     case 'request-reopen':
       return {
         title: 'Reopen request',
-        className: 'text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/30',
+        className: 'text-sky-600 dark:text-sky-400 press-sky-soft',
         icon: 'retry',
       };
     case 'request-hide':
       return {
         title: 'Hide from Rejected',
-        className: 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700',
+        className: 'text-gray-500 press-neutral-soft',
         icon: 'eye-off',
       };
     case 'request-unhide':
       return {
         title: 'Show in Rejected again',
-        className: 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700',
+        className: 'text-gray-500 press-neutral-soft',
         icon: 'eye',
       };
     case 'request-cancel':
       return {
         title: 'Cancel request',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'cross',
       };
     case 'request-dismiss':
       return {
         title: 'Clear',
-        className: 'text-gray-500 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-gray-500 press-red-text press-danger-soft',
         icon: 'cross',
       };
     default:
       return {
         title: 'Action',
-        className: 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700',
+        className: 'text-gray-500 press-neutral-soft',
         icon: 'cross',
       };
   }
@@ -429,7 +429,7 @@ const ReviewInlinePanel = ({
           type="button"
           onClick={() => void handleReviewApprove()}
           disabled={isSubmitting}
-          className="rounded-lg bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-green-700 disabled:opacity-60"
+          className="rounded-lg bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors press-primary-green disabled:opacity-60"
         >
           {isSubmitting ? 'Working...' : approveLabel}
         </button>
@@ -438,7 +438,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewManualApproval()}
             disabled={isSubmitting}
-            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors press-hover-surface disabled:opacity-50"
           >
             {isSubmitting ? 'Working...' : 'Manually Mark as Approved'}
           </button>
@@ -448,7 +448,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewBrowseAlternatives()}
             disabled={isSubmitting}
-            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors press-hover-surface disabled:opacity-50"
           >
             Browse Alternatives
           </button>
@@ -512,7 +512,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={onRequestRejectClose}
             disabled={isSubmitting}
-            className="rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="rounded-lg px-2.5 py-1.5 text-xs transition-colors press-hover-surface disabled:opacity-50"
           >
             Cancel
           </button>
@@ -520,7 +520,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={() => void handleInlineRejectConfirm()}
             disabled={isSubmitting}
-            className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-60"
+            className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors press-primary-red disabled:opacity-60"
           >
             {isSubmitting ? 'Rejecting...' : 'Reject'}
           </button>
@@ -772,7 +772,7 @@ export const ActivityCard = ({
       <Tooltip content="Download file" position="top" delay={0}>
         <a
           href={withBasePath(`/api/localdownload?id=${encodeURIComponent(item.downloadBookId)}`)}
-          className="text-sky-600 hover:underline dark:text-sky-400"
+          className="text-sky-600 press-link dark:text-sky-400"
         >
           {item.title}
         </a>

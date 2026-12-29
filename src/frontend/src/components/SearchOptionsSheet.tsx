@@ -557,7 +557,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
                 type="button"
                 onClick={() => requestClose()}
                 aria-label="Close search options"
-                className="-my-2 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-none hover:bg-(--hover-action)"
+                className="-my-2 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-none press-hover-action"
               >
                 <svg
                   className="h-5 w-5"

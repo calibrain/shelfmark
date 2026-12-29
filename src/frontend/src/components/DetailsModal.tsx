@@ -8,15 +8,17 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useDescriptionOverflow } from '../hooks/releaseModal/useDescriptionOverflow';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useMountEffect } from '../hooks/useMountEffect';
-import type { Book, ButtonStateInfo } from '../types';
+import type { Book, ButtonStateInfo, SimilarBook } from '../types';
 import { isMetadataBook } from '../types';
 import { bookSupportsTargets } from '../utils/bookTargetLoader';
+import { isCoverLoaded, markCoverLoaded } from '../utils/coverCache';
 import { isUserCancelledError } from '../utils/errors';
 import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import type { PendingRequestKeys } from '../utils/requestedBooks';
@@ -30,6 +32,9 @@ interface DetailsModalProps {
   onDownload: (book: Book) => Promise<void>;
   onFindDownloads?: (book: Book) => void; // For Universal mode
   onSearchSeries?: (seriesName: string, seriesId?: string) => void; // Callback to search for series
+  onOpenSimilarBook?: (providerId: string) => Promise<void> | void;
+  onBack?: () => void;
+  transitionDirection?: 'forward' | 'back' | null;
   buttonState: ButtonStateInfo;
   showReleaseSourceLinks?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -51,12 +56,109 @@ const DetailsModalAutoClose = ({ clearQueuing, closeModal }: DetailsModalAutoClo
   return null;
 };
 
+const hasValue = (value: string | undefined): value is string =>
+  Boolean(value && value.trim() && value.trim() !== '-');
+
+const formatPublicationDate = (value: string): string => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) {
+    return value;
+  }
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+};
+
+const computeVisibleChipCount = (
+  values: string[],
+  maxCount: number,
+  charBudget: number,
+): number => {
+  let count = 0;
+  let charCount = 0;
+  for (const value of values) {
+    if (count >= maxCount || (count > 0 && charCount + value.length > charBudget)) {
+      break;
+    }
+    charCount += value.length;
+    count += 1;
+  }
+  return Math.max(1, count);
+};
+
+const DetailsCover = ({
+  preview,
+  onError,
+  width,
+  height,
+}: {
+  preview?: string;
+  onError: () => void;
+  width: string;
+  height: string;
+}) => {
+  const [loaded, setLoaded] = useState(() => isCoverLoaded(preview));
+  const imageRef = useRef<HTMLImageElement>(null);
+
+  useLayoutEffect(() => {
+    const image = imageRef.current;
+    if (image?.complete && image.naturalWidth > 0) {
+      markCoverLoaded(preview);
+      setLoaded(true);
+    }
+  }, [preview]);
+
+  if (!preview) {
+    return (
+      <div
+        className="flex items-center justify-center rounded-lg border border-dashed border-(--border-muted) bg-(--panel-bg)/60 p-2 text-xs text-gray-500 sm:rounded-xl sm:p-6 sm:text-sm"
+        style={{ width, height }}
+      >
+        No cover
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative" style={{ width, height }}>
+      {!loaded && (
+        <div
+          className="absolute inset-0 animate-pulse rounded-lg bg-(--bg-soft) sm:rounded-xl"
+          aria-hidden="true"
+        />
+      )}
+      <img
+        ref={imageRef}
+        src={preview}
+        onError={onError}
+        onLoad={() => {
+          markCoverLoaded(preview);
+          setLoaded(true);
+        }}
+        loading="eager"
+        decoding="sync"
+        alt="Book cover"
+        className={`absolute inset-0 h-full w-full rounded-lg object-contain shadow-lg sm:rounded-xl ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </div>
+  );
+};
+
 export const DetailsModal = ({
   book,
   onClose,
   onDownload,
   onFindDownloads,
   onSearchSeries,
+  onOpenSimilarBook,
+  onBack,
+  transitionDirection,
   buttonState,
   showReleaseSourceLinks = true,
   onShowToast,
@@ -73,6 +175,102 @@ export const DetailsModal = ({
   const dismissStartedInHeaderRef = useRef(false);
   const dismissClosingRef = useRef(false);
   const suppressDismissClickRef = useRef(false);
+  const [descriptionExpandedBookId, setDescriptionExpandedBookId] = useState<string | null>(null);
+  const [descriptionMaxHeightState, setDescriptionMaxHeightState] = useState<{
+    bookId: string | null;
+    value: number | null;
+  }>({ bookId: null, value: null });
+  const [genresExpandedBookId, setGenresExpandedBookId] = useState<string | null>(null);
+  const [moodsExpandedBookId, setMoodsExpandedBookId] = useState<string | null>(null);
+  const bookId = book?.id ?? null;
+  const descriptionExpanded = bookId !== null && descriptionExpandedBookId === bookId;
+  const descriptionMaxHeight =
+    bookId !== null && descriptionMaxHeightState.bookId === bookId
+      ? descriptionMaxHeightState.value
+      : null;
+  const genresExpanded = bookId !== null && genresExpandedBookId === bookId;
+  const moodsExpanded = bookId !== null && moodsExpandedBookId === bookId;
+  const setDescriptionMaxHeight = useCallback(
+    (value: number | null) => setDescriptionMaxHeightState({ bookId, value }),
+    [bookId],
+  );
+  const [similarLoadingId, setSimilarLoadingId] = useState<string | null>(null);
+  const [similarExpandedBookId, setSimilarExpandedBookId] = useState<string | null>(null);
+  const [showAllSimilarBookId, setShowAllSimilarBookId] = useState<string | null>(null);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
+  const extraSimilarRef = useRef<HTMLDivElement>(null);
+  const similarSectionRef = useRef<HTMLElement>(null);
+  const closeTimeoutRef = useRef<number | null>(null);
+  const descriptionOverflows = useDescriptionOverflow({
+    descriptionRef,
+    descriptionExpanded,
+    descriptionKey: book?.description,
+  });
+  const toggleDescription = useCallback(() => {
+    const element = descriptionRef.current;
+    if (!element) {
+      return;
+    }
+    if (descriptionExpanded) {
+      const start = element.clientHeight;
+      const lineHeight = Number.parseFloat(window.getComputedStyle(element).lineHeight) || 21;
+      const target = Math.round(lineHeight * (isMobile ? 4 : 5));
+      setDescriptionMaxHeight(start);
+      setDescriptionExpandedBookId(null);
+      window.requestAnimationFrame(() => {
+        setDescriptionMaxHeight(target);
+        window.setTimeout(() => setDescriptionMaxHeight(null), 220);
+      });
+    } else {
+      const start = element.clientHeight;
+      setDescriptionMaxHeight(start);
+      setDescriptionExpandedBookId(bookId);
+      window.requestAnimationFrame(() => {
+        setDescriptionMaxHeight(element.scrollHeight);
+        window.setTimeout(() => setDescriptionMaxHeight(null), 220);
+      });
+    }
+  }, [bookId, descriptionExpanded, isMobile, setDescriptionMaxHeight]);
+  useLayoutEffect(() => {
+    const scroll = scrollContentRef.current;
+    if (scroll) {
+      scroll.scrollTop = 0;
+    }
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [book?.id]);
+
+  useLayoutEffect(() => {
+    const covers = book?.similar_books ?? [];
+    for (const similar of covers) {
+      if (!similar.cover_url) {
+        continue;
+      }
+      const image = new Image();
+      image.decoding = 'async';
+      image.addEventListener('load', () => markCoverLoaded(similar.cover_url), { once: true });
+      image.src = similar.cover_url;
+    }
+  }, [book]);
+
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    if (!description || !descriptionOverflows) {
+      return undefined;
+    }
+    const handleDescriptionClick = (event: MouseEvent) => {
+      const selection = typeof window !== 'undefined' ? window.getSelection?.() : null;
+      if (selection && selection.toString().length > 0) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Element && target.closest('a, button')) {
+        return;
+      }
+      toggleDescription();
+    };
+    description.addEventListener('click', handleDescriptionClick);
+    return () => description.removeEventListener('click', handleDescriptionClick);
+  }, [descriptionOverflows, toggleDescription]);
 
   const resetDismissSwipe = useCallback((animate: boolean) => {
     const surface = surfaceRef.current;
@@ -83,6 +281,7 @@ export const DetailsModal = ({
       animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
     surface.style.transform = '';
     surface.style.willChange = '';
+    surface.style.pointerEvents = '';
   }, []);
 
   const getDismissOffset = useCallback((deltaY: number) => {
@@ -97,13 +296,35 @@ export const DetailsModal = ({
       isMobile && typeof document !== 'undefined'
         ? document.querySelector<HTMLElement>('[data-details-modal-surface]')
         : null;
+    if (closeTimeoutRef.current !== null) {
+      window.clearTimeout(closeTimeoutRef.current);
+      closeTimeoutRef.current = null;
+    }
+    if (onBack) {
+      if (surface) {
+        if (!prefersReducedMotion()) {
+          surface.style.transition = 'transform 200ms cubic-bezier(0.2, 0, 0, 1)';
+          surface.style.transform = '';
+        } else {
+          surface.style.transition = '';
+          surface.style.transform = '';
+        }
+        surface.style.willChange = '';
+      }
+      onBack();
+      dismissClosingRef.current = false;
+      suppressDismissClickRef.current = false;
+      return;
+    }
     if (surface && !prefersReducedMotion()) {
       surface.style.pointerEvents = 'none';
       surface.style.animation = 'none';
       surface.style.willChange = 'transform';
       surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
       surface.style.transform = 'translate3d(0, 100%, 0)';
-      window.setTimeout(() => {
+      closeTimeoutRef.current = window.setTimeout(() => {
+        closeTimeoutRef.current = null;
+        surface.style.animation = '';
         onClose();
       }, 240);
       return;
@@ -113,7 +334,15 @@ export const DetailsModal = ({
       onClose();
       setIsClosing(false);
     }, 180);
-  }, [isMobile, onClose]);
+  }, [isMobile, onBack, onClose]);
+
+  useMountEffect(() => {
+    return () => {
+      if (closeTimeoutRef.current !== null) {
+        window.clearTimeout(closeTimeoutRef.current);
+      }
+    };
+  });
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);
@@ -299,23 +528,17 @@ export const DetailsModal = ({
     if (buttonState.state === 'blocked') {
       return 'bg-gray-500';
     }
-    return isMetadata ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-sky-700 hover:bg-sky-800';
+    return isMetadata
+      ? 'release-primary-control bg-emerald-700'
+      : 'release-sky-primary-control bg-sky-700';
   })();
-  const publisherInfo = { label: 'Publisher', value: book.publisher || '-' };
   const bookProvider = book.provider;
   const bookProviderId = book.provider_id;
 
-  // Build metadata grid based on mode
-  // Universal mode: Year, Genres (no language, no publisher - often blank from providers)
-  // Direct Download mode: Year, Language, Format, Size, Downloads
+  // Build metadata cards based on mode
   const downloadCount = book.info?.Downloads?.[0];
   const metadata = isMetadata
-    ? [
-        { label: 'Year', value: book.year || '-' },
-        ...(book.genres && book.genres.length > 0
-          ? [{ label: 'Genres', value: book.genres.slice(0, 3).join(', ') }]
-          : []),
-      ]
+    ? [{ label: 'Year', value: book.year || '-' }]
     : [
         { label: 'Year', value: book.year || '-' },
         { label: 'Language', value: book.language || '-' },
@@ -325,35 +548,297 @@ export const DetailsModal = ({
           ? [{ label: 'Downloads', value: Number(downloadCount).toLocaleString() }]
           : []),
       ];
-
-  // Extract rating and readers from display_fields for dedicated boxes (Universal mode)
   const ratingField = isMetadata && book.display_fields?.find((f) => f.icon === 'star');
   const readersField = isMetadata && book.display_fields?.find((f) => f.icon === 'users');
-  // Other display fields (pages, editions, etc.) shown inline
   const otherDisplayFields =
     isMetadata && book.display_fields?.filter((f) => f.icon !== 'star' && f.icon !== 'users');
+  let seriesValue: string | undefined;
+  if (isMetadata && book.series_name) {
+    if (book.series_position != null) {
+      const countText = book.series_count ? ` of ${book.series_count}` : '';
+      seriesValue = `#${book.series_position}${countText} in ${book.series_name}`;
+    } else {
+      seriesValue = book.series_name;
+    }
+  }
+  type MetadataCard = { label: string; value: string; icon?: 'rating' | 'readers' | 'series' };
+  let metadataCards: MetadataCard[];
+  if (isMetadata) {
+    const yearCard: MetadataCard = { label: 'Year', value: book.year || '-' };
+    const ratingCard: MetadataCard | null = ratingField
+      ? { label: ratingField.label, value: ratingField.value, icon: 'rating' }
+      : null;
+    const readersCard: MetadataCard | null = readersField
+      ? { label: readersField.label, value: readersField.value, icon: 'readers' }
+      : null;
+    const seriesCard: MetadataCard | null = seriesValue
+      ? { label: 'Series', value: seriesValue, icon: 'series' }
+      : null;
+    const rest: MetadataCard[] = [
+      ...(book.genres && book.genres.length > 0
+        ? [{ label: 'Genres', value: book.genres.slice(0, 3).join(', ') }]
+        : []),
+      ...(otherDisplayFields
+        ? otherDisplayFields.map((field) => ({ label: field.label, value: field.value }))
+        : []),
+    ];
+    const head: MetadataCard[] = [];
+    if (readersCard && seriesCard) {
+      if (ratingCard) {
+        head.push(yearCard, ratingCard, readersCard, seriesCard);
+      } else {
+        head.push(readersCard, seriesCard, yearCard);
+      }
+    } else {
+      head.push(yearCard);
+      if (ratingCard) head.push(ratingCard);
+      if (readersCard) head.push(readersCard);
+      if (seriesCard) head.push(seriesCard);
+    }
+    metadataCards = [...head, ...rest];
+  } else {
+    metadataCards = metadata;
+  }
 
-  // Use provider display name from backend, fall back to capitalized provider name
   const providerDisplay =
     book.provider_display_name ||
     (book.provider ? book.provider.charAt(0).toUpperCase() + book.provider.slice(1) : '');
-  const isSquareCover = book.cover_aspect === 'square';
-  const artworkMaxHeight = 'calc(90vh - 220px)';
-  const artworkMaxWidth = isSquareCover
-    ? 'min(45vw, 400px, calc(90vh - 220px))'
-    : 'min(45vw, 520px, calc((90vh - 220px) / 1.6))';
-  const additionalInfo =
-    book.info && Object.keys(book.info).length > 0
-      ? Object.entries(book.info).filter(([key]) => {
-          const normalized = key.toLowerCase();
-          return normalized !== 'language' && normalized !== 'year' && normalized !== 'downloads';
-        })
+  const heroPosterWidth = isMobile ? '5.5rem' : '9rem';
+  const heroPosterHeight = isMobile ? '8.25rem' : '13.5rem';
+  const detailSectionHeadingClass =
+    'text-[10px] font-semibold tracking-wider text-gray-500 uppercase sm:text-[11px] dark:text-gray-400';
+  const infoLabelClass =
+    'text-[10px] tracking-wide text-gray-500 uppercase sm:text-[11px] dark:text-gray-400';
+  const infoValueClass = 'break-words text-gray-900 dark:text-gray-100';
+
+  const visibleMetadataCards = metadataCards.filter((item) => hasValue(item.value));
+  const directReleaseCards: MetadataCard[] = [
+    { label: 'Year', value: book.year || '' },
+    { label: 'Language', value: book.language || '' },
+    { label: 'Format', value: book.format || '' },
+    { label: 'Size', value: book.size || '' },
+    ...(downloadCount
+      ? [{ label: 'Downloads', value: Number(downloadCount).toLocaleString() }]
+      : []),
+  ].filter((item) => hasValue(item.value));
+  const detailInfoCards = isMetadata
+    ? visibleMetadataCards.filter((item) => item.label !== 'Series' && item.label !== 'Genres')
+    : directReleaseCards;
+  const genreLabels =
+    isMetadata && book.genres
+      ? Array.from(
+          new Map(
+            book.genres
+              .map((genre) => genre.trim())
+              .filter(Boolean)
+              .map((genre) => [genre.toLowerCase(), genre]),
+          ).values(),
+        )
       : [];
-  const extendedInfoEntries = [[publisherInfo.label, publisherInfo.value], ...additionalInfo];
-  const infoCardClass =
-    'rounded-xl border border-(--border-muted) px-4 py-3 text-sm bg-(--bg-soft) sm:bg-(--panel-bg)';
-  const infoLabelClass = 'text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400';
-  const infoValueClass = 'text-gray-900 dark:text-gray-100';
+  const visibleGenreCount = isMobile
+    ? computeVisibleChipCount(genreLabels, 3, 22)
+    : computeVisibleChipCount(genreLabels, 4, 36);
+  const visibleGenreLabels = genresExpanded ? genreLabels : genreLabels.slice(0, visibleGenreCount);
+  const moodLabels = book.moods ?? [];
+  const visibleMoodCount = computeVisibleChipCount(moodLabels, 3, 28);
+  const visibleMoodLabels = moodsExpanded ? moodLabels : moodLabels.slice(0, visibleMoodCount);
+  const ratingCounts = isMetadata && book.rating_counts?.length === 5 ? book.rating_counts : [];
+  const ratingTotal = ratingCounts.reduce((sum, count) => sum + count, 0);
+  const ratingMax = Math.max(...ratingCounts, 1);
+  const ratingBars = ratingCounts.map((count, index) => ({
+    stars: index + 1,
+    count,
+  }));
+  const ratingAverage = ratingField ? ratingField.value.split(' ')[0] : undefined;
+  const ratingSummary = `${ratingTotal.toLocaleString()} ratings${ratingAverage ? ` · Average ${ratingAverage} ★` : ''}`;
+  const moreInfoRows: Array<{ label: string; value: string }> = [];
+  if (isMetadata) {
+    if (book.publisher) {
+      moreInfoRows.push({ label: 'Publisher', value: book.publisher });
+    }
+    if (book.language) {
+      moreInfoRows.push({ label: 'Language', value: book.language });
+    }
+    if (book.publication_date) {
+      moreInfoRows.push({
+        label: 'Published',
+        value: formatPublicationDate(book.publication_date),
+      });
+    }
+    if (book.literary_type) {
+      moreInfoRows.push({ label: 'Type', value: book.literary_type });
+    }
+    if (book.edition_count) {
+      moreInfoRows.push({ label: 'Editions', value: book.edition_count.toLocaleString() });
+    }
+    if (book.isbn_10) {
+      moreInfoRows.push({ label: 'ISBN-10', value: book.isbn_10 });
+    }
+    if (book.isbn_13) {
+      moreInfoRows.push({ label: 'ISBN-13', value: book.isbn_13 });
+    }
+  } else if (book.info) {
+    if (hasValue(book.publisher)) {
+      moreInfoRows.push({ label: 'Publisher', value: book.publisher });
+    }
+    const skipInfoKeys = new Set(['language', 'year', 'downloads']);
+    const seenLabels = new Set(moreInfoRows.map((row) => row.label.toLowerCase()));
+    for (const [label, rawValue] of Object.entries(book.info)) {
+      if (skipInfoKeys.has(label.toLowerCase()) || seenLabels.has(label.toLowerCase())) {
+        continue;
+      }
+      const value = Array.isArray(rawValue) ? rawValue.join(', ') : rawValue;
+      if (hasValue(value)) {
+        moreInfoRows.push({ label, value });
+        seenLabels.add(label.toLowerCase());
+      }
+    }
+  }
+  const showMoreInfo = !isMobile && moreInfoRows.length > 0;
+  const detailAvailabilityCards = isMetadata
+    ? {
+        hasLibrary: ownedFormats(book.library).length > 0,
+        hasRequests: requestedFormats(book, pendingRequests).length > 0,
+      }
+    : { hasLibrary: false, hasRequests: requestedFormats(book, pendingRequests).length > 0 };
+  const showAvailabilitySection =
+    detailAvailabilityCards.hasLibrary || detailAvailabilityCards.hasRequests;
+  let availabilitySummary = 'Request awaiting a decision';
+  if (detailAvailabilityCards.hasLibrary && detailAvailabilityCards.hasRequests) {
+    availabilitySummary = 'In your library · request pending';
+  } else if (detailAvailabilityCards.hasLibrary) {
+    availabilitySummary = 'Already in your library';
+  }
+
+  const similarBooks = isMetadata ? (book.similar_books ?? []) : [];
+  const similarExpanded = similarExpandedBookId === book.id;
+  const showAllSimilar = showAllSimilarBookId === book.id;
+  const handleSimilarBookClick = async (providerId: string) => {
+    if (!onOpenSimilarBook || similarLoadingId) {
+      return;
+    }
+    setSimilarLoadingId(providerId);
+    try {
+      await onOpenSimilarBook(providerId);
+    } finally {
+      setSimilarLoadingId(null);
+    }
+  };
+
+  const renderGenreChips = (mobileLayout: boolean) => {
+    const canToggle = genreLabels.length > visibleGenreCount;
+    let toggleLabel = 'Show more';
+    if (genresExpanded) {
+      toggleLabel = 'Show less';
+    } else if (mobileLayout) {
+      toggleLabel = `+${genreLabels.length - visibleGenreCount}`;
+    }
+    const chipClassName =
+      'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300';
+    const tileRow = (
+      <>
+        <span className={`${detailSectionHeadingClass} shrink-0`}>Genres</span>
+        {visibleGenreLabels.map((genre) => (
+          <span key={genre} className={chipClassName}>
+            {genre}
+          </span>
+        ))}
+        {canToggle && (
+          <span className="shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+            {toggleLabel}
+          </span>
+        )}
+      </>
+    );
+    if (mobileLayout && canToggle) {
+      return (
+        <button
+          type="button"
+          onClick={() => setGenresExpandedBookId((current) => (current === bookId ? null : bookId))}
+          aria-expanded={genresExpanded}
+          className={`flex w-full items-center gap-1.5 p-0 text-left focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+            genresExpanded ? 'flex-wrap' : 'flex-nowrap'
+          }`}
+        >
+          {tileRow}
+        </button>
+      );
+    }
+    return (
+      <div className={`flex items-center gap-1.5 ${genresExpanded ? 'flex-wrap' : 'flex-nowrap'}`}>
+        {tileRow}
+        {!mobileLayout && canToggle && (
+          <button
+            type="button"
+            onClick={() =>
+              setGenresExpandedBookId((current) => (current === bookId ? null : bookId))
+            }
+            aria-expanded={genresExpanded}
+            className="release-link-control shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
+          >
+            {genresExpanded ? 'Show less' : 'Show more'}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderSimilarCard = (similar: SimilarBook) => {
+    const isLoadingSimilar = similarLoadingId === similar.provider_id;
+    const similarAuthor = similar.authors?.join(', ') || 'Unknown author';
+    return (
+      <button
+        key={similar.provider_id}
+        type="button"
+        onClick={() => {
+          void handleSimilarBookClick(similar.provider_id);
+        }}
+        disabled={Boolean(similarLoadingId)}
+        aria-label={`Open details for ${similar.title}`}
+        aria-busy={isLoadingSimilar}
+        className="release-secondary-control group flex w-28 shrink-0 flex-col gap-1 rounded-lg border-0 p-1.5 text-left transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-wait sm:w-auto"
+      >
+        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md border border-(--border-muted) bg-(--panel-bg)">
+          {similar.cover_url ? (
+            <img
+              src={similar.cover_url}
+              alt=""
+              loading="eager"
+              decoding="async"
+              className={`h-full w-full object-contain ${isLoadingSimilar ? 'opacity-40' : ''}`}
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center p-1 text-center text-[9px] text-gray-500">
+              No cover
+            </div>
+          )}
+          {isLoadingSimilar && (
+            <div className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-gray-600 dark:text-gray-300">
+              Loading…
+            </div>
+          )}
+        </div>
+        <span className="line-clamp-2 text-xs leading-snug font-medium break-words text-gray-900 dark:text-gray-100">
+          {similar.title}
+        </span>
+        <span className="line-clamp-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+          {similarAuthor}
+        </span>
+      </button>
+    );
+  };
+
+  let descriptionClampClass = '';
+  if (!descriptionExpanded) {
+    descriptionClampClass = isMobile ? 'line-clamp-4' : 'line-clamp-5';
+  }
+
+  let contentTransitionClass = '';
+  if (transitionDirection === 'forward') {
+    contentTransitionClass = 'details-enter-right';
+  } else if (transitionDirection === 'back') {
+    contentTransitionClass = 'details-enter-left';
+  }
 
   let modalAnimationClassName = isMobile ? 'mobile-modal-enter' : 'settings-modal-enter';
   if (isClosing) {
@@ -363,6 +848,7 @@ export const DetailsModal = ({
   const modal = (
     <div
       className={`modal-overlay active sm:px-6 sm:py-6 ${isClosing ? 'modal-overlay-exit' : 'modal-overlay-enter'}`}
+      style={{ zIndex: 1010 }}
     >
       {isQueuing && buttonState.state !== 'download' && (
         <DetailsModalAutoClose clearQueuing={() => setIsQueuing(false)} closeModal={handleClose} />
@@ -372,7 +858,7 @@ export const DetailsModal = ({
         className="absolute inset-0 border-0 bg-transparent p-0"
         onClick={handleClose}
         tabIndex={-1}
-        aria-label="Close details"
+        aria-label="Close book info"
       />
       <div
         ref={setSurfaceRef}
@@ -388,276 +874,551 @@ export const DetailsModal = ({
         aria-modal="true"
         aria-labelledby={titleId}
       >
-        <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--panel-bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
-          <header className="flex items-start gap-4 border-b border-(--border-muted) bg-(--panel-bg) px-5 py-4">
-            <div className="flex-1 space-y-1">
-              <p className="text-xs tracking-wide text-gray-500 uppercase dark:text-gray-400">
-                Book
-              </p>
-              <h3 id={titleId} className="text-lg leading-snug font-semibold">
-                {book.title || 'Untitled'}
-              </h3>
-              <p className="text-sm text-gray-600 dark:text-gray-300">
-                {book.author || 'Unknown author'}
+        <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--panel-bg) text-(--text) shadow-none sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-(--border-muted) bg-(--panel-bg) px-4 py-2.5 sm:px-5 sm:py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="release-icon-control -my-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 sm:h-10 sm:w-10 dark:text-gray-400"
+                  aria-label="Back to previous book"
+                >
+                  <svg
+                    className="h-5 w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    strokeWidth={1.5}
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="m15 19-7-7 7-7" />
+                  </svg>
+                </button>
+              )}
+              <p className="text-[10px] font-semibold tracking-wider text-gray-500 uppercase sm:text-xs dark:text-gray-400">
+                Book Info
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleClose}
-              className="hover-action rounded-full p-2 text-gray-500 transition-colors hover:text-gray-900 dark:hover:text-gray-100"
-              aria-label="Close details"
-            >
-              <svg
-                className="h-5 w-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={1.5}
+            {!onBack && (
+              <button
+                type="button"
+                onClick={handleClose}
+                className="release-icon-control -my-1 inline-flex h-11 w-11 items-center justify-center rounded-full text-gray-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 sm:h-10 sm:w-10 dark:text-gray-400"
+                aria-label="Close book info"
               >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
+                <svg
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth={1.5}
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            )}
           </header>
 
-          <div ref={scrollContentRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
-            <div className="flex flex-col gap-6 lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-8">
-              <div className="flex w-full justify-center lg:w-auto lg:flex-none lg:justify-start lg:self-stretch lg:pr-4">
-                {coverPreview ? (
-                  <div
-                    className="flex w-full items-center justify-center lg:h-full lg:max-w-none"
-                    style={{ maxHeight: artworkMaxHeight, maxWidth: artworkMaxWidth }}
-                  >
-                    <img
-                      key={coverPreview}
-                      src={coverPreview}
-                      onError={onCoverError}
-                      alt="Book cover"
-                      className="h-auto max-h-full w-auto max-w-full rounded-xl object-contain shadow-lg"
-                      style={{ maxHeight: '100%', maxWidth: '100%' }}
-                    />
-                  </div>
-                ) : (
-                  <div
-                    className="flex w-full items-center justify-center rounded-xl border border-dashed border-(--border-muted) bg-(--panel-bg)/60 p-6 text-sm text-gray-500 lg:h-full lg:max-w-none"
-                    style={{ maxHeight: artworkMaxHeight, maxWidth: artworkMaxWidth }}
-                  >
-                    No cover
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-1 flex-col gap-4 sm:gap-5 lg:min-h-0">
-                {book.description && (
-                  <div className={`${infoCardClass} space-y-1`}>
-                    <p className={infoLabelClass}>Description</p>
-                    <p className={`${infoValueClass} whitespace-pre-line`}>{book.description}</p>
-                  </div>
-                )}
-
-                {/* Metadata grid - adapts columns based on mode and available data */}
-                <div
-                  className={`grid grid-cols-2 gap-3 lg:gap-4 ${isMetadata ? 'lg:grid-cols-2' : 'lg:grid-cols-4'}`}
-                >
-                  {metadata.map((item) => (
-                    <div key={item.label} className={`${infoCardClass} space-y-1`}>
-                      <p className={infoLabelClass}>{item.label}</p>
-                      <p className={infoValueClass}>{item.value}</p>
-                    </div>
-                  ))}
-
-                  {/* Rating box - Universal mode only */}
-                  {ratingField && (
-                    <div className={`${infoCardClass} space-y-1`}>
-                      <p className={infoLabelClass}>{ratingField.label}</p>
-                      <p className={`${infoValueClass} flex items-center gap-1.5`}>
-                        <svg
-                          className="h-4 w-4 text-amber-500"
-                          fill="currentColor"
-                          viewBox="0 0 20 20"
-                        >
-                          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                        </svg>
-                        {ratingField.value}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Readers box - Universal mode only */}
-                  {readersField && (
-                    <div className={`${infoCardClass} space-y-1`}>
-                      <p className={infoLabelClass}>{readersField.label}</p>
-                      <p className={`${infoValueClass} flex items-center gap-1.5`}>
-                        <svg
-                          className="h-4 w-4 text-gray-500"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                          strokeWidth={1.5}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z"
-                          />
-                        </svg>
-                        {readersField.value}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Other display fields (length, narrator, format, etc.) - Universal mode only */}
-                  {otherDisplayFields &&
-                    otherDisplayFields.map((field) => (
-                      <div key={field.label} className={`${infoCardClass} space-y-1`}>
-                        <p className={infoLabelClass}>{field.label}</p>
-                        <p className={infoValueClass}>{field.value}</p>
-                      </div>
-                    ))}
+          <div
+            ref={scrollContentRef}
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3 sm:flex-initial sm:px-5 sm:py-5"
+          >
+            <div
+              key={`${book.id}-${transitionDirection ?? 'root'}`}
+              className={`flex flex-col gap-3 sm:gap-5 ${contentTransitionClass}`}
+            >
+              <section className="flex items-stretch gap-4 border-b border-(--border-muted) pb-3 sm:gap-6 sm:pb-5">
+                <div className="flex shrink-0 items-start justify-center">
+                  <DetailsCover
+                    key={`${book.id}:${coverPreview ?? 'none'}`}
+                    preview={coverPreview}
+                    onError={onCoverError}
+                    width={heroPosterWidth}
+                    height={heroPosterHeight}
+                  />
                 </div>
 
-                {isMetadata && ownedFormats(book.library).length > 0 && (
-                  <div className={`${infoCardClass} space-y-1`}>
-                    <p className={infoLabelClass}>Library</p>
-                    <LibraryBadges library={book.library} />
-                  </div>
-                )}
-
-                {requestedFormats(book, pendingRequests).length > 0 && (
-                  <div className={`${infoCardClass} space-y-1`}>
-                    <p className={infoLabelClass}>Requests</p>
-                    <RequestedBadges book={book} pendingRequests={pendingRequests} />
-                  </div>
-                )}
-
-                {/* ISBN - Universal mode only */}
-                {isMetadata && (book.isbn_13 || book.isbn_10) && (
-                  <div className={`${infoCardClass} space-y-1`}>
-                    <p className={infoLabelClass}>ISBN</p>
-                    <p className={infoValueClass}>{book.isbn_13 || book.isbn_10}</p>
-                  </div>
-                )}
-
-                {/* Series info - Universal mode only */}
-                {isMetadata && book.series_name && (
-                  <div className={`${infoCardClass} space-y-1`}>
-                    <p className={infoLabelClass}>Series</p>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className={infoValueClass}>
-                        {book.series_position != null ? (
-                          <>
-                            #
-                            {Number.isInteger(book.series_position)
-                              ? book.series_position
-                              : book.series_position}
-                            {book.series_count ? ` of ${book.series_count}` : ''} in{' '}
-                            {book.series_name}
-                          </>
-                        ) : (
-                          book.series_name
-                        )}
+                <div
+                  className="flex min-w-0 flex-1 flex-col justify-center gap-2.5"
+                  style={{ minHeight: heroPosterHeight }}
+                >
+                  <div className="min-w-0">
+                    <h3 id={titleId} className="text-xl leading-tight font-semibold sm:text-2xl">
+                      {book.title || 'Untitled'}
+                    </h3>
+                    {book.subtitle && (
+                      <p className="mt-0.5 text-xs leading-snug text-gray-500 sm:text-sm dark:text-gray-400">
+                        {book.subtitle}
                       </p>
-                      {onSearchSeries && (
+                    )}
+                    <p className="mt-1 text-sm text-gray-600 sm:text-base dark:text-gray-300">
+                      {book.author || 'Unknown author'}
+                    </p>
+                    {isMetadata && book.series_name && (
+                      <div className="mt-1 flex min-w-0 items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 sm:flex-wrap sm:text-sm dark:text-gray-400">
+                        <span className="min-w-0 max-sm:truncate">
+                          {book.series_position != null ? (
+                            <>
+                              #
+                              {Number.isInteger(book.series_position)
+                                ? book.series_position
+                                : book.series_position}
+                              {book.series_count ? ` of ${book.series_count}` : ''} in{' '}
+                              {book.series_name}
+                            </>
+                          ) : (
+                            <>Part of {book.series_name}</>
+                          )}
+                        </span>
+                        {onSearchSeries && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const seriesName = book.series_name;
+                              if (!seriesName) {
+                                return;
+                              }
+                              onSearchSeries(seriesName, book.series_id);
+                              onClose();
+                            }}
+                            className="release-link-control press-link relative inline-flex shrink-0 items-center gap-0.5 font-medium text-emerald-600 underline decoration-emerald-600/40 underline-offset-2 transition-none after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400 dark:decoration-emerald-400/40"
+                          >
+                            View series →
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {detailInfoCards.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 sm:gap-x-4 sm:text-sm dark:text-gray-400">
+                        {detailInfoCards.map((item) => (
+                          <span
+                            key={item.label}
+                            className="inline-flex items-center gap-1"
+                            title={item.label}
+                          >
+                            {item.icon === 'rating' && (
+                              <svg
+                                className="h-3.5 w-3.5 text-amber-500"
+                                fill="currentColor"
+                                viewBox="0 0 20 20"
+                              >
+                                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                              </svg>
+                            )}
+                            {item.icon === 'readers' && (
+                              <svg
+                                className="h-3.5 w-3.5 text-gray-400"
+                                fill="none"
+                                stroke="currentColor"
+                                viewBox="0 0 24 24"
+                                strokeWidth={1.5}
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z"
+                                />
+                              </svg>
+                            )}
+                            <span className="font-medium text-gray-900 dark:text-gray-100">
+                              {item.value}
+                            </span>
+                            {item.icon === 'readers' && (
+                              <span className="text-gray-500 dark:text-gray-400">readers</span>
+                            )}
+                            {!item.icon && item.label !== 'Year' && (
+                              <span className="text-gray-500 dark:text-gray-400">
+                                {item.label.toLowerCase()}
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {!isMobile && genreLabels.length > 0 && renderGenreChips(false)}
+                  {!isMobile && moodLabels.length > 0 && (
+                    <div
+                      className={`flex items-center gap-1.5 ${moodsExpanded ? 'flex-wrap' : 'flex-nowrap'}`}
+                    >
+                      <span className={detailSectionHeadingClass}>Moods</span>
+                      {visibleMoodLabels.map((mood) => (
+                        <span
+                          key={mood}
+                          className="shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {mood}
+                        </span>
+                      ))}
+                      {moodLabels.length > visibleMoodCount && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const seriesName = book.series_name;
-                            if (!seriesName) {
-                              return;
-                            }
-                            onSearchSeries(seriesName, book.series_id);
-                            handleClose();
-                          }}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/25 dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30"
+                          onClick={() =>
+                            setMoodsExpandedBookId((current) =>
+                              current === bookId ? null : bookId,
+                            )
+                          }
+                          aria-expanded={moodsExpanded}
+                          className="release-link-control shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
                         >
+                          {moodsExpanded ? 'Show less' : 'Show more'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {isMobile && genreLabels.length > 0 && renderGenreChips(true)}
+
+              <div
+                className={`grid gap-3 sm:gap-5 lg:gap-8 ${ratingTotal > 0 || showMoreInfo || showAvailabilitySection || showBookSourceLink ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(15rem,1fr)]' : 'lg:grid-cols-1'}`}
+              >
+                <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
+                  {book.description && (
+                    <section className="min-w-0 space-y-1 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 sm:space-y-2 sm:px-4 sm:py-3.5">
+                      <h4 className={detailSectionHeadingClass}>About this book</h4>
+                      <div className="relative text-[13px] leading-relaxed text-gray-900 sm:text-sm dark:text-gray-100">
+                        <div
+                          className="overflow-hidden transition-[max-height] duration-[220ms] ease-[cubic-bezier(0.2,0,0,1)]"
+                          style={
+                            descriptionMaxHeight !== null
+                              ? { maxHeight: descriptionMaxHeight }
+                              : undefined
+                          }
+                        >
+                          <p
+                            ref={descriptionRef}
+                            className={`${infoValueClass} text-[13px] leading-relaxed whitespace-pre-line sm:text-sm sm:leading-normal ${descriptionClampClass} ${descriptionOverflows ? 'cursor-pointer' : ''}`}
+                          >
+                            {book.description}
+                          </p>
+                        </div>
+                        {descriptionOverflows && (
+                          <button
+                            type="button"
+                            onClick={toggleDescription}
+                            aria-expanded={descriptionExpanded}
+                            className="release-link-control mt-1 inline-flex items-center gap-0.5 text-xs font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
+                          >
+                            {descriptionExpanded ? 'Show less' : 'Show more'}
+                            <svg
+                              className={`h-3 w-3 transition-transform duration-200 ${descriptionExpanded ? 'rotate-180' : ''}`}
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2}
+                                d="m6 9 6 6 6-6"
+                              />
+                            </svg>
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  {similarBooks.length > 0 && (
+                    <section
+                      ref={similarSectionRef}
+                      className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-1.5 sm:space-y-2 sm:px-4 sm:py-3.5"
+                    >
+                      {isMobile ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !similarExpanded;
+                              setSimilarExpandedBookId((current) =>
+                                current === book.id ? null : book.id,
+                              );
+                              if (!next) {
+                                return;
+                              }
+                              window.requestAnimationFrame(() => {
+                                const scroll = scrollContentRef.current;
+                                if (!scroll) {
+                                  return;
+                                }
+                                if (prefersReducedMotion()) {
+                                  scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight;
+                                  return;
+                                }
+                                const startedAt = performance.now();
+                                const duration = 280;
+                                const trackBottom = (now: number) => {
+                                  const currentScroll = scrollContentRef.current;
+                                  if (currentScroll) {
+                                    currentScroll.scrollTop =
+                                      currentScroll.scrollHeight - currentScroll.clientHeight;
+                                  }
+                                  if (now - startedAt < duration) {
+                                    window.requestAnimationFrame(trackBottom);
+                                  }
+                                };
+                                window.requestAnimationFrame(trackBottom);
+                              });
+                            }}
+                            aria-expanded={similarExpanded}
+                            className="relative flex min-h-8 w-full items-center gap-2 py-0 text-left after:absolute after:-inset-y-1.5 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                          >
+                            <span className={detailSectionHeadingClass}>Similar books</span>
+                            <span className="rounded-full border border-(--border-muted) px-1.5 text-[10px] font-medium text-gray-500 dark:text-gray-400">
+                              {similarBooks.length}
+                            </span>
+                            <svg
+                              className={`ml-auto h-4 w-4 shrink-0 text-gray-500 transition-transform duration-150 ${similarExpanded ? 'rotate-180' : ''}`}
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={1.5}
+                                d="m6 9 6 6 6-6"
+                              />
+                            </svg>
+                          </button>
+                          <div
+                            className={`details-reveal ${similarExpanded ? 'is-open' : ''}`}
+                            aria-hidden={!similarExpanded}
+                            inert={!similarExpanded}
+                          >
+                            <div className="details-reveal-inner">
+                              <div className="-mx-3 flex [scrollbar-width:none] gap-2 overflow-x-auto px-3 pt-1 pb-2 [&::-webkit-scrollbar]:hidden">
+                                {similarBooks.map(renderSimilarCard)}
+                              </div>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <h4 className={detailSectionHeadingClass}>Similar books</h4>
+                          <div className="grid grid-cols-4 gap-3">
+                            {similarBooks.slice(0, 4).map(renderSimilarCard)}
+                          </div>
+                          {similarBooks.length > 4 && (
+                            <>
+                              <div
+                                className={`details-reveal ${showAllSimilar ? 'is-open' : ''}`}
+                                aria-hidden={!showAllSimilar}
+                                inert={!showAllSimilar}
+                              >
+                                <div className="details-reveal-inner">
+                                  <div
+                                    ref={extraSimilarRef}
+                                    className="grid grid-cols-4 gap-3 pt-3"
+                                  >
+                                    {similarBooks.slice(4).map(renderSimilarCard)}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="-mx-3 -mb-2.5 border-t border-(--border-muted) sm:-mx-4 sm:-mb-3.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = !showAllSimilar;
+                                    setShowAllSimilarBookId((current) =>
+                                      current === book.id ? null : book.id,
+                                    );
+                                    window.requestAnimationFrame(() => {
+                                      const scroll = scrollContentRef.current;
+                                      if (!scroll) {
+                                        return;
+                                      }
+                                      if (!next) {
+                                        similarSectionRef.current?.scrollIntoView({
+                                          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                                          block: 'nearest',
+                                        });
+                                        return;
+                                      }
+                                      if (prefersReducedMotion()) {
+                                        scroll.scrollTop =
+                                          scroll.scrollHeight - scroll.clientHeight;
+                                        return;
+                                      }
+                                      const startedAt = performance.now();
+                                      const duration = 340;
+                                      const trackBottom = (now: number) => {
+                                        const currentScroll = scrollContentRef.current;
+                                        if (currentScroll) {
+                                          currentScroll.scrollTop =
+                                            currentScroll.scrollHeight - currentScroll.clientHeight;
+                                        }
+                                        if (now - startedAt < duration) {
+                                          window.requestAnimationFrame(trackBottom);
+                                        }
+                                      };
+                                      window.requestAnimationFrame(trackBottom);
+                                    });
+                                  }}
+                                  aria-expanded={showAllSimilar}
+                                  className="release-link-control hover-surface flex min-h-11 w-full items-center justify-center rounded-b-xl px-2 text-xs font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
+                                >
+                                  {showAllSimilar
+                                    ? 'Show less'
+                                    : `Show more (${similarBooks.length - 4})`}
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  )}
+                </div>
+
+                <aside className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-(--border-muted) lg:pl-6">
+                  {ratingTotal > 0 && (
+                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                        <h4 className={detailSectionHeadingClass}>Ratings</h4>
+                        <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                          {ratingSummary}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-2 flex h-14 items-end gap-1"
+                        role="img"
+                        aria-label={`Rating distribution: ${ratingBars.map((bar) => `${bar.stars} stars ${bar.count}`).join(', ')}`}
+                      >
+                        {ratingBars.map((bar) => (
+                          <div
+                            key={bar.stars}
+                            className="flex h-full flex-1 flex-col items-center justify-end gap-1"
+                            title={`${bar.stars} star${bar.stars === 1 ? '' : 's'}: ${bar.count.toLocaleString()} rating${bar.count === 1 ? '' : 's'}`}
+                          >
+                            <div className="flex w-full flex-1 items-end">
+                              <div
+                                className="w-full rounded-t-md bg-emerald-500/70"
+                                style={{
+                                  height: `${bar.count > 0 ? Math.max(4, Math.round((bar.count / ratingMax) * 100)) : 0}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="text-[9px] leading-none text-gray-500 dark:text-gray-400">
+                              {bar.stars}★
+                            </span>
+                            <span className="text-[9px] leading-none text-gray-500 tabular-nums dark:text-gray-400">
+                              {bar.count.toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {showMoreInfo && (
+                    <section className="hidden min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5 lg:block">
+                      <h4 className={detailSectionHeadingClass}>More info</h4>
+                      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+                        {moreInfoRows.map((row) => (
+                          <div key={row.label} className="min-w-0 space-y-0.5">
+                            <dt className={infoLabelClass}>{row.label}</dt>
+                            <dd className="m-0 text-xs break-words text-gray-900 dark:text-gray-100">
+                              {row.value}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </section>
+                  )}
+
+                  {showAvailabilitySection && (
+                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5">
+                      <h4 className={detailSectionHeadingClass}>Availability</h4>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                        <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                          {availabilitySummary}
+                        </span>
+                        {detailAvailabilityCards.hasLibrary && (
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className={infoLabelClass}>Library</span>
+                            <LibraryBadges library={book.library} />
+                          </span>
+                        )}
+                        {detailAvailabilityCards.hasRequests && (
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className={infoLabelClass}>Requests</span>
+                            <RequestedBadges book={book} pendingRequests={pendingRequests} />
+                          </span>
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  {showBookSourceLink && (
+                    <section className="min-w-0 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className={detailSectionHeadingClass}>External</h4>
+                        <a
+                          href={book.source_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`View on ${isMetadata ? providerDisplay : 'Source'}`}
+                          title={`View on ${isMetadata ? providerDisplay : 'Source'}`}
+                          className="release-secondary-control relative inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 text-[11px] font-medium whitespace-nowrap text-emerald-700 transition-none after:absolute after:-inset-y-2 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-300"
+                        >
+                          <span>View on {isMetadata ? providerDisplay : 'Source'}</span>
                           <svg
-                            className="h-3 w-3"
+                            className="h-3 w-3 shrink-0 opacity-70"
                             fill="none"
                             stroke="currentColor"
                             viewBox="0 0 24 24"
-                            strokeWidth={2}
+                            aria-hidden="true"
                           >
                             <path
                               strokeLinecap="round"
                               strokeLinejoin="round"
-                              d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
+                              strokeWidth={2}
+                              d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
                             />
                           </svg>
-                          View series
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Extended info (publisher, etc.) - Direct Download mode only */}
-                {!isMetadata && extendedInfoEntries.length > 0 && (
-                  <div className={`${infoCardClass} space-y-3`}>
-                    <ul className="list-none space-y-3">
-                      {extendedInfoEntries.map(([key, value]) => (
-                        <li key={key} className="space-y-1">
-                          <p className={infoLabelClass}>{key}</p>
-                          <p className={infoValueClass}>
-                            {Array.isArray(value) ? value.join(', ') : value}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                        </a>
+                      </div>
+                    </section>
+                  )}
+                </aside>
               </div>
             </div>
           </div>
 
-          <footer className="border-t border-(--border-muted) bg-(--panel-bg) px-5 py-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              {/* Source link - shown for both Universal and Direct Download modes */}
-              {showBookSourceLink && (
-                <a
-                  href={book.source_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
-                >
-                  View on {isMetadata ? providerDisplay : 'Source'}
-                  <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                    />
-                  </svg>
-                </a>
+          <footer className="shrink-0 border-t border-(--border-muted) bg-(--panel-bg) px-4 py-3 sm:px-5 sm:py-4">
+            <div className="flex w-full items-center justify-end gap-2">
+              {hasBookTargets && bookProvider && bookProviderId && (
+                <BookTargetDropdown
+                  provider={bookProvider}
+                  bookId={bookProviderId}
+                  onShowToast={onShowToast}
+                  variant="pill"
+                  widthClassName="shrink-0"
+                />
               )}
-              <div className="flex w-full flex-col gap-3 sm:ml-auto sm:w-auto sm:flex-row sm:items-center">
-                {hasBookTargets && bookProvider && bookProviderId && (
-                  <BookTargetDropdown
-                    provider={bookProvider}
-                    bookId={bookProviderId}
-                    onShowToast={onShowToast}
-                    widthClassName="w-full sm:w-56"
-                  />
-                )}
-                {/* Action button - mirrors search result action state/flow */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isMetadata) {
-                      onFindDownloads?.(book);
-                      return;
-                    }
-                    void handleDownload();
-                  }}
-                  disabled={
-                    isMetadata ? buttonState.state === 'blocked' : buttonState.state !== 'download'
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMetadata) {
+                    onFindDownloads?.(book);
+                    return;
                   }
-                  className={`rounded-xl px-5 py-2 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    downloadButtonClassName
-                  }`}
-                >
-                  {isMetadata ? metadataActionText : buttonState.text}
-                </button>
-              </div>
+                  void handleDownload();
+                }}
+                disabled={
+                  isMetadata ? buttonState.state === 'blocked' : buttonState.state !== 'download'
+                }
+                className={`release-primary-control relative inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-none after:absolute after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm ${
+                  isMetadata ? 'focus-visible:ring-emerald-500/50' : 'focus-visible:ring-sky-500/50'
+                } ${downloadButtonClassName}`}
+              >
+                {isMetadata ? metadataActionText : buttonState.text}
+              </button>
             </div>
           </footer>
         </div>
