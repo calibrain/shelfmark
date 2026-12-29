@@ -1,6 +1,7 @@
 import { useRef } from 'react';
-import type { ReactNode, TouchEvent as ReactTouchEvent } from 'react';
+import type { ReactNode } from 'react';
 
+import { useLatestCallback } from '../hooks/useLatestCallback';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useMountEffect } from '../hooks/useMountEffect';
 import type {
@@ -70,59 +71,35 @@ export const SearchSection = ({
   const searchBarRef = useRef<SearchBarHandle>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const isMobileViewport = useMediaQuery('(max-width: 639px)');
+  const canStartSwipe = useLatestCallback(() => isInitialState && isMobileViewport);
   const swipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const swipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const suppressSwipeClickRef = useRef(false);
 
   const resetSwipeVisual = (animate: boolean) => {
     const section = sectionRef.current;
     if (!section) {
       return;
     }
-    section.style.transition =
-      animate && !prefersReducedMotion() ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)' : '';
+    if (animate && !prefersReducedMotion()) {
+      section.style.transition = 'none';
+      section.getBoundingClientRect();
+      section.style.transition = 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
+    } else {
+      section.style.transition = '';
+    }
     section.style.transform = '';
     section.style.willChange = '';
   };
 
-  useMountEffect(() => {
-    const section = sectionRef.current;
-    const handleNativeTouchMove = (event: TouchEvent) => {
-      const start = swipeRef.current;
-      if (!start || event.touches.length !== 1) {
-        return;
-      }
-      const touch = event.touches[0];
-      const deltaX = touch.clientX - start.x;
-      const deltaY = touch.clientY - start.y;
-      if (swipeAxisRef.current === 'none') {
-        if (Math.abs(deltaX) < 3 && Math.abs(deltaY) < 3) {
-          return;
-        }
-        if (deltaY < 0 && Math.abs(deltaY) > Math.abs(deltaX) * 1.2) {
-          swipeAxisRef.current = 'y';
-        } else {
-          swipeRef.current = null;
-          return;
-        }
-      }
-      if (swipeAxisRef.current === 'y') {
-        event.preventDefault();
-        if (section) {
-          const offset = Math.min(12, Math.max(0, Math.abs(deltaY) * 0.16));
-          section.style.transition = 'none';
-          section.style.willChange = 'transform';
-          section.style.transform = `translate3d(0, -${offset}px, 0)`;
-        }
-      }
-    };
-    section?.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
-    return () => section?.removeEventListener('touchmove', handleNativeTouchMove);
-  });
-
-  const handleSwipeStart = (event: ReactTouchEvent<HTMLElement>) => {
+  const handleSwipeStart = (event: TouchEvent) => {
+    const wasLifting = swipeAxisRef.current === 'y';
     swipeAxisRef.current = 'none';
-    resetSwipeVisual(false);
-    if (!isInitialState || !isMobileViewport || event.touches.length !== 1) {
+    suppressSwipeClickRef.current = false;
+    if (wasLifting) {
+      resetSwipeVisual(true);
+    }
+    if (!canStartSwipe() || event.touches.length !== 1) {
       swipeRef.current = null;
       return;
     }
@@ -132,7 +109,13 @@ export const SearchSection = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (element?.closest('button, a, input, select, textarea, [role="button"], [data-no-swipe]')) {
+    // Allow the lift to begin on the search input and on the footer link too,
+    // but never on buttons/links/selects elsewhere.
+    const inFooter = Boolean(element?.closest('footer'));
+    if (
+      !inFooter &&
+      element?.closest('button, a, select, textarea, [role="button"], [data-no-swipe]')
+    ) {
       swipeRef.current = null;
       return;
     }
@@ -140,13 +123,12 @@ export const SearchSection = ({
     swipeRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now() };
   };
 
-  const handleSwipeEnd = (event: ReactTouchEvent<HTMLElement>) => {
+  const handleSwipeEnd = (event: TouchEvent) => {
     const start = swipeRef.current;
     swipeRef.current = null;
     const axis = swipeAxisRef.current;
     swipeAxisRef.current = 'none';
     if (!start || axis !== 'y') {
-      resetSwipeVisual(true);
       return;
     }
     resetSwipeVisual(true);
@@ -165,8 +147,72 @@ export const SearchSection = ({
   const handleSwipeCancel = () => {
     swipeRef.current = null;
     swipeAxisRef.current = 'none';
-    resetSwipeVisual(true);
+    if (suppressSwipeClickRef.current) {
+      suppressSwipeClickRef.current = false;
+      resetSwipeVisual(true);
+    }
   };
+
+  useMountEffect(() => {
+    const section = sectionRef.current;
+    const main = section?.closest('main') ?? null;
+    const footer = document.querySelector('footer');
+    const targets = [main, footer].filter((el): el is HTMLElement => el instanceof HTMLElement);
+    const handleNativeTouchMove = (event: TouchEvent) => {
+      const start = swipeRef.current;
+      if (!start || event.touches.length !== 1) {
+        return;
+      }
+      const touch = event.touches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (swipeAxisRef.current === 'none') {
+        if (Math.abs(deltaX) < 3 && Math.abs(deltaY) < 3) {
+          return;
+        }
+        if (deltaY < 0 && Math.abs(deltaY) > Math.abs(deltaX) * 1.2) {
+          swipeAxisRef.current = 'y';
+          suppressSwipeClickRef.current = true;
+        } else {
+          swipeRef.current = null;
+          return;
+        }
+      }
+      if (swipeAxisRef.current === 'y') {
+        event.preventDefault();
+        if (section) {
+          // Capped lift + spring-back is the affordance for the Search options pop.
+          const offset = Math.min(12, Math.max(0, -deltaY * 0.16));
+          section.style.transition = 'none';
+          section.style.willChange = 'transform';
+          section.style.transform = `translate3d(0, -${offset}px, 0)`;
+        }
+      }
+    };
+    const handleSuppressClick = (event: MouseEvent) => {
+      if (suppressSwipeClickRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressSwipeClickRef.current = false;
+      }
+    };
+    for (const target of targets) {
+      target.addEventListener('touchstart', handleSwipeStart, { passive: true });
+      target.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+      target.addEventListener('touchend', handleSwipeEnd, { passive: true });
+      target.addEventListener('touchcancel', handleSwipeCancel, { passive: true });
+      target.addEventListener('click', handleSuppressClick, true);
+    }
+    return () => {
+      for (const target of targets) {
+        target.removeEventListener('touchstart', handleSwipeStart);
+        target.removeEventListener('touchmove', handleNativeTouchMove);
+        target.removeEventListener('touchend', handleSwipeEnd);
+        target.removeEventListener('touchcancel', handleSwipeCancel);
+        target.removeEventListener('click', handleSuppressClick, true);
+      }
+    };
+  });
 
   return (
     <section
@@ -174,9 +220,6 @@ export const SearchSection = ({
       id="search-section"
       className={isInitialState ? 'search-initial-state mb-6' : 'mb-3 sm:mb-4'}
       style={{ touchAction: isInitialState ? 'pan-y pinch-zoom' : undefined }}
-      onTouchStart={handleSwipeStart}
-      onTouchEnd={handleSwipeEnd}
-      onTouchCancel={handleSwipeCancel}
     >
       <div
         className={`flex items-center justify-center gap-3 transition-all duration-300 ${

@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
@@ -27,7 +28,7 @@ interface SearchOptionsSheetProps {
   open: boolean;
   onClose: () => void;
   children: ReactNode;
-  /** Called when the user swipes up on the sheet's header/handle. */
+  /** Called when the user swipes up anywhere on the sheet at the top of its scroll. */
   onSwipeUp?: () => void;
   /** Optional id so the trigger's aria-controls can reference the dialog. */
   id?: string;
@@ -70,6 +71,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
     const notifySwipeUp = useLatestCallback(() => {
       onSwipeUp?.();
     });
+    const canSwipeUp = useLatestCallback(() => Boolean(onSwipeUp));
     const sheetRef = useRef<HTMLDivElement>(null);
     const resizeObserverRef = useRef<ResizeObserver | null>(null);
     const heightTimerRef = useRef<number | null>(null);
@@ -257,8 +259,13 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
       if (!sheet) {
         return;
       }
-      sheet.style.transition =
-        animate && !prefersReducedMotion() ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)' : '';
+      if (animate && !prefersReducedMotion()) {
+        sheet.style.transition = 'none';
+        sheet.getBoundingClientRect();
+        sheet.style.transition = 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
+      } else {
+        sheet.style.transition = '';
+      }
       sheet.style.transform = '';
       sheet.style.willChange = '';
       sheet.style.animation = '';
@@ -272,9 +279,11 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
       closingRef.current = true;
       setIsSwipeClosing(true);
       sheet.style.animation = '';
+      sheet.style.transition = 'none';
+      sheet.getBoundingClientRect();
       sheet.style.transition = prefersReducedMotion()
         ? 'none'
-        : 'transform 200ms cubic-bezier(0.4, 0, 1, 1)';
+        : 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
       sheet.style.transform = 'translate3d(0, 100%, 0)';
       sheet.style.willChange = 'transform';
       closeTimerRef.current = window.setTimeout(finishClose, 220);
@@ -334,12 +343,9 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
           }
           swipeAxisRef.current = 'y';
           suppressSheetClickRef.current = true;
-        } else if (
-          deltaY < 0 &&
-          Math.abs(deltaY) > Math.abs(deltaX) * 1.2 &&
-          swipeStartedOnHeaderRef.current
-        ) {
+        } else if (deltaY < 0 && Math.abs(deltaY) > Math.abs(deltaX) * 1.2 && Boolean(onSwipeUp)) {
           swipeAxisRef.current = 'up';
+          suppressSheetClickRef.current = true;
         } else {
           swipeRef.current = null;
           return;
@@ -417,6 +423,9 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
     useEscapeKey(open, () =>
       requestClose(!!document.querySelector('[data-focus-scope="floating"]')),
     );
+    useBackButtonHandler(open, 70, () =>
+      requestClose(!!document.querySelector('[data-focus-scope="floating"]')),
+    );
     // React's touchmove listener is passive, so Safari can cancel the gesture for native
     // scroll bounce when a downward swipe starts inside the sheet's scroll area. A
     // non-passive listener claims the gesture once it is clearly a downward sheet drag.
@@ -430,7 +439,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
         if (!start || closingRef.current || event.touches.length !== 1) {
           return;
         }
-        if (swipeAxisRef.current === 'y') {
+        if (swipeAxisRef.current === 'y' || swipeAxisRef.current === 'up') {
           event.preventDefault();
           return;
         }
@@ -443,23 +452,29 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
         if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
           return;
         }
+        const scroll = el.querySelector('[data-sheet-scroll]');
+        const scrollAtTop = !(scroll instanceof HTMLElement) || scroll.scrollTop <= 0;
         if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
-          const scroll = el.querySelector('[data-sheet-scroll]');
-          if (
-            scroll instanceof HTMLElement &&
-            scroll.scrollTop > 0 &&
-            !swipeStartedOnHeaderRef.current
-          ) {
+          if (!scrollAtTop && !swipeStartedOnHeaderRef.current) {
             return;
           }
           swipeAxisRef.current = 'y';
+          suppressSheetClickRef.current = true;
+          event.preventDefault();
+        } else if (
+          deltaY < 0 &&
+          Math.abs(deltaY) > Math.abs(deltaX) * 1.2 &&
+          canSwipeUp() &&
+          (scrollAtTop || swipeStartedOnHeaderRef.current)
+        ) {
+          swipeAxisRef.current = 'up';
           suppressSheetClickRef.current = true;
           event.preventDefault();
         }
       };
       el.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
       return () => el.removeEventListener('touchmove', handleNativeTouchMove);
-    }, []);
+    }, [canSwipeUp]);
 
     const handleSheetClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
       if (suppressSheetClickRef.current) {
@@ -557,7 +572,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
                 type="button"
                 onClick={() => requestClose()}
                 aria-label="Close search options"
-                className="-my-2 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-none press-hover-action"
+                className="press-hover-action -my-2 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-none"
               >
                 <svg
                   className="h-5 w-5"

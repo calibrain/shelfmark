@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -116,6 +117,7 @@ function RequestConfirmationModalSession({
 
   useBodyScrollLock(Boolean(payload));
   useEscapeKey(Boolean(payload), handleClose);
+  useBackButtonHandler(Boolean(payload), 1100, handleClose);
   // Focus the note on desktop, but keep phones/tablets from popping the keyboard on open.
   const isTouchOrCompact = useMediaQuery('(hover: none), (max-width: 767px)');
   const noteRef = useRef<HTMLTextAreaElement>(null);

@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
+import { useBackButtonHandler } from '../../hooks/useBackButton';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
@@ -65,6 +66,8 @@ export const SettingsModal = ({
     if (surface && !prefersReducedMotion()) {
       surface.style.pointerEvents = 'none';
       surface.style.willChange = 'transform';
+      surface.style.transition = 'none';
+      surface.getBoundingClientRect();
       surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
       surface.style.transform = 'translate3d(100%, 0, 0)';
       window.setTimeout(() => {
@@ -96,6 +99,7 @@ export const SettingsModal = ({
 
   useBodyScrollLock(isOpen);
   useEscapeKey(isOpen, handleEscape);
+  useBackButtonHandler(isOpen, 50, handleClose);
 
   if (!isOpen && !isClosing) return null;
 
@@ -175,12 +179,19 @@ const SettingsModalTabSync = ({
   return null;
 };
 
+const SWIPE_EDGE_GUARD_PX = 28;
+
 const resetRootSwipeVisual = (root: HTMLDivElement | null, animate: boolean) => {
   if (!root) {
     return;
   }
-  root.style.transition =
-    animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
+  if (animate && !prefersReducedMotion()) {
+    root.style.transition = 'none';
+    root.getBoundingClientRect();
+    root.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+  } else {
+    root.style.transition = '';
+  }
   root.style.transform = '';
   root.style.willChange = '';
 };
@@ -303,6 +314,8 @@ const SettingsModalSession = ({
     detailBackTimerRef.current = window.setTimeout(finishBack, 300);
   }, [finishBack, isDetailBackClosing, showMobileDetail]);
 
+  useBackButtonHandler(showMobileDetail, 50, handleBack);
+
   useMountEffect(() => () => {
     if (detailSwipeExitTimerRef.current !== null) {
       window.clearTimeout(detailSwipeExitTimerRef.current);
@@ -320,8 +333,13 @@ const SettingsModalSession = ({
     if (!detail) {
       return;
     }
-    detail.style.transition =
-      animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
+    if (animate && !prefersReducedMotion()) {
+      detail.style.transition = 'none';
+      detail.getBoundingClientRect();
+      detail.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+    } else {
+      detail.style.transition = '';
+    }
     detail.style.transform = '';
     detail.style.opacity = '';
     detail.style.willChange = '';
@@ -349,6 +367,13 @@ const SettingsModalSession = ({
       return;
     }
     const touch = event.touches[0];
+    if (
+      touch.clientX <= SWIPE_EDGE_GUARD_PX ||
+      touch.clientX >= (window.innerWidth || 0) - SWIPE_EDGE_GUARD_PX
+    ) {
+      detailSwipeRef.current = null;
+      return;
+    }
     detailSwipeRef.current = {
       x: touch.clientX,
       y: touch.clientY,
@@ -427,6 +452,8 @@ const SettingsModalSession = ({
     }
     const easing = 'cubic-bezier(0.32, 0.72, 0, 1)';
     detail.style.willChange = 'transform';
+    detail.style.transition = 'none';
+    detail.getBoundingClientRect();
     detail.style.transition = `transform 240ms ${easing}`;
     detail.style.transform = 'translate3d(100%, 0, 0)';
     detailSwipeClosingRef.current = true;
@@ -466,6 +493,13 @@ const SettingsModalSession = ({
     root.style.transform = '';
     root.style.willChange = '';
     const touch = event.touches[0];
+    if (
+      touch.clientX <= SWIPE_EDGE_GUARD_PX ||
+      touch.clientX >= (window.innerWidth || 0) - SWIPE_EDGE_GUARD_PX
+    ) {
+      rootSwipeRef.current = null;
+      return;
+    }
     rootSwipeRef.current = {
       x: touch.clientX,
       y: touch.clientY,
@@ -758,7 +792,7 @@ const SettingsModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
+              className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
             >
               Close
             </button>

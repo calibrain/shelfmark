@@ -5,6 +5,7 @@ import type { Book, ButtonStateInfo, DisplayField } from '../../types';
 import { getDownloadsCount } from '../../types';
 import { bookSupportsTargets } from '../../utils/bookTargetLoader';
 import { getFormatColor, getLanguageColor } from '../../utils/colorMaps';
+import { isCoverLoaded, markCoverLoaded } from '../../utils/coverCache';
 import type { PendingRequestKeys } from '../../utils/requestedBooks';
 import { NO_PENDING_REQUESTS } from '../../utils/requestedBooks';
 import { BookActionButton } from '../BookActionButton';
@@ -55,7 +56,7 @@ const ListViewThumbnail = ({
   title?: string;
   coverAspect?: string;
 }) => {
-  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(() => isCoverLoaded(preview));
   const [imageError, setImageError] = useState(false);
   const isSquare = coverAspect === 'square';
   const sizeClass = isSquare ? 'w-10 h-10 sm:w-14 sm:h-14' : 'w-7 h-10 sm:w-10 sm:h-14';
@@ -81,7 +82,10 @@ const ListViewThumbnail = ({
         alt={title || 'Book cover'}
         className={`h-full w-full object-cover ${isSquare ? 'object-center' : 'object-top'}`}
         loading="lazy"
-        onLoad={() => setImageLoaded(true)}
+        onLoad={() => {
+          markCoverLoaded(preview);
+          setImageLoaded(true);
+        }}
         onError={() => setImageError(true)}
         style={{ opacity: imageLoaded ? 1 : 0, transition: 'opacity 0.2s ease-in-out' }}
       />

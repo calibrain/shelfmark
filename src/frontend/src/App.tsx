@@ -33,6 +33,7 @@ import {
 } from './hooks/requestPolicyCore';
 import { useActivity } from './hooks/useActivity';
 import { useAuth } from './hooks/useAuth';
+import { useBackButtonHandler } from './hooks/useBackButton';
 import { useDownloadTracking } from './hooks/useDownloadTracking';
 import { useLatestCallback } from './hooks/useLatestCallback';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -90,7 +91,7 @@ import { emitBookTargetChange } from './utils/bookTargetEvents';
 import { bookSupportsTargets } from './utils/bookTargetLoader';
 import { mergeMetadataBookFields } from './utils/bookTransformers';
 import { buildSearchQuery } from './utils/buildSearchQuery';
-import { isCoverLoaded, markCoverLoaded } from './utils/coverCache';
+import { isCoverLoaded, preloadCover } from './utils/coverCache';
 import { wasDownloadQueuedAfterResponseError } from './utils/downloadRecovery';
 import { getDynamicOptionGroup } from './utils/dynamicFieldOptions';
 import { retryRequestId } from './utils/failedDownloadButton';
@@ -191,37 +192,6 @@ const getErrorMessage = (error: unknown, fallback: string): string => {
     return error.message;
   }
   return fallback;
-};
-
-const preloadBookCover = async (url?: string): Promise<void> => {
-  if (!url) {
-    return;
-  }
-  await new Promise<void>((resolve) => {
-    const image = new Image();
-    let settled = false;
-    let timeoutId: number | undefined;
-    const finish = (loaded: boolean) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-      }
-      if (loaded) {
-        markCoverLoaded(url);
-      }
-      resolve();
-    };
-    image.addEventListener('load', () => finish(true), { once: true });
-    image.addEventListener('error', () => finish(false), { once: true });
-    timeoutId = window.setTimeout(() => finish(false), 1200);
-    image.src = url;
-    if (image.complete) {
-      finish(image.naturalWidth > 0);
-    }
-  });
 };
 
 const isQueuedDownloadResult = (value: unknown): value is QueuedDownloadResult => {
@@ -753,13 +723,6 @@ function App() {
     setDownloadsSidebarOpen(true);
     prefetchActivityHistory();
   }, [prefetchActivityHistory]);
-  const swipeOpenActivity = useLatestCallback(() => {
-    if (isDesktopViewport || downloadsSidebarOpen) {
-      return;
-    }
-    openDownloadsSidebar();
-  });
-  const canStartEdgeSwipe = useLatestCallback(() => !isDesktopViewport && !downloadsSidebarOpen);
   // Capture the signed-in account when a self-settings write is authorized so queued
   // writes can never be dispatched under a successor session in the same SPA tab.
   const getAuthIdentity = useLatestCallback(() =>
@@ -778,108 +741,6 @@ function App() {
       }
     },
   );
-  useMountEffect(() => {
-    const EDGE_ZONE_PX = 56;
-    let start: { x: number; y: number; time: number } | null = null;
-    let axis: 'none' | 'x' | 'y' = 'none';
-    let suppressClickUntil = 0;
-
-    const handleStart = (event: TouchEvent) => {
-      axis = 'none';
-      start = null;
-      if (event.touches.length !== 1) {
-        return;
-      }
-      if (!canStartEdgeSwipe()) {
-        return;
-      }
-      const touch = event.touches[0];
-      if (touch.clientX < window.innerWidth - EDGE_ZONE_PX) {
-        return;
-      }
-      if (
-        document.querySelector('[role="dialog"][aria-modal="true"], [data-focus-scope="floating"]')
-      ) {
-        return;
-      }
-      const target = event.target;
-      const element = target instanceof Element ? target : null;
-      if (element?.closest('input, select, textarea, [data-no-swipe]')) {
-        return;
-      }
-      start = { x: touch.clientX, y: touch.clientY, time: performance.now() };
-    };
-
-    const handleMove = (event: TouchEvent) => {
-      if (!start || event.touches.length !== 1) {
-        return;
-      }
-      const touch = event.touches[0];
-      const deltaX = touch.clientX - start.x;
-      const deltaY = touch.clientY - start.y;
-      if (axis === 'none') {
-        if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
-          return;
-        }
-        if (deltaX < 0 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
-          axis = 'x';
-          event.preventDefault();
-        } else {
-          start = null;
-        }
-        return;
-      }
-      event.preventDefault();
-    };
-
-    const handleEnd = (event: TouchEvent) => {
-      const activeStart = start;
-      const activeAxis = axis;
-      start = null;
-      axis = 'none';
-      if (!activeStart || activeAxis !== 'x') {
-        return;
-      }
-      const touch = event.changedTouches[0];
-      if (!touch) {
-        return;
-      }
-      const distance = activeStart.x - touch.clientX;
-      const elapsed = Math.max(performance.now() - activeStart.time, 1);
-      const flick = distance >= 18 && distance / elapsed > 0.4;
-      if (elapsed <= 800 && (distance >= 40 || flick) && canStartEdgeSwipe()) {
-        // Suppress the click that would otherwise fire on a button/link where the
-        // swipe started on the main page (e.g. a download icon near the right edge).
-        suppressClickUntil = performance.now() + 400;
-        swipeOpenActivity();
-      }
-    };
-
-    const handleCancel = () => {
-      start = null;
-      axis = 'none';
-    };
-
-    const handleClickCapture = (event: MouseEvent) => {
-      if (event.isTrusted && performance.now() < suppressClickUntil) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-
-    document.addEventListener('touchstart', handleStart, { passive: true });
-    document.addEventListener('touchmove', handleMove, { passive: false });
-    document.addEventListener('touchend', handleEnd, { passive: true });
-    document.addEventListener('touchcancel', handleCancel, { passive: true });
-    document.addEventListener('click', handleClickCapture, true);
-    return () => {
-      document.removeEventListener('touchstart', handleStart);
-      document.removeEventListener('touchmove', handleMove);
-      document.removeEventListener('touchend', handleEnd);
-      document.removeEventListener('touchcancel', handleCancel);
-      document.removeEventListener('click', handleClickCapture, true);
-    };
-  });
   const toggleDownloadsSidebar = useCallback(() => {
     if (downloadsSidebarOpen) {
       setDownloadsSidebarOpen(false);
@@ -1411,7 +1272,7 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
-        await preloadBookCover(similarBook.preview);
+        await preloadCover(similarBook.preview);
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
@@ -1444,7 +1305,7 @@ function App() {
       setSelectedBook(previousBook);
       return;
     }
-    void preloadBookCover(previousBook.preview).then(() => {
+    void preloadCover(previousBook.preview).then(() => {
       if (requestSeq !== similarBookRequestSeqRef.current) {
         return;
       }
@@ -1482,7 +1343,7 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
-        await preloadBookCover(fullBook.preview);
+        await preloadCover(fullBook.preview);
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
@@ -3397,6 +3258,18 @@ function App() {
   const usePinnedMainScrollContainer =
     downloadsSidebarOpen && isDesktopViewport && sidebarPinnedOpen;
 
+  const handleGoHome = useCallback(() => {
+    handleResetSearch(config);
+    resetSeriesBrowse();
+    setActiveQueryTarget('general');
+    setQueryTargetOverride('general');
+    setActiveResultsSort('');
+  }, [config, handleResetSearch, resetSeriesBrowse]);
+
+  // Results are a deeper view than home: browser/Android Back returns to the initial
+  // search screen, while any open overlay keeps higher priority and closes first.
+  useBackButtonHandler(hasResults, 10, handleGoHome);
+
   const handleReleaseModalClose = useCallback(() => {
     if (isBrowseFulfilMode) {
       setFulfillingRequest(null);
@@ -3466,13 +3339,7 @@ function App() {
           hasLoadedAdminUsers={hasLoadedAdminUsers}
           onLoadAdminUsers={loadAdminUsers}
           statusCounts={statusCounts}
-          onLogoClick={() => {
-            handleResetSearch(config);
-            resetSeriesBrowse();
-            setActiveQueryTarget('general');
-            setQueryTargetOverride('general');
-            setActiveResultsSort('');
-          }}
+          onLogoClick={handleGoHome}
           authRequired={authRequired}
           isAuthenticated={isAuthenticated}
           onLogout={() => {

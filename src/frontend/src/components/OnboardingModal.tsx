@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
@@ -191,6 +192,7 @@ export const OnboardingModal = ({
 
   useBodyScrollLock(isOpen);
   useEscapeKey(isOpen, handleClose);
+  useBackButtonHandler(isOpen, 50, handleClose);
 
   if (!isOpen && !isClosing) return null;
 
@@ -415,7 +417,7 @@ const OnboardingModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
+              className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
             >
               Close
             </button>
@@ -462,7 +464,7 @@ const OnboardingModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl p-1.5 transition-colors press-hover-surface"
+              className="press-hover-surface rounded-xl p-1.5 transition-colors"
               aria-label="Close"
             >
               <svg
@@ -516,7 +518,7 @@ const OnboardingModalSession = ({
                 void handleSkip();
               }}
               disabled={isSaving || !isFirstStep}
-              className={`rounded-xl px-4 py-2 text-sm font-medium ${isFirstStep ? 'opacity-60 transition-opacity press-opacity' : 'invisible'}`}
+              className={`rounded-xl px-4 py-2 text-sm font-medium ${isFirstStep ? 'press-opacity opacity-60 transition-opacity' : 'invisible'}`}
             >
               Skip setup
             </button>
@@ -528,7 +530,7 @@ const OnboardingModalSession = ({
                 type="button"
                 onClick={handleBack}
                 disabled={isSaving}
-                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
+                className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Back
               </button>
@@ -541,7 +543,7 @@ const OnboardingModalSession = ({
                   void handleFinish();
                 }}
                 disabled={isSaving}
-                className="flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50"
+                className="press-primary-sky flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSaving ? (
                   <>
@@ -572,7 +574,7 @@ const OnboardingModalSession = ({
                 type="button"
                 onClick={handleNext}
                 disabled={isSaving}
-                className="flex items-center gap-1 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50"
+                className="press-primary-sky flex items-center gap-1 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
                 <svg

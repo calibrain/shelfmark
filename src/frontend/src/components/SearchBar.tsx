@@ -11,6 +11,7 @@ import {
 
 import { useSearchMode } from '../contexts/SearchModeContext';
 import { useSearchBarAutocomplete } from '../hooks/searchBar/useSearchBarAutocomplete';
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useDismiss } from '../hooks/useDismiss';
 import { useLatestCallback } from '../hooks/useLatestCallback';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -405,6 +406,15 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       }
       finalizeCloseOptions();
     };
+    const handleDesktopOptionsBack = useLatestCallback(() => {
+      if (isSearchSettingsExpanded) {
+        setIsSearchSettingsExpanded(false);
+        return;
+      }
+      closeOptions();
+    });
+    // Desktop inline/popover Search settings: Back collapses Advanced first, then closes the panel.
+    useBackButtonHandler(!isMobileViewport && isOptionsOpen, 70, handleDesktopOptionsBack);
 
     const hasMultipleContentTypes = !allowedContentTypes || allowedContentTypes.length !== 1;
     const showContentTypeSelector =
@@ -605,6 +615,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
         if (!isMobileViewport || !showQueryTargetSelector || isOptionsOpen) {
           return;
         }
+        inputRef.current?.blur();
         setIsOptionsOpen(true);
         setIsSelectOpen(false);
         setIsAutocompleteOpen(false);

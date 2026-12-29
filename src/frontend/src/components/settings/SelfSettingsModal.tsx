@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
+import { useBackButtonHandler } from '../../hooks/useBackButton';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
@@ -212,6 +213,7 @@ const SelfSettingsModalSession = ({
   }, [handleClose]);
 
   useEscapeKey(isOpen, handleEscape);
+  useBackButtonHandler(isOpen, 50, handleClose);
   const dialogFocus = useDialogFocus();
 
   const hasProfileChanges = Boolean(
@@ -345,7 +347,7 @@ const SelfSettingsModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="hover-action rounded-full p-2 text-gray-500 transition-colors press-gray-text disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
+              className="hover-action press-gray-text rounded-full p-2 text-gray-500 transition-colors disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
               aria-label="Close account settings"
               disabled={isSaving}
             >
@@ -381,7 +383,7 @@ const SelfSettingsModalSession = ({
                     onClick={() => {
                       void loadEditContext();
                     }}
-                    className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
+                    className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
                   >
                     Retry
                   </button>

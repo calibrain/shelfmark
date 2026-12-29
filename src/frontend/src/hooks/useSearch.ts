@@ -4,10 +4,24 @@ import { useNavigate } from 'react-router-dom';
 import { DEFAULT_SUPPORTED_FORMATS } from '../data/languages';
 import { searchBooks, searchMetadata, AuthenticationError } from '../services/api';
 import type { Book, AppConfig, AdvancedFilterState, ContentType, SearchMode } from '../types';
+import { preloadCovers } from '../utils/coverCache';
 import { LANGUAGE_OPTION_DEFAULT } from '../utils/languageFilters';
 import { describeSearchFailure } from '../utils/searchFailureMessage';
 
 const DEFAULT_FORMAT_SELECTION = DEFAULT_SUPPORTED_FORMATS;
+const RESULT_COVER_PRELOAD_BATCH = 16;
+const RESULT_COVER_PRELOAD_BUDGET_MS = 700;
+const RESULT_COVER_BACKGROUND_TIMEOUT_MS = 1500;
+
+/** Wait briefly for the first visible covers, then sweep the rest in the background. */
+const preloadResultCovers = async (books: Book[]): Promise<void> => {
+  const urls = books.map((book) => book.preview);
+  await preloadCovers(urls.slice(0, RESULT_COVER_PRELOAD_BATCH), RESULT_COVER_PRELOAD_BUDGET_MS);
+  const rest = urls.slice(RESULT_COVER_PRELOAD_BATCH);
+  if (rest.length > 0) {
+    void preloadCovers(rest, RESULT_COVER_BACKGROUND_TIMEOUT_MS);
+  }
+};
 
 interface UseSearchOptions {
   showToast: (message: string, type: 'info' | 'success' | 'error') => void;
@@ -236,6 +250,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
             providerOverride,
           );
           if (result.books.length > 0) {
+            await preloadResultCovers(result.books);
             setBooks(result.books);
             setHasMore(result.hasMore);
             setTotalFound(result.totalFound);
@@ -288,6 +303,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           const effectiveSort = sort ?? advancedFilters.sort;
           const isDownloadsSort = !effectiveSort || effectiveSort === 'downloads';
           const sorted = isDownloadsSort ? sortBooksByDownloads(results) : results;
+          await preloadResultCovers(sorted);
           setBooks(sorted);
           setDirectTotalResults(totalResults);
         } else {
@@ -379,6 +395,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           providerOverride,
         );
         if (result.books.length > 0) {
+          await preloadResultCovers(result.books);
           setBooks((prev) => [...prev, ...result.books]);
           setHasMore(result.hasMore);
           setCurrentPage(nextPage);

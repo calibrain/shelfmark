@@ -1,0 +1,148 @@
+import { useLatestCallback } from './useLatestCallback';
+import { useDependencyEffect } from './useMountEffect';
+
+interface BackEntry {
+  id: symbol;
+  priority: number;
+  order: number;
+  handler: () => void;
+}
+
+const HISTORY_STATE_KEY = '__shelfmarkOverlayBack';
+const entries: BackEntry[] = [];
+let nextOrder = 0;
+let sentinelActive = false;
+let popstateBound = false;
+let pendingDrops = 0;
+let pendingDropResetTimer: number | null = null;
+
+/** Topmost overlay: higher priority first, then the most recently opened. */
+const getTopEntry = (): BackEntry | undefined => {
+  let top: BackEntry | undefined;
+  for (const entry of entries) {
+    if (!top || entry.priority > top.priority) {
+      top = entry;
+      continue;
+    }
+    if (entry.priority === top.priority && entry.order > top.order) {
+      top = entry;
+    }
+  }
+  return top;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const pushSentinel = (): void => {
+  if (sentinelActive || typeof window === 'undefined') {
+    return;
+  }
+  const current: unknown = window.history.state;
+  const base = isRecord(current) ? current : {};
+  const state: Record<string, unknown> = { ...base, [HISTORY_STATE_KEY]: true };
+  try {
+    window.history.pushState(state, '', window.location.href);
+    sentinelActive = true;
+  } catch {
+    // History may be unavailable or rate-limited; overlays still close from their own controls.
+  }
+};
+
+const armPendingDropReset = (): void => {
+  if (pendingDropResetTimer !== null) {
+    window.clearTimeout(pendingDropResetTimer);
+  }
+  pendingDropResetTimer = window.setTimeout(() => {
+    pendingDropResetTimer = null;
+    pendingDrops = 0;
+  }, 600);
+};
+
+const dropUnusedSentinel = (): void => {
+  if (entries.length > 0 || !sentinelActive) {
+    return;
+  }
+  sentinelActive = false;
+  pendingDrops += 1;
+  armPendingDropReset();
+  try {
+    window.history.back();
+  } catch {
+    pendingDrops = Math.max(0, pendingDrops - 1);
+    // Ignore history failures; the next Back simply leaves the page.
+  }
+};
+
+const handlePopState = (): void => {
+  // A pop we triggered to remove an unused sentinel must never close a newly opened
+  // overlay if the user re-opened something before that popstate arrived.
+  if (pendingDrops > 0) {
+    pendingDrops -= 1;
+    if (pendingDrops === 0 && pendingDropResetTimer !== null) {
+      window.clearTimeout(pendingDropResetTimer);
+      pendingDropResetTimer = null;
+    }
+    return;
+  }
+  if (!sentinelActive) {
+    // Ordinary app navigation.
+    return;
+  }
+  sentinelActive = false;
+  const top = getTopEntry();
+  top?.handler();
+  // Re-arm immediately if any overlay remains registered, so a rapid second Back cannot
+  // escape the app before React's effect cleanup runs.
+  if (entries.length > 0) {
+    pushSentinel();
+  }
+};
+
+const bindPopState = (): void => {
+  if (popstateBound || typeof window === 'undefined') {
+    return;
+  }
+  window.addEventListener('popstate', handlePopState);
+  popstateBound = true;
+};
+
+/**
+ * Makes the browser/device Back button close an open overlay instead of leaving the app.
+ *
+ * One sentinel history entry covers every open overlay. Priority matches visual stacking
+ * (higher wins), then the most recently opened overlay. Closing the last overlay from the
+ * UI removes the sentinel so the next Back resumes normal browser navigation.
+ */
+export function useBackButtonHandler(
+  enabled: boolean,
+  priority: number,
+  handler: () => void,
+): void {
+  const latestHandler = useLatestCallback(handler);
+
+  useDependencyEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+    bindPopState();
+    const entry: BackEntry = {
+      id: Symbol('overlay-back'),
+      priority,
+      order: ++nextOrder,
+      handler: () => latestHandler(),
+    };
+    entries.push(entry);
+    if (entries.length === 1) {
+      pushSentinel();
+    }
+
+    return () => {
+      const index = entries.indexOf(entry);
+      if (index >= 0) {
+        entries.splice(index, 1);
+      }
+      dropUnusedSentinel();
+    };
+  }, [enabled, priority, latestHandler]);
+}

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useDismiss } from '../hooks/useDismiss';
 
 const FIXED_DROPDOWN_Z_INDEX = 1050;
@@ -143,6 +144,8 @@ export const Dropdown = ({
   }, [keyboardOpen, keyboardTrigger, onOpenChange]);
 
   useDismiss(isOpen, [containerRef, panelRef], close);
+  // Back closes an open dropdown/floating panel before any overlay underneath it.
+  useBackButtonHandler(isOpen, 1200, close);
 
   useLayoutEffect(() => {
     if (!isOpen || !keyboardOpen) {

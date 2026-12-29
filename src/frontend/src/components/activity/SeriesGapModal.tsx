@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { useBackButtonHandler } from '../../hooks/useBackButton';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
@@ -178,7 +179,7 @@ const SeriesSection = ({
         {missing.length > 0 && (
           <button
             type="button"
-            className="text-xs text-sky-600 press-link dark:text-sky-400"
+            className="press-link text-xs text-sky-600 dark:text-sky-400"
             onClick={() => onSelectAll(series, !allSelected)}
           >
             {allSelected ? 'Clear selection' : `Select all missing (${missing.length})`}
@@ -193,7 +194,7 @@ const SeriesSection = ({
               <button
                 key={format}
                 type="button"
-                className="text-xs text-sky-600 press-link dark:text-sky-400"
+                className="press-link text-xs text-sky-600 dark:text-sky-400"
                 onClick={() => onSelectFormat(series, format, !formatSelected)}
               >
                 {formatSelected
@@ -354,6 +355,7 @@ const SeriesGapModalSession = ({
   }, [isSubmitting, onRequestClose]);
 
   useEscapeKey(isOpen, handleClose);
+  useBackButtonHandler(isOpen, 50, handleClose);
   const dialogFocus = useDialogFocus();
 
   const selectedItems = useMemo(() => Object.values(selection), [selection]);
@@ -410,7 +412,7 @@ const SeriesGapModalSession = ({
               onClick={() => {
                 void load(false);
               }}
-              className="rounded-xl border border-(--border-muted) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
+              className="press-hover-surface rounded-xl border border-(--border-muted) px-4 py-2 text-sm font-medium transition-colors"
             >
               Try again
             </button>
@@ -506,7 +508,7 @@ const SeriesGapModalSession = ({
                 void load(true);
               }}
               disabled={isLoading || isSubmitting}
-              className="rounded-xl border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
+              className="press-hover-surface rounded-xl border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               title="Forget the cached Hardcover answers and ask again"
             >
               {isLoading ? 'Loading...' : 'Refresh'}
@@ -514,7 +516,7 @@ const SeriesGapModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="hover-action rounded-full p-2 text-gray-500 transition-colors press-gray-text disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
+              className="hover-action press-gray-text rounded-full p-2 text-gray-500 transition-colors disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
               aria-label="Close series gaps"
               disabled={isSubmitting}
             >
@@ -545,7 +547,7 @@ const SeriesGapModalSession = ({
               void handleRequestSelected();
             }}
             disabled={selectedItems.length === 0 || isSubmitting}
-            className="rounded-xl bg-sky-700 px-4 py-2 text-sm font-medium text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50"
+            className="press-primary-sky rounded-xl bg-sky-700 px-4 py-2 text-sm font-medium text-white transition-none disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? 'Requesting...' : requestLabel}
           </button>

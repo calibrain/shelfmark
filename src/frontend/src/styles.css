@@ -350,7 +350,11 @@
   /* Typography */
   html,
   body {
+    /* iOS Safari's 100vh includes the area behind its toolbars, which gives the
+       home screen a hidden scroll range and lets a search-bar touch pan the page.
+       Use the small viewport so the shell fits the visible screen exactly. */
     min-height: 100vh;
+    min-height: 100svh;
     margin: 0;
     padding: 0;
     overflow-x: clip;
@@ -387,6 +391,7 @@
     flex-direction: column;
     flex: 1;
     min-height: 100vh;
+    min-height: 100svh;
     transition: background-color 0.2s ease;
     background-color: var(--background-color);
   }
@@ -689,7 +694,9 @@
     .modal-overlay {
       padding: 0;
       align-items: stretch;
-      /* Match page background so iOS PWA safe areas stay consistent */
+      /* Keep the mobile backdrop opaque so Safari's shorter fixed viewport never shows
+         page content under the sheet. Swipe code leaves this background untouched on
+         mobile, so it does not flash in the iOS standalone app. */
       background: var(--background-color);
     }
 
@@ -702,6 +709,10 @@
       max-width: none;
       max-height: 100dvh;
       height: 100dvh;
+      /* The surface itself paints the safe-area bands: the overlay fades during
+         swipe-down, so transparent safe-area padding would show as a bottom gap
+         in the iOS standalone app. */
+      background: var(--panel-bg);
       /* Add safe area padding for iOS notch/home indicator */
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
@@ -988,7 +999,7 @@
   }
 
   .animate-sheet-down {
-    animation: sheet-down 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+    animation: sheet-down 0.22s cubic-bezier(0.32, 0.72, 0, 1) forwards;
   }
 
   /* Advanced disclosure (search sheet) and Settings group expander: animates the
@@ -1429,7 +1440,6 @@
     color: var(--color-zinc-100);
   }
 }
-
 
 /* PhaseChip: swap the checkmark for the clear icon while pressed on touch. */
 .release-link-control.group:is(.is-pressed, [data-pressed='true']) .group-press-opacity {

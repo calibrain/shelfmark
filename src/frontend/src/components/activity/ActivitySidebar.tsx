@@ -4,11 +4,13 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type TouchEvent as ReactTouchEvent,
   type WheelEvent,
 } from 'react';
 
 import { useTabIndicator } from '../../hooks/ui/useTabIndicator';
+import { useBackButtonHandler } from '../../hooks/useBackButton';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useDependencyEffect, useMountEffect } from '../../hooks/useMountEffect';
@@ -242,14 +244,15 @@ export const ActivitySidebar = ({
   const swipeNextTabRef = useRef<ActivityTabKey | null>(null);
   const swipeSpringRafRef = useRef<number | null>(null);
   const swipeSpringRunningRef = useRef(false);
-  const closeSwipeRef = useRef<{
-    x: number;
-    y: number;
-    time: number;
-    edge: 'left' | 'right';
-  } | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const backdropRef = useRef<HTMLButtonElement | null>(null);
+  const closeSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const closeSwipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
-  const closeSwipeActiveRef = useRef(false);
+  const closeSwipeStartedInHeaderRef = useRef(false);
+  const closeSwipeClosingRef = useRef(false);
+  const closeSwipeExitTimerRef = useRef<number | null>(null);
+  const closeSwipeExitRef = useRef(false);
+  const suppressCloseSwipeClickRef = useRef(false);
   const dismissedKeySet = useMemo(() => new Set(dismissedItemKeys), [dismissedItemKeys]);
   const { rejectedItems, rejectedLoading, loadRejected, setRejectedHidden } = useRejectedRequests();
   const [showHiddenRejected, setShowHiddenRejected] = useState(false);
@@ -727,40 +730,112 @@ export const ActivitySidebar = ({
   };
 
   useEscapeKey(isOpen && !isPinnedOpen && !suppressEscape, onClose);
+  useBackButtonHandler(isOpen && !isPinnedOpen, 50, onClose);
 
   const resetCloseSwipe = () => {
     closeSwipeRef.current = null;
     closeSwipeAxisRef.current = 'none';
-    closeSwipeActiveRef.current = false;
+    closeSwipeStartedInHeaderRef.current = false;
   };
 
-  const handleCloseSwipeStart = (event: ReactTouchEvent<HTMLDivElement>) => {
-    resetCloseSwipe();
-    if (!isOpen || event.touches.length !== 1) {
+  const resetCloseSwipeVisual = useCallback((animate: boolean) => {
+    const aside = asideRef.current;
+    if (!aside) {
+      return;
+    }
+    const shouldAnimate = animate && !prefersReducedMotion();
+    if (shouldAnimate) {
+      aside.style.transition = 'none';
+      aside.getBoundingClientRect();
+      aside.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+    } else {
+      aside.style.transition = '';
+    }
+    aside.style.transform = '';
+    aside.style.willChange = '';
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.style.transition = shouldAnimate
+        ? 'opacity 240ms cubic-bezier(0.32, 0.72, 0, 1)'
+        : '';
+      backdrop.style.opacity = '';
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const aside = asideRef.current;
+    if (!aside) {
+      return;
+    }
+    if (isOpen) {
+      closeSwipeExitRef.current = false;
+      suppressCloseSwipeClickRef.current = false;
+      // Opening always starts from the normal right-edge slide, never from a leftover
+      // downward close offset that would make the drawer travel in from the corner.
+      resetCloseSwipeVisual(false);
+      return;
+    }
+    if (!closeSwipeExitRef.current) {
+      // Ordinary close (X, backdrop, Escape, Back): keep the CSS slide-out transition.
+      return;
+    }
+    // A swipe-down close already animated out; cancel its timer and drop the inline
+    // transform without painting it so the closed state and next open start cleanly.
+    closeSwipeExitRef.current = false;
+    if (closeSwipeExitTimerRef.current !== null) {
+      window.clearTimeout(closeSwipeExitTimerRef.current);
+      closeSwipeExitTimerRef.current = null;
+    }
+    closeSwipeClosingRef.current = false;
+    closeSwipeRef.current = null;
+    closeSwipeAxisRef.current = 'none';
+    closeSwipeStartedInHeaderRef.current = false;
+    aside.style.transition = 'none';
+    aside.style.transform = '';
+    aside.style.willChange = '';
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.style.transition = 'none';
+      backdrop.style.opacity = '';
+    }
+  }, [isOpen, resetCloseSwipeVisual]);
+
+  const getCloseSwipeOffset = (deltaY: number) => {
+    const fromHeader = closeSwipeStartedInHeaderRef.current;
+    const adjusted = Math.max(0, deltaY - (fromHeader ? 0 : 12));
+    const resisted = adjusted * (fromHeader ? 1 : 0.55);
+    return Math.min(window.innerHeight || 1, resisted);
+  };
+
+  const handleCloseSwipeStart = (event: ReactTouchEvent<HTMLElement>) => {
+    const wasDraggingVertically = closeSwipeAxisRef.current === 'y';
+    if (wasDraggingVertically && !closeSwipeClosingRef.current) {
+      resetCloseSwipeVisual(true);
+    }
+    closeSwipeRef.current = null;
+    closeSwipeAxisRef.current = 'none';
+    closeSwipeStartedInHeaderRef.current = false;
+    suppressCloseSwipeClickRef.current = false;
+    if (!isOpen || isPinnedOpen || closeSwipeClosingRef.current || event.touches.length !== 1) {
+      return;
+    }
+    const target = event.target;
+    const element = target instanceof Element ? target : null;
+    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
+      return;
+    }
+    closeSwipeStartedInHeaderRef.current = Boolean(element?.closest('[data-activity-header]'));
+    const scroll = scrollViewportRef.current;
+    if (scroll && scroll.scrollTop > 0 && !closeSwipeStartedInHeaderRef.current) {
       return;
     }
     const touch = event.touches[0];
-    const edgeZone = 48;
-    let edge: 'left' | 'right' | null = null;
-    if (touch.clientX <= edgeZone) {
-      edge = 'left';
-    } else if (touch.clientX >= window.innerWidth - edgeZone) {
-      edge = 'right';
-    }
-    if (!edge) {
-      return;
-    }
-    closeSwipeRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      time: performance.now(),
-      edge,
-    };
+    closeSwipeRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now() };
   };
 
-  const handleCloseSwipeMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+  const handleCloseSwipeMove = (event: ReactTouchEvent<HTMLElement>) => {
     const start = closeSwipeRef.current;
-    if (!start || event.touches.length !== 1) {
+    if (!start || closeSwipeClosingRef.current || event.touches.length !== 1) {
       return;
     }
     const touch = event.touches[0];
@@ -770,47 +845,162 @@ export const ActivitySidebar = ({
       if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
         return;
       }
-      const inward = start.edge === 'left' ? deltaX > 0 : deltaX < 0;
-      if (inward && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
-        closeSwipeAxisRef.current = 'x';
-        closeSwipeActiveRef.current = true;
+      if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
+        const scroll = scrollViewportRef.current;
+        if (scroll && scroll.scrollTop > 0 && !closeSwipeStartedInHeaderRef.current) {
+          closeSwipeRef.current = null;
+          return;
+        }
+        closeSwipeAxisRef.current = 'y';
+        suppressCloseSwipeClickRef.current = true;
       } else {
-        resetCloseSwipe();
+        closeSwipeAxisRef.current = 'x';
         return;
       }
     }
-    if (closeSwipeAxisRef.current === 'x') {
-      event.stopPropagation();
+    if (closeSwipeAxisRef.current !== 'y') {
+      return;
+    }
+    event.stopPropagation();
+    const aside = asideRef.current;
+    if (!aside) {
+      return;
+    }
+    const offset = getCloseSwipeOffset(deltaY);
+    aside.style.animation = 'none';
+    aside.style.transition = 'none';
+    aside.style.willChange = 'transform';
+    aside.style.transform = `translate3d(0, ${offset}px, 0)`;
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.style.transition = 'none';
+      backdrop.style.opacity = String(
+        Math.max(0, 1 - (offset / Math.max(1, window.innerHeight || 1)) * 1.1),
+      );
     }
   };
 
-  const handleCloseSwipeEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+  const handleCloseSwipeEnd = (event: ReactTouchEvent<HTMLElement>) => {
     const start = closeSwipeRef.current;
     const axis = closeSwipeAxisRef.current;
-    const active = closeSwipeActiveRef.current;
-    resetCloseSwipe();
-    if (!start || axis !== 'x' || !active) {
+    closeSwipeRef.current = null;
+    closeSwipeAxisRef.current = 'none';
+    if (!start || axis !== 'y' || closeSwipeClosingRef.current) {
       return;
     }
     event.stopPropagation();
     const touch = event.changedTouches[0];
     if (!touch) {
+      resetCloseSwipeVisual(true);
       return;
     }
-    const distance = start.edge === 'left' ? touch.clientX - start.x : start.x - touch.clientX;
-    if (distance <= 0) {
-      return;
-    }
+    const deltaY = touch.clientY - start.y;
     const elapsed = Math.max(performance.now() - start.time, 1);
-    const flick = distance >= 20 && distance / elapsed > 0.4;
-    if (elapsed <= 800 && (distance >= 48 || flick)) {
-      onClose();
+    const offset = getCloseSwipeOffset(deltaY);
+    const flick = offset >= 24 && offset / elapsed > 0.55;
+    if (offset < 80 && !flick) {
+      resetCloseSwipeVisual(true);
+      return;
     }
+    const aside = asideRef.current;
+    if (!aside || prefersReducedMotion()) {
+      resetCloseSwipe();
+      onClose();
+      resetCloseSwipeVisual(false);
+      return;
+    }
+    closeSwipeClosingRef.current = true;
+    closeSwipeExitRef.current = true;
+    aside.style.animation = 'none';
+    aside.style.willChange = 'transform';
+    // Flush the drag frame before enabling the transition so the drawer visibly
+    // continues downward from the finger position instead of snapping.
+    aside.getBoundingClientRect();
+    aside.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+    aside.style.transform = 'translate3d(0, 100%, 0)';
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.getBoundingClientRect();
+      backdrop.style.transition = 'opacity 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+      backdrop.style.opacity = '0';
+    }
+    closeSwipeExitTimerRef.current = window.setTimeout(() => {
+      closeSwipeExitTimerRef.current = null;
+      closeSwipeClosingRef.current = false;
+      resetCloseSwipe();
+      onClose();
+    }, 260);
   };
 
   const handleCloseSwipeCancel = () => {
+    if (closeSwipeClosingRef.current) {
+      return;
+    }
     resetCloseSwipe();
+    resetCloseSwipeVisual(true);
   };
+
+  const handleCloseSwipeClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
+    if (suppressCloseSwipeClickRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressCloseSwipeClickRef.current = false;
+    }
+  };
+
+  // React's touchmove listener is passive and its capture handler stops propagation before
+  // the drawer's own listener, letting Safari rubber-band the list separately. Claim the
+  // gesture at document capture before React runs, once it is clearly vertical.
+  useLayoutEffect(() => {
+    const aside = asideRef.current;
+    if (!aside || !isOpen) {
+      return undefined;
+    }
+    const handleNativeCloseMove = (event: TouchEvent) => {
+      const start = closeSwipeRef.current;
+      if (!start || closeSwipeClosingRef.current || event.touches.length !== 1) {
+        return;
+      }
+      if (closeSwipeAxisRef.current === 'y') {
+        event.preventDefault();
+        return;
+      }
+      if (closeSwipeAxisRef.current !== 'none') {
+        return;
+      }
+      const touch = event.touches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (Math.abs(deltaX) < 6 && Math.abs(deltaY) < 6) {
+        return;
+      }
+      if (deltaY > 0 && deltaY > Math.abs(deltaX) * 1.2) {
+        const scroll = scrollViewportRef.current;
+        if (scroll && scroll.scrollTop > 0 && !closeSwipeStartedInHeaderRef.current) {
+          return;
+        }
+        closeSwipeAxisRef.current = 'y';
+        suppressCloseSwipeClickRef.current = true;
+        event.preventDefault();
+      }
+    };
+    // Document capture runs before React's capture handler on the drawer, so the
+    // non-passive preventDefault lands before the inner scroll pane can rubber-band.
+    document.addEventListener('touchmove', handleNativeCloseMove, {
+      passive: false,
+      capture: true,
+    });
+    return () =>
+      document.removeEventListener('touchmove', handleNativeCloseMove, { capture: true });
+  }, [isOpen]);
+
+  useMountEffect(() => {
+    return () => {
+      if (closeSwipeExitTimerRef.current !== null) {
+        window.clearTimeout(closeSwipeExitTimerRef.current);
+      }
+    };
+  });
 
   /** Reopen a rejected request, then reload the list whether or not the call succeeded. */
   const handleRejectedReopen = useCallback(
@@ -1090,6 +1280,7 @@ export const ActivitySidebar = ({
   const panel = (
     <>
       <div
+        data-activity-header
         className="px-4 pt-3 pb-0"
         style={{
           borderColor: 'var(--border-muted)',
@@ -1685,8 +1876,9 @@ export const ActivitySidebar = ({
   return (
     <>
       <button
+        ref={backdropRef}
         type="button"
-        className={`fixed inset-0 z-45 bg-black/50 transition-opacity duration-300 ${
+        className={`fixed inset-0 z-45 bg-black/60 transition-opacity duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
           isOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
         onClick={onClose}
@@ -1695,7 +1887,8 @@ export const ActivitySidebar = ({
       />
 
       <aside
-        className={`fixed top-0 right-0 z-50 flex h-full w-full flex-col transition-transform duration-300 sm:inset-y-3 sm:h-auto sm:w-96 sm:rounded-2xl sm:border sm:border-(--border-muted) ${
+        ref={asideRef}
+        className={`fixed top-0 right-0 z-50 flex h-full w-full flex-col transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] sm:inset-y-3 sm:h-auto sm:w-96 sm:rounded-2xl sm:border sm:border-(--border-muted) ${
           isOpen
             ? 'translate-x-0 shadow-2xl sm:right-3'
             : 'pointer-events-none translate-x-[calc(100%+1rem)] shadow-none sm:right-0'
@@ -1706,6 +1899,7 @@ export const ActivitySidebar = ({
         onTouchMoveCapture={handleCloseSwipeMove}
         onTouchEndCapture={handleCloseSwipeEnd}
         onTouchCancelCapture={handleCloseSwipeCancel}
+        onClickCapture={handleCloseSwipeClickCapture}
       >
         {panel}
       </aside>

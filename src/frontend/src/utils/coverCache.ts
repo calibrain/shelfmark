@@ -1,4 +1,5 @@
 const loadedCoverUrls = new Set<string>();
+const inFlightCoverLoads = new Map<string, Promise<boolean>>();
 
 export const markCoverLoaded = (url?: string): void => {
   if (url) {
@@ -7,3 +8,56 @@ export const markCoverLoaded = (url?: string): void => {
 };
 
 export const isCoverLoaded = (url?: string): boolean => Boolean(url && loadedCoverUrls.has(url));
+
+/** Eagerly fetch/decode a cover and remember it so result cards render without a fade. */
+export const preloadCover = (url?: string, timeoutMs = 1500): Promise<boolean> => {
+  if (!url) {
+    return Promise.resolve(false);
+  }
+  if (loadedCoverUrls.has(url)) {
+    return Promise.resolve(true);
+  }
+  const existing = inFlightCoverLoads.get(url);
+  if (existing) {
+    return existing;
+  }
+  let resolvePromise: ((loaded: boolean) => void) | undefined;
+  const promise = new Promise<boolean>((resolve) => {
+    resolvePromise = resolve;
+  });
+  inFlightCoverLoads.set(url, promise);
+  const image = new Image();
+  let settled = false;
+  let timeoutId: number | undefined;
+  const finish = (loaded: boolean) => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
+    }
+    if (loaded) {
+      loadedCoverUrls.add(url);
+    }
+    inFlightCoverLoads.delete(url);
+    resolvePromise?.(loaded);
+  };
+  image.addEventListener('load', () => finish(true), { once: true });
+  image.addEventListener('error', () => finish(false), { once: true });
+  timeoutId = window.setTimeout(() => finish(false), timeoutMs);
+  image.src = url;
+  if (image.complete) {
+    finish(image.naturalWidth > 0);
+  }
+  return promise;
+};
+
+/** Preload a batch concurrently, bounded by a per-image timeout. */
+export const preloadCovers = async (
+  urls: Array<string | undefined>,
+  timeoutMs = 1500,
+): Promise<void> => {
+  const unique = [...new Set(urls.filter((url): url is string => Boolean(url)))];
+  await Promise.all(unique.map((url) => preloadCover(url, timeoutMs)));
+};

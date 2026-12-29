@@ -4,6 +4,7 @@ import { useSearchMode } from '../../contexts/SearchModeContext';
 import type { Book, ButtonStateInfo } from '../../types';
 import { getDownloadsCount } from '../../types';
 import { bookSupportsTargets } from '../../utils/bookTargetLoader';
+import { isCoverLoaded, markCoverLoaded } from '../../utils/coverCache';
 import type { PendingRequestKeys } from '../../utils/requestedBooks';
 import { NO_PENDING_REQUESTS, requestedFormats } from '../../utils/requestedBooks';
 import { BookActionButton } from '../BookActionButton';
@@ -38,7 +39,7 @@ export const CardView = ({
   const { searchMode } = useSearchMode();
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [isLoadingReleases, setIsLoadingReleases] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(() => isCoverLoaded(book.preview));
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -110,7 +111,10 @@ export const CardView = ({
                   objectFit: 'cover',
                   objectPosition: 'top',
                 }}
-                onLoad={() => setImageLoaded(true)}
+                onLoad={() => {
+                  markCoverLoaded(book.preview);
+                  setImageLoaded(true);
+                }}
                 onError={() => setImageError(true)}
               />
             </>

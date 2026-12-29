@@ -9,6 +9,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useDescriptionOverflow } from '../hooks/releaseModal/useDescriptionOverflow';
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -23,6 +24,12 @@ import { isUserCancelledError } from '../utils/errors';
 import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import type { PendingRequestKeys } from '../utils/requestedBooks';
 import { NO_PENDING_REQUESTS, requestedFormats } from '../utils/requestedBooks';
+import {
+  fadeOutModalOverlay,
+  modalOverlayFor,
+  restoreModalOverlay,
+  setModalOverlaySwipeProgress,
+} from '../utils/swipeOverlay';
 import { BookTargetDropdown } from './BookTargetDropdown';
 import { LibraryBadges, RequestedBadges, ownedFormats } from './shared';
 
@@ -445,11 +452,17 @@ export const DetailsModal = ({
     if (!surface) {
       return;
     }
-    surface.style.transition =
-      animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
+    if (animate && !prefersReducedMotion()) {
+      surface.style.transition = 'none';
+      surface.getBoundingClientRect();
+      surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+    } else {
+      surface.style.transition = '';
+    }
     surface.style.transform = '';
     surface.style.willChange = '';
     surface.style.pointerEvents = '';
+    restoreModalOverlay(modalOverlayFor(surface), animate);
   }, []);
 
   const getDismissOffset = useCallback((deltaY: number) => {
@@ -471,6 +484,8 @@ export const DetailsModal = ({
     if (onBack) {
       if (surface) {
         if (!prefersReducedMotion()) {
+          surface.style.transition = 'none';
+          surface.getBoundingClientRect();
           surface.style.transition = 'transform 200ms cubic-bezier(0.2, 0, 0, 1)';
           surface.style.transform = '';
         } else {
@@ -478,6 +493,7 @@ export const DetailsModal = ({
           surface.style.transform = '';
         }
         surface.style.willChange = '';
+        restoreModalOverlay(modalOverlayFor(surface), !prefersReducedMotion());
       }
       onBack();
       dismissClosingRef.current = false;
@@ -488,8 +504,11 @@ export const DetailsModal = ({
       surface.style.pointerEvents = 'none';
       surface.style.animation = 'none';
       surface.style.willChange = 'transform';
+      surface.style.transition = 'none';
+      surface.getBoundingClientRect();
       surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
       surface.style.transform = 'translate3d(0, 100%, 0)';
+      fadeOutModalOverlay(modalOverlayFor(surface));
       closeTimeoutRef.current = window.setTimeout(() => {
         closeTimeoutRef.current = null;
         surface.style.animation = '';
@@ -514,6 +533,7 @@ export const DetailsModal = ({
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);
+  useBackButtonHandler(Boolean(book), 1000, handleClose);
   const dialogFocus = useDialogFocus();
   const dialogFocusRef = dialogFocus.ref;
   const setSurfaceRef = useCallback(
@@ -584,6 +604,7 @@ export const DetailsModal = ({
     surface.style.transition = 'none';
     surface.style.willChange = 'transform';
     surface.style.transform = `translate3d(0, ${offset}px, 0)`;
+    setModalOverlaySwipeProgress(modalOverlayFor(surface), offset, window.innerHeight || 1);
   };
 
   const handleDismissTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {

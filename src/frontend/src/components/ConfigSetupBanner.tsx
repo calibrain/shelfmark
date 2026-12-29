@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 
@@ -58,6 +59,7 @@ export const ConfigSetupBanner = ({
   }, [isControlledMode, onClose, setDismissed]);
 
   useEscapeKey(isVisible, handleClose);
+  useBackButtonHandler(isVisible, 50, handleClose);
   const dialogFocus = useDialogFocus();
 
   const handleContinue = useCallback(() => {
@@ -101,7 +103,7 @@ export const ConfigSetupBanner = ({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-xl p-1.5 transition-colors press-hover-surface"
+            className="press-hover-surface rounded-xl p-1.5 transition-colors"
             aria-label="Close"
           >
             <svg
@@ -163,14 +165,14 @@ export const ConfigSetupBanner = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface"
+                className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
               >
                 Close
               </button>
               <button
                 type="button"
                 onClick={handleContinue}
-                className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors press-primary-current"
+                className="press-primary-current rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors"
               >
                 Continue to Settings
               </button>
@@ -179,7 +181,7 @@ export const ConfigSetupBanner = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors press-primary-current"
+              className="press-primary-current rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors"
             >
               Got it
             </button>

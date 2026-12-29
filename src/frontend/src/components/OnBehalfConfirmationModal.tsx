@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
@@ -35,6 +36,7 @@ export const OnBehalfConfirmationModal = ({
 
   useBodyScrollLock(isOpen);
   useEscapeKey(isOpen, handleClose);
+  useBackButtonHandler(isOpen, 1100, handleClose);
   const dialogFocus = useDialogFocus();
 
   if (!isOpen && !isClosing) return null;
@@ -84,7 +86,7 @@ export const OnBehalfConfirmationModal = ({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-xl p-1.5 transition-colors press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
+            className="press-hover-surface rounded-xl p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Close download confirmation"
             disabled={isSubmitting}
           >
@@ -116,7 +118,7 @@ export const OnBehalfConfirmationModal = ({
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
+            className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
           >
             Cancel
           </button>
@@ -126,7 +128,7 @@ export const OnBehalfConfirmationModal = ({
               void submit();
             }}
             disabled={confirmDisabled}
-            className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-60"
+            className="press-primary-sky inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? 'Queuing...' : 'Confirm'}
           </button>

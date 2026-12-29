@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 
 import { useReleaseSearchSession } from '../hooks/releaseModal/useReleaseSearchSession';
 import { useTabIndicator } from '../hooks/ui/useTabIndicator';
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -64,6 +65,12 @@ import {
   FORMAT_SORT_KEY,
   sortReleasesByFormat,
 } from '../utils/releaseSort';
+import {
+  fadeOutModalOverlay,
+  modalOverlayFor,
+  restoreModalOverlay,
+  setModalOverlaySwipeProgress,
+} from '../utils/swipeOverlay';
 import { BookDownloadButton } from './BookDownloadButton';
 import { Dropdown } from './Dropdown';
 import { DropdownList } from './DropdownList';
@@ -806,14 +813,16 @@ const ReleaseModalSession = ({
     if (!surface) {
       return;
     }
-    surface.style.transition =
-      animate && !prefersReducedMotion() ? 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)' : '';
+    if (animate && !prefersReducedMotion()) {
+      surface.style.transition = 'none';
+      surface.getBoundingClientRect();
+      surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+    } else {
+      surface.style.transition = '';
+    }
     surface.style.transform = '';
     surface.style.willChange = '';
-    const overlay = surface.closest<HTMLElement>('.modal-overlay');
-    if (overlay) {
-      overlay.style.backgroundColor = '';
-    }
+    restoreModalOverlay(modalOverlayFor(surface), animate);
   }, []);
 
   const getDismissOffset = useCallback((deltaY: number) => {
@@ -883,10 +892,7 @@ const ReleaseModalSession = ({
     surface.style.transition = 'none';
     surface.style.willChange = 'transform';
     surface.style.transform = `translate3d(0, ${offset}px, 0)`;
-    const overlay = surface.closest<HTMLElement>('.modal-overlay');
-    if (overlay) {
-      overlay.style.backgroundColor = 'transparent';
-    }
+    setModalOverlaySwipeProgress(modalOverlayFor(surface), offset, window.innerHeight || 1);
   };
 
   const handleDismissTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
@@ -2961,12 +2967,11 @@ export const ReleaseModal = ({
       surface.style.pointerEvents = 'none';
       surface.style.animation = 'none';
       surface.style.willChange = 'transform';
+      surface.style.transition = 'none';
+      surface.getBoundingClientRect();
       surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
       surface.style.transform = 'translate3d(0, 100%, 0)';
-      const overlay = surface.closest<HTMLElement>('.modal-overlay');
-      if (overlay) {
-        overlay.style.backgroundColor = 'transparent';
-      }
+      fadeOutModalOverlay(modalOverlayFor(surface));
       window.setTimeout(() => {
         onClose();
       }, 240);
@@ -2981,6 +2986,7 @@ export const ReleaseModal = ({
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book) && !suppressEscape, handleClose);
+  useBackButtonHandler(Boolean(book), 1000, handleClose);
 
   const sessionKey = book
     ? [
