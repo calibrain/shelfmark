@@ -14,7 +14,9 @@ from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.download.clients import (
     DownloadClient,
+    DownloadClientUnavailableError,
     DownloadStatus,
+    is_client_transport_unavailable,
     register_client,
     with_retry,
 )
@@ -556,6 +558,8 @@ class SABnzbdClient(DownloadClient):
             logger.warning("SABnzbd: download %s not found in queue or history", download_id)
             return DownloadStatus.error("Download not found")
         except _SABNZBD_CLIENT_ERRORS as e:
+            if is_client_transport_unavailable(e):
+                return DownloadStatus.error("Cannot reach SABnzbd", transport_unavailable=True)
             return DownloadStatus.error(self._log_error("get_status", e))
 
     def remove(self, download_id: str, *, delete_files: bool = False, archive: bool = True) -> bool:
@@ -692,6 +696,10 @@ class SABnzbdClient(DownloadClient):
                         return (nzo_id, status)
 
         except _SABNZBD_CLIENT_ERRORS as e:
+            if is_client_transport_unavailable(e):
+                raise DownloadClientUnavailableError(
+                    "Cannot reach SABnzbd to check for an existing job"
+                ) from e
             logger.debug("Error checking for existing NZB: %s", e)
             return None
         else:

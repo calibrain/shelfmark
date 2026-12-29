@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
@@ -14,9 +15,12 @@ import requests
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.download.clients import (
+    TRANSIENT_GATEWAY_STATUSES,
     DownloadClient,
+    DownloadClientUnavailableError,
     DownloadStatus,
     ExpectedFile,
+    is_client_transport_unavailable,
     register_client,
 )
 from shelfmark.download.clients._coercion import (
@@ -121,6 +125,28 @@ def _qbittorrent_auth_errors(module: object) -> tuple[type[Exception], ...]:
 
 
 _QBITTORRENT_AUTH_ERRORS = _qbittorrent_auth_errors(_qbittorrentapi)
+
+
+@dataclass(frozen=True)
+class _TorrentInfoFailure:
+    message: str
+    transport_unavailable: bool = False
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def _qbittorrent_transport_unavailable(error: Exception) -> bool:
+    if is_client_transport_unavailable(error):
+        return True
+    if getattr(error, "http_status_code", None) in TRANSIENT_GATEWAY_STATUSES:
+        return True
+    connection_error = getattr(_qbittorrentapi, "APIConnectionError", None)
+    return (
+        isinstance(connection_error, type)
+        and isinstance(error, connection_error)
+        and not isinstance(error.__cause__, requests.exceptions.SSLError)
+    )
 
 
 def _auth_failure_message(error: Exception | None = None, *, status: int | None = None) -> str:
@@ -313,7 +339,7 @@ class QBittorrentClient(DownloadClient):
 
     def _request_torrent_info_records(
         self, params: dict[str, str]
-    ) -> tuple[list[SimpleNamespace], str | None]:
+    ) -> tuple[list[SimpleNamespace], _TorrentInfoFailure | None]:
         """Request torrent info records from qBittorrent."""
         url = f"{self._base_url}/api/v2/torrents/info"
         try:
@@ -326,7 +352,7 @@ class QBittorrentClient(DownloadClient):
 
             if response.status_code == _HTTP_STATUS_FORBIDDEN:
                 logger.warning("qBittorrent authentication failed (HTTP 403)")
-                return [], "qBittorrent authentication failed (HTTP 403)"
+                return [], _TorrentInfoFailure("qBittorrent authentication failed (HTTP 403)")
 
             response.raise_for_status()
             torrents = response.json()
@@ -336,35 +362,50 @@ class QBittorrentClient(DownloadClient):
             if status == _HTTP_STATUS_UNAUTHORIZED:
                 msg = _auth_failure_message(status=status)
                 logger.warning(msg)
-                return [], msg
+                return [], _TorrentInfoFailure(msg)
             if status:
                 logger.warning("qBittorrent API error (HTTP %s): %s", status, e)
-                return [], f"qBittorrent API request failed (HTTP {status})"
+                return [], _TorrentInfoFailure(
+                    f"qBittorrent API request failed (HTTP {status})",
+                    transport_unavailable=status in TRANSIENT_GATEWAY_STATUSES,
+                )
 
             logger.warning("qBittorrent API error: %s", e)
-            return [], "qBittorrent API request failed"
-        except requests.exceptions.ConnectionError:
+            return [], _TorrentInfoFailure("qBittorrent API request failed")
+        except requests.exceptions.ConnectionError as e:
             logger.warning("Cannot connect to qBittorrent at %s", self._base_url)
-            return [], f"Cannot connect to qBittorrent at {self._base_url}"
+            return [], _TorrentInfoFailure(
+                f"Cannot connect to qBittorrent at {self._base_url}",
+                transport_unavailable=is_client_transport_unavailable(e),
+            )
         except requests.exceptions.Timeout:
             logger.warning("qBittorrent request timed out at %s", self._base_url)
-            return [], f"qBittorrent request timed out at {self._base_url}"
+            return [], _TorrentInfoFailure(
+                f"qBittorrent request timed out at {self._base_url}", transport_unavailable=True
+            )
         except requests.exceptions.InvalidSchema:
             logger.debug("Failed to get torrents info: invalid qBittorrent URL: %s", self._base_url)
             return (
                 [],
-                "qBittorrent URL is invalid (missing http:// or https://). "
-                f"Configured: {self._base_url}",
+                _TorrentInfoFailure(
+                    "qBittorrent URL is invalid (missing http:// or https://). "
+                    f"Configured: {self._base_url}",
+                ),
             )
         except _QBITTORRENT_AUTH_ERRORS as e:
             msg = _auth_failure_message(e)
             logger.warning(msg)
-            return [], msg
+            return [], _TorrentInfoFailure(msg)
         except _QBITTORRENT_CLIENT_ERRORS as e:
             logger.debug("Failed to get torrents info: %s", e)
-            return [], f"qBittorrent API error: {type(e).__name__}: {e}"
+            return [], _TorrentInfoFailure(
+                f"qBittorrent API error: {type(e).__name__}: {e}",
+                transport_unavailable=_qbittorrent_transport_unavailable(e),
+            )
 
-    def _get_torrent_info(self, download_id: str) -> tuple[SimpleNamespace | None, str | None]:
+    def _get_torrent_info(
+        self, download_id: str
+    ) -> tuple[SimpleNamespace | None, _TorrentInfoFailure | None]:
         """Get one torrent by its current qBittorrent hash."""
         torrents, error = self._request_torrent_info_records({"hashes": download_id})
         if error or not torrents:
@@ -384,7 +425,7 @@ class QBittorrentClient(DownloadClient):
 
     def _list_torrents_by_category(
         self, category: str | None
-    ) -> tuple[list[SimpleNamespace], str | None]:
+    ) -> tuple[list[SimpleNamespace], _TorrentInfoFailure | None]:
         """List torrent records in a category, or all records when unset."""
         params = {"category": category} if category else {}
         return self._request_torrent_info_records(params)
@@ -406,7 +447,7 @@ class QBittorrentClient(DownloadClient):
 
     def _resolve_torrent(
         self, download_id: str, category: str | None = None
-    ) -> tuple[SimpleNamespace | None, str | None]:
+    ) -> tuple[SimpleNamespace | None, _TorrentInfoFailure | None]:
         """Resolve any known torrent identity to its current qBittorrent record.
 
         A hybrid torrent's primary hash switches from the v1 hash to the truncated v2
@@ -679,7 +720,9 @@ class QBittorrentClient(DownloadClient):
         try:
             torrent, error = self._resolve_torrent(download_id)
             if error:
-                return DownloadStatus.error(error)
+                return DownloadStatus.error(
+                    error.message, transport_unavailable=error.transport_unavailable
+                )
             if not torrent:
                 return DownloadStatus.error("Torrent not found in qBittorrent")
 
@@ -964,6 +1007,8 @@ class QBittorrentClient(DownloadClient):
         for _ in range(_METADATA_WAIT_POLLS):
             torrent, error = self._resolve_torrent(info_hash, category)
             if error:
+                if error.transport_unavailable:
+                    raise DownloadClientUnavailableError(error.message)
                 logger.debug("qBittorrent find_existing: %s", error)
                 return None
             if not torrent:
@@ -994,6 +1039,8 @@ class QBittorrentClient(DownloadClient):
                 return None
 
             existing = self._await_existing_torrent(torrent_info.info_hash, category)
+        except DownloadClientUnavailableError:
+            raise
         except _QBITTORRENT_CLIENT_ERRORS as e:
             logger.debug("Error checking for existing torrent: %s", e)
             return None
