@@ -33,7 +33,10 @@ import {
 } from './hooks/requestPolicyCore';
 import { useActivity } from './hooks/useActivity';
 import { useAuth } from './hooks/useAuth';
-import { useBackButtonHandler } from './hooks/useBackButton';
+import {
+  consumeOverlayBackSentinelForNavigation,
+  useBackButtonHandler,
+} from './hooks/useBackButton';
 import { useDownloadTracking } from './hooks/useDownloadTracking';
 import { useIosStandaloneViewport } from './hooks/useIosStandaloneViewport';
 import { useLatestCallback } from './hooks/useLatestCallback';
@@ -3192,6 +3195,105 @@ function App() {
     ],
   );
 
+  // Handle author links from Book Info: run a temporary author search (or General fallback).
+  const handleSearchAuthor = useCallback(
+    (authorName: string) => {
+      const trimmedAuthor = authorName.trim();
+      if (!trimmedAuthor) {
+        return;
+      }
+
+      const authorTarget =
+        queryTargets.find((target) => target.field?.key === 'author') ??
+        queryTargets.find((target) => target.key === 'author');
+      const fallbackTarget =
+        queryTargets.find((target) => target.key === 'general') ?? queryTargets[0];
+      const searchTarget = authorTarget ?? fallbackTarget;
+      if (!searchTarget) {
+        return;
+      }
+
+      if (activityDetailsOriginRef.current) {
+        activityDetailsOriginRef.current = false;
+        setDownloadsSidebarOpen(false);
+      }
+
+      resetSeriesBrowse();
+      setDetailsStack([]);
+      setDetailsDirection(null);
+      setSelectedBook(null);
+      setReleaseBook(null);
+      clearTracking();
+      setActiveResultsSort('');
+      setActiveQueryTarget(searchTarget.key);
+      setQueryTargetOverride(searchTarget.key);
+      setSearchInput(trimmedAuthor);
+
+      const authorFieldKey =
+        searchTarget.source === 'provider-field' ? searchTarget.field?.key : undefined;
+      const usesAuthorField = Boolean(authorFieldKey);
+      if (usesAuthorField && authorFieldKey) {
+        updateSearchFieldValue(authorFieldKey, trimmedAuthor, trimmedAuthor);
+      }
+
+      let query: string;
+      let fieldValues: Record<string, string> = {};
+      if (effectiveSearchMode === 'direct') {
+        const isDirectAuthor =
+          searchTarget.source === 'direct-field' && searchTarget.key === 'author';
+        query = buildSearchQuery({
+          searchInput: isDirectAuthor ? '' : trimmedAuthor,
+          advancedFilters: {
+            ...advancedFilters,
+            isbn: '',
+            author: isDirectAuthor ? trimmedAuthor : '',
+            title: '',
+          },
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+      } else if (usesAuthorField && authorFieldKey) {
+        query = buildSearchQuery({
+          searchInput: '',
+          advancedFilters,
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+        fieldValues = { [authorFieldKey]: trimmedAuthor };
+      } else {
+        query = buildSearchQuery({
+          searchInput: trimmedAuthor,
+          advancedFilters,
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+      }
+
+      runSearchWithPolicyRefresh({
+        query,
+        fieldValues,
+        searchModeOverride: effectiveSearchMode,
+        providerOverride: effectiveMetadataProvider ?? undefined,
+      });
+    },
+    [
+      advancedFilters,
+      bookLanguages,
+      clearTracking,
+      defaultLanguageCodes,
+      effectiveMetadataProvider,
+      effectiveSearchMode,
+      queryTargets,
+      resetSeriesBrowse,
+      runSearchWithPolicyRefresh,
+      setSearchInput,
+      updateSearchFieldValue,
+    ],
+  );
+
   const canSearchSeriesForBook = useCallback(
     (book: Book | null): boolean => {
       if (!book?.provider || !book.series_name) {
@@ -3284,6 +3386,7 @@ function App() {
     downloadsSidebarOpen && isDesktopViewport && sidebarPinnedOpen;
 
   const handleGoHome = useCallback(() => {
+    consumeOverlayBackSentinelForNavigation();
     handleResetSearch(config);
     resetSeriesBrowse();
     setActiveQueryTarget('general');
@@ -3521,6 +3624,7 @@ function App() {
                 void handleGetReleases(book);
               }}
               onSearchSeries={canSearchSeriesForBook(selectedBook) ? handleSearchSeries : undefined}
+              onSearchAuthor={handleSearchAuthor}
               onOpenSimilarBook={handleOpenSimilarBook}
               buttonState={
                 isMetadataBook(selectedBook)

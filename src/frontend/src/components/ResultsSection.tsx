@@ -69,6 +69,10 @@ export const ResultsSection = ({
     searchMode === 'universal'
       ? 'bg-emerald-600 text-white press-primary-emerald'
       : 'bg-sky-700 text-white press-primary-sky';
+  const viewButtonClass = (active: boolean) =>
+    `inline-flex h-9 w-9 items-center justify-center rounded-full transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+      active ? activeViewClasses : 'press-hover-action text-gray-900 dark:text-gray-100'
+    }`;
   const [viewMode, setViewMode] = useState<'card' | 'compact' | 'list'>(() => {
     if (typeof window === 'undefined') {
       return 'compact';
@@ -157,11 +161,7 @@ export const ResultsSection = ({
             <button
               type="button"
               onClick={() => updateViewMode('card')}
-              className={`rounded-full p-2 transition-all duration-200 ${
-                viewMode === 'card'
-                  ? activeViewClasses
-                  : 'hover-action text-gray-900 dark:text-gray-100'
-              }`}
+              className={viewButtonClass(viewMode === 'card')}
               title="Card view"
               aria-label="Card view"
               aria-pressed={viewMode === 'card'}
@@ -184,11 +184,7 @@ export const ResultsSection = ({
           <button
             type="button"
             onClick={() => updateViewMode('compact')}
-            className={`rounded-full p-2 transition-all duration-200 ${
-              viewMode === 'compact'
-                ? activeViewClasses
-                : 'hover-action text-gray-900 dark:text-gray-100'
-            }`}
+            className={viewButtonClass(viewMode === 'compact')}
             title="Compact view"
             aria-label="Compact view"
             aria-pressed={viewMode === 'compact'}
@@ -209,11 +205,7 @@ export const ResultsSection = ({
           <button
             type="button"
             onClick={() => updateViewMode('list')}
-            className={`rounded-full p-2 transition-all duration-200 ${
-              viewMode === 'list'
-                ? activeViewClasses
-                : 'hover-action text-gray-900 dark:text-gray-100'
-            }`}
+            className={viewButtonClass(viewMode === 'list')}
             title="List view"
             aria-label="List view"
             aria-pressed={viewMode === 'list'}
@@ -364,6 +356,12 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
         : DEFAULT_UNIVERSAL_SORT_OPTIONS;
   }
   const selected = sortOptions.find((option) => option.value === value) ?? sortOptions[0];
+  const isNonDefaultSort = selected.value !== sortOptions[0]?.value;
+  const activeModeColor =
+    searchMode === 'universal'
+      ? 'text-emerald-700 dark:text-emerald-300'
+      : 'text-sky-700 dark:text-sky-300';
+  const activeSortColor = isNonDefaultSort ? activeModeColor : 'text-gray-900 dark:text-gray-100';
 
   return (
     <Dropdown
@@ -373,9 +371,10 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
         <button
           type="button"
           onClick={toggle}
-          className={`hover-action relative flex items-center gap-2 rounded-full px-3 py-2 text-gray-900 transition-all duration-200 dark:text-gray-100 ${
+          className={`press-hover-action relative flex items-center gap-2 rounded-full px-3 py-2 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${activeSortColor} ${
             isOpen ? 'bg-(--hover-action)' : ''
           } animate-pop-up`}
+          data-active={isNonDefaultSort}
           aria-haspopup="listbox"
           aria-expanded={isOpen}
           aria-label="Change sort order"
@@ -386,6 +385,7 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
             viewBox="0 0 24 24"
             strokeWidth={1.5}
             stroke="currentColor"
+            aria-hidden="true"
             className="h-5 w-5 sm:h-6 sm:w-6"
           >
             <path

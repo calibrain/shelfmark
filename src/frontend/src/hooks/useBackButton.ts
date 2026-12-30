@@ -74,6 +74,30 @@ const dropUnusedSentinel = (): void => {
   }
 };
 
+export function consumeOverlayBackSentinelForNavigation(): void {
+  // Explicit navigation such as Home/logo must not run dropUnusedSentinel's
+  // history.back(), which would navigate to the previous search page.
+  if (!sentinelActive || typeof window === 'undefined') {
+    return;
+  }
+  sentinelActive = false;
+  const current: unknown = window.history.state;
+  if (!isRecord(current) || !(HISTORY_STATE_KEY in current)) {
+    return;
+  }
+  const next: Record<string, unknown> = { ...current };
+  delete next[HISTORY_STATE_KEY];
+  try {
+    window.history.replaceState(
+      Object.keys(next).length > 0 ? next : null,
+      '',
+      window.location.href,
+    );
+  } catch {
+    // The route is still reset by app state even if history state cannot be rewritten.
+  }
+}
+
 const handlePopState = (): void => {
   // A pop we triggered to remove an unused sentinel must never close a newly opened
   // overlay if the user re-opened something before that popstate arrived.

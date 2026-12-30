@@ -656,6 +656,27 @@ SORT_MAPPING: dict[SortOrder, str] = {
     SortOrder.OLDEST: "release_year:asc",
 }
 
+# Highest rated must balance a 5.0 from one reader against well-reviewed books.
+# Bayesian average with a prior mean and weight roughly equal to 25 ratings.
+RATING_PRIOR_MEAN = 3.8
+RATING_PRIOR_WEIGHT = 25.0
+
+
+def _weighted_rating_score(item: dict[str, Any]) -> float:
+    """Return a review-count-aware rating score for ordering search results."""
+    try:
+        rating = float(item.get("rating") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if rating <= 0:
+        return 0.0
+    ratings_count = max(coerce_int(item.get("ratings_count"), 0), 0)
+    if ratings_count <= 0:
+        ratings_count = max(coerce_int(item.get("users_count"), 0), 0)
+    return (rating * ratings_count + RATING_PRIOR_MEAN * RATING_PRIOR_WEIGHT) / (
+        ratings_count + RATING_PRIOR_WEIGHT
+    )
+
 # `fields` becomes Typesense's `query_by`, but Hardcover keeps `num_typos` and
 # `query_by_weights` as fixed-length presets per query_type. Passing a different
 # number of fields than the preset expects makes Typesense reject the whole search,
@@ -2683,6 +2704,32 @@ class HardcoverProvider(MetadataProvider):
 
             # Extract hits from Typesense response
             hits, found_count = _extract_typesense_hits(result)
+            primary_hit_count = len(hits)
+            if options.sort == SortOrder.RATING and hits:
+                popularity_variables = {
+                    **variables,
+                    "sort": SORT_MAPPING[SortOrder.POPULARITY],
+                }
+                popularity_result = self._execute_search_query(
+                    graphql_query, popularity_variables
+                )
+                if popularity_result:
+                    popularity_hits, _ = _extract_typesense_hits(popularity_result)
+                    if popularity_hits:
+                        seen_book_ids: set[int] = set()
+                        combined_hits: list[Any] = []
+                        for hit in [*hits, *popularity_hits]:
+                            item = _unwrap_hit_document(hit)
+                            if item is None:
+                                continue
+                            book_id = coerce_int(item.get("id"), 0)
+                            if book_id > 0:
+                                if book_id in seen_book_ids:
+                                    continue
+                                seen_book_ids.add(book_id)
+                            combined_hits.append(hit)
+                        if combined_hits:
+                            hits = combined_hits
 
             # Parse hits, filtering compilations and unreleased books if enabled
             exclude_compilations = coerce_bool(
@@ -2706,6 +2753,17 @@ class HardcoverProvider(MetadataProvider):
                     if release_year is not None and release_year > current_year:
                         continue
                 candidates.append((item, _matched_alternative_title(hit, item)))
+
+            if options.sort == SortOrder.RATING and candidates:
+                candidates.sort(
+                    key=lambda pair: (
+                        _weighted_rating_score(pair[0]),
+                        float(pair[0].get("rating") or 0),
+                        coerce_int(pair[0].get("ratings_count"), 0),
+                    ),
+                    reverse=True,
+                )
+                candidates = candidates[:primary_hit_count]
 
             audio_ids: set[int] = set()
             for item, _matched_title in candidates:
@@ -2736,7 +2794,7 @@ class HardcoverProvider(MetadataProvider):
             )
 
             # Calculate if there are more results
-            results_so_far = (options.page - 1) * HARDCOVER_PAGE_SIZE + len(hits)
+            results_so_far = (options.page - 1) * HARDCOVER_PAGE_SIZE + primary_hit_count
             has_more = results_so_far < found_count
 
             return SearchResult(

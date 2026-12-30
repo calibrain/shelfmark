@@ -39,6 +39,7 @@ interface DetailsModalProps {
   onDownload: (book: Book) => Promise<void>;
   onFindDownloads?: (book: Book) => void; // For Universal mode
   onSearchSeries?: (seriesName: string, seriesId?: string) => void; // Callback to search for series
+  onSearchAuthor?: (authorName: string) => void; // Callback to search for an author
   onOpenSimilarBook?: (providerId: string) => Promise<void> | void;
   onBack?: () => void;
   transitionDirection?: 'forward' | 'back' | null;
@@ -68,6 +69,41 @@ const hasValue = (value: string | undefined): value is string =>
 
 const isElementOverflowing = (element: HTMLElement): boolean =>
   element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1;
+
+interface AuthorSegment {
+  key: string;
+  text: string;
+  isSeparator: boolean;
+}
+
+const splitAuthorSegments = (author: string): AuthorSegment[] => {
+  const segments: AuthorSegment[] = [];
+  let offset = 0;
+  for (const [position, text] of author.split(/(\s*,\s*|\s+&\s+|\s+and\s+)/).entries()) {
+    segments.push({ key: `${offset}:${text}`, text, isSeparator: position % 2 === 1 });
+    offset += text.length;
+  }
+  return segments;
+};
+
+const buildAuthorSegments = (author: string, authors?: string[]): AuthorSegment[] => {
+  const names = (authors ?? []).map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0) {
+    return splitAuthorSegments(author);
+  }
+  const segments: AuthorSegment[] = [];
+  let offset = 0;
+  for (const [position, name] of names.entries()) {
+    if (position > 0) {
+      const separator = ', ';
+      segments.push({ key: `${offset}:sep`, text: separator, isSeparator: true });
+      offset += separator.length;
+    }
+    segments.push({ key: `${offset}:${name}`, text: name, isSeparator: false });
+    offset += name.length;
+  }
+  return segments;
+};
 
 const formatPublicationDate = (value: string): string => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -336,6 +372,7 @@ export const DetailsModal = ({
   onDownload,
   onFindDownloads,
   onSearchSeries,
+  onSearchAuthor,
   onOpenSimilarBook,
   onBack,
   transitionDirection,
@@ -365,6 +402,9 @@ export const DetailsModal = ({
   const [headerExpandedBookId, setHeaderExpandedBookId] = useState<string | null>(null);
   const [headerNeedsClamp, setHeaderNeedsClamp] = useState(false);
   const [headerCanToggle, setHeaderCanToggle] = useState(false);
+  const [authorsExpandedBookId, setAuthorsExpandedBookId] = useState<string | null>(null);
+  const [authorNeedsClamp, setAuthorNeedsClamp] = useState(false);
+  const authorMeasureRef = useRef<HTMLSpanElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const subtitleRef = useRef<HTMLParagraphElement>(null);
   const headingAreaRef = useRef<HTMLDivElement>(null);
@@ -373,6 +413,7 @@ export const DetailsModal = ({
   const bookId = book?.id ?? null;
   const descriptionExpanded = bookId !== null && descriptionExpandedBookId === bookId;
   const headerExpanded = bookId !== null && headerExpandedBookId === bookId;
+  const authorsExpanded = bookId !== null && authorsExpandedBookId === bookId;
   const descriptionMaxHeight =
     bookId !== null && descriptionMaxHeightState.bookId === bookId
       ? descriptionMaxHeightState.value
@@ -478,6 +519,32 @@ export const DetailsModal = ({
     // The book text is the trigger for re-measuring when the element is reused for a new book.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [book?.id, book?.title, book?.subtitle, headerExpanded, headerNeedsClamp]);
+
+  useLayoutEffect(() => {
+    const measurement = authorMeasureRef.current;
+    const authorCount = buildAuthorSegments(book?.author ?? '', book?.authors).filter(
+      (segment) => !segment.isSeparator && segment.text.trim(),
+    ).length;
+    if (!measurement || !book?.author || authorCount < 2) {
+      setAuthorNeedsClamp(false);
+      return undefined;
+    }
+    if (authorsExpanded) {
+      return undefined;
+    }
+    const measure = () =>
+      setAuthorNeedsClamp(measurement.scrollWidth > measurement.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(measurement);
+    return () => observer.disconnect();
+    // The book text is the trigger for re-measuring when the element is reused for a new book.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [book?.id, book?.author, book?.authors, authorsExpanded, authorNeedsClamp]);
 
   const toggleDescription = useCallback(() => {
     const element = descriptionRef.current;
@@ -786,6 +853,15 @@ export const DetailsModal = ({
 
   if (!book && !isClosing) return null;
   if (!book) return null;
+  const trimmedAuthor = book.author.trim();
+  const canSearchAuthor = Boolean(
+    onSearchAuthor && trimmedAuthor && trimmedAuthor.toLowerCase() !== 'unknown author',
+  );
+  const authorSegments = buildAuthorSegments(book.author, book.authors);
+  const authorCount = authorSegments.filter(
+    (segment) => !segment.isSeparator && segment.text.trim(),
+  ).length;
+  const canClampAuthors = canSearchAuthor && authorCount > 1;
 
   const titleId = `book-details-title-${book.id}`;
 
@@ -1218,7 +1294,70 @@ export const DetailsModal = ({
                       )}
                     </div>
                     <p className="mt-1 text-sm text-gray-600 sm:text-base dark:text-gray-300">
-                      {book.author || 'Unknown author'}
+                      {canSearchAuthor ? (
+                        <span className="relative block">
+                          <span
+                            ref={authorMeasureRef}
+                            aria-hidden="true"
+                            className="pointer-events-none invisible absolute inset-x-0 top-0 overflow-hidden text-sm whitespace-nowrap sm:text-base"
+                          >
+                            {authorSegments.map((segment) => (
+                              <span key={`measure-${segment.key}`}>{segment.text}</span>
+                            ))}
+                          </span>
+                          <span
+                            className={`break-words ${canClampAuthors && authorNeedsClamp && !authorsExpanded ? 'line-clamp-1 pr-14' : 'block'}`}
+                          >
+                            {authorSegments.map((segment) => {
+                              if (segment.isSeparator) {
+                                return <span key={segment.key}>{segment.text}</span>;
+                              }
+                              const authorName = segment.text.trim();
+                              if (!authorName) {
+                                return null;
+                              }
+                              return (
+                                <button
+                                  key={segment.key}
+                                  type="button"
+                                  onClick={() => {
+                                    onSearchAuthor?.(authorName);
+                                    onClose();
+                                  }}
+                                  aria-label={`Search books by author ${authorName}`}
+                                  className="release-link-control press-link relative inline max-w-full text-left text-emerald-600 underline decoration-emerald-600/40 underline-offset-2 transition-none after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400 dark:decoration-emerald-400/40"
+                                >
+                                  {segment.text}
+                                </button>
+                              );
+                            })}
+                            {canClampAuthors && authorNeedsClamp && authorsExpanded && (
+                              <button
+                                type="button"
+                                onClick={() => setAuthorsExpandedBookId(null)}
+                                aria-expanded={true}
+                                aria-label="Collapse authors"
+                                className={`${chipToggleClassName} press-bounce ml-1 inline-flex align-middle focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50`}
+                              >
+                                Less
+                              </button>
+                            )}
+                          </span>
+                          {canClampAuthors && authorNeedsClamp && !authorsExpanded && (
+                            <button
+                              type="button"
+                              onClick={() => setAuthorsExpandedBookId(book.id)}
+                              aria-expanded={false}
+                              aria-label="Expand authors"
+                              className={`${chipToggleClassName} press-bounce absolute right-0 bottom-0 z-10 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50`}
+                            >
+                              More
+                            </button>
+                          )}
+                        </span>
+                      ) : (
+                        book.author || 'Unknown author'
+                      )}
                     </p>
                     {isMetadata && book.series_name && (
                       <div className="mt-1 flex min-w-0 items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 sm:flex-wrap sm:text-sm dark:text-gray-400">
