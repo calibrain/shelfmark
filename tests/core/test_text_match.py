@@ -134,6 +134,144 @@ def test_extra_work_tokens_reads_number_words_in_any_form(shelf, search, expecte
 
 
 @pytest.mark.parametrize(
+    ("token", "must_include"),
+    [
+        ("swallows", {"swallow"}),
+        ("scarlets", {"scarlet"}),
+        ("enders", {"ender"}),
+        ("tales", {"tale"}),
+        ("houses", {"house"}),
+        ("boxes", {"box"}),
+        ("witches", {"witch"}),
+        ("aches", {"ache"}),
+        ("classes", {"class"}),
+        ("buses", {"bus"}),
+        ("omnibuses", {"omnibus"}),
+        ("gods", {"god"}),
+        ("eyes", {"eye"}),
+        ("wars", {"war"}),
+        ("cats", {"cat"}),
+        ("ties", {"tie"}),
+        ("stories", {"story"}),
+        ("movies", {"movie"}),
+        ("wolves", {"wolf"}),
+        ("knives", {"knife"}),
+        ("leaves", {"leaf", "leave"}),
+        ("waves", {"wave"}),
+        ("caves", {"cave"}),
+        ("loves", {"love"}),
+        ("dives", {"dive"}),
+        ("lenses", {"lens"}),
+        ("atlases", {"atlas"}),
+        ("canvases", {"canvas"}),
+        ("biases", {"bias"}),
+        ("aliases", {"alias"}),
+        ("gases", {"gas"}),
+        ("analyses", {"analysis"}),
+        ("heroes", {"hero"}),
+        ("shoes", {"shoe"}),
+        ("prizes", {"prize"}),
+        ("quizzes", {"quiz"}),
+    ],
+)
+def test_token_forms_includes_common_english_plurals(token, must_include):
+    forms = text_match.token_forms(token)
+    assert token in forms
+    assert must_include <= forms
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "part",
+        "parts",
+        "series",
+        "species",
+        "news",
+        "bias",
+        "lens",
+        "atlas",
+        "canvas",
+        "always",
+        "christmas",
+        "corps",
+        "chaos",
+        "alas",
+        "analysis",
+        "glass",
+        "2",
+    ],
+)
+def test_token_forms_keeps_invariants_and_non_plurals_whole(token):
+    assert text_match.token_forms(token) == {token}
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [("caves", "cafe"), ("saves", "safe"), ("waves", "waif")],
+)
+def test_token_forms_does_not_invent_unrelated_singulars(left, right):
+    assert text_match.tokens_match(left, right) is False
+
+
+@pytest.mark.parametrize(
+    ("shelf", "search"),
+    [
+        ("The Tower of Swallows", "The Tower of the Swallow"),
+        ("The Tower of the Swallow", "The Tower of Swallows"),
+        ("The Book of Lost Tales", "The Book of Lost Tale"),
+        ("A Study in Scarlet", "A Study in Scarlets"),
+        ("Ender's Game", "Enders Game"),
+        ("The Houses of the Holy", "The House of the Holy"),
+        ("The Eyes of the Dragon", "The Eye of the Dragon"),
+        ("The Gods of Mars", "The God of Mars"),
+        ("The Wars of the Roses", "The War of the Roses"),
+        ("The Waves", "The Wave"),
+        ("The Caves of Steel", "The Cave of Steel"),
+        ("The Wolves of Wall Street", "The Wolf of Wall Street"),
+        ("House of Heroes", "House of Hero"),
+        ("Lost Prizes", "Lost Prize"),
+    ],
+)
+def test_extra_work_tokens_treats_simple_plurals_as_the_same_word(shelf, search):
+    shelf_tokens = set(text_match.tokens(shelf))
+    assert text_match.extra_work_tokens(shelf_tokens, search) == set()
+
+
+def test_extra_work_tokens_treats_plural_packaging_markers_as_packaging():
+    assert text_match.extra_work_tokens(set(text_match.tokens("Dune Omnibuses")), "Dune") == set()
+    assert text_match.extra_work_tokens(set(text_match.tokens("Dune Sets")), "Dune") == set()
+
+
+def test_extra_work_tokens_still_rejects_parts_as_a_different_volume_set():
+    shelf_tokens = set(text_match.tokens("The Book of Lost Tales, Parts 1-2"))
+    assert text_match.extra_work_tokens(shelf_tokens, "The Book of Lost Tales, Part II") == {
+        "parts"
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "haystack"),
+    [
+        ("The Tower of the Swallow", "The Tower of Swallows"),
+        ("The Tower of Swallows", "The Tower of the Swallow"),
+        ("The Book of Lost Tales", "The Book of Lost Tale"),
+        ("A Study in Scarlet", "A Study in Scarlets"),
+        ("Ender's Game", "Enders Game"),
+        ("The Lord of the Rings", "The Lord of the Ring"),
+        ("The Eyes of the Dragon", "The Eye of the Dragon"),
+        ("The Gods of Mars", "The God of Mars"),
+        ("The Wars of the Roses", "The War of the Roses"),
+        ("The Wolves of Wall Street", "The Wolf of Wall Street"),
+        ("House of Heroes", "House of Hero"),
+        ("The Watcher", "The Watchers"),
+    ],
+)
+def test_title_tokens_match_treats_simple_plurals_as_the_same_word(title, haystack):
+    assert text_match.title_tokens_match(title, set(text_match.tokens(haystack))) is True
+
+
+@pytest.mark.parametrize(
     ("title", "haystack", "expected"),
     [
         (
@@ -284,6 +422,11 @@ def test_normalize_isbn(value, expected):
     ("title", "search", "expected"),
     [
         ("Dune Omnibus", "Dune", {"omnibus"}),
+        ("Dune Omnibuses", "Dune", {"omnibus"}),
+        ("Dune Sets", "Dune", {"set"}),
+        ("Dune Trilogies", "Dune", {"trilogy"}),
+        ("Dune Books", "Dune Book", {"books"}),
+        ("Dune Books", "Dune Books", set()),
         ("The Complete Maus", "The Complete Maus", set()),
         ("Foundation Trilogy", "Foundation", {"trilogy"}),
         ("Dune", "Dune", set()),
@@ -302,6 +445,11 @@ def test_bundle_markers_ignore_words_the_search_title_carries(title, search, exp
         ("All 7 Audiobooks - J.K. Rowling", "Harry Potter", True),
         ("Foundation Trilogy - Isaac Asimov", "Foundation", True),
         ("Dune Megapack", "Dune", True),
+        ("Dune Omnibuses - Frank Herbert", "Dune", True),
+        ("Dune Sets - Frank Herbert", "Dune", True),
+        ("Dune Trilogies - Frank Herbert", "Dune", True),
+        ("Dune Books - Frank Herbert", "Dune Book", True),
+        ("Dune Books - Frank Herbert", "Dune Books", False),
         ("Dune - Frank Herbert (Complete and Unabridged) [m4b]", "Dune", False),
         ("Dune - Frank Herbert [m4b]", "Dune", False),
         ("The Complete Maus - Art Spiegelman", "The Complete Maus", False),

@@ -291,6 +291,116 @@ def title_tokens_match(
     return significant_tokens_match(significant_tokens(title), haystack_tokens, threshold)
 
 
+# "Part"/"parts" are volume markers, not ordinary singular/plural synonyms: "Parts 1-2"
+# is a set of volumes, not "Part II". The rest are invariant singulars (or words ending in
+# s) whose plural is not formed by dropping the last letter.
+_INVARIANT_TOKENS = frozenset(
+    {
+        "part",
+        "parts",
+        "series",
+        "species",
+        "news",
+        "bias",
+        "lens",
+        "atlas",
+        "canvas",
+        "always",
+        "christmas",
+        "corps",
+        "chaos",
+        "alas",
+    }
+)
+
+# English spellings that are not a plain trailing-s plural of the stem.
+_KNOWN_SINGULARS = {
+    "wolves": "wolf",
+    "knives": "knife",
+    "wives": "wife",
+    "lives": "life",
+    "leaves": "leaf",
+    "shelves": "shelf",
+    "halves": "half",
+    "calves": "calf",
+    "elves": "elf",
+    "thieves": "thief",
+    "loaves": "loaf",
+    "scarves": "scarf",
+    "sheaves": "sheaf",
+    "hooves": "hoof",
+    "dwarves": "dwarf",
+    "wharves": "wharf",
+    "selves": "self",
+    "lenses": "lens",
+    "atlases": "atlas",
+    "canvases": "canvas",
+    "biases": "bias",
+    "aliases": "alias",
+    "gases": "gas",
+    "analyses": "analysis",
+    "crises": "crisis",
+    "theses": "thesis",
+    "bases": "basis",
+    "axes": "axis",
+}
+
+
+def token_forms(tok: str) -> set[str]:
+    """A token plus simple English singular/plural forms for title matching.
+
+    Shelf and metadata titles disagree about number often enough that an exact token
+    comparison rejects the same work: "The Tower of the Swallow" versus an
+    Audiobookshelf item titled "The Tower of Swallows". Only common English endings
+    are folded; irregular ablaut plurals ("child"/"children", "mouse"/"mice") stay
+    distinct. Titles that differ only by a regular plural are treated as the same work.
+
+    Expects a lowercase token already produced by ``tokens()``.
+    """
+    forms = {tok}
+    if not tok.isalpha() or tok in _INVARIANT_TOKENS:
+        return forms
+    if (singular := _KNOWN_SINGULARS.get(tok)) is not None:
+        forms.add(singular)
+    if len(tok) < 4:
+        return forms
+    if tok.endswith("ies"):
+        if len(tok) > 4:
+            forms.add(tok[:-3] + "y")
+        forms.add(tok[:-1])
+    elif tok.endswith("ves") and len(tok) > 4:
+        forms.add(tok[:-1])
+    elif tok.endswith("oes") and len(tok) > 4:
+        forms.add(tok[:-2])
+        forms.add(tok[:-1])
+    elif tok.endswith("sses") and len(tok) > 4:
+        forms.add(tok[:-2])
+    elif tok.endswith(("ches", "shes", "xes")) and len(tok) > 4:
+        forms.add(tok[:-2])
+        forms.add(tok[:-1])
+    elif tok.endswith("zzes") and len(tok) > 4:
+        forms.add(tok[:-2])
+        forms.add(tok[:-1])
+        if tok.endswith("izzes"):
+            forms.add(tok[:-3])
+    elif tok.endswith("uses") and len(tok) > 4:
+        forms.add(tok[:-2])
+        forms.add(tok[:-1])
+    elif tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
+        forms.add(tok[:-1])
+    return forms
+
+
+def tokens_match(left: str, right: str) -> bool:
+    """True when two tokens are equal or simple singular/plural forms of each other."""
+    return bool(token_forms(left) & token_forms(right))
+
+
+def all_tokens_match(tokens: Collection[str], vocabulary: Collection[str]) -> bool:
+    """True when every token in ``tokens`` matches a token in ``vocabulary``."""
+    return all(any(tokens_match(tok, word) for word in vocabulary) for tok in tokens)
+
+
 def significant_tokens_match(
     title_toks: list[str],
     haystack_tokens: Collection[str],
@@ -303,8 +413,10 @@ def significant_tokens_match(
     if not title_toks:
         return False
     # Either side may write a number as a word, a roman numeral or digits.
-    haystack = {canonical_numeral(tok) for tok in haystack_tokens}
-    present = sum(1 for tok in title_toks if tok in haystack)
+    haystack: set[str] = set()
+    for tok in haystack_tokens:
+        haystack.update(token_forms(canonical_numeral(tok)))
+    present = sum(1 for tok in title_toks if token_forms(canonical_numeral(tok)) & haystack)
     return (present / len(title_toks)) >= threshold
 
 
@@ -365,7 +477,9 @@ def bundle_markers(
     "The Complete Maus" searched against a shelf holding "The Complete Maus" is the
     book itself, not a collection containing it.
     """
-    return (set(title_tokens) & COLLECTION_MARKERS) - set(tokens(search_title))
+    search_forms = {form for tok in tokens(search_title) for form in token_forms(tok)}
+    markers = {marker for tok in title_tokens for marker in token_forms(tok) & COLLECTION_MARKERS}
+    return markers - search_forms
 
 
 # Numbered forms a bundle title takes, which single words cannot express: "Books 1-6",
@@ -416,6 +530,9 @@ def extra_work_tokens(
     search_toks = {
         canonical_numeral(tok) for tok in set(tokens(search_title)) | (context_tokens or set())
     }
+    search_forms: set[str] = set()
+    for tok in search_toks:
+        search_forms.update(token_forms(tok))
     return {
         tok
         for tok in shelf_title_tokens
@@ -426,8 +543,8 @@ def extra_work_tokens(
         if tok.isalpha()
         and len(tok) >= 3
         and tok not in STOPWORDS
-        and tok not in PACKAGING_MARKERS
-        and canonical_numeral(tok) not in search_toks
+        and not (token_forms(canonical_numeral(tok)) & PACKAGING_MARKERS)
+        and not (token_forms(canonical_numeral(tok)) & search_forms)
     }
 
 

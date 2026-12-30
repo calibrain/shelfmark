@@ -22,6 +22,7 @@ from shelfmark.core.library_providers import all_providers
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.text_match import (
     PACKAGING_MARKERS,
+    all_tokens_match,
     author_surname,
     bundle_markers,
     extra_work_tokens,
@@ -270,8 +271,8 @@ def _is_volume(
     short_words = {tok for tok in significant_tokens(rest) if len(tok) == 2 and not tok.isdigit()}
     return (
         bool(series_toks)
-        and short_words - set(entry.context_tokens) <= set(title_toks)
-        and series_toks <= set(title_toks)
+        and all_tokens_match(short_words - set(entry.context_tokens), title_toks)
+        and all_tokens_match(series_toks, title_toks)
         and significant_tokens_match(title_toks, entry.tokens, 1.0)
         and shelf_numbers <= set(numeral_tokens(query.title))
         and not is_bundle_title(entry.title, query.title)

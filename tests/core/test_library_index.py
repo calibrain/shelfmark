@@ -485,6 +485,24 @@ def test_a_collection_reports_itself_as_a_collection() -> None:
     assert library_index.match_entries(book, shelf) == "collection"
 
 
+@pytest.mark.parametrize(
+    ("shelf_title", "query_title"),
+    [
+        ("Dune Omnibuses", "Dune"),
+        ("Dune Sets", "Dune"),
+        ("Dune Trilogies", "Dune"),
+        ("Dune Books", "Dune Book"),
+    ],
+)
+def test_plural_collection_titles_report_themselves_as_collections(
+    shelf_title: str, query_title: str
+) -> None:
+    shelf = [_shelf_entry(set(tokens(shelf_title)), set(tokens("Frank Herbert")))]
+    book = _book(title=query_title, authors=["Frank Herbert"])
+
+    assert library_index.match_entries(book, shelf) == "collection"
+
+
 def test_a_collection_word_the_search_title_carries_is_the_book_itself() -> None:
     shelf = [_shelf_entry({"the", "complete", "maus"}, {"art", "spiegelman"})]
     book = _book(title="The Complete Maus", authors=["Art Spiegelman"])
@@ -534,6 +552,7 @@ def _volume_entry(title: str, author: str, series: str | None, index: float | No
             "Stormlight Series",
             3.5,
         ),
+        ("The Watcher, Book 2", "Some Author", "The Watcher", "The Watchers", 2.0),
     ],
 )
 def test_a_series_and_volume_after_the_title_do_not_hide_an_owned_book(

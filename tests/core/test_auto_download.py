@@ -2213,6 +2213,8 @@ class TestNumberedVolumes:
             ("Mistborn", "Brandon Sanderson", "Mistborn II - Brandon Sanderson [m4b]"),
             ("Mistborn", "Brandon Sanderson", "Mistborn Two - Brandon Sanderson [m4b]"),
             ("Dune", "Frank Herbert", "Dune Book Two - Frank Herbert [m4b]"),
+            # A plural title spelling must not hide the sequel number after it.
+            ("The Watcher", "Some Author", "The Watchers 2 - Some Author [m4b]"),
             # The title's own number does not hide a sequel number after it.
             ("The Two Towers", "J.R.R. Tolkien", "The Two Towers 2 - J.R.R. Tolkien [m4b]"),
         ],
@@ -2232,6 +2234,7 @@ class TestNumberedVolumes:
             ("Station Eleven", "Emily St. John Mandel", "Station 11 - Emily St. John Mandel"),
             ("Henry V", "William Shakespeare", "Henry V - William Shakespeare [m4b]"),
             ("Dune", "Frank Herbert", "Dune I - Frank Herbert [m4b]"),
+            ("The Watcher", "Some Author", "The Watchers - Some Author [m4b]"),
             ("The Two Towers", "J.R.R. Tolkien", "The Two Towers - J.R.R. Tolkien [m4b]"),
             # "I" the pronoun reads as a numeral on both sides alike.
             ("What I Loved", "Siri Hustvedt", "What I Loved - Siri Hustvedt [m4b]"),
@@ -2247,6 +2250,44 @@ class TestNumberedVolumes:
         book = _book(title=wanted, authors=[author])
 
         assert _matches(book, release_title)
+
+    def test_a_plural_title_spelling_still_anchors_a_sequel_number(self):
+        assert auto_download._carries_sequel_number(["the", "watchers", "2"], "The Watcher", set())
+        assert not auto_download._carries_sequel_number(["the", "watcher"], "The Watcher", set())
+
+    def test_exact_title_anchor_wins_over_a_later_plural_series_word(self):
+        assert auto_download._carries_sequel_number(
+            ["the", "watcher", "2", "watchers", "series"],
+            "The Watcher",
+            {"watchers", "series", "some", "author"},
+        )
+
+    def test_sequel_context_and_packaging_match_singular_plural_variants(self):
+        assert auto_download._carries_sequel_number(
+            ["dune", "chronicle", "2"], "Dune", {"dune", "chronicles", "frank", "herbert"}
+        )
+        assert auto_download._carries_sequel_number(
+            ["dune", "omnibuses", "2"], "Dune", {"dune", "frank", "herbert"}
+        )
+
+    def test_plural_series_word_does_not_count_as_a_repeated_title_token(self):
+        assert auto_download._carries_sequel_number(
+            ["the", "watcher", "the", "watchers", "book", "2"],
+            "The Watcher",
+            {"watchers", "book", "some", "author"},
+        )
+
+    def test_a_plural_series_label_is_still_treated_as_the_series(self):
+        assert auto_download._is_series_label(
+            ["the", "watchers"], {"the", "watcher"}, {"the", "watchers"}
+        )
+
+    def test_plural_series_label_does_not_hide_another_work_or_sequel(self):
+        book = _book(title="The Watcher", authors=["Some Author"], series_name="The Watchers")
+
+        assert not _matches(book, "The Watchers - Dark Secret - Some Author [m4b]")
+        assert not _matches(book, "The Watcher The Watchers Book 2 - Some Author [m4b]")
+        assert _matches(book, "The Watchers - Some Author [m4b]")
 
 
 class TestAuthorLookup:
