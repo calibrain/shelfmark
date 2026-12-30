@@ -66,6 +66,9 @@ const DetailsModalAutoClose = ({ clearQueuing, closeModal }: DetailsModalAutoClo
 const hasValue = (value: string | undefined): value is string =>
   Boolean(value && value.trim() && value.trim() !== '-');
 
+const isElementOverflowing = (element: HTMLElement): boolean =>
+  element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1;
+
 const formatPublicationDate = (value: string): string => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (!match) {
@@ -86,6 +89,8 @@ const chipClassName =
   'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300';
 const chipToggleClassName =
   'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400';
+const headingToggleClassName =
+  "relative inline-flex shrink-0 items-center rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] leading-snug font-medium text-emerald-600 decoration-emerald-600/40 after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:underline sm:underline-offset-2 dark:text-emerald-400 dark:decoration-emerald-400/40";
 
 const ExpandableChipRow = ({
   label,
@@ -357,8 +362,17 @@ export const DetailsModal = ({
   }>({ bookId: null, value: null });
   const [genresExpandedBookId, setGenresExpandedBookId] = useState<string | null>(null);
   const [moodsExpandedBookId, setMoodsExpandedBookId] = useState<string | null>(null);
+  const [headerExpandedBookId, setHeaderExpandedBookId] = useState<string | null>(null);
+  const [headerNeedsClamp, setHeaderNeedsClamp] = useState(false);
+  const [headerCanToggle, setHeaderCanToggle] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const subtitleRef = useRef<HTMLParagraphElement>(null);
+  const headingAreaRef = useRef<HTMLDivElement>(null);
+  const headingMeasureRef = useRef<HTMLDivElement>(null);
+  const textColumnRef = useRef<HTMLDivElement>(null);
   const bookId = book?.id ?? null;
   const descriptionExpanded = bookId !== null && descriptionExpandedBookId === bookId;
+  const headerExpanded = bookId !== null && headerExpandedBookId === bookId;
   const descriptionMaxHeight =
     bookId !== null && descriptionMaxHeightState.bookId === bookId
       ? descriptionMaxHeightState.value
@@ -381,6 +395,90 @@ export const DetailsModal = ({
     descriptionExpanded,
     descriptionKey: book?.description,
   });
+  const toggleHeading = useCallback(() => {
+    setHeaderExpandedBookId((current) => (current === bookId ? null : bookId));
+  }, [bookId]);
+
+  useLayoutEffect(() => {
+    const area = headingAreaRef.current;
+    if (!area || !headerCanToggle) {
+      return undefined;
+    }
+    const handleHeadingAreaClick = (event: MouseEvent) => {
+      const selection = typeof window !== 'undefined' ? window.getSelection?.() : null;
+      if (selection && selection.toString().length > 0) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Element && target.closest('button, a')) {
+        return;
+      }
+      toggleHeading();
+    };
+    area.addEventListener('click', handleHeadingAreaClick);
+    return () => area.removeEventListener('click', handleHeadingAreaClick);
+  }, [headerCanToggle, toggleHeading]);
+
+  useLayoutEffect(() => {
+    const title = titleRef.current;
+    const subtitle = subtitleRef.current;
+    const headingArea = headingAreaRef.current;
+    const headingMeasure = headingMeasureRef.current;
+    const textColumn = textColumnRef.current;
+    if (!title || !headingArea || !headingMeasure || !textColumn) {
+      setHeaderNeedsClamp(false);
+      setHeaderCanToggle(false);
+      return undefined;
+    }
+    const updateOverflow = () => {
+      const posterHeight = Number.parseFloat(window.getComputedStyle(textColumn).minHeight) || 0;
+      const inner = headingArea.parentElement;
+      if (!inner) {
+        return;
+      }
+      const columnChildren = Array.from(textColumn.children).filter(
+        (child): child is HTMLElement => child instanceof HTMLElement,
+      );
+      const rowGap = Number.parseFloat(window.getComputedStyle(textColumn).rowGap) || 0;
+      const otherChildrenHeight = columnChildren.reduce(
+        (total, child) => (child === inner ? total : total + child.offsetHeight),
+        0,
+      );
+      const naturalContentHeight =
+        inner.offsetHeight -
+        headingArea.offsetHeight +
+        headingMeasure.offsetHeight +
+        otherChildrenHeight +
+        rowGap * Math.max(0, columnChildren.length - 1);
+      const shouldClamp = posterHeight > 0 && naturalContentHeight > posterHeight + 1;
+      setHeaderNeedsClamp(shouldClamp);
+      if (headerExpanded) {
+        return;
+      }
+      setHeaderCanToggle(
+        shouldClamp &&
+          (isElementOverflowing(title) || (subtitle ? isElementOverflowing(subtitle) : false)),
+      );
+    };
+    updateOverflow();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateOverflow);
+      return () => {
+        window.removeEventListener('resize', updateOverflow);
+      };
+    }
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(textColumn);
+    observer.observe(title);
+    observer.observe(headingMeasure);
+    if (subtitle) {
+      observer.observe(subtitle);
+    }
+    return () => observer.disconnect();
+    // The book text is the trigger for re-measuring when the element is reused for a new book.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [book?.id, book?.title, book?.subtitle, headerExpanded, headerNeedsClamp]);
+
   const toggleDescription = useCallback(() => {
     const element = descriptionRef.current;
     if (!element) {
@@ -937,6 +1035,21 @@ export const DetailsModal = ({
     descriptionClampClass = isMobile ? 'line-clamp-4' : 'line-clamp-5';
   }
 
+  const headingToggle = headerCanToggle ? (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        toggleHeading();
+      }}
+      aria-expanded={headerExpanded}
+      aria-label={headerExpanded ? 'Collapse title and subtitle' : 'Expand title and subtitle'}
+      className={headingToggleClassName}
+    >
+      {headerExpanded ? 'Less' : 'More'}
+    </button>
+  ) : null;
+
   let contentTransitionClass = '';
   if (transitionDirection === 'forward') {
     contentTransitionClass = 'details-enter-right';
@@ -1043,18 +1156,67 @@ export const DetailsModal = ({
                 </div>
 
                 <div
+                  ref={textColumnRef}
                   className="flex min-w-0 flex-1 flex-col justify-center gap-2.5"
                   style={{ minHeight: heroPosterHeight }}
                 >
-                  <div className="min-w-0">
-                    <h3 id={titleId} className="text-xl leading-tight font-semibold sm:text-2xl">
-                      {book.title || 'Untitled'}
-                    </h3>
-                    {book.subtitle && (
-                      <p className="mt-0.5 text-xs leading-snug text-gray-500 sm:text-sm dark:text-gray-400">
-                        {book.subtitle}
-                      </p>
-                    )}
+                  <div className="relative min-w-0">
+                    <div
+                      ref={headingMeasureRef}
+                      aria-hidden="true"
+                      className="pointer-events-none invisible absolute inset-x-0 top-0 min-w-0"
+                    >
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        <h3 className="min-w-0 text-xl leading-tight font-semibold break-words sm:text-2xl">
+                          {book.title || 'Untitled'}
+                        </h3>
+                      </div>
+                      {book.subtitle && (
+                        <div className="mt-0.5 min-w-0">
+                          <p className="min-w-0 text-xs leading-snug text-gray-500 sm:text-sm dark:text-gray-400">
+                            {book.subtitle}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      ref={headingAreaRef}
+                      className={`min-w-0 ${headerCanToggle ? 'press-bounce cursor-pointer' : ''}`}
+                    >
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        <h3
+                          id={titleId}
+                          ref={titleRef}
+                          title={book.title || undefined}
+                          className={`min-w-0 text-xl leading-tight font-semibold break-words sm:text-2xl ${
+                            headerExpanded || !headerNeedsClamp
+                              ? ''
+                              : 'line-clamp-1 sm:line-clamp-2'
+                          }`}
+                        >
+                          {book.title || 'Untitled'}
+                        </h3>
+                        {!book.subtitle && headingToggle}
+                      </div>
+                      {book.subtitle && (
+                        <div className="relative mt-0.5 min-w-0">
+                          <p
+                            ref={subtitleRef}
+                            title={book.subtitle}
+                            className={`min-w-0 text-xs leading-snug text-gray-500 sm:text-sm dark:text-gray-400 ${
+                              headerExpanded || !headerNeedsClamp ? '' : 'line-clamp-1'
+                            } ${headingToggle ? 'pr-[3.25rem] sm:pr-10' : ''}`}
+                          >
+                            {book.subtitle}
+                          </p>
+                          {headingToggle && (
+                            <span className="absolute top-1/2 right-0 inline-flex -translate-y-1/2">
+                              {headingToggle}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <p className="mt-1 text-sm text-gray-600 sm:text-base dark:text-gray-300">
                       {book.author || 'Unknown author'}
                     </p>

@@ -831,7 +831,8 @@
         [role='menuitem'],
         [role='switch'],
         a[href],
-        summary
+        summary,
+        .press-bounce
       ):not([class*='hover:']):not(.hover-surface):not(.hover-action):not(.hover-row) {
       transition:
         scale 120ms cubic-bezier(0.2, 0, 0, 1),
@@ -846,7 +847,8 @@
         [role='menuitem'],
         [role='switch'],
         a[href],
-        summary
+        summary,
+        .press-bounce
       ):is(.is-pressed, [data-pressed='true']):not([class*='hover:']):not(.hover-surface):not(
         .hover-action
       ):not(.hover-row) {
@@ -864,7 +866,8 @@
         [role='menuitem'],
         [role='switch'],
         a[href],
-        summary
+        summary,
+        .press-bounce
       ):is(.is-pressed, [data-pressed='true']):not([class*='hover:']):not(.hover-surface):not(
         .hover-action
       ):not(.hover-row) {

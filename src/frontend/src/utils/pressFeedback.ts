@@ -16,7 +16,7 @@ export const PRESS_MOVE_TOLERANCE_PX = 10;
 /** Wait briefly before showing touch press feedback so the start of a swipe never flashes it. */
 export const PRESS_ACTIVATION_DELAY_MS = 70;
 const PRESS_SELECTOR =
-  'button, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="switch"], a[href], summary, .hover-surface, .hover-action, .hover-row';
+  'button, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="switch"], a[href], summary, .hover-surface, .hover-action, .hover-row, .press-bounce';
 export const MIN_PRESS_MS = 120;
 
 /** Minimal element surface needed to mark a control as pressed (keeps this testable). */
