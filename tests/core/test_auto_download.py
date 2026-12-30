@@ -1804,6 +1804,76 @@ class TestOtherWorkGuard:
         assert auto_download.strict_match(release, book, audiobook_formats=AUDIOBOOK_FORMATS)
 
 
+class TestUnbracketedFormatWords:
+    """Scene-style ebook names append format words to the title with no brackets."""
+
+    @staticmethod
+    def _ebook_matches(book, release_title):
+        release = _release(title=release_title, format=None, content_type="book")
+        return auto_download.strict_match(release, book, content_type="ebook")
+
+    @pytest.mark.parametrize(
+        "release_title",
+        [
+            "Jane Austen - Emma (epub)",
+            "Jane Austen - Emma (2015) [RETAIL EPUB]",
+            "Jane Austen - Emma 2015 EPUB",
+            "Jane Austen - Emma 2015 RETAIL EPUB eBook-GRP",
+            "Jane.Austen.-.Emma.2015.RETAIL.EPUB.eBook-GRP",
+            "Herman Melville - Moby-Dick 2015 RETAIL EPUB eBook-GRP",
+        ],
+    )
+    def test_format_words_after_the_title_are_not_another_work(self, release_title):
+        author = "Herman Melville" if "Moby-Dick" in release_title else "Jane Austen"
+        title = "Moby-Dick" if "Moby-Dick" in release_title else "Emma"
+        book = _book(title=title, authors=[author])
+
+        assert self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        ("wanted", "series", "release_title"),
+        [
+            ("Last Summer Day", "The Valley", "Ann Author - Last Summer Day The Valley 1 (epub)"),
+            ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley (epub)"),
+            ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 1 (epub)"),
+        ],
+    )
+    def test_the_series_own_number_is_not_another_volume(self, wanted, series, release_title):
+        book = _book(title=wanted, authors=["Ann Author"], series_name=series)
+
+        assert self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        ("wanted", "author", "series", "release_title"),
+        [
+            (
+                "Dune",
+                "Frank Herbert",
+                None,
+                "Frank Herbert - Dune Messiah 2015 RETAIL EPUB eBook-GRP",
+            ),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune EPUB 2"),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 2 (epub)",
+            ),
+        ],
+    )
+    def test_another_work_behind_the_format_words_is_still_rejected(
+        self, wanted, author, series, release_title
+    ):
+        book = _book(title=wanted, authors=[author], series_name=series)
+
+        assert not self._ebook_matches(book, release_title)
+
+    def test_a_hyphenated_sequel_keeps_its_last_word(self):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert auto_download._names_other_work(book, "Frank Herbert - Dune-Messiah")
+
+
 def _matches(book, release_title):
     release = _release(title=release_title)
     return auto_download.strict_match(release, book, audiobook_formats=AUDIOBOOK_FORMATS)
@@ -1977,6 +2047,13 @@ class TestSequelNumberGuard:
         book = _book(title="Catch-22", authors=["Joseph Heller"])
 
         assert _matches(book, "Catch-22 - Joseph Heller [m4b]")
+
+    def test_a_series_number_after_a_numbered_title_is_the_series_own_volume(self):
+        book = _book(title="One Summer Day", authors=["Ann Author"], series_name="The Valley")
+
+        assert _matches(book, "Ann Author - One Summer Day The Valley 1 [m4b]")
+        assert not _matches(book, "Ann Author - One Summer Day The Valley 2 [m4b]")
+        assert not _matches(book, "Ann Author - One Summer Day 1 [m4b]")
 
 
 def test_every_processable_audiobook_format_outranks_an_unknown_one():

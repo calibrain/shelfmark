@@ -113,6 +113,13 @@ _RELEASE_SEGMENT_SPLIT = re.compile(
     r"\s+[-\u2013\u2014|/]\s+|\s+by\s+|:\s+|[\[\](){}]", re.IGNORECASE
 )
 
+# Scene-style ebook names carry format and packaging words with no brackets around them
+# ("Emma 2015 RETAIL EPUB eBook-GRP"). They describe the file, not another work, so the
+# other-work rule reads past them. Words the requested title carries are not noise.
+_RELEASE_NOISE_WORDS = frozenset({"retail", "ebook"})
+# The scene group tag at the end of a release name, attached with a bare hyphen.
+_TRAILING_GROUP_TAG = re.compile(r"-[A-Za-z0-9]+$")
+
 
 @dataclass(frozen=True)
 class AutoDownloadOutcome:
@@ -255,15 +262,18 @@ def _is_series_label(seg_tokens: list[str], title_tokens: set[str], series: set[
     return bool(words) and words <= series and not words <= title_tokens
 
 
-def _carries_sequel_number(seg_tokens: list[str], title: str, context: set[str]) -> bool:
+def _carries_sequel_number(
+    seg_tokens: list[str], title: str, context: set[str], series: set[str], noise: set[str]
+) -> bool:
     """True when a bare number follows the title: "Mistborn 2", "Dune Chronicles Book 2".
 
-    Series, author and packaging words between the title and the number are skipped.
-    1 is the first book under its series name, and anything of three digits or more is
-    a year or a bitrate, so neither names a sequel. A title that carries a number of its
-    own ("Part II", "Ready Player Two") is another matter: any other number in that
-    place, 1 included, names another volume. Numbers written as words or roman numerals
-    arrive here already in digit form.
+    Series, author, packaging and format words between the title and the number are
+    skipped. 1 is the first book under its series name, and anything of three digits or
+    more is a year or a bitrate, so neither names a sequel. A title that carries a number
+    of its own ("Part II", "Ready Player Two") is another matter: any other number in
+    that place, 1 included, names another volume — unless the number sits right after the
+    series words, where it is the series' own volume number ("One Summer Day The Valley
+    1"). Numbers written as words or roman numerals arrive here already in digit form.
     """
     title_seq = _tokens(title)
     title_toks = set(title_seq)
@@ -276,22 +286,31 @@ def _carries_sequel_number(seg_tokens: list[str], title: str, context: set[str])
     )
     if last is None:
         return False
+    after_series = False
     for tok in seg_tokens[last + 1 :]:
         # The book's own title is part of the context, so its number would be skipped
         # as context; past the title's end that number is another volume's.
         repeated = bool(anchored) and tok in title_toks
-        if (tok in context and not repeated) or tok in PACKAGING_MARKERS or tok in STOPWORDS:
+        if (
+            (tok in context and not repeated)
+            or tok in PACKAGING_MARKERS
+            or tok in STOPWORDS
+            or tok in noise
+        ):
+            after_series = tok in series
             continue
         return (
             tok.isdigit()
             and len(tok) <= 2
-            and (int(tok) >= 2 or title_numbered)
+            and (int(tok) >= 2 or (title_numbered and not after_series))
             and (bool(anchored) or tok not in title_toks)
         )
     return False
 
 
-def _segments_name_other_work(text: str, title: str, context: set[str], series: set[str]) -> bool:
+def _segments_name_other_work(
+    text: str, title: str, context: set[str], series: set[str], noise: set[str]
+) -> bool:
     """Apply the other-work rule to the parts of a release name that hold the title."""
     title_tokens = set(_tokens(title))
     segments = [seg for seg in _RELEASE_SEGMENT_SPLIT.split(text) if seg.strip()]
@@ -303,8 +322,8 @@ def _segments_name_other_work(text: str, title: str, context: set[str], series: 
     ]
     # A title the separators split apart ("Star Wars: Thrawn") is judged whole.
     return all(
-        bool(extra_work_tokens(set(_tokens(seg)), title, context))
-        or _carries_sequel_number(_tokens(seg), title, context)
+        bool(extra_work_tokens(set(_tokens(seg)), title, context) - noise)
+        or _carries_sequel_number(_tokens(seg), title, context, series, noise)
         for seg in holding or [text]
     )
 
@@ -315,8 +334,9 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
     "Dune" is a subset of "Dune Messiah", so the token match alone accepts a sequel.
     The library check rejects a shelf title that adds a word the search did not ask
     for; release names also carry narrators and uploader tags, so the same rule is
-    applied only to the parts of the name that hold the title. A segment that is just
-    the series name does not count as holding it, and a bare number after the title
+    applied only to the parts of the name that hold the title. Format and packaging
+    words ("RETAIL EPUB eBook") describe the file, not another work. A segment that is
+    just the series name does not count as holding it, and a bare number after the title
     names a sequel. Two slash-separated names that both hold the title are two books
     when either of them names another work.
     """
@@ -338,7 +358,17 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
         )
     )
     series = set(_tokens(book.series_name))
+    title_toks = set(_tokens(title))
+    noise = (_ebook_formats() | _audiobook_formats() | _RELEASE_NOISE_WORDS) - title_toks
     text = release_title or ""
+    # A scene group tag ("-GRP") trails the format words and names the uploader, not a
+    # work. Drop it only there, so a hyphenated title ("Spider-Man") or a hyphenated
+    # sequel ("Dune-Messiah") keeps its last word.
+    tag = _TRAILING_GROUP_TAG.search(text)
+    if tag:
+        head = _tokens(text[: tag.start()])
+        if head and head[-1] in noise and not set(_tokens(tag.group())) & title_toks:
+            text = text[: tag.start()]
     parts = [part for part in _SLASH_SPLIT.split(text) if part.strip()]
     holding_parts = [
         part
@@ -346,10 +376,10 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
         if title_tokens_match(title, set(_tokens(part)), TITLE_MATCH_THRESHOLD)
     ]
     if len(holding_parts) > 1 and any(
-        _segments_name_other_work(part, title, context, series) for part in holding_parts
+        _segments_name_other_work(part, title, context, series, noise) for part in holding_parts
     ):
         return True
-    return _segments_name_other_work(text, title, context, series)
+    return _segments_name_other_work(text, title, context, series, noise)
 
 
 def _seeders_ok(release: Release, min_seeders: int) -> bool:
