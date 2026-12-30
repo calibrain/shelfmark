@@ -247,7 +247,9 @@ def _names_derivative(book: BookMetadata, release_title: str | None) -> bool:
     return bool(_DERIVATIVE_PHRASES.search(text)) and not _DERIVATIVE_PHRASES.search(title)
 
 
-def _is_series_label(seg_tokens: list[str], title_tokens: set[str], series: set[str]) -> bool:
+def _is_series_label(
+    seg_tokens: list[str], title_tokens: set[str], series: set[str], noise: set[str]
+) -> bool:
     """True when a segment is the series name rather than the title: "Alex Cross 25".
 
     Such a segment holds a one-word title ("Cross") only because the series repeats it,
@@ -257,7 +259,10 @@ def _is_series_label(seg_tokens: list[str], title_tokens: set[str], series: set[
     words = {
         tok
         for tok in seg_tokens
-        if tok.isalpha() and tok not in STOPWORDS and tok not in PACKAGING_MARKERS
+        if tok.isalpha()
+        and tok not in STOPWORDS
+        and tok not in PACKAGING_MARKERS
+        and tok not in noise
     }
     return bool(words) and words <= series and not words <= title_tokens
 
@@ -318,7 +323,7 @@ def _segments_name_other_work(
         seg
         for seg in segments
         if title_tokens_match(title, set(_tokens(seg)), TITLE_MATCH_THRESHOLD)
-        and not _is_series_label(_tokens(seg), title_tokens, series)
+        and not _is_series_label(_tokens(seg), title_tokens, series, noise)
     ]
     # A title the separators split apart ("Star Wars: Thrawn") is judged whole.
     return all(
@@ -359,15 +364,26 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
     )
     series = set(_tokens(book.series_name))
     title_toks = set(_tokens(title))
-    noise = (_ebook_formats() | _audiobook_formats() | _RELEASE_NOISE_WORDS) - title_toks
+    # Known format names are noise even when the format is not enabled: eligibility is
+    # _format_match's question, not the other-work rule's.
+    noise = (
+        _ebook_formats()
+        | _audiobook_formats()
+        | set(EBOOK_FORMAT_MARKERS)
+        | set(AUDIOBOOK_FORMATS)
+        | set(ARCHIVE_FORMATS)
+        | _RELEASE_NOISE_WORDS
+    ) - title_toks
     text = release_title or ""
     # A scene group tag ("-GRP") trails the format words and names the uploader, not a
     # work. Drop it only there, so a hyphenated title ("Spider-Man") or a hyphenated
-    # sequel ("Dune-Messiah") keeps its last word.
+    # sequel ("Dune-Messiah", "Dune EPUB-2") keeps its last word.
     tag = _TRAILING_GROUP_TAG.search(text)
     if tag:
         head = _tokens(text[: tag.start()])
-        if head and head[-1] in noise and not set(_tokens(tag.group())) & title_toks:
+        suffix = _tokens(tag.group())
+        numbered = len(suffix) == 1 and suffix[0].isdigit() and len(suffix[0]) <= 2
+        if head and head[-1] in noise and not set(suffix) & title_toks and not numbered:
             text = text[: tag.start()]
     parts = [part for part in _SLASH_SPLIT.split(text) if part.strip()]
     holding_parts = [

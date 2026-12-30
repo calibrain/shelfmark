@@ -1821,6 +1821,7 @@ class TestUnbracketedFormatWords:
             "Jane Austen - Emma 2015 RETAIL EPUB eBook-GRP",
             "Jane.Austen.-.Emma.2015.RETAIL.EPUB.eBook-GRP",
             "Herman Melville - Moby-Dick 2015 RETAIL EPUB eBook-GRP",
+            "Jane Austen - Emma 2015 EPUB PDF",
         ],
     )
     def test_format_words_after_the_title_are_not_another_work(self, release_title):
@@ -1872,6 +1873,29 @@ class TestUnbracketedFormatWords:
         book = _book(title="Dune", authors=["Frank Herbert"])
 
         assert auto_download._names_other_work(book, "Frank Herbert - Dune-Messiah")
+
+    def test_a_series_label_with_a_format_word_does_not_vouch_for_another_book(self):
+        book = _book(title="Cross", authors=["James Patterson"], series_name="Alex Cross")
+
+        assert not self._ebook_matches(book, "James Patterson - Alex Cross EPUB - Cross Fire")
+        assert self._ebook_matches(book, "James Patterson - Alex Cross EPUB - Cross")
+
+    def test_format_eligibility_still_belongs_to_the_format_check(self):
+        book = _book(title="Emma", authors=["Jane Austen"])
+
+        # PDF is a known format word but not an enabled ebook format by default.
+        assert not self._ebook_matches(book, "Jane Austen - Emma 2015 PDF")
+
+    @pytest.mark.parametrize("suffix", ["2", "II", "Two"])
+    def test_a_hyphenated_number_after_a_format_word_is_still_a_sequel(self, suffix):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert not self._ebook_matches(book, f"Frank Herbert - Dune EPUB-{suffix}")
+
+    def test_a_nonnumeric_group_tag_after_a_format_word_is_still_dropped(self):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert self._ebook_matches(book, "Frank Herbert - Dune 2015 EPUB-GRP")
 
 
 def _matches(book, release_title):
