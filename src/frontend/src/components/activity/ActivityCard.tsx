@@ -875,6 +875,28 @@ export const ActivityCard = ({
             className="release-secondary-control relative h-18 w-12 shrink-0 overflow-hidden rounded-md border-0 bg-gray-200 p-0 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-wait dark:bg-gray-700"
           >
             {posterContent}
+            {!isOpeningDetails && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/35 ring-1 ring-white/15">
+                  <svg
+                    className="h-5 w-5 text-white/95"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v5" />
+                    <path d="M12 7.5h.01" />
+                  </svg>
+                </span>
+              </span>
+            )}
             {isOpeningDetails && (
               <span
                 aria-hidden="true"

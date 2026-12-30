@@ -386,6 +386,13 @@ def register_metadata_routes(
                         else:
                             fields[search_field.key] = value
 
+            for field_key in getattr(provider, "hidden_search_fields", frozenset()):
+                value = request.args.get(field_key)
+                if value is not None:
+                    value = value.strip()
+                    if value != "":
+                        fields[field_key] = value
+
             # Require either a query or at least one field value
             if not query and not fields:
                 return jsonify({"error": "Either 'query' or search field values are required"}), 400

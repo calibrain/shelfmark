@@ -20,7 +20,6 @@ interface CompactViewProps {
   onGetReleases: (book: Book) => Promise<void>;
   buttonState: ButtonStateInfo;
   showDetailsButton?: boolean;
-  animationDelay?: number;
   showSeriesPosition?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   pendingRequests?: PendingRequestKeys;
@@ -33,7 +32,6 @@ export const CompactView = ({
   onGetReleases,
   buttonState,
   showDetailsButton = false,
-  animationDelay = 0,
   showSeriesPosition = false,
   onShowToast,
   pendingRequests = NO_PENDING_REQUESTS,
@@ -42,6 +40,7 @@ export const CompactView = ({
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [isLoadingReleases, setIsLoadingReleases] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(() => isCoverLoaded(book.preview));
+  const coverLoaded = imageLoaded || isCoverLoaded(book.preview);
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -77,14 +76,12 @@ export const CompactView = ({
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- mouse handlers drive a decorative hover shadow only; no interactive behavior requiring keyboard support
     <article
-      className="book-card animate-pop-up relative flex! h-[180px]! w-full flex-row! transition-shadow duration-300"
+      className="book-card relative flex! h-[180px]! w-full flex-row! transition-shadow duration-300"
       style={{
         background: 'var(--bg-soft)',
         borderRadius: '.75rem',
         boxShadow: isHovered || dropdownOpen ? '0 10px 30px rgba(0, 0, 0, 0.15)' : 'none',
         zIndex,
-        animationDelay: `${animationDelay}ms`,
-        animationFillMode: 'both',
       }}
       onMouseEnter={() => {
         if (window.matchMedia('(hover: hover)').matches) {
@@ -97,7 +94,7 @@ export const CompactView = ({
         <div className="absolute inset-0 overflow-hidden rounded-l-[.75rem]">
           {book.preview && !imageError ? (
             <>
-              {!imageLoaded && (
+              {!coverLoaded && (
                 <div className="absolute inset-0">
                   <SkeletonLoader />
                 </div>
@@ -106,9 +103,9 @@ export const CompactView = ({
                 src={book.preview}
                 alt={book.title || 'Book cover'}
                 className="h-full w-full"
-                loading="lazy"
+                loading="eager"
                 style={{
-                  opacity: imageLoaded ? 1 : 0,
+                  opacity: coverLoaded ? 1 : 0,
                   transition: 'opacity 0.3s ease-in-out',
                   objectFit: 'cover',
                   objectPosition: 'top',

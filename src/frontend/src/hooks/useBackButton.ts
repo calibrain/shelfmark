@@ -14,7 +14,48 @@ let nextOrder = 0;
 let sentinelActive = false;
 let popstateBound = false;
 let pendingDrops = 0;
+let pendingDropRestoreUrls: string[] = [];
 let pendingDropResetTimer: number | null = null;
+interface SavedOverlayScroll {
+  x: number;
+  y: number;
+  containers: { el: HTMLElement; top: number; left: number }[];
+}
+let savedOverlayScroll: SavedOverlayScroll | null = null;
+
+const captureOverlayScroll = (): void => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+  savedOverlayScroll = {
+    x: window.scrollX,
+    y: window.scrollY,
+    containers: Array.from(
+      document.querySelectorAll<HTMLElement>('[data-app-scroll-container]'),
+    ).map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft })),
+  };
+};
+
+const restoreOverlayScroll = (): void => {
+  if (!savedOverlayScroll || typeof window === 'undefined') {
+    return;
+  }
+  const snapshot = savedOverlayScroll;
+  const apply = (): void => {
+    window.scrollTo(snapshot.x, snapshot.y);
+    for (const { el, top, left } of snapshot.containers) {
+      if (el.isConnected) {
+        el.scrollTop = top;
+        el.scrollLeft = left;
+      }
+    }
+  };
+  apply();
+  // Chrome/Safari apply their own history scroll restoration just after popstate.
+  // Re-assert the overlay-origin position on the next frame and once more after it settles.
+  window.requestAnimationFrame(apply);
+  window.setTimeout(apply, 80);
+};
 
 /** Topmost overlay: higher priority first, then the most recently opened. */
 const getTopEntry = (): BackEntry | undefined => {
@@ -56,6 +97,7 @@ const armPendingDropReset = (): void => {
   pendingDropResetTimer = window.setTimeout(() => {
     pendingDropResetTimer = null;
     pendingDrops = 0;
+    pendingDropRestoreUrls = [];
   }, 600);
 };
 
@@ -65,11 +107,13 @@ const dropUnusedSentinel = (): void => {
   }
   sentinelActive = false;
   pendingDrops += 1;
+  pendingDropRestoreUrls.push(window.location.href);
   armPendingDropReset();
   try {
     window.history.back();
   } catch {
     pendingDrops = Math.max(0, pendingDrops - 1);
+    pendingDropRestoreUrls.pop();
     // Ignore history failures; the next Back simply leaves the page.
   }
 };
@@ -81,6 +125,7 @@ export function consumeOverlayBackSentinelForNavigation(): void {
     return;
   }
   sentinelActive = false;
+  savedOverlayScroll = null;
   const current: unknown = window.history.state;
   if (!isRecord(current) || !(HISTORY_STATE_KEY in current)) {
     return;
@@ -103,9 +148,20 @@ const handlePopState = (): void => {
   // overlay if the user re-opened something before that popstate arrived.
   if (pendingDrops > 0) {
     pendingDrops -= 1;
-    if (pendingDrops === 0 && pendingDropResetTimer !== null) {
-      window.clearTimeout(pendingDropResetTimer);
-      pendingDropResetTimer = null;
+    const restoreUrl = pendingDropRestoreUrls.shift();
+    if (restoreUrl) {
+      try {
+        window.history.replaceState(window.history.state, '', restoreUrl);
+      } catch {
+        // Ignore history failures; the overlay is already closed in app state.
+      }
+    }
+    restoreOverlayScroll();
+    if (pendingDrops === 0) {
+      if (pendingDropResetTimer !== null) {
+        window.clearTimeout(pendingDropResetTimer);
+        pendingDropResetTimer = null;
+      }
     }
     return;
   }
@@ -116,6 +172,9 @@ const handlePopState = (): void => {
   sentinelActive = false;
   const top = getTopEntry();
   top?.handler();
+  // Browser history restoration would jump the results page to an older scroll offset
+  // while the overlay stays mounted; keep the position the overlay was opened from.
+  restoreOverlayScroll();
   // Re-arm immediately if any overlay remains registered, so a rapid second Back cannot
   // escape the app before React's effect cleanup runs.
   if (entries.length > 0) {
@@ -157,6 +216,7 @@ export function useBackButtonHandler(
       handler: () => latestHandler(),
     };
     entries.push(entry);
+    captureOverlayScroll();
     if (entries.length === 1) {
       pushSentinel();
     }

@@ -78,6 +78,7 @@ import { FormatReviewPanel } from './FormatReviewPanel';
 import { LanguageMultiSelect } from './LanguageMultiSelect';
 import { PackReviewPanel } from './PackReviewPanel';
 import { ReleaseCell } from './ReleaseCell';
+import { SwipeDownGrabber } from './SwipeDownGrabber';
 
 // Combined mode configuration for the ReleaseModal
 interface CombinedModeConfig {
@@ -1769,7 +1770,8 @@ const ReleaseModalSession = ({
       >
         <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--panel-bg) text-(--text) shadow-none sm:h-[90vh] sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
           {/* Header */}
-          <header className="flex items-start gap-3 border-b border-(--border-muted) px-4 py-3 sm:px-5 sm:py-4">
+          <header className="relative flex items-start gap-3 border-b border-(--border-muted) px-4 py-3 sm:px-5 sm:py-4">
+            <SwipeDownGrabber label="Dismiss releases" onDismiss={handleClose} />
             {/* Mobile: static thumbnail always visible */}
             {!isRequestMode && (
               <div className="shrink-0 sm:hidden">

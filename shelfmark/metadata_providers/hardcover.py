@@ -656,6 +656,168 @@ SORT_MAPPING: dict[SortOrder, str] = {
     SortOrder.OLDEST: "release_year:asc",
 }
 
+# Curated reader-interest genre set, grouped by broad fiction then nonfiction/hobbies.
+# Each entry is (search key, display label, Hardcover Genre tag id, minimum taggings).
+# The selection and order are editorial (not Hardcover tag-count popularity). Minimum
+# taggings filter out loosely user-tagged books while keeping each genre browsable.
+HARDCOVER_GENRE_BROWSE: tuple[tuple[str, str, int, int], ...] = (
+    ("fantasy", "Fantasy", 2, 15),
+    ("science-fiction", "Science Fiction", 6, 10),
+    ("dystopian", "Dystopian", 23, 5),
+    ("romance", "Romance", 11, 5),
+    ("mystery", "Mystery", 7, 5),
+    ("thriller", "Thriller", 18, 5),
+    ("horror", "Horror", 52, 5),
+    ("historical-fiction", "Historical Fiction", 28, 5),
+    ("literary-fiction", "Literary Fiction", 899, 5),
+    ("adventure", "Adventure", 4, 5),
+    ("classics", "Classics", 1, 10),
+    ("young-adult", "Young Adult", 3, 5),
+    ("childrens", "Children's", 24, 2),
+    ("comics", "Comics", 20, 3),
+    ("manga", "Manga", 142, 3),
+    ("humor", "Humor", 38, 3),
+    ("poetry", "Poetry", 29, 2),
+    ("war", "War", 21, 3),
+    ("biography", "Biography", 16, 3),
+    ("memoir", "Memoir", 372, 3),
+    ("history", "History", 26, 5),
+    ("science", "Science", 10, 3),
+    ("philosophy", "Philosophy", 8, 3),
+    ("psychology", "Psychology", 30, 3),
+    ("self-help", "Self-Help", 3495, 3),
+    ("business", "Business", 3435, 3),
+    ("religion-spirituality", "Religion & Spirituality", 37, 2),
+    ("nonfiction", "Nonfiction", 14, 5),
+    ("politics", "Politics", 32, 2),
+    ("crime", "Crime", 679, 3),
+    ("cooking", "Cooking", 984, 2),
+    ("travel", "Travel", 44, 2),
+    ("art", "Art", 994, 2),
+    ("music", "Music", 1847, 2),
+    ("health-fitness", "Health & Fitness", 3505, 2),
+    ("nature", "Nature", 1844, 2),
+)
+
+HARDCOVER_GENRE_ALIASES: dict[str, str] = {
+    "sci-fi": "science-fiction",
+    "scifi": "science-fiction",
+    "sf": "science-fiction",
+    "ya": "young-adult",
+    "children": "childrens",
+    "children's books": "childrens",
+    "biography": "biography",
+    "biography & memoir": "memoir",
+    "biography-memoir": "memoir",
+    "memoir": "memoir",
+    "biographies": "biography",
+    "religion": "religion-spirituality",
+    "spirituality": "religion-spirituality",
+    "non-fiction": "nonfiction",
+    "true crime": "crime",
+    "health": "health-fitness",
+}
+
+HARDCOVER_GENRE_BOOKS_QUERY = """
+query GenreBooks($tag_id: Int!, $min_count: Int!, $limit: Int!, $offset: Int!) {
+    books(
+        where: {taggable_counts: {tag_id: {_eq: $tag_id}, taggable_type: {_eq: "Book"}, count: {_gte: $min_count}}}
+        order_by: __ORDER_BY__
+        limit: $limit
+        offset: $offset
+    ) {
+        id
+        title
+        subtitle
+        slug
+        release_date
+        release_year
+        description
+        pages
+        audio_seconds
+        rating
+        ratings_count
+        users_count
+        ratings_distribution
+        editions_count
+        literary_type_id
+        compilation
+        cached_image
+        cached_tags
+        cached_contributors
+        contributions(where: {contribution: {_eq: "Author"}}) {
+            author {
+                name
+            }
+        }
+        default_physical_edition {
+            isbn_10
+            isbn_13
+            pages
+            publisher {
+                name
+            }
+            language {
+                language
+            }
+        }
+        default_ebook_edition {
+            pages
+            publisher {
+                name
+            }
+            language {
+                language
+            }
+        }
+        default_audio_edition {
+            audio_seconds
+            language {
+                language
+            }
+        }
+        featured_book_series {
+            position
+            series {
+                id
+                name
+                primary_books_count
+            }
+        }
+    }
+    books_aggregate(
+        where: {taggable_counts: {tag_id: {_eq: $tag_id}, taggable_type: {_eq: "Book"}, count: {_gte: $min_count}}}
+    ) {
+        aggregate {
+            count
+        }
+    }
+}
+"""
+
+
+def _resolve_hardcover_genre(value: str) -> tuple[str, str, int, int] | None:
+    normalized = " ".join(value.strip().lower().split())
+    if not normalized:
+        return None
+    normalized = HARDCOVER_GENRE_ALIASES.get(normalized, normalized)
+    for slug, label, tag_id, min_count in HARDCOVER_GENRE_BROWSE:
+        if normalized in {slug, label.lower()}:
+            return slug, label, tag_id, min_count
+    return None
+
+
+def _hardcover_genre_order_by(sort_value: str) -> str:
+    if sort_value == SortOrder.RELEVANCE.value:
+        return "[{taggable_counts_aggregate: {max: {count: desc}}}, {users_count: desc}]"
+    if sort_value == SortOrder.RATING.value:
+        return "[{rating: desc}, {ratings_count: desc}]"
+    if sort_value == SortOrder.NEWEST.value:
+        return "{release_year: desc}"
+    if sort_value == SortOrder.OLDEST.value:
+        return "{release_year: asc}"
+    return "{users_count: desc}"
+
 # Highest rated must balance a 5.0 from one reader against well-reviewed books.
 # Bayesian average with a prior mean and weight roughly equal to 25 ratings.
 RATING_PRIOR_MEAN = 3.8
@@ -1149,6 +1311,7 @@ class HardcoverProvider(MetadataProvider):
         ),
     )
     account_search_fields: ClassVar[frozenset[str]] = frozenset({"hardcover_list"})
+    hidden_search_fields: ClassVar[frozenset[str]] = frozenset({"genre"})
     search_fields: ClassVar[tuple[SearchField, ...]] = (
         TextSearchField(
             key="author",
@@ -1457,6 +1620,70 @@ class HardcoverProvider(MetadataProvider):
 
         return self._get_user_lists_cached(connected_user_id)
 
+    @cacheable(
+        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:genre"
+    )
+    def _fetch_genre_books(
+        self,
+        genre_slug: str,
+        page: int,
+        limit: int,
+        sort_value: str,
+        exclude_compilations: bool,
+        exclude_unreleased: bool,
+    ) -> SearchResult:
+        """Browse Hardcover books carrying a curated Genre tag."""
+        genre = _resolve_hardcover_genre(genre_slug)
+        if not self.api_key or not genre:
+            return SearchResult(books=[], page=page, total_found=0, has_more=False)
+
+        _slug, _label, tag_id, min_count = genre
+        safe_limit = max(1, min(limit, 100))
+        safe_page = max(1, page)
+        offset = (safe_page - 1) * safe_limit
+        query = HARDCOVER_GENRE_BOOKS_QUERY.replace(
+            "__ORDER_BY__", _hardcover_genre_order_by(sort_value)
+        )
+        result = self._execute_query(
+            query,
+            {"tag_id": tag_id, "min_count": min_count, "limit": safe_limit, "offset": offset},
+        )
+        if not result:
+            return SearchResult(books=[], page=safe_page, total_found=0, has_more=False)
+
+        rows = result.get("books") or []
+        if not isinstance(rows, list):
+            rows = []
+        aggregate = result.get("books_aggregate") or {}
+        aggregate_body = aggregate.get("aggregate") if isinstance(aggregate, dict) else {}
+        total_found = coerce_int(
+            aggregate_body.get("count") if isinstance(aggregate_body, dict) else 0, 0
+        )
+        if total_found <= 0:
+            total_found = len(rows)
+
+        current_year = datetime.now(UTC).year
+        books: list[BookMetadata] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if exclude_compilations and row.get("compilation"):
+                continue
+            if exclude_unreleased:
+                release_year = coerce_int(row.get("release_year"), 0)
+                if release_year > current_year:
+                    continue
+            try:
+                book = self._parse_book(row)
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                logger.debug("Skipping unparseable genre book row", exc_info=True)
+                continue
+            if book and book.title:
+                books.append(book)
+
+        has_more = offset + len(rows) < total_found
+        return SearchResult(books=books, page=safe_page, total_found=total_found, has_more=has_more)
+
     def get_search_field_options(
         self,
         field_key: str,
@@ -1471,6 +1698,10 @@ class HardcoverProvider(MetadataProvider):
             return self._search_series_options(query or "")
         if field_key == "hardcover_list":
             return self.get_user_lists()
+        if field_key == "genre":
+            return [
+                {"value": slug, "label": label} for slug, label, _tag_id, _min in HARDCOVER_GENRE_BROWSE
+            ]
         return []
 
     def _search_field_hits(
@@ -2585,6 +2816,28 @@ class HardcoverProvider(MetadataProvider):
                     logger.debug("Invalid hardcover_list field value: %s", list_value_from_field)
                     return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
             return self._fetch_list_books(list_value_from_field, None, options.page, options.limit)
+
+        genre_value = str(options.fields.get("genre", "")).strip()
+        if genre_value:
+            genre = _resolve_hardcover_genre(genre_value)
+            if not genre:
+                return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+            exclude_compilations = coerce_bool(
+                app_config.get("HARDCOVER_EXCLUDE_COMPILATIONS", False),
+                default=False,
+            )
+            exclude_unreleased = coerce_bool(
+                app_config.get("HARDCOVER_EXCLUDE_UNRELEASED", False),
+                default=False,
+            )
+            return self._fetch_genre_books(
+                genre[0],
+                options.page,
+                options.limit,
+                options.sort.value,
+                exclude_compilations,
+                exclude_unreleased,
+            )
 
         series_value_from_field = str(options.fields.get("series", "")).strip()
         if series_value_from_field:

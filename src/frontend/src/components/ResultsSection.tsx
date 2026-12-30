@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useSearchMode } from '../contexts/SearchModeContext';
 import { SORT_OPTIONS } from '../data/filterOptions';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import type { Book, ButtonStateInfo, SortOption } from '../types';
+import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import type { PendingRequestKeys } from '../utils/requestedBooks';
 import { NO_PENDING_REQUESTS } from '../utils/requestedBooks';
 import { Dropdown } from './Dropdown';
@@ -41,6 +43,12 @@ interface ResultsSectionProps {
   resultsSourceUrl?: string;
   /** Results with a request still awaiting a decision, from the sidebar's records. */
   pendingRequests?: PendingRequestKeys;
+  /** Optional filter/context chip shown before the Sort control. */
+  toolbarStart?: ReactNode;
+  /** Plays the mobile entry transition when a genre browse result set mounts. */
+  entryAnimation?: 'genre';
+  /** Search/sort request is in flight; defer poster reveal animation until it lands. */
+  isLoading?: boolean;
 }
 
 export const ResultsSection = ({
@@ -63,6 +71,9 @@ export const ResultsSection = ({
   onShowToast,
   resultsSourceUrl,
   pendingRequests = NO_PENDING_REQUESTS,
+  toolbarStart,
+  entryAnimation,
+  isLoading = false,
 }: ResultsSectionProps) => {
   const { searchMode } = useSearchMode();
   const activeViewClasses =
@@ -86,6 +97,63 @@ export const ResultsSection = ({
     }
   });
   const isDesktop = useMediaQuery('(min-width: 640px)');
+  const sectionRef = useRef<HTMLElement>(null);
+  const posterAnimationsRef = useRef<Animation[]>([]);
+  const resultKey = `${sortValue}|${books.map((book) => book.id).join('|')}`;
+  const lastRevealedResultsRef = useRef(resultKey);
+
+  // Give every result row/card in a new result set the same staggered rise-in on all
+  // viewports, so items always arrive top-to-bottom in an even cadence. All covers are
+  // preloaded first, so a lower item can never finish loading ahead of an upper one.
+  useLayoutEffect(() => {
+    for (const animation of posterAnimationsRef.current) {
+      animation.cancel();
+    }
+    posterAnimationsRef.current = [];
+    if (!visible) {
+      lastRevealedResultsRef.current = resultKey;
+      return undefined;
+    }
+    if (isLoading || prefersReducedMotion()) {
+      return undefined;
+    }
+    const previousKey = lastRevealedResultsRef.current;
+    if (previousKey === resultKey) {
+      return undefined;
+    }
+    lastRevealedResultsRef.current = resultKey;
+    // Appending the next page keeps the same prefix; don't replay the whole grid.
+    if (!previousKey.endsWith('|') && resultKey.startsWith(`${previousKey}|`)) {
+      return undefined;
+    }
+    const section = sectionRef.current;
+    if (!section) {
+      return undefined;
+    }
+    const items = Array.from(section.querySelectorAll<HTMLElement>('.book-card, .hover-row'));
+    for (const [index, item] of items.entries()) {
+      const animation = item.animate(
+        [
+          { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+        ],
+        {
+          duration: 350,
+          delay: index * 50,
+          easing: 'ease-out',
+          fill: 'both',
+        },
+      );
+      void animation.finished.then(() => animation.cancel()).catch(() => undefined);
+      posterAnimationsRef.current.push(animation);
+    }
+    return () => {
+      for (const animation of posterAnimationsRef.current) {
+        animation.cancel();
+      }
+      posterAnimationsRef.current = [];
+    };
+  }, [isLoading, resultKey, visible]);
 
   const updateViewMode = (nextViewMode: 'card' | 'compact' | 'list') => {
     setViewMode(nextViewMode);
@@ -99,10 +167,14 @@ export const ResultsSection = ({
   if (!visible) return null;
 
   return (
-    <section id="results-section" className="mb-4 w-full sm:mb-8">
+    <section
+      id="results-section"
+      ref={sectionRef}
+      className={`mb-4 w-full sm:mb-8${entryAnimation === 'genre' ? ' genre-results-enter' : ''}`}
+    >
       <div className="relative z-10 mb-2 flex items-center sm:mb-3">
-        {/* Left: Sort control or Hardcover link */}
-        <div>
+        {/* Left: stock Sort control first, then the active genre/filter chip beside it */}
+        <div className="flex min-w-0 items-center gap-2.5">
           {showSortControl && (
             <SortControl
               value={sortValue}
@@ -110,6 +182,7 @@ export const ResultsSection = ({
               metadataSortOptions={metadataSortOptions}
             />
           )}
+          {toolbarStart}
           {!showSortControl && resultsSourceUrl && (
             <a
               href={resultsSourceUrl}
@@ -243,9 +316,8 @@ export const ResultsSection = ({
           id="results-grid"
           className={`grid gap-3 sm:gap-5 ${!isDesktop ? GRID_CLASSES.mobile : GRID_CLASSES[viewMode]}`}
         >
-          {books.map((book, index) => {
+          {books.map((book) => {
             const shouldUseCardLayout = isDesktop && viewMode === 'card';
-            const animationDelay = index * 50;
             // Use appropriate button state function based on search mode
             const buttonState =
               searchMode === 'universal'
@@ -260,7 +332,6 @@ export const ResultsSection = ({
                 onDownload={onDownload}
                 onGetReleases={onGetReleases}
                 buttonState={buttonState}
-                animationDelay={animationDelay}
                 showSeriesPosition={sortValue === 'series_order'}
                 onShowToast={onShowToast}
                 pendingRequests={pendingRequests}
@@ -274,7 +345,6 @@ export const ResultsSection = ({
                 onDownload={onDownload}
                 onGetReleases={onGetReleases}
                 buttonState={buttonState}
-                animationDelay={animationDelay}
                 showSeriesPosition={sortValue === 'series_order'}
                 onShowToast={onShowToast}
                 pendingRequests={pendingRequests}
@@ -366,7 +436,8 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
   return (
     <Dropdown
       align="left"
-      widthClassName="w-60 sm:w-72"
+      widthClassName="w-auto"
+      panelClassName="w-60 sm:w-72"
       renderTrigger={({ isOpen, toggle }) => (
         <button
           type="button"

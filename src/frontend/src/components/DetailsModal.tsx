@@ -15,11 +15,16 @@ import { useCoverPreview } from '../hooks/useCoverPreview';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMediaQuery } from '../hooks/useMediaQuery';
-import { useMountEffect } from '../hooks/useMountEffect';
+import { useDependencyEffect, useMountEffect } from '../hooks/useMountEffect';
 import type { Book, ButtonStateInfo, SimilarBook } from '../types';
 import { isMetadataBook } from '../types';
 import { bookSupportsTargets } from '../utils/bookTargetLoader';
-import { isCoverLoaded, markCoverLoaded } from '../utils/coverCache';
+import {
+  getLoadedCoverImage,
+  isCoverLoaded,
+  markCoverLoaded,
+  preloadCovers,
+} from '../utils/coverCache';
 import { isUserCancelledError } from '../utils/errors';
 import { prefersReducedMotion } from '../utils/prefersReducedMotion';
 import type { PendingRequestKeys } from '../utils/requestedBooks';
@@ -32,10 +37,12 @@ import {
 } from '../utils/swipeOverlay';
 import { BookTargetDropdown } from './BookTargetDropdown';
 import { LibraryBadges, RequestedBadges, ownedFormats } from './shared';
+import { SwipeDownGrabber } from './SwipeDownGrabber';
 
 interface DetailsModalProps {
   book: Book | null;
   onClose: () => void;
+  closeRequest?: number;
   onDownload: (book: Book) => Promise<void>;
   onFindDownloads?: (book: Book) => void; // For Universal mode
   onSearchSeries?: (seriesName: string, seriesId?: string) => void; // Callback to search for series
@@ -125,8 +132,6 @@ const chipClassName =
   'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-gray-300';
 const chipToggleClassName =
   'shrink-0 rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400';
-const headingToggleClassName =
-  "relative inline-flex shrink-0 items-center rounded-md border border-(--border-muted) bg-(--bg-soft) px-2 py-0.5 text-[11px] leading-snug font-medium text-emerald-600 decoration-emerald-600/40 after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:underline sm:underline-offset-2 dark:text-emerald-400 dark:decoration-emerald-400/40";
 
 const ExpandableChipRow = ({
   label,
@@ -246,6 +251,12 @@ const ExpandableChipRow = ({
   );
 };
 
+const setLayerStyle = (element: HTMLElement, styles: Record<string, string>) => {
+  for (const [name, value] of Object.entries(styles)) {
+    element.style.setProperty(name, value);
+  }
+};
+
 const DetailsCover = ({
   preview,
   onError,
@@ -258,8 +269,15 @@ const DetailsCover = ({
   height: string;
 }) => {
   const [loaded, setLoaded] = useState(() => isCoverLoaded(preview));
-  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const coverLoaded = loaded || isCoverLoaded(preview);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(() => {
+    const cached = getLoadedCoverImage(preview);
+    return cached && cached.naturalWidth > 0 && cached.naturalHeight > 0
+      ? cached.naturalWidth / cached.naturalHeight
+      : null;
+  });
   const imageRef = useRef<HTMLImageElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const image = imageRef.current;
@@ -268,6 +286,29 @@ const DetailsCover = ({
       setLoaded(true);
       setAspectRatio(image.naturalWidth / image.naturalHeight);
     }
+  }, [preview]);
+
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !preview) {
+      return undefined;
+    }
+    const cached = getLoadedCoverImage(preview);
+    if (!cached) {
+      return undefined;
+    }
+    const sourceImage = imageRef.current;
+    const borderRadius = sourceImage ? window.getComputedStyle(sourceImage).borderRadius : '';
+    const boxShadow = sourceImage ? window.getComputedStyle(sourceImage).boxShadow : '';
+    cached.alt = '';
+    cached.setAttribute('aria-hidden', 'true');
+    cached.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:1;transition:none;pointer-events:none;border-radius:${borderRadius};box-shadow:${boxShadow};`;
+    frame.appendChild(cached);
+    return () => {
+      if (cached.parentElement === frame) {
+        frame.removeChild(cached);
+      }
+    };
   }, [preview]);
 
   const heightUnit = height.replace(/^[0-9.]+/, '');
@@ -289,8 +330,8 @@ const DetailsCover = ({
   }
 
   return (
-    <div className="relative" style={{ width: frameWidth, height }}>
-      {!loaded && (
+    <div ref={frameRef} className="relative" style={{ width: frameWidth, height }}>
+      {!coverLoaded && (
         <div
           className="absolute inset-0 animate-pulse rounded-lg bg-(--bg-soft) sm:rounded-xl"
           aria-hidden="true"
@@ -311,9 +352,7 @@ const DetailsCover = ({
         loading="eager"
         decoding="sync"
         alt="Book cover"
-        className={`absolute inset-0 h-full w-full rounded-lg object-contain shadow-lg sm:rounded-xl ${
-          loaded ? 'opacity-100' : 'opacity-0'
-        }`}
+        className="absolute inset-0 h-full w-full rounded-lg object-contain shadow-lg sm:rounded-xl"
       />
     </div>
   );
@@ -321,12 +360,18 @@ const DetailsCover = ({
 
 const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean }) => {
   const [ratioState, setRatioState] = useState<{ src: string; ratio: number } | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
+    src && isCoverLoaded(src) ? src : null,
+  );
   const imageRef = useRef<HTMLImageElement>(null);
   const ratio = src && ratioState?.src === src ? ratioState.ratio : null;
+  const loaded = Boolean(src && (loadedSrc === src || isCoverLoaded(src)));
 
   useLayoutEffect(() => {
     const image = imageRef.current;
     if (src && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
+      markCoverLoaded(src);
+      setLoadedSrc(src);
       setRatioState({ src, ratio: image.naturalWidth / image.naturalHeight });
     }
   }, [src]);
@@ -338,24 +383,32 @@ const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean
       </div>
     );
   }
+  let imageOpacity = 1;
+  if (isLoading) {
+    imageOpacity = 0.4;
+  }
   return (
     <div
       className="relative w-full overflow-hidden rounded-md border border-(--border-muted) bg-(--panel-bg)"
       style={{ aspectRatio: ratio ?? '2 / 3' }}
     >
+      {!loaded && <div className="skeleton-shimmer absolute inset-0 animate-pulse" />}
       <img
         ref={imageRef}
         src={src}
         alt=""
         loading="eager"
-        decoding="async"
+        decoding="sync"
         onLoad={(event) => {
           const image = event.currentTarget;
+          markCoverLoaded(src);
+          setLoadedSrc(src);
           if (image.naturalWidth > 0 && image.naturalHeight > 0) {
             setRatioState({ src, ratio: image.naturalWidth / image.naturalHeight });
           }
         }}
-        className={`h-full w-full object-contain ${isLoading ? 'opacity-40' : ''}`}
+        style={{ opacity: imageOpacity }}
+        className="h-full w-full object-contain"
       />
       {isLoading && (
         <div className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-gray-600 dark:text-gray-300">
@@ -369,6 +422,7 @@ const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean
 export const DetailsModal = ({
   book,
   onClose,
+  closeRequest = 0,
   onDownload,
   onFindDownloads,
   onSearchSeries,
@@ -383,6 +437,8 @@ export const DetailsModal = ({
 }: DetailsModalProps) => {
   const [isQueuing, setIsQueuing] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const skipBackOnCloseRef = useRef(false);
+  const lastCloseRequestRef = useRef(closeRequest);
   const { coverPreview, onCoverError } = useCoverPreview(book?.preview);
   const isMobile = useMediaQuery('(max-width: 639px)');
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -392,6 +448,14 @@ export const DetailsModal = ({
   const dismissStartedInHeaderRef = useRef(false);
   const dismissClosingRef = useRef(false);
   const suppressDismissClickRef = useRef(false);
+  const swipeBackTimerRef = useRef<number | null>(null);
+  const swipeBackExitedRef = useRef(false);
+  const layerSnapshotsRef = useRef<HTMLElement[]>([]);
+  const pendingForwardSnapshotRef = useRef<HTMLElement | null>(null);
+  const snapshotScrollRef = useRef<WeakMap<HTMLElement, number[][]>>(new WeakMap());
+  const savedBookScrollRef = useRef<Map<string, number>>(new Map());
+  const layerTimerRef = useRef<number | null>(null);
+  const snapshotsHiddenRef = useRef(false);
   const [descriptionExpandedBookId, setDescriptionExpandedBookId] = useState<string | null>(null);
   const [descriptionMaxHeightState, setDescriptionMaxHeightState] = useState<{
     bookId: string | null;
@@ -425,8 +489,10 @@ export const DetailsModal = ({
     [bookId],
   );
   const [similarLoadingId, setSimilarLoadingId] = useState<string | null>(null);
-  const [similarExpandedBookId, setSimilarExpandedBookId] = useState<string | null>(null);
-  const [showAllSimilarBookId, setShowAllSimilarBookId] = useState<string | null>(null);
+  const [similarExpandedBookIds, setSimilarExpandedBookIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [showAllSimilarBookIds, setShowAllSimilarBookIds] = useState<Set<string>>(() => new Set());
   const descriptionRef = useRef<HTMLParagraphElement>(null);
   const extraSimilarRef = useRef<HTMLDivElement>(null);
   const similarSectionRef = useRef<HTMLElement>(null);
@@ -573,23 +639,20 @@ export const DetailsModal = ({
   }, [bookId, descriptionExpanded, isMobile, setDescriptionMaxHeight]);
   useLayoutEffect(() => {
     const scroll = scrollContentRef.current;
-    if (scroll) {
-      scroll.scrollTop = 0;
+    if (!scroll) {
+      return;
     }
+    const saved = book?.id ? savedBookScrollRef.current.get(book.id) : undefined;
+    scroll.scrollTop = saved ?? 0;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [book?.id]);
 
   useLayoutEffect(() => {
     const covers = book?.similar_books ?? [];
-    for (const similar of covers) {
-      if (!similar.cover_url) {
-        continue;
-      }
-      const image = new Image();
-      image.decoding = 'async';
-      image.addEventListener('load', () => markCoverLoaded(similar.cover_url), { once: true });
-      image.src = similar.cover_url;
-    }
+    void preloadCovers(
+      covers.map((similar) => similar.cover_url),
+      2500,
+    );
   }, [book]);
 
   useLayoutEffect(() => {
@@ -612,12 +675,180 @@ export const DetailsModal = ({
     return () => description.removeEventListener('click', handleDescriptionClick);
   }, [descriptionOverflows, toggleDescription]);
 
+  const saveCurrentScroll = useCallback(() => {
+    if (book?.id) {
+      savedBookScrollRef.current.set(book.id, scrollContentRef.current?.scrollTop ?? 0);
+    }
+  }, [book]);
+
+  const applySnapshotScroll = useCallback((clone: HTMLElement) => {
+    const positions = snapshotScrollRef.current.get(clone);
+    if (!positions) {
+      return;
+    }
+    const targets = [clone, ...clone.querySelectorAll<HTMLElement>('*')];
+    for (const [index, top, left] of positions) {
+      const element = targets[index];
+      if (element) {
+        element.scrollTop = top;
+        element.scrollLeft = left;
+      }
+    }
+  }, []);
+
+  const createLayerSnapshot = useCallback((): HTMLElement | null => {
+    const surface = surfaceRef.current;
+    if (!surface) {
+      return null;
+    }
+    const rect = surface.getBoundingClientRect();
+    const cloned = surface.cloneNode(true);
+    if (!(cloned instanceof HTMLElement)) {
+      return null;
+    }
+    const clone = cloned;
+    clone.removeAttribute('data-details-modal-surface');
+    clone.setAttribute('aria-hidden', 'true');
+    clone.setAttribute('data-details-layer-snapshot', 'true');
+    if (book?.id) {
+      clone.dataset.snapshotBookId = book.id;
+    }
+    (clone as HTMLElement & { inert?: boolean }).inert = true;
+    clone.tabIndex = -1;
+    const computed = window.getComputedStyle(surface);
+    clone.style.position = 'fixed';
+    clone.style.left = `${rect.left}px`;
+    clone.style.top = `${rect.top}px`;
+    clone.style.width = `${rect.width}px`;
+    clone.style.height = `${rect.height}px`;
+    clone.style.maxWidth = 'none';
+    clone.style.maxHeight = 'none';
+    clone.style.margin = '0';
+    clone.style.zIndex = '9';
+    clone.style.pointerEvents = 'none';
+    clone.style.animation = 'none';
+    clone.style.transition = 'none';
+    clone.style.transform = 'translate3d(0, 0, 0)';
+    clone.style.borderRadius = computed.borderRadius;
+    clone.querySelectorAll('img').forEach((image) => {
+      image.loading = 'eager';
+      image.decoding = 'sync';
+    });
+    const source = [surface, ...surface.querySelectorAll<HTMLElement>('*')];
+    const positions: number[][] = [];
+    source.forEach((element, index) => {
+      if (element.scrollTop || element.scrollLeft) {
+        positions.push([index, element.scrollTop, element.scrollLeft]);
+      }
+    });
+    snapshotScrollRef.current.set(clone, positions);
+    return clone;
+  }, [book]);
+
+  const mountLayerSnapshotBehind = useCallback(
+    (clone: HTMLElement) => {
+      const surface = surfaceRef.current;
+      const parent = surface?.parentElement;
+      if (!surface || !parent) {
+        clone.remove();
+        return;
+      }
+      parent.insertBefore(clone, surface);
+      clone.style.zIndex = String(9 + layerSnapshotsRef.current.length);
+      layerSnapshotsRef.current.push(clone);
+      applySnapshotScroll(clone);
+      surface.style.zIndex = '20';
+    },
+    [applySnapshotScroll],
+  );
+
+  const getTopLayerSnapshot = useCallback(
+    () => layerSnapshotsRef.current[layerSnapshotsRef.current.length - 1] ?? null,
+    [],
+  );
+
+  const clearLayerSnapshots = useCallback(() => {
+    pendingForwardSnapshotRef.current?.remove();
+    pendingForwardSnapshotRef.current = null;
+    for (const clone of layerSnapshotsRef.current) {
+      clone.remove();
+    }
+    layerSnapshotsRef.current = [];
+    snapshotsHiddenRef.current = false;
+  }, []);
+
+  const setSnapshotDisclosureOpen = useCallback((clone: HTMLElement, open: boolean) => {
+    const reveals = clone.querySelectorAll<HTMLElement>('.details-reveal');
+    for (const reveal of reveals) {
+      if (open) {
+        if (reveal.dataset.snapshotWasOpen === 'true') {
+          reveal.classList.add('is-open');
+          reveal.removeAttribute('aria-hidden');
+          (reveal as HTMLElement & { inert?: boolean }).inert = false;
+        }
+      } else if (reveal.classList.contains('is-open')) {
+        reveal.dataset.snapshotWasOpen = 'true';
+        reveal.style.transition = 'none';
+        reveal.classList.remove('is-open');
+        reveal.setAttribute('aria-hidden', 'true');
+        (reveal as HTMLElement & { inert?: boolean }).inert = true;
+      }
+    }
+    const toggles = clone.querySelectorAll<HTMLElement>('button[aria-expanded]');
+    for (const toggle of toggles) {
+      if (open) {
+        if (toggle.dataset.snapshotWasExpanded === 'true') {
+          toggle.setAttribute('aria-expanded', 'true');
+        }
+      } else if (toggle.getAttribute('aria-expanded') === 'true') {
+        toggle.dataset.snapshotWasExpanded = 'true';
+        toggle.setAttribute('aria-expanded', 'false');
+      }
+    }
+  }, []);
+
+  const completeBackWithLayer = useCallback(
+    (clone: HTMLElement | null) => {
+      saveCurrentScroll();
+      if (clone) {
+        layerSnapshotsRef.current = layerSnapshotsRef.current.filter((entry) => entry !== clone);
+        clone.style.zIndex = '30';
+      }
+      swipeBackExitedRef.current = true;
+      dismissClosingRef.current = false;
+      onBack?.();
+      if (clone) {
+        let removed = false;
+        let timer: number | null = null;
+        const removeClone = () => {
+          if (removed) {
+            return;
+          }
+          removed = true;
+          if (timer !== null) {
+            window.clearTimeout(timer);
+          }
+          window.removeEventListener('touchstart', removeClone, true);
+          window.removeEventListener('pointerdown', removeClone, true);
+          window.removeEventListener('wheel', removeClone, true);
+          clone.remove();
+        };
+        timer = window.setTimeout(removeClone, 280);
+        window.addEventListener('touchstart', removeClone, { capture: true, passive: true });
+        window.addEventListener('pointerdown', removeClone, { capture: true });
+        window.addEventListener('wheel', removeClone, { capture: true, passive: true });
+      }
+    },
+    [onBack, saveCurrentScroll],
+  );
+
   const resetDismissSwipe = useCallback((animate: boolean) => {
     const surface = surfaceRef.current;
     if (!surface) {
       return;
     }
-    if (animate && !prefersReducedMotion()) {
+    const canAnimate = animate && !prefersReducedMotion();
+    if (canAnimate) {
       surface.style.transition = 'none';
       surface.getBoundingClientRect();
       surface.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
@@ -628,6 +859,12 @@ export const DetailsModal = ({
     surface.style.willChange = '';
     surface.style.pointerEvents = '';
     restoreModalOverlay(modalOverlayFor(surface), animate);
+    if (snapshotsHiddenRef.current) {
+      for (const clone of layerSnapshotsRef.current) {
+        setLayerStyle(clone, { display: '' });
+      }
+      snapshotsHiddenRef.current = false;
+    }
   }, []);
 
   const getDismissOffset = useCallback((deltaY: number) => {
@@ -646,7 +883,33 @@ export const DetailsModal = ({
       window.clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
     }
-    if (onBack) {
+    if (onBack && !skipBackOnCloseRef.current) {
+      const clone = isMobile ? getTopLayerSnapshot() : null;
+      if (isMobile && surface && clone) {
+        if (!prefersReducedMotion()) {
+          dismissClosingRef.current = true;
+          saveCurrentScroll();
+          surface.style.pointerEvents = 'none';
+          surface.style.animation = 'none';
+          surface.style.willChange = 'transform';
+          surface.style.transition = 'none';
+          surface.getBoundingClientRect();
+          surface.style.transition = 'transform 340ms cubic-bezier(0.32, 0.72, 0, 1)';
+          surface.style.transform = 'translate3d(100%, 0, 0)';
+          if (layerTimerRef.current !== null) {
+            window.clearTimeout(layerTimerRef.current);
+          }
+          layerTimerRef.current = window.setTimeout(() => {
+            layerTimerRef.current = null;
+            completeBackWithLayer(clone);
+            suppressDismissClickRef.current = false;
+          }, 360);
+          return;
+        }
+        completeBackWithLayer(clone);
+        suppressDismissClickRef.current = false;
+        return;
+      }
       if (surface) {
         if (!prefersReducedMotion()) {
           surface.style.transition = 'none';
@@ -660,11 +923,13 @@ export const DetailsModal = ({
         surface.style.willChange = '';
         restoreModalOverlay(modalOverlayFor(surface), !prefersReducedMotion());
       }
+      saveCurrentScroll();
       onBack();
       dismissClosingRef.current = false;
       suppressDismissClickRef.current = false;
       return;
     }
+    clearLayerSnapshots();
     if (surface && !prefersReducedMotion()) {
       surface.style.pointerEvents = 'none';
       surface.style.animation = 'none';
@@ -686,15 +951,141 @@ export const DetailsModal = ({
       onClose();
       setIsClosing(false);
     }, 180);
-  }, [isMobile, onBack, onClose]);
+  }, [
+    clearLayerSnapshots,
+    completeBackWithLayer,
+    getTopLayerSnapshot,
+    isMobile,
+    onBack,
+    onClose,
+    saveCurrentScroll,
+  ]);
+
+  // Swipe-down / grabber dismisses the whole panel with the down-slide animation, even
+  // from a nested Similar Book, while the back control still returns to the previous book.
+  const handleDismiss = useCallback(() => {
+    if (onBack) {
+      skipBackOnCloseRef.current = true;
+    }
+    handleClose();
+  }, [handleClose, onBack]);
+
+  // Smoothly dismiss Info when a View series / Author search finishes, while skipping
+  // nested Similar Book Back handling so the whole stack closes onto the loaded results.
+  useDependencyEffect(() => {
+    if (closeRequest === lastCloseRequestRef.current) {
+      return;
+    }
+    lastCloseRequestRef.current = closeRequest;
+    skipBackOnCloseRef.current = true;
+    handleClose();
+  }, [closeRequest, handleClose]);
 
   useMountEffect(() => {
     return () => {
       if (closeTimeoutRef.current !== null) {
         window.clearTimeout(closeTimeoutRef.current);
       }
+      if (swipeBackTimerRef.current !== null) {
+        window.clearTimeout(swipeBackTimerRef.current);
+      }
+      if (layerTimerRef.current !== null) {
+        window.clearTimeout(layerTimerRef.current);
+      }
+      pendingForwardSnapshotRef.current?.remove();
+      pendingForwardSnapshotRef.current = null;
+      for (const clone of layerSnapshotsRef.current) {
+        clone.remove();
+      }
+      layerSnapshotsRef.current = [];
     };
   });
+
+  const layerBookId = book?.id;
+  useLayoutEffect(() => {
+    if (!layerBookId || !isMobile) {
+      return;
+    }
+    const surface = surfaceRef.current;
+    if (!surface) {
+      return;
+    }
+    if (transitionDirection === 'forward' && pendingForwardSnapshotRef.current) {
+      const clone = pendingForwardSnapshotRef.current;
+      pendingForwardSnapshotRef.current = null;
+      mountLayerSnapshotBehind(clone);
+      surface.style.animation = 'none';
+      surface.style.transition = 'none';
+      surface.style.willChange = 'transform';
+      surface.style.transform = 'translate3d(100%, 0, 0)';
+      surface.style.pointerEvents = 'none';
+      surface.getBoundingClientRect();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          if (!surface.isConnected) {
+            return;
+          }
+          surface.style.transition = 'transform 360ms cubic-bezier(0.32, 0.72, 0, 1)';
+          surface.style.transform = 'translate3d(0, 0, 0)';
+          if (layerTimerRef.current !== null) {
+            window.clearTimeout(layerTimerRef.current);
+          }
+          layerTimerRef.current = window.setTimeout(() => {
+            layerTimerRef.current = null;
+            setSnapshotDisclosureOpen(clone, false);
+            for (const element of clone.querySelectorAll<HTMLElement>('*')) {
+              if (element.scrollTop || element.scrollLeft) {
+                element.scrollTop = 0;
+                element.scrollLeft = 0;
+              }
+            }
+            snapshotScrollRef.current.set(clone, []);
+            const leavingBookId = clone.dataset.snapshotBookId ?? '';
+            if (leavingBookId) {
+              savedBookScrollRef.current.set(leavingBookId, 0);
+              setSimilarExpandedBookIds((current) => {
+                if (!current.has(leavingBookId)) {
+                  return current;
+                }
+                const updated = new Set(current);
+                updated.delete(leavingBookId);
+                return updated;
+              });
+              setShowAllSimilarBookIds((current) => {
+                if (!current.has(leavingBookId)) {
+                  return current;
+                }
+                const updated = new Set(current);
+                updated.delete(leavingBookId);
+                return updated;
+              });
+            }
+            surface.style.transition = '';
+            surface.style.transform = '';
+            surface.style.willChange = '';
+            surface.style.pointerEvents = '';
+          }, 380);
+        });
+      });
+      return;
+    }
+    if (transitionDirection === 'back' && swipeBackExitedRef.current) {
+      swipeBackExitedRef.current = false;
+      dismissClosingRef.current = false;
+      surface.style.transition = '';
+      surface.style.transform = '';
+      surface.style.animation = 'none';
+      surface.style.willChange = '';
+      surface.style.pointerEvents = '';
+      restoreModalOverlay(modalOverlayFor(surface), false);
+    }
+  }, [
+    isMobile,
+    layerBookId,
+    mountLayerSnapshotBehind,
+    setSnapshotDisclosureOpen,
+    transitionDirection,
+  ]);
 
   useBodyScrollLock(Boolean(book));
   useEscapeKey(Boolean(book), handleClose);
@@ -752,10 +1143,37 @@ export const DetailsModal = ({
         }
         dismissAxisRef.current = 'y';
         suppressDismissClickRef.current = true;
+      } else if (
+        onBack &&
+        deltaX > 0 &&
+        deltaX > Math.abs(deltaY) * 1.2 &&
+        start.x > 28 &&
+        start.x < (window.innerWidth || 0) - 28
+      ) {
+        // Horizontal back gesture matches Settings detail swipe-back: edge-guarded,
+        // rightward only, and driven from the middle of the panel.
+        dismissAxisRef.current = 'x';
+        suppressDismissClickRef.current = true;
       } else {
         dismissAxisRef.current = 'x';
         return;
       }
+    }
+    if (dismissAxisRef.current === 'x') {
+      if (!onBack) {
+        return;
+      }
+      const surface = surfaceRef.current;
+      if (!surface) {
+        return;
+      }
+      const width = window.innerWidth || 1;
+      const offset = Math.max(0, Math.min(width, deltaX));
+      surface.style.animation = 'none';
+      surface.style.transition = 'none';
+      surface.style.willChange = 'transform';
+      surface.style.transform = `translate3d(${offset}px, 0, 0)`;
+      return;
     }
     if (dismissAxisRef.current !== 'y') {
       return;
@@ -763,6 +1181,12 @@ export const DetailsModal = ({
     const surface = surfaceRef.current;
     if (!surface) {
       return;
+    }
+    if (!snapshotsHiddenRef.current && layerSnapshotsRef.current.length > 0) {
+      snapshotsHiddenRef.current = true;
+      for (const clone of layerSnapshotsRef.current) {
+        setLayerStyle(clone, { display: 'none' });
+      }
     }
     const offset = getDismissOffset(deltaY);
     surface.style.animation = 'none';
@@ -777,7 +1201,63 @@ export const DetailsModal = ({
     dismissSwipeRef.current = null;
     const axis = dismissAxisRef.current;
     dismissAxisRef.current = 'none';
-    if (!start || axis !== 'y') {
+    if (!start) {
+      return;
+    }
+    if (axis === 'x') {
+      if (!onBack) {
+        return;
+      }
+      const touch = event.changedTouches[0];
+      if (!touch) {
+        resetDismissSwipe(true);
+        return;
+      }
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      const elapsed = Math.max(performance.now() - start.time, 1);
+      const horizontal = deltaX > 0 && deltaX >= Math.abs(deltaY) * 1.2;
+      const flick = deltaX >= 20 && deltaX / elapsed > 0.5;
+      const passed =
+        horizontal &&
+        elapsed <= 800 &&
+        (deltaX >= Math.min(90, (window.innerWidth || 1) * 0.25) || flick);
+      if (!passed) {
+        resetDismissSwipe(true);
+        return;
+      }
+      dismissClosingRef.current = true;
+      suppressDismissClickRef.current = true;
+      const clone = getTopLayerSnapshot();
+      if (prefersReducedMotion()) {
+        resetDismissSwipe(false);
+        completeBackWithLayer(clone);
+        return;
+      }
+      const surface = surfaceRef.current;
+      if (!surface) {
+        dismissClosingRef.current = false;
+        completeBackWithLayer(clone);
+        return;
+      }
+      saveCurrentScroll();
+      surface.style.pointerEvents = 'none';
+      surface.style.animation = 'none';
+      surface.style.transition = 'none';
+      surface.style.willChange = 'transform';
+      surface.getBoundingClientRect();
+      surface.style.transition = 'transform 340ms cubic-bezier(0.32, 0.72, 0, 1)';
+      surface.style.transform = 'translate3d(100%, 0, 0)';
+      if (swipeBackTimerRef.current !== null) {
+        window.clearTimeout(swipeBackTimerRef.current);
+      }
+      swipeBackTimerRef.current = window.setTimeout(() => {
+        swipeBackTimerRef.current = null;
+        completeBackWithLayer(clone);
+      }, 360);
+      return;
+    }
+    if (axis !== 'y') {
       return;
     }
     const touch = event.changedTouches[0];
@@ -792,7 +1272,7 @@ export const DetailsModal = ({
     if (offset >= 80 || flick) {
       dismissClosingRef.current = true;
       suppressDismissClickRef.current = true;
-      handleClose();
+      handleDismiss();
       return;
     }
     resetDismissSwipe(true);
@@ -1066,15 +1546,24 @@ export const DetailsModal = ({
   }
 
   const similarBooks = isMetadata ? (book.similar_books ?? []) : [];
-  const similarExpanded = similarExpandedBookId === book.id;
-  const showAllSimilar = showAllSimilarBookId === book.id;
+  const similarExpanded = similarExpandedBookIds.has(book.id);
+  const showAllSimilar = showAllSimilarBookIds.has(book.id);
   const handleSimilarBookClick = async (providerId: string) => {
     if (!onOpenSimilarBook || similarLoadingId) {
       return;
     }
+    saveCurrentScroll();
+    pendingForwardSnapshotRef.current?.remove();
+    pendingForwardSnapshotRef.current = isMobile ? createLayerSnapshot() : null;
     setSimilarLoadingId(providerId);
     try {
       await onOpenSimilarBook(providerId);
+      window.setTimeout(() => {
+        if (pendingForwardSnapshotRef.current) {
+          pendingForwardSnapshotRef.current.remove();
+          pendingForwardSnapshotRef.current = null;
+        }
+      }, 600);
     } finally {
       setSimilarLoadingId(null);
     }
@@ -1111,25 +1600,10 @@ export const DetailsModal = ({
     descriptionClampClass = isMobile ? 'line-clamp-4' : 'line-clamp-5';
   }
 
-  const headingToggle = headerCanToggle ? (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        toggleHeading();
-      }}
-      aria-expanded={headerExpanded}
-      aria-label={headerExpanded ? 'Collapse title and subtitle' : 'Expand title and subtitle'}
-      className={headingToggleClassName}
-    >
-      {headerExpanded ? 'Less' : 'More'}
-    </button>
-  ) : null;
-
   let contentTransitionClass = '';
-  if (transitionDirection === 'forward') {
+  if (!isMobile && transitionDirection === 'forward') {
     contentTransitionClass = 'details-enter-right';
-  } else if (transitionDirection === 'back') {
+  } else if (!isMobile && transitionDirection === 'back') {
     contentTransitionClass = 'details-enter-left';
   }
 
@@ -1168,31 +1642,31 @@ export const DetailsModal = ({
         aria-labelledby={titleId}
       >
         <div className="flex h-full flex-col overflow-hidden rounded-none border-0 border-(--border-muted) bg-(--panel-bg) text-(--text) shadow-none sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:border sm:shadow-2xl">
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-(--border-muted) bg-(--panel-bg) px-4 py-2.5 sm:px-5 sm:py-3">
+          <header className="relative flex shrink-0 items-center justify-between gap-3 border-b border-(--border-muted) bg-(--panel-bg) px-4 py-2.5 sm:px-5 sm:py-3">
+            <SwipeDownGrabber label="Dismiss book info" onDismiss={handleDismiss} />
             <div className="flex min-w-0 items-center gap-2">
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="release-icon-control -my-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 sm:h-10 sm:w-10 dark:text-gray-400"
-                  aria-label="Back to previous book"
-                >
-                  <svg
-                    className="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    strokeWidth={1.5}
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="m15 19-7-7 7-7" />
-                  </svg>
-                </button>
-              )}
               <p className="text-[10px] font-semibold tracking-wider text-gray-500 uppercase sm:text-xs dark:text-gray-400">
                 Book Info
               </p>
             </div>
-            {!onBack && (
+            {onBack ? (
+              <button
+                type="button"
+                onClick={handleClose}
+                className="release-icon-control -my-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 sm:h-10 sm:w-10 dark:text-gray-400"
+                aria-label="Back to previous book"
+              >
+                <svg
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth={1.5}
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m9 5 7 7-7 7" />
+                </svg>
+              </button>
+            ) : (
               <button
                 type="button"
                 onClick={handleClose}
@@ -1265,14 +1739,11 @@ export const DetailsModal = ({
                           ref={titleRef}
                           title={book.title || undefined}
                           className={`min-w-0 text-xl leading-tight font-semibold break-words sm:text-2xl ${
-                            headerExpanded || !headerNeedsClamp
-                              ? ''
-                              : 'line-clamp-1 sm:line-clamp-2'
+                            headerExpanded || !headerNeedsClamp ? '' : 'line-clamp-1'
                           }`}
                         >
                           {book.title || 'Untitled'}
                         </h3>
-                        {!book.subtitle && headingToggle}
                       </div>
                       {book.subtitle && (
                         <div className="relative mt-0.5 min-w-0">
@@ -1281,15 +1752,10 @@ export const DetailsModal = ({
                             title={book.subtitle}
                             className={`min-w-0 text-xs leading-snug text-gray-500 sm:text-sm dark:text-gray-400 ${
                               headerExpanded || !headerNeedsClamp ? '' : 'line-clamp-1'
-                            } ${headingToggle ? 'pr-[3.25rem] sm:pr-10' : ''}`}
+                            }`}
                           >
                             {book.subtitle}
                           </p>
-                          {headingToggle && (
-                            <span className="absolute top-1/2 right-0 inline-flex -translate-y-1/2">
-                              {headingToggle}
-                            </span>
-                          )}
                         </div>
                       )}
                     </div>
@@ -1322,7 +1788,6 @@ export const DetailsModal = ({
                                   type="button"
                                   onClick={() => {
                                     onSearchAuthor?.(authorName);
-                                    onClose();
                                   }}
                                   aria-label={`Search books by author ${authorName}`}
                                   className="release-link-control press-link relative inline max-w-full text-left text-emerald-600 underline decoration-emerald-600/40 underline-offset-2 transition-none after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400 dark:decoration-emerald-400/40"
@@ -1384,7 +1849,6 @@ export const DetailsModal = ({
                                 return;
                               }
                               onSearchSeries(seriesName, book.series_id);
-                              onClose();
                             }}
                             className="release-link-control press-link relative inline-flex shrink-0 items-center gap-0.5 font-medium text-emerald-600 underline decoration-emerald-600/40 underline-offset-2 transition-none after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400 dark:decoration-emerald-400/40"
                           >
@@ -1539,9 +2003,15 @@ export const DetailsModal = ({
                             type="button"
                             onClick={() => {
                               const next = !similarExpanded;
-                              setSimilarExpandedBookId((current) =>
-                                current === book.id ? null : book.id,
-                              );
+                              setSimilarExpandedBookIds((current) => {
+                                const updated = new Set(current);
+                                if (updated.has(book.id)) {
+                                  updated.delete(book.id);
+                                } else {
+                                  updated.add(book.id);
+                                }
+                                return updated;
+                              });
                               if (!next) {
                                 return;
                               }
@@ -1629,9 +2099,15 @@ export const DetailsModal = ({
                                   type="button"
                                   onClick={() => {
                                     const next = !showAllSimilar;
-                                    setShowAllSimilarBookId((current) =>
-                                      current === book.id ? null : book.id,
-                                    );
+                                    setShowAllSimilarBookIds((current) => {
+                                      const updated = new Set(current);
+                                      if (updated.has(book.id)) {
+                                        updated.delete(book.id);
+                                      } else {
+                                        updated.add(book.id);
+                                      }
+                                      return updated;
+                                    });
                                     window.requestAnimationFrame(() => {
                                       const scroll = scrollContentRef.current;
                                       if (!scroll) {

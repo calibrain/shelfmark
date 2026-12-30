@@ -58,6 +58,7 @@ const ListViewThumbnail = ({
 }) => {
   const [imageLoaded, setImageLoaded] = useState(() => isCoverLoaded(preview));
   const [imageError, setImageError] = useState(false);
+  const coverLoaded = imageLoaded || isCoverLoaded(preview);
   const isSquare = coverAspect === 'square';
   const sizeClass = isSquare ? 'w-10 h-10 sm:w-14 sm:h-14' : 'w-7 h-10 sm:w-10 sm:h-14';
 
@@ -76,18 +77,18 @@ const ListViewThumbnail = ({
     <div
       className={`relative ${sizeClass} overflow-hidden rounded-sm border border-white/40 bg-gray-100 dark:border-gray-700/70 dark:bg-gray-800`}
     >
-      {!imageLoaded && <div className="skeleton-shimmer absolute inset-0 animate-pulse" />}
+      {!coverLoaded && <div className="skeleton-shimmer absolute inset-0 animate-pulse" />}
       <img
         src={preview}
         alt={title || 'Book cover'}
         className={`h-full w-full object-cover ${isSquare ? 'object-center' : 'object-top'}`}
-        loading="lazy"
+        loading="eager"
         onLoad={() => {
           markCoverLoaded(preview);
           setImageLoaded(true);
         }}
         onError={() => setImageError(true)}
-        style={{ opacity: imageLoaded ? 1 : 0, transition: 'opacity 0.2s ease-in-out' }}
+        style={{ opacity: coverLoaded ? 1 : 0, transition: 'opacity 0.2s ease-in-out' }}
       />
     </div>
   );
@@ -187,7 +188,7 @@ export const ListView = ({
       aria-label="List view of books"
     >
       <div className="w-full divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
-        {books.map((book, index) => {
+        {books.map((book) => {
           // Use appropriate button state function based on search mode
           const buttonState =
             searchMode === 'universal' ? getUniversalButtonState(book.id) : getButtonState(book.id);
@@ -219,12 +220,8 @@ export const ListView = ({
           return (
             <div
               key={book.id}
-              className="hover-row animate-pop-up relative w-full px-1.5 py-1.5 transition-colors duration-200 sm:px-2 sm:py-2"
-              style={{
-                zIndex: openDropdownBookId === book.id ? 30 : undefined,
-                animationDelay: `${index * 50}ms`,
-                animationFillMode: 'both',
-              }}
+              className="hover-row relative w-full px-1.5 py-1.5 transition-colors duration-200 sm:px-2 sm:py-2"
+              style={{ zIndex: openDropdownBookId === book.id ? 30 : undefined }}
               role="article"
             >
               {/* Mobile and Desktop: Single row layout */}

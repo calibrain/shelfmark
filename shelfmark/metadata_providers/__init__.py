@@ -383,6 +383,8 @@ class MetadataProvider(ABC):
     # Search fields that read the provider's own account (private lists, shelves) rather than public
     # data. Only an admin may use them; see ``_session_may_use_provider_account``.
     account_search_fields: ClassVar[frozenset[str]] = frozenset()
+    # Fields accepted by /api/metadata/search without appearing in the Search By button grid.
+    hidden_search_fields: ClassVar[frozenset[str]] = frozenset()
     capabilities: ClassVar[tuple[MetadataCapability, ...]] = ()
 
     @abstractmethod

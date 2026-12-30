@@ -9,18 +9,27 @@ import { LANGUAGE_OPTION_DEFAULT } from '../utils/languageFilters';
 import { describeSearchFailure } from '../utils/searchFailureMessage';
 
 const DEFAULT_FORMAT_SELECTION = DEFAULT_SUPPORTED_FORMATS;
-const RESULT_COVER_PRELOAD_BATCH = 16;
-const RESULT_COVER_PRELOAD_BUDGET_MS = 700;
-const RESULT_COVER_BACKGROUND_TIMEOUT_MS = 1500;
+const RESULT_COVER_PRELOAD_BATCH = 12;
+const RESULT_COVER_PRELOAD_BUDGET_MS = 1000;
+const RESULT_COVER_BACKGROUND_BUDGET_MS = 2500;
 
-/** Wait briefly for the first visible covers, then sweep the rest in the background. */
+/**
+ * Preload the first visible batch before painting the results grid so above-the-fold
+ * posters do not arrive late, then sweep the rest in the background. This bounds the
+ * wait on a stalled cover instead of blocking the whole result set for several seconds.
+ */
 const preloadResultCovers = async (books: Book[]): Promise<void> => {
-  const urls = books.map((book) => book.preview);
-  await preloadCovers(urls.slice(0, RESULT_COVER_PRELOAD_BATCH), RESULT_COVER_PRELOAD_BUDGET_MS);
+  const urls = [
+    ...new Set(books.map((book) => book.preview).filter((url): url is string => Boolean(url))),
+  ];
+  if (urls.length === 0) {
+    return;
+  }
   const rest = urls.slice(RESULT_COVER_PRELOAD_BATCH);
   if (rest.length > 0) {
-    void preloadCovers(rest, RESULT_COVER_BACKGROUND_TIMEOUT_MS);
+    void preloadCovers(rest, RESULT_COVER_BACKGROUND_BUDGET_MS);
   }
+  await preloadCovers(urls.slice(0, RESULT_COVER_PRELOAD_BATCH), RESULT_COVER_PRELOAD_BUDGET_MS);
 };
 
 interface UseSearchOptions {
@@ -32,7 +41,18 @@ interface UseSearchOptions {
 }
 
 // Search field values for universal mode (provider-specific fields)
-type SearchFieldValues = Record<string, string | number | boolean>;
+export type SearchFieldValues = Record<string, string | number | boolean>;
+
+export interface SearchPaginationState {
+  params: {
+    query: string;
+    sort: string;
+    fieldValues: SearchFieldValues;
+    providerOverride?: string;
+    contentType: ContentType;
+  } | null;
+  page: number;
+}
 
 interface UseSearchReturn {
   books: Book[];
@@ -58,6 +78,7 @@ interface UseSearchReturn {
   reSortByDownloads: () => void;
   // Universal mode search field values
   searchFieldValues: SearchFieldValues;
+  setSearchFieldValues: React.Dispatch<React.SetStateAction<SearchFieldValues>>;
   updateSearchFieldValue: (key: string, value: string | number | boolean, label?: string) => void;
   searchFieldLabels: Record<string, string>;
   // Pagination (universal mode only)
@@ -70,6 +91,16 @@ interface UseSearchReturn {
   // Source URL and title for the current result set (e.g. Hardcover list page)
   resultsSourceUrl: string | undefined;
   resultsSourceTitle: string | undefined;
+  getPaginationState: () => SearchPaginationState;
+  restoreResultsState: (snapshot: {
+    books: Book[];
+    hasMore: boolean;
+    totalFound: number;
+    directTotalResults: number | string | null;
+    resultsSourceUrl: string | undefined;
+    resultsSourceTitle: string | undefined;
+    pagination?: SearchPaginationState;
+  }) => void;
 }
 
 export function useSearch(options: UseSearchOptions): UseSearchReturn {
@@ -118,6 +149,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     providerOverride?: string;
     contentType: ContentType;
   } | null>(null);
+  const searchRequestSeqRef = useRef(0);
 
   const updateAdvancedFilters = useCallback((updates: Partial<AdvancedFilterState>) => {
     setAdvancedFilters((prev) => ({ ...prev, ...updates }));
@@ -204,6 +236,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     }) => {
       const effectiveContentType = contentTypeOverride ?? contentType;
       const searchMode = (searchModeOverride ?? config?.search_mode) || 'universal';
+      const requestSeq = searchRequestSeqRef.current + 1;
+      searchRequestSeqRef.current = requestSeq;
 
       // In universal mode, check if we have either a query or field values
       if (searchMode === 'universal') {
@@ -249,8 +283,14 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
             effectiveContentType,
             providerOverride,
           );
+          if (requestSeq !== searchRequestSeqRef.current) {
+            return;
+          }
           if (result.books.length > 0) {
             await preloadResultCovers(result.books);
+            if (requestSeq !== searchRequestSeqRef.current) {
+              return;
+            }
             setBooks(result.books);
             setHasMore(result.hasMore);
             setTotalFound(result.totalFound);
@@ -277,9 +317,14 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
             showToast('No results found', 'error');
           }
         } catch (error) {
+          if (requestSeq !== searchRequestSeqRef.current) {
+            return;
+          }
           handleSearchError(error, 'Search failed');
         } finally {
-          setIsSearching(false);
+          if (requestSeq === searchRequestSeqRef.current) {
+            setIsSearching(false);
+          }
         }
         return;
       }
@@ -295,6 +340,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
 
       try {
         const { books: results, totalResults } = await searchBooks(query);
+        if (requestSeq !== searchRequestSeqRef.current) {
+          return;
+        }
 
         if (results.length > 0) {
           // When no explicit server-side sort is selected (empty or "downloads"),
@@ -304,6 +352,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           const isDownloadsSort = !effectiveSort || effectiveSort === 'downloads';
           const sorted = isDownloadsSort ? sortBooksByDownloads(results) : results;
           await preloadResultCovers(sorted);
+          if (requestSeq !== searchRequestSeqRef.current) {
+            return;
+          }
           setBooks(sorted);
           setDirectTotalResults(totalResults);
         } else {
@@ -311,6 +362,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setDirectTotalResults(null);
         }
       } catch (error) {
+        if (requestSeq !== searchRequestSeqRef.current) {
+          return;
+        }
         if (error instanceof AuthenticationError) {
           handleSearchError(error, 'Search failed');
         } else {
@@ -318,7 +372,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           showToast(describeSearchFailure(error), 'error');
         }
       } finally {
-        setIsSearching(false);
+        if (requestSeq === searchRequestSeqRef.current) {
+          setIsSearching(false);
+        }
       }
     },
     [
@@ -333,6 +389,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
 
   const handleResetSearch = useCallback(
     (config: AppConfig | null) => {
+      searchRequestSeqRef.current += 1;
+      setIsSearching(false);
+      setIsLoadingMore(false);
       setBooks([]);
       setSearchInput('');
       setLastSearchQuery('');
@@ -372,6 +431,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       if (searchMode !== 'universal') return;
       if (!lastSearchParamsRef.current) return;
       if (isLoadingMore || !hasMore) return;
+      const requestSeq = searchRequestSeqRef.current + 1;
+      searchRequestSeqRef.current = requestSeq;
 
       const {
         query,
@@ -394,8 +455,13 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           searchContentType,
           providerOverride,
         );
+        if (requestSeq !== searchRequestSeqRef.current) {
+          return;
+        }
         if (result.books.length > 0) {
-          await preloadResultCovers(result.books);
+          // Appended below the fold: don't hold up Load More on cover decoding; the
+          // first visible batch preloads in the background and cards fade in as covers land.
+          void preloadResultCovers(result.books);
           setBooks((prev) => [...prev, ...result.books]);
           setHasMore(result.hasMore);
           setCurrentPage(nextPage);
@@ -403,12 +469,53 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setHasMore(false);
         }
       } catch (error) {
+        if (requestSeq !== searchRequestSeqRef.current) {
+          return;
+        }
         handleSearchError(error, 'Failed to load more results');
       } finally {
-        setIsLoadingMore(false);
+        if (requestSeq === searchRequestSeqRef.current) {
+          setIsLoadingMore(false);
+        }
       }
     },
     [currentPage, hasMore, isLoadingMore, handleSearchError],
+  );
+
+  const getPaginationState = useCallback((): SearchPaginationState => {
+    const params = lastSearchParamsRef.current;
+    return {
+      params: params ? { ...params, fieldValues: { ...params.fieldValues } } : null,
+      page: currentPage,
+    };
+  }, [currentPage]);
+
+  const restoreResultsState = useCallback(
+    (snapshot: {
+      books: Book[];
+      hasMore: boolean;
+      totalFound: number;
+      directTotalResults: number | string | null;
+      resultsSourceUrl: string | undefined;
+      resultsSourceTitle: string | undefined;
+      pagination?: SearchPaginationState;
+    }) => {
+      // Invalidate any in-flight search/loadMore from the temporary author or series query
+      // so it cannot overwrite the restored results after the user navigates Back.
+      searchRequestSeqRef.current += 1;
+      setBooks(snapshot.books);
+      setHasMore(snapshot.hasMore);
+      setCurrentPage(snapshot.pagination?.page ?? 1);
+      setTotalFound(snapshot.totalFound);
+      setDirectTotalResults(snapshot.directTotalResults);
+      setResultsSourceUrl(snapshot.resultsSourceUrl);
+      setResultsSourceTitle(snapshot.resultsSourceTitle);
+      lastSearchParamsRef.current = snapshot.pagination?.params ?? null;
+      setLastSearchQuery(snapshot.pagination?.params?.query ?? '');
+      setIsSearching(false);
+      setIsLoadingMore(false);
+    },
+    [],
   );
 
   return {
@@ -427,6 +534,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     reSortByDownloads,
     // Universal mode search field values
     searchFieldValues,
+    setSearchFieldValues,
     updateSearchFieldValue,
     searchFieldLabels,
     // Pagination (universal mode only)
@@ -437,5 +545,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     directTotalResults,
     resultsSourceUrl,
     resultsSourceTitle,
+    getPaginationState,
+    restoreResultsState,
   };
 }

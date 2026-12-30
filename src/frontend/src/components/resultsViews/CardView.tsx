@@ -19,7 +19,6 @@ interface CardViewProps {
   onDownload: (book: Book) => Promise<void>;
   onGetReleases: (book: Book) => Promise<void>;
   buttonState: ButtonStateInfo;
-  animationDelay?: number;
   showSeriesPosition?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   pendingRequests?: PendingRequestKeys;
@@ -31,7 +30,6 @@ export const CardView = ({
   onDownload,
   onGetReleases,
   buttonState,
-  animationDelay = 0,
   showSeriesPosition = false,
   onShowToast,
   pendingRequests = NO_PENDING_REQUESTS,
@@ -40,6 +38,7 @@ export const CardView = ({
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [isLoadingReleases, setIsLoadingReleases] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(() => isCoverLoaded(book.preview));
+  const coverLoaded = imageLoaded || isCoverLoaded(book.preview);
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -75,14 +74,12 @@ export const CardView = ({
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- mouse handlers drive a decorative hover shadow only; no interactive behavior requiring keyboard support
     <article
-      className="book-card space-between animate-pop-up relative flex h-full w-full flex-col transition-shadow duration-300 max-sm:h-[180px] max-sm:flex-row sm:max-w-[292px] sm:flex-col"
+      className="book-card space-between relative flex h-full w-full flex-col transition-shadow duration-300 max-sm:h-[180px] max-sm:flex-row sm:max-w-[292px] sm:flex-col"
       style={{
         background: 'var(--bg-soft)',
         borderRadius: '.75rem',
         boxShadow: isHovered || dropdownOpen ? '0 10px 30px rgba(0, 0, 0, 0.15)' : 'none',
         zIndex,
-        animationDelay: `${animationDelay}ms`,
-        animationFillMode: 'both',
       }}
       onMouseEnter={() => {
         if (window.matchMedia('(hover: hover)').matches) {
@@ -95,7 +92,7 @@ export const CardView = ({
         <div className="absolute inset-0 overflow-hidden max-sm:rounded-l-[.75rem] sm:rounded-t-[.75rem]">
           {book.preview && !imageError ? (
             <>
-              {!imageLoaded && (
+              {!coverLoaded && (
                 <div className="absolute inset-0">
                   <SkeletonLoader />
                 </div>
@@ -104,9 +101,9 @@ export const CardView = ({
                 src={book.preview}
                 alt={book.title || 'Book cover'}
                 className="h-full w-full"
-                loading="lazy"
+                loading="eager"
                 style={{
-                  opacity: imageLoaded ? 1 : 0,
+                  opacity: coverLoaded ? 1 : 0,
                   transition: 'opacity 0.3s ease-in-out',
                   objectFit: 'cover',
                   objectPosition: 'top',

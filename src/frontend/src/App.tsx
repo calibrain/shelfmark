@@ -45,7 +45,7 @@ import { useDependencyEffect, useMountEffect } from './hooks/useMountEffect';
 import { useRealtimeStatus } from './hooks/useRealtimeStatus';
 import { useRequestPolicy } from './hooks/useRequestPolicy';
 import { useRequests } from './hooks/useRequests';
-import { useSearch } from './hooks/useSearch';
+import { useSearch, type SearchPaginationState } from './hooks/useSearch';
 import { primeSettingsCache } from './hooks/useSettings';
 import { useToast } from './hooks/useToast';
 import { useExternalHashChange, useSyncUrlSearchHash, useUrlSearch } from './hooks/useUrlSearch';
@@ -68,6 +68,8 @@ import {
   updateAdminUser,
   checkAuth,
   setBookTargetState,
+  fetchFieldOptions,
+  type DynamicFieldOption,
 } from './services/api';
 import type {
   Book,
@@ -84,6 +86,7 @@ import type {
   MetadataProviderSummary,
   MetadataSearchConfig,
   MetadataSearchField,
+  AdvancedFilterState,
   QueuedDownloadResult,
   QueryTargetOption,
   SearchMode,
@@ -141,6 +144,27 @@ import {
   setSearchByScopePreference,
 } from './utils/searchByPreference';
 import { buildUrlSearchHash } from './utils/urlSearchHash';
+
+interface InfoSearchReturn {
+  activeTarget: string;
+  queryTargetOverride: string | null;
+  searchInput: string;
+  advancedFilters: AdvancedFilterState;
+  activeResultsSort: string;
+  genreBrowse: { value: string; label: string; provider?: string } | null;
+  searchFieldValues: Record<string, string | number | boolean>;
+  seriesBrowseActive: boolean;
+  seriesBrowseFieldKey: string | null;
+  results: {
+    books: Book[];
+    hasMore: boolean;
+    totalFound: number;
+    directTotalResults: number | string | null;
+    resultsSourceUrl: string | undefined;
+    resultsSourceTitle: string | undefined;
+  };
+  pagination: SearchPaginationState;
+}
 
 // eslint-disable-next-line import/no-unassigned-import -- global app stylesheet is loaded for side effects
 import './styles.css';
@@ -537,6 +561,7 @@ function App() {
     handleResetSearch,
     reSortByDownloads,
     searchFieldValues,
+    setSearchFieldValues,
     updateSearchFieldValue,
     searchFieldLabels,
     // Pagination (universal mode)
@@ -546,6 +571,9 @@ function App() {
     totalFound,
     directTotalResults,
     resultsSourceUrl,
+    resultsSourceTitle,
+    getPaginationState,
+    restoreResultsState,
   } = useSearch({
     showToast,
     setIsAuthenticated,
@@ -586,6 +614,15 @@ function App() {
   const [detailsDirection, setDetailsDirection] = useState<'forward' | 'back' | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
   const [activeResultsSort, setActiveResultsSort] = useState('');
+  const [genreBrowse, setGenreBrowse] = useState<{
+    value: string;
+    label: string;
+    provider?: string;
+  } | null>(null);
+  const [genreOptions, setGenreOptions] = useState<DynamicFieldOption[]>([]);
+  const [infoSearchPending, setInfoSearchPending] = useState(false);
+  const [detailsCloseRequest, setDetailsCloseRequest] = useState(0);
+  const [infoSearchReturn, setInfoSearchReturn] = useState<InfoSearchReturn | null>(null);
 
   const resetSearchResultsState = useCallback(() => {
     setBooks([]);
@@ -594,6 +631,7 @@ function App() {
     setSelectedBook(null);
     setReleaseBook(null);
     setActiveResultsSort('');
+    setGenreBrowse(null);
     clearTracking();
   }, [clearTracking, setBooks]);
 
@@ -1176,6 +1214,33 @@ function App() {
     metadataConfigSessionKey && activeMetadataConfigState?.sessionKey === metadataConfigSessionKey
       ? activeMetadataConfigState.config
       : null;
+
+  useDependencyEffect(() => {
+    setGenreBrowse(null);
+  }, [effectiveMetadataProvider, effectiveSearchMode, effectiveContentType]);
+
+  useDependencyEffect(() => {
+    if (effectiveSearchMode !== 'universal' || !effectiveMetadataProvider) {
+      setGenreOptions([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const endpoint = `/api/metadata/field-options?provider=${encodeURIComponent(effectiveMetadataProvider)}&field=genre&content_type=${encodeURIComponent(effectiveContentType)}`;
+    void fetchFieldOptions(endpoint)
+      .then((options) => {
+        if (!cancelled) {
+          setGenreOptions(options);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGenreOptions([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveMetadataProvider, effectiveSearchMode, effectiveContentType]);
   const resolvedMetadataSortOptions = useMemo(
     () => activeMetadataConfig?.sort_options ?? config?.metadata_sort_options ?? [],
     [activeMetadataConfig?.sort_options, config?.metadata_sort_options],
@@ -1203,6 +1268,7 @@ function App() {
       searchModeOverride?: SearchMode;
       providerOverride?: string;
       sort?: string;
+      onSettled?: () => void;
     }) => {
       void refreshRequestPolicy();
       void handleSearch({
@@ -1213,7 +1279,7 @@ function App() {
         searchMode: opts.searchModeOverride,
         providerOverride: opts.providerOverride,
         sort: opts.sort,
-      });
+      }).finally(() => opts.onSettled?.());
     },
     [refreshRequestPolicy, handleSearch, config],
   );
@@ -2535,6 +2601,8 @@ function App() {
   const handleQueryTargetChange = useCallback(
     (nextTarget: string) => {
       resetSeriesBrowse();
+      setGenreBrowse(null);
+      setInfoSearchReturn(null);
       setActiveQueryTarget(nextTarget);
       setQueryTargetOverride(null);
       setSearchByPreference(nextTarget);
@@ -2679,6 +2747,7 @@ function App() {
 
   const handleActiveQueryValueChange = useCallback(
     (value: string | number | boolean, label?: string) => {
+      setGenreBrowse(null);
       // View Series is a temporary browse: the first edit starts a fresh search, so exit
       // the transient Series target and route the typed value to the user's normal target.
       if (
@@ -3048,6 +3117,22 @@ function App() {
 
   const buildCurrentSearchRequest = useCallback(
     (sortOverride?: string) => {
+      if (genreBrowse) {
+        const appliedSort = sortOverride ?? (activeResultsSort || 'popularity');
+        const query = buildSearchQuery({
+          searchInput: '',
+          advancedFilters: { ...advancedFilters, sort: appliedSort },
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+        return {
+          query,
+          fieldValues: { genre: genreBrowse.value },
+          providerOverride: genreBrowse.provider ?? effectiveMetadataProvider ?? undefined,
+          appliedSort,
+        };
+      }
       const appliedSort =
         effectiveSearchMode === 'universal'
           ? getAppliedUniversalSort(sortOverride)
@@ -3124,39 +3209,76 @@ function App() {
     [
       activeQueryOption,
       activeQueryValue,
+      activeResultsSort,
       advancedFilters,
       bookLanguages,
       defaultLanguageCodes,
       effectiveMetadataProvider,
       effectiveSearchMode,
+      genreBrowse,
       getAppliedUniversalSort,
       searchInput,
     ],
   );
 
+  const captureInfoSearchReturn = useCallback(() => {
+    setInfoSearchReturn({
+      activeTarget: effectiveActiveQueryTarget,
+      queryTargetOverride,
+      searchInput,
+      advancedFilters: { ...advancedFilters },
+      activeResultsSort,
+      genreBrowse: genreBrowse ? { ...genreBrowse } : null,
+      searchFieldValues: { ...searchFieldValues },
+      seriesBrowseActive: seriesBrowseActiveRef.current,
+      seriesBrowseFieldKey: seriesBrowseFieldKeyRef.current,
+      results: {
+        books,
+        hasMore,
+        totalFound,
+        directTotalResults,
+        resultsSourceUrl,
+        resultsSourceTitle,
+      },
+      pagination: getPaginationState(),
+    });
+  }, [
+    activeResultsSort,
+    advancedFilters,
+    books,
+    directTotalResults,
+    effectiveActiveQueryTarget,
+    genreBrowse,
+    getPaginationState,
+    hasMore,
+    queryTargetOverride,
+    resultsSourceTitle,
+    resultsSourceUrl,
+    searchFieldValues,
+    searchInput,
+    totalFound,
+  ]);
+
   // Handle "View Series" - trigger search with series field and series order sort
   const handleSearchSeries = useCallback(
     (seriesName: string, seriesId?: string) => {
+      setGenreBrowse(null);
       const seriesTarget = seriesBrowseTarget;
       const seriesFieldKey = seriesTarget?.field?.key;
       const seriesSort = seriesBrowseCapability?.sort;
-      if (!seriesTarget || !seriesFieldKey || !seriesSort) {
+      if (!seriesTarget || !seriesFieldKey || !seriesSort || infoSearchPending) {
         return;
       }
+
+      captureInfoSearchReturn();
 
       if (activityDetailsOriginRef.current) {
         activityDetailsOriginRef.current = false;
         setDownloadsSidebarOpen(false);
       }
 
-      // Clear UI state, keeping the user's typed query so the Series field still shows it
-      // and the matches list can offer other series to switch to.
-      setDetailsStack([]);
-      setDetailsDirection(null);
-      setSelectedBook(null);
-      setReleaseBook(null);
-      clearTracking();
-
+      // Close Info immediately so the tap feels instant; the results page shows its
+      // loading state while the search + cover preload run in the background.
       const seriesFilters = { ...advancedFilters, sort: seriesSort };
       setActiveResultsSort(seriesSort);
 
@@ -3174,11 +3296,20 @@ function App() {
         searchMode: effectiveSearchMode,
       });
 
+      setInfoSearchPending(true);
+      if (selectedBook) {
+        setDetailsCloseRequest((request) => request + 1);
+      }
       runSearchWithPolicyRefresh({
         query,
         fieldValues: { [seriesFieldKey]: seriesId ? `id:${seriesId}` : seriesName },
         searchModeOverride: effectiveSearchMode,
         providerOverride: effectiveMetadataProvider ?? undefined,
+        onSettled: () => {
+          setReleaseBook(null);
+          clearTracking();
+          setInfoSearchPending(false);
+        },
       });
     },
     [
@@ -3188,7 +3319,10 @@ function App() {
       defaultLanguageCodes,
       effectiveMetadataProvider,
       effectiveSearchMode,
+      captureInfoSearchReturn,
+      infoSearchPending,
       runSearchWithPolicyRefresh,
+      selectedBook,
       seriesBrowseCapability?.sort,
       seriesBrowseTarget,
       updateSearchFieldValue,
@@ -3199,6 +3333,7 @@ function App() {
   const handleSearchAuthor = useCallback(
     (authorName: string) => {
       const trimmedAuthor = authorName.trim();
+      setGenreBrowse(null);
       if (!trimmedAuthor) {
         return;
       }
@@ -3209,9 +3344,11 @@ function App() {
       const fallbackTarget =
         queryTargets.find((target) => target.key === 'general') ?? queryTargets[0];
       const searchTarget = authorTarget ?? fallbackTarget;
-      if (!searchTarget) {
+      if (!searchTarget || infoSearchPending) {
         return;
       }
+
+      captureInfoSearchReturn();
 
       if (activityDetailsOriginRef.current) {
         activityDetailsOriginRef.current = false;
@@ -3219,11 +3356,6 @@ function App() {
       }
 
       resetSeriesBrowse();
-      setDetailsStack([]);
-      setDetailsDirection(null);
-      setSelectedBook(null);
-      setReleaseBook(null);
-      clearTracking();
       setActiveResultsSort('');
       setActiveQueryTarget(searchTarget.key);
       setQueryTargetOverride(searchTarget.key);
@@ -3272,11 +3404,20 @@ function App() {
         });
       }
 
+      setInfoSearchPending(true);
+      if (selectedBook) {
+        setDetailsCloseRequest((request) => request + 1);
+      }
       runSearchWithPolicyRefresh({
         query,
         fieldValues,
         searchModeOverride: effectiveSearchMode,
         providerOverride: effectiveMetadataProvider ?? undefined,
+        onSettled: () => {
+          setReleaseBook(null);
+          clearTracking();
+          setInfoSearchPending(false);
+        },
       });
     },
     [
@@ -3286,11 +3427,59 @@ function App() {
       defaultLanguageCodes,
       effectiveMetadataProvider,
       effectiveSearchMode,
+      captureInfoSearchReturn,
+      infoSearchPending,
       queryTargets,
       resetSeriesBrowse,
       runSearchWithPolicyRefresh,
+      selectedBook,
       setSearchInput,
       updateSearchFieldValue,
+    ],
+  );
+
+  const handleGenreSelect = useCallback(
+    (value: string, label: string) => {
+      if (effectiveSearchMode !== 'universal' || !value) {
+        return;
+      }
+      setInfoSearchReturn(null);
+      const provider = effectiveMetadataProvider ?? undefined;
+      setGenreBrowse({ value, label, provider });
+      resetSeriesBrowse();
+      setDetailsStack([]);
+      setDetailsDirection(null);
+      setSelectedBook(null);
+      setReleaseBook(null);
+      clearTracking();
+      setActiveResultsSort('popularity');
+      setSearchInput('');
+      setActiveQueryTarget('general');
+      setQueryTargetOverride('general');
+      const query = buildSearchQuery({
+        searchInput: '',
+        advancedFilters: { ...advancedFilters, sort: 'popularity' },
+        bookLanguages,
+        defaultLanguage: defaultLanguageCodes,
+        searchMode: effectiveSearchMode,
+      });
+      runSearchWithPolicyRefresh({
+        query,
+        fieldValues: { genre: value },
+        searchModeOverride: effectiveSearchMode,
+        providerOverride: provider,
+      });
+    },
+    [
+      advancedFilters,
+      bookLanguages,
+      clearTracking,
+      defaultLanguageCodes,
+      effectiveMetadataProvider,
+      effectiveSearchMode,
+      resetSeriesBrowse,
+      runSearchWithPolicyRefresh,
+      setSearchInput,
     ],
   );
 
@@ -3336,6 +3525,7 @@ function App() {
       handleManualSearch();
       return;
     }
+    setInfoSearchReturn(null);
     const request = buildCurrentSearchRequest();
     const shouldPersistAppliedSort = !(
       effectiveSearchMode === 'universal' &&
@@ -3385,8 +3575,42 @@ function App() {
   const usePinnedMainScrollContainer =
     downloadsSidebarOpen && isDesktopViewport && sidebarPinnedOpen;
 
+  useDependencyEffect(() => {
+    setInfoSearchReturn(null);
+  }, [effectiveContentType, effectiveSearchMode, effectiveMetadataProvider]);
+
+  const handleInfoSearchBack = useCallback(() => {
+    const snapshot = infoSearchReturn;
+    if (!snapshot) {
+      return;
+    }
+    setInfoSearchReturn(null);
+    resetSeriesBrowse();
+    if (snapshot.seriesBrowseActive && snapshot.seriesBrowseFieldKey) {
+      seriesBrowseActiveRef.current = true;
+      seriesBrowseFieldKeyRef.current = snapshot.seriesBrowseFieldKey;
+    }
+    setGenreBrowse(snapshot.genreBrowse ? { ...snapshot.genreBrowse } : null);
+    setActiveQueryTarget(snapshot.activeTarget);
+    setQueryTargetOverride(snapshot.queryTargetOverride);
+    setSearchInput(snapshot.searchInput);
+    setAdvancedFilters({ ...snapshot.advancedFilters });
+    setSearchFieldValues({ ...snapshot.searchFieldValues });
+    setActiveResultsSort(snapshot.activeResultsSort);
+    restoreResultsState({ ...snapshot.results, pagination: snapshot.pagination });
+  }, [
+    infoSearchReturn,
+    resetSeriesBrowse,
+    restoreResultsState,
+    setAdvancedFilters,
+    setSearchFieldValues,
+    setSearchInput,
+  ]);
+
   const handleGoHome = useCallback(() => {
     consumeOverlayBackSentinelForNavigation();
+    setInfoSearchReturn(null);
+    setGenreBrowse(null);
     handleResetSearch(config);
     resetSeriesBrowse();
     setActiveQueryTarget('general');
@@ -3397,6 +3621,9 @@ function App() {
   // Results are a deeper view than home: browser/Android Back returns to the initial
   // search screen, while any open overlay keeps higher priority and closes first.
   useBackButtonHandler(hasResults, 10, handleGoHome);
+  // An Author / View series search opened from Info returns to the previous results
+  // instead of the home screen when Back is pressed.
+  useBackButtonHandler(infoSearchReturn !== null, 20, handleInfoSearchBack);
 
   const handleReleaseModalClose = useCallback(() => {
     if (isBrowseFulfilMode) {
@@ -3521,7 +3748,7 @@ function App() {
         )}
 
         <main
-          className="relative mx-auto w-full max-w-7xl px-4 py-3 sm:px-6 sm:py-6 lg:px-8"
+          className="relative mx-auto w-full max-w-7xl px-4 pt-2 pb-3 sm:px-6 sm:pt-3 sm:pb-6 lg:px-8"
           style={
             usePinnedMainScrollContainer
               ? { display: 'block', flex: '0 0 auto', minHeight: 0 }
@@ -3542,6 +3769,8 @@ function App() {
             activeQueryTarget={effectiveActiveQueryTarget}
             onQueryTargetChange={handleQueryTargetChange}
             onSearchModeChange={handleSearchModeChange}
+            genreOptions={effectiveSearchMode === 'universal' ? genreOptions : []}
+            onGenreSelect={handleGenreSelect}
             metadataProviders={metadataProviders}
             activeMetadataProvider={effectiveMetadataProvider}
             onMetadataProviderChange={handleMetadataProviderChange}
@@ -3564,6 +3793,29 @@ function App() {
             onGetReleases={handleGetReleases}
             getButtonState={getDirectActionButtonState}
             getUniversalButtonState={getUniversalActionButtonState}
+            toolbarStart={
+              genreBrowse ? (
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  aria-label={`Clear genre ${genreBrowse.label}`}
+                  className="press-hover-action animate-pop-up inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-(--border-muted) bg-(--bg-soft) px-2.5 text-xs font-medium text-emerald-700 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:text-sm dark:text-emerald-300"
+                >
+                  {genreBrowse.label}
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    strokeWidth={1.5}
+                    stroke="currentColor"
+                    aria-hidden="true"
+                    className="h-4 w-4"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              ) : undefined
+            }
             sortValue={visibleResultsSort}
             showSortControl={
               !activeQueryUsesSeriesBrowse && !activeQueryUsesListBrowse && !resultsSourceUrl
@@ -3605,6 +3857,8 @@ function App() {
             onShowToast={showToast}
             resultsSourceUrl={resultsSourceUrl}
             pendingRequests={pendingRequests}
+            entryAnimation={genreBrowse ? 'genre' : undefined}
+            isLoading={isSearching}
           />
 
           {selectedBook && (
@@ -3612,6 +3866,7 @@ function App() {
               book={selectedBook}
               pendingRequests={pendingRequests}
               onClose={handleDetailsClose}
+              closeRequest={detailsCloseRequest}
               onBack={detailsStack.length > 0 ? handleDetailsBack : undefined}
               transitionDirection={detailsDirection}
               onDownload={handleDownload}

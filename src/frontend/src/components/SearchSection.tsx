@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useLatestCallback } from '../hooks/useLatestCallback';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useMountEffect } from '../hooks/useMountEffect';
+import type { DynamicFieldOption } from '../services/api';
 import type {
   ContentType,
   MetadataProviderSummary,
@@ -40,6 +41,8 @@ interface SearchSectionProps {
   onCombinedModeChange?: (enabled: boolean) => void;
   activeQueryField?: MetadataSearchField | null;
   isAdmin?: boolean;
+  genreOptions?: DynamicFieldOption[];
+  onGenreSelect?: (value: string, label: string) => void;
 }
 export const SearchSection = ({
   onSearch,
@@ -67,6 +70,8 @@ export const SearchSection = ({
   onCombinedModeChange,
   activeQueryField,
   isAdmin = false,
+  genreOptions,
+  onGenreSelect,
 }: SearchSectionProps) => {
   const searchBarRef = useRef<SearchBarHandle>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -218,7 +223,7 @@ export const SearchSection = ({
     <section
       ref={sectionRef}
       id="search-section"
-      className={isInitialState ? 'search-initial-state mb-6' : 'mb-3 sm:mb-4'}
+      className={isInitialState ? 'search-initial-state mb-6' : 'mb-0'}
       style={{ touchAction: isInitialState ? 'pan-y pinch-zoom' : undefined }}
     >
       <div
@@ -226,8 +231,14 @@ export const SearchSection = ({
           isInitialState ? 'mb-6 opacity-100 sm:mb-8' : 'mb-0 h-0 overflow-hidden opacity-0'
         }`}
       >
-        <img src={logoUrl} alt="Logo" width={32} height={32} className="h-8 w-8" />
-        <h1 className="text-2xl font-semibold">{searchPageTitle}</h1>
+        <img
+          src={logoUrl}
+          alt="Logo"
+          width={56}
+          height={56}
+          className="h-10 w-10 sm:h-14 sm:w-14"
+        />
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">{searchPageTitle}</h1>
       </div>
       <div
         className={`search-wrapper flex flex-col gap-3 transition-all duration-500 ${
@@ -258,13 +269,49 @@ export const SearchSection = ({
           activeQueryTarget={activeQueryTarget}
           onQueryTargetChange={onQueryTargetChange}
           activeQueryField={activeQueryField}
-          optionsLayout="inline"
+          optionsLayout="popover"
         />
         {activeQueryTarget === 'manual' && (
           <p className="px-2 text-xs opacity-50">
             Manual search queries release sources directly. Some sources may return limited
             metadata, which can affect file naming templates.
           </p>
+        )}
+        {genreOptions && genreOptions.length > 0 && onGenreSelect && (
+          <div className="genre-browse-cloud animate-pop-up w-full">
+            <div
+              role="group"
+              aria-label="Browse by genre"
+              className="scrollbar-hide -mx-1.5 -my-1 flex w-full flex-nowrap gap-2 overflow-x-auto px-1.5 py-1 sm:hidden"
+            >
+              {genreOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => onGenreSelect(option.value, option.label)}
+                  className="press-hover-action inline-flex h-9 shrink-0 items-center rounded-full border border-(--border-muted) bg-(--bg-soft) px-2.5 text-xs font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <div
+              role="group"
+              aria-label="Browse by genre"
+              className="mx-auto hidden w-full max-w-3xl flex-wrap justify-center gap-1.5 sm:flex"
+            >
+              {genreOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => onGenreSelect(option.value, option.label)}
+                  className="press-hover-action inline-flex h-9 shrink-0 items-center rounded-full border border-(--border-muted) bg-(--bg-soft) px-2 text-xs font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     </section>

@@ -880,6 +880,43 @@ export const ActivitySidebar = ({
     }
   };
 
+  const closeWithSwipeDown = () => {
+    const aside = asideRef.current;
+    if (!aside || prefersReducedMotion()) {
+      resetCloseSwipe();
+      onClose();
+      resetCloseSwipeVisual(false);
+      return;
+    }
+    if (closeSwipeClosingRef.current) {
+      return;
+    }
+    closeSwipeClosingRef.current = true;
+    closeSwipeExitRef.current = true;
+    aside.style.animation = 'none';
+    aside.style.willChange = 'transform';
+    // Flush the current layout before enabling the transition so X closes with the same
+    // downward motion the swipe gesture uses instead of the stock sideways slide.
+    aside.getBoundingClientRect();
+    aside.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+    aside.style.transform = 'translate3d(0, 100%, 0)';
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.getBoundingClientRect();
+      backdrop.style.transition = 'opacity 240ms cubic-bezier(0.32, 0.72, 0, 1)';
+      backdrop.style.opacity = '0';
+    }
+    if (closeSwipeExitTimerRef.current !== null) {
+      window.clearTimeout(closeSwipeExitTimerRef.current);
+    }
+    closeSwipeExitTimerRef.current = window.setTimeout(() => {
+      closeSwipeExitTimerRef.current = null;
+      closeSwipeClosingRef.current = false;
+      resetCloseSwipe();
+      onClose();
+    }, 260);
+  };
+
   const handleCloseSwipeEnd = (event: ReactTouchEvent<HTMLElement>) => {
     const start = closeSwipeRef.current;
     const axis = closeSwipeAxisRef.current;
@@ -902,34 +939,7 @@ export const ActivitySidebar = ({
       resetCloseSwipeVisual(true);
       return;
     }
-    const aside = asideRef.current;
-    if (!aside || prefersReducedMotion()) {
-      resetCloseSwipe();
-      onClose();
-      resetCloseSwipeVisual(false);
-      return;
-    }
-    closeSwipeClosingRef.current = true;
-    closeSwipeExitRef.current = true;
-    aside.style.animation = 'none';
-    aside.style.willChange = 'transform';
-    // Flush the drag frame before enabling the transition so the drawer visibly
-    // continues downward from the finger position instead of snapping.
-    aside.getBoundingClientRect();
-    aside.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
-    aside.style.transform = 'translate3d(0, 100%, 0)';
-    const backdrop = backdropRef.current;
-    if (backdrop) {
-      backdrop.getBoundingClientRect();
-      backdrop.style.transition = 'opacity 240ms cubic-bezier(0.32, 0.72, 0, 1)';
-      backdrop.style.opacity = '0';
-    }
-    closeSwipeExitTimerRef.current = window.setTimeout(() => {
-      closeSwipeExitTimerRef.current = null;
-      closeSwipeClosingRef.current = false;
-      resetCloseSwipe();
-      onClose();
-    }, 260);
+    closeWithSwipeDown();
   };
 
   const handleCloseSwipeCancel = () => {
@@ -1281,7 +1291,7 @@ export const ActivitySidebar = ({
     <>
       <div
         data-activity-header
-        className="px-4 pt-3 pb-0"
+        className="relative px-4 pt-3 pb-0"
         style={{
           borderColor: 'var(--border-muted)',
           paddingTop: 'calc(0.75rem + env(safe-area-inset-top))',
@@ -1494,7 +1504,7 @@ export const ActivitySidebar = ({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={closeWithSwipeDown}
               className={activityHeaderIconClass(false)}
               aria-label="Close activity sidebar"
             >

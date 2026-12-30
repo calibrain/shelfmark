@@ -766,7 +766,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                         <button
                           type="button"
                           onClick={() => void onLoadAdminUsers?.()}
-                          className="text-xs font-medium text-sky-600 press-sky-text dark:text-sky-400"
+                          className="press-sky-text text-xs font-medium text-sky-600 dark:text-sky-400"
                         >
                           Retry
                         </button>
@@ -786,7 +786,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
         className="sticky top-0 z-40 w-full"
         style={{ background: 'var(--bg)', paddingTop: 'env(safe-area-inset-top)' }}
       >
-        <div className="mx-auto max-w-full px-4 py-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-full px-4 py-2.5 sm:px-6 sm:py-3 lg:px-8">
           {/* When search is active: stack on mobile, side-by-side on desktop */}
           {showSearch && (
             <div className="animate-pop-up flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
