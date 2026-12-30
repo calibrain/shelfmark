@@ -126,3 +126,40 @@ def test_genre_browse_rejects_unknown_genre(monkeypatch):
 
     assert result.books == []
     assert result.has_more is False
+
+
+def test_genre_query_applies_exclusions_before_paging(monkeypatch):
+    provider = HardcoverProvider(api_key="test-token")
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "shelfmark.metadata_providers.hardcover.app_config.get",
+        lambda key, default=None: {
+            "HARDCOVER_EXCLUDE_COMPILATIONS": True,
+            "HARDCOVER_EXCLUDE_UNRELEASED": True,
+        }.get(key, default),
+    )
+
+    def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object]:
+        captured["query"] = query
+        captured["variables"] = variables
+        return {"books": [], "books_aggregate": {"aggregate": {"count": 0}}}
+
+    monkeypatch.setattr(provider, "_execute_query", fake_execute)
+
+    provider.search_paginated(
+        MetadataSearchOptions(query="", fields={"genre": "fantasy"}, page=1, limit=5)
+    )
+
+    query = str(captured["query"])
+    assert query.count("where: {_and: [") == 2
+    assert query.count("compilation: {_eq: false}") == 2
+    assert query.count("compilation: {_is_null: true}") == 2
+    assert query.count("release_year: {_lte: $current_year}") == 2
+    assert query.count("release_year: {_is_null: true}") == 2
+    assert "$current_year: Int!" in query
+    assert "__WHERE__" not in query
+    assert "__YEAR_DECL__" not in query
+    variables = captured["variables"]
+    assert isinstance(variables, dict)
+    assert isinstance(variables["current_year"], int)

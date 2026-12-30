@@ -851,6 +851,21 @@ const ReleaseModalSession = ({
       dismissSwipeRef.current = null;
       return;
     }
+    const outerScroll = scrollContainerRef.current;
+    let ancestor = element;
+    while (ancestor && ancestor !== outerScroll) {
+      if (ancestor instanceof HTMLElement) {
+        const overflowY = window.getComputedStyle(ancestor).overflowY;
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll') &&
+          ancestor.scrollHeight > ancestor.clientHeight
+        ) {
+          dismissSwipeRef.current = null;
+          return;
+        }
+      }
+      ancestor = ancestor.parentElement;
+    }
     dismissStartedInHeaderRef.current = Boolean(element?.closest('header'));
     const touch = event.touches[0];
     dismissSwipeRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now() };

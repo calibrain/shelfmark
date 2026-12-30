@@ -195,7 +195,6 @@ export function DisplayFieldBadges({
                   key={entry.key}
                   field={entry.field}
                   sizeClassName="text-[10px] sm:text-xs"
-                  className="shrink-0"
                 />
               ))}
             </div>

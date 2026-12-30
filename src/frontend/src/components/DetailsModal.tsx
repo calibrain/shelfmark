@@ -1155,7 +1155,8 @@ export const DetailsModal = ({
         dismissAxisRef.current = 'x';
         suppressDismissClickRef.current = true;
       } else {
-        dismissAxisRef.current = 'x';
+        dismissAxisRef.current = 'none';
+        dismissSwipeRef.current = null;
         return;
       }
     }
@@ -1744,6 +1745,17 @@ export const DetailsModal = ({
                         >
                           {book.title || 'Untitled'}
                         </h3>
+                        {headerCanToggle && (
+                          <button
+                            type="button"
+                            onClick={toggleHeading}
+                            aria-expanded={headerExpanded}
+                            aria-label={headerExpanded ? 'Collapse title' : 'Expand title'}
+                            className={`${chipToggleClassName} press-bounce ml-auto shrink-0 self-start focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50`}
+                          >
+                            {headerExpanded ? 'Less' : 'More'}
+                          </button>
+                        )}
                       </div>
                       {book.subtitle && (
                         <div className="relative mt-0.5 min-w-0">
@@ -2066,7 +2078,10 @@ export const DetailsModal = ({
                             inert={!similarExpanded}
                           >
                             <div className="details-reveal-inner">
-                              <div className="-mx-3 flex [scrollbar-width:none] gap-2 overflow-x-auto px-3 pt-1 pb-2 [&::-webkit-scrollbar]:hidden">
+                              <div
+                                data-no-swipe
+                                className="-mx-3 flex [scrollbar-width:none] gap-2 overflow-x-auto px-3 pt-1 pb-2 [&::-webkit-scrollbar]:hidden"
+                              >
                                 {similarBooks.map(renderSimilarCard)}
                               </div>
                             </div>

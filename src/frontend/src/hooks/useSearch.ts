@@ -81,6 +81,7 @@ interface UseSearchReturn {
   setSearchFieldValues: React.Dispatch<React.SetStateAction<SearchFieldValues>>;
   updateSearchFieldValue: (key: string, value: string | number | boolean, label?: string) => void;
   searchFieldLabels: Record<string, string>;
+  restoreSearchFields: (values: SearchFieldValues, labels: Record<string, string>) => void;
   // Pagination (universal mode only)
   hasMore: boolean;
   isLoadingMore: boolean;
@@ -154,6 +155,14 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
   const updateAdvancedFilters = useCallback((updates: Partial<AdvancedFilterState>) => {
     setAdvancedFilters((prev) => ({ ...prev, ...updates }));
   }, []);
+
+  const restoreSearchFields = useCallback(
+    (values: SearchFieldValues, labels: Record<string, string>) => {
+      setSearchFieldValues(values);
+      setSearchFieldLabels(labels);
+    },
+    [],
+  );
 
   // Sort books by downloads descending (no downloads go to the end)
   const sortBooksByDownloads = useCallback((bookList: Book[]): Book[] => {
@@ -238,6 +247,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       const searchMode = (searchModeOverride ?? config?.search_mode) || 'universal';
       const requestSeq = searchRequestSeqRef.current + 1;
       searchRequestSeqRef.current = requestSeq;
+      setIsSearching(false);
+      setIsLoadingMore(false);
 
       // In universal mode, check if we have either a query or field values
       if (searchMode === 'universal') {
@@ -259,6 +270,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setCurrentPage(1);
           setResultsSourceUrl(undefined);
           setResultsSourceTitle(undefined);
+          setIsSearching(false);
+          setIsLoadingMore(false);
           lastSearchParamsRef.current = null;
           return;
         }
@@ -333,6 +346,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       if (!query) {
         setBooks([]);
         setLastSearchQuery('');
+        setIsSearching(false);
+        setIsLoadingMore(false);
         return;
       }
       setIsSearching(true);
@@ -433,6 +448,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       if (isLoadingMore || !hasMore) return;
       const requestSeq = searchRequestSeqRef.current + 1;
       searchRequestSeqRef.current = requestSeq;
+      setIsSearching(false);
+      setIsLoadingMore(false);
 
       const {
         query,
@@ -537,6 +554,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     setSearchFieldValues,
     updateSearchFieldValue,
     searchFieldLabels,
+    restoreSearchFields,
     // Pagination (universal mode only)
     hasMore,
     isLoadingMore,

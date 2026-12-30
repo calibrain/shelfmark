@@ -78,7 +78,15 @@ export const useStatusChangeNotifications = ({
                     triggerBrowserDownload(downloadUrl);
                   }
                 })
-                .catch(() => undefined);
+                .catch((error: unknown) => {
+                  if (error instanceof DOMException && error.name === 'AbortError') {
+                    return;
+                  }
+                  showToast(
+                    `Failed to download ${book.title || 'Book'}. Retry from Activity.`,
+                    'error',
+                  );
+                });
             } else {
               triggerBrowserDownload(downloadUrl);
             }

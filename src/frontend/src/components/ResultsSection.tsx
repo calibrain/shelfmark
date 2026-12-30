@@ -172,7 +172,7 @@ export const ResultsSection = ({
       ref={sectionRef}
       className={`mb-4 w-full sm:mb-8${entryAnimation === 'genre' ? ' genre-results-enter' : ''}`}
     >
-      <div className="relative z-10 mb-2 flex items-center sm:mb-3">
+      <div className="relative z-10 mb-2 flex items-center gap-2 sm:mb-3">
         {/* Left: stock Sort control first, then the active genre/filter chip beside it */}
         <div className="flex min-w-0 items-center gap-2.5">
           {showSortControl && (
@@ -229,7 +229,7 @@ export const ResultsSection = ({
         </div>
 
         {/* Right: View toggle buttons - Desktop: show all 3, Mobile: show Compact and List only */}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {isDesktop && (
             <button
               type="button"

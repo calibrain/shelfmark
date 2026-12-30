@@ -12,6 +12,7 @@ const HISTORY_STATE_KEY = '__shelfmarkOverlayBack';
 const entries: BackEntry[] = [];
 let nextOrder = 0;
 let sentinelActive = false;
+let sentinelUrl: string | null = null;
 let popstateBound = false;
 let pendingDrops = 0;
 let pendingDropRestoreUrls: string[] = [];
@@ -75,16 +76,28 @@ const getTopEntry = (): BackEntry | undefined => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+export function recordOverlayBackUrl(url: string): void {
+  if (sentinelActive) {
+    sentinelUrl = url;
+  }
+}
+
 const pushSentinel = (): void => {
   if (sentinelActive || typeof window === 'undefined') {
     return;
   }
   const current: unknown = window.history.state;
+  if (isRecord(current) && current[HISTORY_STATE_KEY] === true) {
+    sentinelActive = true;
+    sentinelUrl = window.location.href;
+    return;
+  }
   const base = isRecord(current) ? current : {};
   const state: Record<string, unknown> = { ...base, [HISTORY_STATE_KEY]: true };
   try {
     window.history.pushState(state, '', window.location.href);
     sentinelActive = true;
+    sentinelUrl = window.location.href;
   } catch {
     // History may be unavailable or rate-limited; overlays still close from their own controls.
   }
@@ -125,6 +138,7 @@ export function consumeOverlayBackSentinelForNavigation(): void {
     return;
   }
   sentinelActive = false;
+  sentinelUrl = null;
   savedOverlayScroll = null;
   const current: unknown = window.history.state;
   if (!isRecord(current) || !(HISTORY_STATE_KEY in current)) {
@@ -170,6 +184,15 @@ const handlePopState = (): void => {
     return;
   }
   sentinelActive = false;
+  const preservedUrl = sentinelUrl;
+  sentinelUrl = null;
+  if (preservedUrl && preservedUrl !== window.location.href) {
+    try {
+      window.history.replaceState(window.history.state, '', preservedUrl);
+    } catch {
+      // Leave the URL as the browser restored it if history state cannot be rewritten.
+    }
+  }
   const top = getTopEntry();
   top?.handler();
   // Browser history restoration would jump the results page to an older scroll offset

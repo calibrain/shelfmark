@@ -282,7 +282,7 @@ export const SearchSection = ({
             <div
               role="group"
               aria-label="Browse by genre"
-              className="scrollbar-hide -mx-1.5 -my-1 flex w-full flex-nowrap gap-2 overflow-x-auto px-1.5 py-1 sm:hidden"
+              className="scrollbar-hide -mx-4 -my-1 flex w-[calc(100%+2rem)] scroll-px-4 flex-nowrap gap-2 overflow-x-auto px-4 py-1 sm:hidden"
             >
               {genreOptions.map((option) => (
                 <button

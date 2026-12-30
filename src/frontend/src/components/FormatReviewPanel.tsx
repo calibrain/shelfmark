@@ -49,7 +49,7 @@ export const FormatReviewPanel = ({
         </p>
       </div>
 
-      <div className="flex flex-col divide-y divide-zinc-200/60 dark:divide-zinc-800/60">
+      <div className="flex flex-col divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
         {groups.map((group) => {
           const included = selected.has(group.format);
           const size = formatBytes(group.totalBytes);
@@ -77,7 +77,10 @@ export const FormatReviewPanel = ({
                 </button>
               </div>
               {expanded === group.format && (
-                <ul className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300">
+                <ul
+                  data-no-swipe
+                  className="mt-2 max-h-40 overflow-y-auto rounded-lg bg-(--bg-soft) px-3 py-2 font-mono text-xs break-all text-zinc-600 dark:text-zinc-300"
+                >
                   {group.files.map((file) => (
                     <li key={file.path}>{file.path}</li>
                   ))}
@@ -93,7 +96,7 @@ export const FormatReviewPanel = ({
           type="button"
           onClick={onBack}
           disabled={isSubmitting}
-          className="hover-surface rounded-xl px-3 py-1.5 text-sm font-medium text-(--text) transition-colors disabled:opacity-50"
+          className="release-secondary-control inline-flex min-h-11 items-center justify-center rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 text-sm font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-50 sm:min-h-9"
         >
           &larr; Back
         </button>
@@ -101,7 +104,7 @@ export const FormatReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(ignoredForFormats(groups, selected))}
           disabled={!canConfirm}
-          className="rounded-xl bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition-colors press-primary-emerald disabled:cursor-not-allowed disabled:opacity-50"
+          className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
         >
           {isSubmitting
             ? 'Queuing…'

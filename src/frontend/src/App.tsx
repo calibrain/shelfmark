@@ -153,6 +153,7 @@ interface InfoSearchReturn {
   activeResultsSort: string;
   genreBrowse: { value: string; label: string; provider?: string } | null;
   searchFieldValues: Record<string, string | number | boolean>;
+  searchFieldLabels: Record<string, string>;
   seriesBrowseActive: boolean;
   seriesBrowseFieldKey: string | null;
   results: {
@@ -561,9 +562,9 @@ function App() {
     handleResetSearch,
     reSortByDownloads,
     searchFieldValues,
-    setSearchFieldValues,
     updateSearchFieldValue,
     searchFieldLabels,
+    restoreSearchFields,
     // Pagination (universal mode)
     hasMore,
     isLoadingMore,
@@ -609,6 +610,7 @@ function App() {
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const similarBookRequestSeqRef = useRef(0);
+  const infoSearchTokenRef = useRef(0);
   const activityDetailsOriginRef = useRef(false);
   const [detailsStack, setDetailsStack] = useState<Book[]>([]);
   const [detailsDirection, setDetailsDirection] = useState<'forward' | 'back' | null>(null);
@@ -1268,8 +1270,14 @@ function App() {
       searchModeOverride?: SearchMode;
       providerOverride?: string;
       sort?: string;
+      infoSearch?: boolean;
       onSettled?: () => void;
     }) => {
+      const requestToken = infoSearchTokenRef.current + 1;
+      infoSearchTokenRef.current = requestToken;
+      if (!opts.infoSearch) {
+        setInfoSearchPending(false);
+      }
       void refreshRequestPolicy();
       void handleSearch({
         query: opts.query,
@@ -1279,7 +1287,12 @@ function App() {
         searchMode: opts.searchModeOverride,
         providerOverride: opts.providerOverride,
         sort: opts.sort,
-      }).finally(() => opts.onSettled?.());
+      }).finally(() => {
+        if (opts.infoSearch && infoSearchTokenRef.current !== requestToken) {
+          return;
+        }
+        opts.onSettled?.();
+      });
     },
     [refreshRequestPolicy, handleSearch, config],
   );
@@ -3230,6 +3243,7 @@ function App() {
       activeResultsSort,
       genreBrowse: genreBrowse ? { ...genreBrowse } : null,
       searchFieldValues: { ...searchFieldValues },
+      searchFieldLabels: { ...searchFieldLabels },
       seriesBrowseActive: seriesBrowseActiveRef.current,
       seriesBrowseFieldKey: seriesBrowseFieldKeyRef.current,
       results: {
@@ -3254,6 +3268,7 @@ function App() {
     queryTargetOverride,
     resultsSourceTitle,
     resultsSourceUrl,
+    searchFieldLabels,
     searchFieldValues,
     searchInput,
     totalFound,
@@ -3305,6 +3320,7 @@ function App() {
         fieldValues: { [seriesFieldKey]: seriesId ? `id:${seriesId}` : seriesName },
         searchModeOverride: effectiveSearchMode,
         providerOverride: effectiveMetadataProvider ?? undefined,
+        infoSearch: true,
         onSettled: () => {
           setReleaseBook(null);
           clearTracking();
@@ -3413,6 +3429,7 @@ function App() {
         fieldValues,
         searchModeOverride: effectiveSearchMode,
         providerOverride: effectiveMetadataProvider ?? undefined,
+        infoSearch: true,
         onSettled: () => {
           setReleaseBook(null);
           clearTracking();
@@ -3576,6 +3593,8 @@ function App() {
     downloadsSidebarOpen && isDesktopViewport && sidebarPinnedOpen;
 
   useDependencyEffect(() => {
+    infoSearchTokenRef.current += 1;
+    setInfoSearchPending(false);
     setInfoSearchReturn(null);
   }, [effectiveContentType, effectiveSearchMode, effectiveMetadataProvider]);
 
@@ -3584,6 +3603,8 @@ function App() {
     if (!snapshot) {
       return;
     }
+    infoSearchTokenRef.current += 1;
+    setInfoSearchPending(false);
     setInfoSearchReturn(null);
     resetSeriesBrowse();
     if (snapshot.seriesBrowseActive && snapshot.seriesBrowseFieldKey) {
@@ -3595,19 +3616,21 @@ function App() {
     setQueryTargetOverride(snapshot.queryTargetOverride);
     setSearchInput(snapshot.searchInput);
     setAdvancedFilters({ ...snapshot.advancedFilters });
-    setSearchFieldValues({ ...snapshot.searchFieldValues });
+    restoreSearchFields({ ...snapshot.searchFieldValues }, { ...snapshot.searchFieldLabels });
     setActiveResultsSort(snapshot.activeResultsSort);
     restoreResultsState({ ...snapshot.results, pagination: snapshot.pagination });
   }, [
     infoSearchReturn,
     resetSeriesBrowse,
     restoreResultsState,
+    restoreSearchFields,
     setAdvancedFilters,
-    setSearchFieldValues,
     setSearchInput,
   ]);
 
   const handleGoHome = useCallback(() => {
+    infoSearchTokenRef.current += 1;
+    setInfoSearchPending(false);
     consumeOverlayBackSentinelForNavigation();
     setInfoSearchReturn(null);
     setGenreBrowse(null);
@@ -3799,9 +3822,9 @@ function App() {
                   type="button"
                   onClick={handleGoHome}
                   aria-label={`Clear genre ${genreBrowse.label}`}
-                  className="press-hover-action animate-pop-up inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-(--border-muted) bg-(--bg-soft) px-2.5 text-xs font-medium text-emerald-700 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:text-sm dark:text-emerald-300"
+                  className="press-hover-action animate-pop-up inline-flex h-9 max-w-full min-w-0 items-center gap-1.5 rounded-full border border-(--border-muted) bg-(--bg-soft) px-2.5 text-xs font-medium text-emerald-700 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:text-sm dark:text-emerald-300"
                 >
-                  {genreBrowse.label}
+                  <span className="min-w-0 truncate">{genreBrowse.label}</span>
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
                     fill="none"
@@ -3809,7 +3832,7 @@ function App() {
                     strokeWidth={1.5}
                     stroke="currentColor"
                     aria-hidden="true"
-                    className="h-4 w-4"
+                    className="h-4 w-4 shrink-0"
                   >
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
                   </svg>
@@ -4015,6 +4038,7 @@ function App() {
         onDownloadDismiss={handleDownloadDismiss}
         onShowBookDetails={handleActivityBookDetails}
         canOpenBookDetails={canOpenMetadataBookDetails}
+        showToast={showToast}
         suppressEscape={Boolean(selectedBook)}
         requestItems={requestItems}
         dismissedItemKeys={dismissedActivityKeys}

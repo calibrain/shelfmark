@@ -121,6 +121,9 @@ export async function shareDownloadedFile(
   try {
     await navigator.share({ files: [file], title: filename });
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotAllowedError') {
+      return 'unsupported';
+    }
     if (!(error instanceof DOMException && error.name === 'AbortError')) {
       throw error;
     }

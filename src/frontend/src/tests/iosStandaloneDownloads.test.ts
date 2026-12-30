@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { filenameFromContentDisposition } from '../utils/iosStandaloneDownloads';
+import {
+  filenameFromContentDisposition,
+  shareDownloadedFile,
+} from '../utils/iosStandaloneDownloads';
 
 describe('filenameFromContentDisposition', () => {
   it('uses a UTF-8 filename* header', () => {
@@ -27,6 +30,32 @@ describe('filenameFromContentDisposition', () => {
   it('strips characters that are unsafe in filenames', () => {
     expect(filenameFromContentDisposition('attachment; filename="a/b:c?d.epub"', 'Book')).toBe(
       'a b c d.epub',
+    );
+  });
+});
+
+describe('shareDownloadedFile', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('treats NotAllowedError as unsupported so callers can fall back to a download', async () => {
+    const share = vi
+      .fn()
+      .mockRejectedValue(new DOMException('Not allowed without a gesture', 'NotAllowedError'));
+    vi.stubGlobal('navigator', { share, canShare: () => true });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-disposition': 'attachment; filename="Dune.mp3"' }),
+        blob: async () => new Blob(['audio'], { type: 'audio/mpeg' }),
+      }),
+    );
+
+    await expect(shareDownloadedFile('/api/localdownload?id=1', 'Dune')).resolves.toBe(
+      'unsupported',
     );
   });
 });

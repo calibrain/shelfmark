@@ -175,7 +175,7 @@ export const Dropdown = ({
   // list ends: Shift+Tab on the first option and Tab on the last close the list instead
   // of stranding focus. Options still tab in DOM order (no modal focus trap).
   useLayoutEffect(() => {
-    if (!isOpen || !keyboardOpen || positionStrategy !== 'fixed') {
+    if (!isOpen || positionStrategy !== 'fixed') {
       return undefined;
     }
     const handleTabKey = (event: KeyboardEvent) => {
@@ -191,7 +191,12 @@ export const Dropdown = ({
       const active = document.activeElement;
       if (event.shiftKey && active === first) {
         event.preventDefault();
-        close();
+        const trigger = getTriggerElement();
+        setKeyboardOpen(false);
+        setKeyboardTrigger(null);
+        setIsOpen(false);
+        onOpenChange?.(false);
+        trigger?.focus();
         return;
       }
       if (!event.shiftKey && active === last) {
@@ -211,7 +216,7 @@ export const Dropdown = ({
     };
     document.addEventListener('keydown', handleTabKey);
     return () => document.removeEventListener('keydown', handleTabKey);
-  }, [close, getTriggerElement, isOpen, keyboardOpen, onOpenChange, positionStrategy]);
+  }, [getTriggerElement, isOpen, onOpenChange, positionStrategy]);
 
   const updatePanelLayout = useCallback(() => {
     if (inline || !triggerRef.current || !panelRef.current) return;

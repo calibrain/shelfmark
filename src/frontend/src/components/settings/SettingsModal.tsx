@@ -314,7 +314,7 @@ const SettingsModalSession = ({
     detailBackTimerRef.current = window.setTimeout(finishBack, 300);
   }, [finishBack, isDetailBackClosing, showMobileDetail]);
 
-  useBackButtonHandler(showMobileDetail, 50, handleBack);
+  useBackButtonHandler(isMobile && showMobileDetail, 50, handleBack);
 
   useMountEffect(() => () => {
     if (detailSwipeExitTimerRef.current !== null) {
@@ -362,7 +362,11 @@ const SettingsModalSession = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
+    if (
+      element?.closest(
+        '[data-no-swipe], [data-focus-scope="floating"], input, textarea, select, [contenteditable="true"]',
+      )
+    ) {
       detailSwipeRef.current = null;
       return;
     }
@@ -484,7 +488,11 @@ const SettingsModalSession = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
+    if (
+      element?.closest(
+        '[data-no-swipe], [data-focus-scope="floating"], input, textarea, select, [contenteditable="true"]',
+      )
+    ) {
       rootSwipeRef.current = null;
       return;
     }

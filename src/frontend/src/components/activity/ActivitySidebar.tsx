@@ -68,6 +68,7 @@ interface ActivitySidebarProps {
   onDownloadDismiss?: (bookId: string, linkedRequestId?: number) => void;
   onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
   canOpenBookDetails?: (provider: string) => boolean;
+  showToast?: (message: string, type: 'info' | 'success' | 'error') => void;
   suppressEscape?: boolean;
   requestItems: ActivityItem[];
   dismissedItemKeys?: string[];
@@ -203,6 +204,7 @@ export const ActivitySidebar = ({
   onDownloadDismiss,
   onShowBookDetails,
   canOpenBookDetails,
+  showToast,
   suppressEscape = false,
   requestItems,
   dismissedItemKeys = EMPTY_KEYS,
@@ -1641,6 +1643,7 @@ export const ActivitySidebar = ({
                     isAdmin={isAdmin}
                     onShowBookDetails={onShowBookDetails}
                     canOpenBookDetails={canOpenBookDetails}
+                    showToast={showToast}
                     onRequestReopen={onRequestReopen ? handleRejectedReopen : undefined}
                     onRequestSetHidden={setRejectedHidden}
                   />
@@ -1659,6 +1662,7 @@ export const ActivitySidebar = ({
                     isAdmin={isAdmin}
                     onShowBookDetails={onShowBookDetails}
                     canOpenBookDetails={canOpenBookDetails}
+                    showToast={showToast}
                     onRequestReopen={onRequestReopen}
                   />
                 ))}
@@ -1741,6 +1745,7 @@ export const ActivitySidebar = ({
                           isAdmin={isAdmin}
                           onShowBookDetails={onShowBookDetails}
                           canOpenBookDetails={canOpenBookDetails}
+                          showToast={showToast}
                           onDownloadCancel={onCancel}
                           onDownloadRetry={onRetry}
                           onDownloadDismiss={onDownloadDismiss}

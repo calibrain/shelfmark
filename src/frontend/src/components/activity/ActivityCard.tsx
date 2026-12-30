@@ -48,6 +48,7 @@ interface ActivityCardProps {
   isSelected?: boolean;
   onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
   canOpenBookDetails?: (provider: string) => boolean;
+  showToast?: (message: string, type: 'info' | 'success' | 'error') => void;
 }
 
 const BookFallback = () => (
@@ -560,6 +561,7 @@ export const ActivityCard = ({
   isSelected = false,
   onShowBookDetails,
   canOpenBookDetails,
+  showToast,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
   const { coverPreview, onCoverError } = useCoverPreview(item.preview);
@@ -824,7 +826,12 @@ export const ActivityCard = ({
           window.location.assign(href);
         }
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return;
+        }
+        showToast?.(`Failed to prepare ${item.title}. Try again from Activity.`, 'error');
+      })
       .finally(() => {
         setIsPreparingDownload(false);
       });
