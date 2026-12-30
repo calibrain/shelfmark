@@ -869,7 +869,7 @@ def build_release_data(release: Release, book: BookMetadata, content_type: str) 
     payload: dict[str, Any] = {
         "source": release.source,
         "source_id": release.source_id,
-        "title": release.title,
+        "title": book.title or release.title,
         "author": author,
         "year": book.publish_year,
         "preview": preview,
