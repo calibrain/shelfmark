@@ -744,12 +744,26 @@ def extract_segment_num(subject: str) -> tuple[int, int]:
     return 1, 1
 
 
+_ABOOK_SEARCH_PREFIX_RE = re.compile(
+    r"^abook\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\s*-\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
 def derive_queries(search_string: str) -> list[str]:
-    """Candidate literal queries for an unlock's searchString."""
+    """Candidate literal queries for an unlock's searchString.
+
+    Current unlock strings are often just a token, but older posts use an
+    ``abook.<domain> - <payload>`` announcement form (for example
+    ``abook.ws - TOKEN``); Usenet subjects may wrap the payload in quotes or
+    append an archive extension. Try the exact string first, then the payload
+    without the abook domain prefix and surrounding quotes.
+    """
     value = (search_string or "").strip()
     candidates = [value] if value else []
-    if value.lower().startswith("abook.link - "):
-        tail = value.rsplit(" - ", 1)[-1].strip()
+    match = _ABOOK_SEARCH_PREFIX_RE.match(value)
+    if match:
+        tail = match.group(1).strip().strip("\"'").strip()
         if tail and len(tail) >= 6 and tail not in candidates:
             candidates.append(tail)
     return candidates

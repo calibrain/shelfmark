@@ -77,6 +77,24 @@ class TestDeriveQueries:
             "abc123xyz456",
         ]
 
+    def test_legacy_abook_domain_prefix_yields_tail(self):
+        assert nntp.derive_queries("abook.ws - release-token(2016)") == [
+            "abook.ws - release-token(2016)",
+            "release-token(2016)",
+        ]
+
+    def test_any_abook_domain_prefix_and_quotes_yield_tail(self):
+        assert nntp.derive_queries('ABOOK.EXAMPLE - "Release Name (2016).part01.rar"') == [
+            'ABOOK.EXAMPLE - "Release Name (2016).part01.rar"',
+            "Release Name (2016).part01.rar",
+        ]
+
+    def test_legacy_prefix_keeps_dashes_inside_payload(self):
+        assert nntp.derive_queries("abook.ws - Author - Title (2016)") == [
+            "abook.ws - Author - Title (2016)",
+            "Author - Title (2016)",
+        ]
+
     def test_plain_search_string(self):
         assert nntp.derive_queries("  plainstring99 ") == ["plainstring99"]
 
@@ -1127,6 +1145,35 @@ class TestFindRelease:
         )
         assert results.files == [fallback_entry]
         assert calls == ["abook.link - token123", "abook.link - token123", "token123"]
+
+    def test_legacy_prefixed_fallback_query_finds_release(self, monkeypatch):
+        calls = []
+        closed = []
+        fallback_entry = {
+            "expected_parts": 1,
+            "segments": [{"part": 1, "bytes": 1, "msg_id": "legacy@news"}],
+        }
+
+        def fake_scan(_conn, group, start_dt, end_dt, query, **_kwargs):
+            calls.append(query)
+            if query == "legacy-token123":
+                return nntp.HeaderScanResult(complete=[fallback_entry], incomplete=0)
+            return nntp.HeaderScanResult(complete=[], incomplete=0)
+
+        self._patch_conn(monkeypatch, closed)
+        monkeypatch.setattr(nntp, "scan_headers", fake_scan)
+        results = nntp.find_release(
+            host="news.example",
+            created_at=datetime(2025, 12, 16, 12, 0, tzinfo=UTC),
+            search_string="abook.ws - legacy-token123",
+        )
+        assert results.files == [fallback_entry]
+        assert results.incomplete == 0
+        assert calls == [
+            "abook.ws - legacy-token123",
+            "abook.ws - legacy-token123",
+            "legacy-token123",
+        ]
 
     def test_later_window_failure_returns_saved_complete_files(self, monkeypatch):
         calls = []
