@@ -61,3 +61,25 @@ export const preloadCovers = async (
   const unique = [...new Set(urls.filter((url): url is string => Boolean(url)))];
   await Promise.all(unique.map((url) => preloadCover(url, timeoutMs)));
 };
+
+const DETAILS_SIMILAR_COVER_BATCH = 4;
+const DETAILS_COVER_PRELOAD_BUDGET_MS = 700;
+const DETAILS_COVER_BACKGROUND_TIMEOUT_MS = 1500;
+
+/** Preload the main cover and visible Similar Books covers before opening Info. */
+export const preloadDetailsCovers = async (
+  coverUrl?: string,
+  similarCoverUrls: Array<string | undefined> = [],
+): Promise<void> => {
+  const similar = similarCoverUrls.filter((url): url is string => Boolean(url));
+  await Promise.all([
+    preloadCover(coverUrl, DETAILS_COVER_PRELOAD_BUDGET_MS),
+    preloadCovers(similar.slice(0, DETAILS_SIMILAR_COVER_BATCH), DETAILS_COVER_PRELOAD_BUDGET_MS),
+  ]);
+  if (similar.length > DETAILS_SIMILAR_COVER_BATCH) {
+    void preloadCovers(
+      similar.slice(DETAILS_SIMILAR_COVER_BATCH),
+      DETAILS_COVER_BACKGROUND_TIMEOUT_MS,
+    );
+  }
+};

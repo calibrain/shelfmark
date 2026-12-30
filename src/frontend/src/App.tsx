@@ -92,7 +92,7 @@ import { emitBookTargetChange } from './utils/bookTargetEvents';
 import { bookSupportsTargets } from './utils/bookTargetLoader';
 import { mergeMetadataBookFields } from './utils/bookTransformers';
 import { buildSearchQuery } from './utils/buildSearchQuery';
-import { isCoverLoaded, preloadCover } from './utils/coverCache';
+import { isCoverLoaded, preloadCover, preloadDetailsCovers } from './utils/coverCache';
 import { wasDownloadQueuedAfterResponseError } from './utils/downloadRecovery';
 import { getDynamicOptionGroup } from './utils/dynamicFieldOptions';
 import { retryRequestId } from './utils/failedDownloadButton';
@@ -291,6 +291,12 @@ const AdminSettingsWarmupMount = () => {
 };
 
 const EMPTY_SEARCH_FIELDS: MetadataSearchField[] = [];
+
+const preloadBookDetailsCovers = (book: Book) =>
+  preloadDetailsCovers(
+    book.preview,
+    (book.similar_books ?? []).map((similar) => similar.cover_url),
+  );
 
 /** The application shell: search, results, the release modal, activity and settings. */
 function App() {
@@ -1229,10 +1235,15 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
-        setSelectedBook({
+        const mergedBook = {
           ...metadataBook,
           ...mergeMetadataBookFields(metadataBook, fullBook),
-        });
+        };
+        await preloadBookDetailsCovers(mergedBook);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        setSelectedBook(mergedBook);
       } catch (error) {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
@@ -1276,7 +1287,7 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
-        await preloadCover(similarBook.preview);
+        await preloadBookDetailsCovers(similarBook);
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
@@ -1349,7 +1360,7 @@ function App() {
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
-        await preloadCover(fullBook.preview);
+        await preloadBookDetailsCovers(fullBook);
         if (requestSeq !== similarBookRequestSeqRef.current) {
           return;
         }
@@ -2019,10 +2030,12 @@ function App() {
           contentType: normalizedContentType,
         });
         const fullBook = await getMetadataBookInfo(book.provider, book.provider_id);
-        setReleaseBook({
+        const mergedBook = {
           ...book,
           ...mergeMetadataBookFields(book, fullBook),
-        });
+        };
+        void preloadBookDetailsCovers(mergedBook);
+        setReleaseBook(mergedBook);
       } catch (error) {
         console.error('Failed to load book description, using search data:', error);
         policyTrace('universal.get:open_release_modal_fallback', {
@@ -3560,10 +3573,15 @@ function App() {
               onShowToast={showToast}
               onOpenDetails={(book) => {
                 activityDetailsOriginRef.current = false;
-                similarBookRequestSeqRef.current += 1;
+                const requestSeq = similarBookRequestSeqRef.current + 1;
+                similarBookRequestSeqRef.current = requestSeq;
                 setDetailsStack([]);
                 setDetailsDirection(null);
-                setSelectedBook(book);
+                void preloadBookDetailsCovers(book).then(() => {
+                  if (requestSeq === similarBookRequestSeqRef.current) {
+                    setSelectedBook(book);
+                  }
+                });
               }}
               suppressEscape={Boolean(pendingRequestPayload) || Boolean(selectedBook)}
               combinedMode={
