@@ -1860,6 +1860,30 @@ class TestUnbracketedFormatWords:
                 "The Valley",
                 "Ann Author - One Summer Day The Valley 2 (epub)",
             ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 1 Book 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 1 Book II (epub)",
+            ),
+            (
+                "Last Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - Last Summer Day The Valley 1 Book 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day 1 (epub)",
+            ),
         ],
     )
     def test_another_work_behind_the_format_words_is_still_rejected(
