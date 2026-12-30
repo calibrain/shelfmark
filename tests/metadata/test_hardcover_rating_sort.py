@@ -1,3 +1,5 @@
+import pytest
+
 from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions, SortOrder
 from shelfmark.metadata_providers.hardcover import HardcoverProvider, _weighted_rating_score
 
@@ -78,11 +80,128 @@ def test_weighted_rating_pages_are_stable_and_distinct(monkeypatch):
 
     first_ids = {book.provider_id for book in first.books}
     second_ids = {book.provider_id for book in second.books}
-    assert len(first_ids) == 25
-    assert len(second_ids) == 25
+    assert first_ids == {str(book_id) for book_id in range(26, 51)}
+    assert second_ids == {str(book_id) for book_id in range(1, 26)}
+    assert len(first.books) == 25
+    assert len(second.books) == 25
     assert first_ids.isdisjoint(second_ids)
     assert len(first_ids | second_ids) == 50
     assert first.total_found == 50
     assert first.has_more is True
     assert second.total_found == 50
     assert second.has_more is False
+
+
+def test_weighted_rating_pagination_reaches_books_beyond_the_initial_pool(monkeypatch):
+    provider = HardcoverProvider(api_key="test-token")
+    monkeypatch.setattr(
+        "shelfmark.metadata_providers.hardcover.app_config.get",
+        lambda key, default=None: default,
+    )
+
+    def make_hits(ids: range) -> list[dict[str, object]]:
+        return [
+            {
+                "document": {
+                    "id": book_id,
+                    "title": f"Book {book_id}",
+                    "rating": 4.5,
+                    "ratings_count": 100,
+                }
+            }
+            for book_id in ids
+        ]
+
+    def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object]:
+        page = int(str(variables["page"]))
+        start = (page - 1) * 25 + 1
+        return {"search": {"results": {"hits": make_hits(range(start, start + 25)), "found": 125}}}
+
+    monkeypatch.setattr(provider, "_execute_search_query", fake_execute)
+    monkeypatch.setattr(
+        provider,
+        "_parse_search_result",
+        lambda item, matched_title=None: BookMetadata(
+            provider="hardcover",
+            provider_id=str(item["id"]),
+            title=str(item["title"]),
+            authors=["Author"],
+        ),
+    )
+
+    first = provider.search_paginated(
+        MetadataSearchOptions(query="dune", page=1, limit=25, sort=SortOrder.RATING)
+    )
+    fourth = provider.search_paginated(
+        MetadataSearchOptions(query="dune", page=4, limit=25, sort=SortOrder.RATING)
+    )
+    fifth = provider.search_paginated(
+        MetadataSearchOptions(query="dune", page=5, limit=25, sort=SortOrder.RATING)
+    )
+
+    assert len(first.books) == 25
+    assert len(fourth.books) == 25
+    assert len(fifth.books) == 25
+    assert {book.provider_id for book in fifth.books} == {
+        str(book_id) for book_id in range(101, 126)
+    }
+    assert {book.provider_id for book in fourth.books}.isdisjoint(
+        {book.provider_id for book in fifth.books}
+    )
+    assert fourth.total_found == 125
+    assert fourth.has_more is True
+    assert fifth.total_found == 125
+    assert fifth.has_more is False
+
+
+def test_weighted_rating_pool_failure_is_retryable_and_not_cached(monkeypatch):
+    provider = HardcoverProvider(api_key="test-token")
+    monkeypatch.setattr(
+        "shelfmark.metadata_providers.hardcover.app_config.get",
+        lambda key, default=None: default,
+    )
+    should_fail = True
+
+    def make_hits(ids: range) -> list[dict[str, object]]:
+        return [
+            {
+                "document": {
+                    "id": book_id,
+                    "title": f"Book {book_id}",
+                    "rating": 4.5,
+                    "ratings_count": 100,
+                }
+            }
+            for book_id in ids
+        ]
+
+    def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object] | None:
+        nonlocal should_fail
+        page = int(str(variables["page"]))
+        if should_fail and variables["sort"] == "users_count:desc" and page == 2:
+            return None
+        start = (page - 1) * 25 + 1
+        return {"search": {"results": {"hits": make_hits(range(start, start + 25)), "found": 50}}}
+
+    monkeypatch.setattr(provider, "_execute_search_query", fake_execute)
+    monkeypatch.setattr(
+        provider,
+        "_parse_search_result",
+        lambda item, matched_title=None: BookMetadata(
+            provider="hardcover",
+            provider_id=str(item["id"]),
+            title=str(item["title"]),
+            authors=["Author"],
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="popularity pool page 2 fetch failed"):
+        provider.search_paginated(
+            MetadataSearchOptions(query="dune", page=1, limit=25, sort=SortOrder.RATING)
+        )
+
+    should_fail = False
+    recovered = provider.search_paginated(
+        MetadataSearchOptions(query="dune", page=1, limit=25, sort=SortOrder.RATING)
+    )
+    assert len(recovered.books) == 25

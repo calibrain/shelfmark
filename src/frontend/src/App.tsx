@@ -3281,7 +3281,7 @@ function App() {
       const seriesTarget = seriesBrowseTarget;
       const seriesFieldKey = seriesTarget?.field?.key;
       const seriesSort = seriesBrowseCapability?.sort;
-      if (!seriesTarget || !seriesFieldKey || !seriesSort || infoSearchPending) {
+      if (!seriesTarget || !seriesFieldKey || !seriesSort || infoSearchPending || isSearching) {
         return;
       }
 
@@ -3337,6 +3337,7 @@ function App() {
       effectiveSearchMode,
       captureInfoSearchReturn,
       infoSearchPending,
+      isSearching,
       runSearchWithPolicyRefresh,
       selectedBook,
       seriesBrowseCapability?.sort,
@@ -3360,7 +3361,7 @@ function App() {
       const fallbackTarget =
         queryTargets.find((target) => target.key === 'general') ?? queryTargets[0];
       const searchTarget = authorTarget ?? fallbackTarget;
-      if (!searchTarget || infoSearchPending) {
+      if (!searchTarget || infoSearchPending || isSearching) {
         return;
       }
 
@@ -3446,6 +3447,7 @@ function App() {
       effectiveSearchMode,
       captureInfoSearchReturn,
       infoSearchPending,
+      isSearching,
       queryTargets,
       resetSeriesBrowse,
       runSearchWithPolicyRefresh,

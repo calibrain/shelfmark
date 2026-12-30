@@ -823,7 +823,11 @@ export const ActivitySidebar = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
+    if (
+      element?.closest(
+        '[data-no-swipe], [data-focus-scope="floating"], input, textarea, select, [contenteditable="true"]',
+      )
+    ) {
       return;
     }
     closeSwipeStartedInHeaderRef.current = Boolean(element?.closest('[data-activity-header]'));

@@ -41,10 +41,40 @@ const AutoGrowTitleTextarea = ({
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || element.value !== value) {
-      return;
+      return undefined;
     }
-    element.style.height = 'auto';
-    element.style.height = `${element.scrollHeight}px`;
+    const resizeToContent = () => {
+      element.style.height = 'auto';
+      element.style.height = `${element.scrollHeight}px`;
+    };
+    resizeToContent();
+    let lastWidth = element.getBoundingClientRect().width;
+    if (typeof ResizeObserver === 'undefined') {
+      const handleWindowResize = () => {
+        const nextWidth = element.getBoundingClientRect().width;
+        if (Math.abs(nextWidth - lastWidth) < 0.5) {
+          return;
+        }
+        lastWidth = nextWidth;
+        resizeToContent();
+      };
+      window.addEventListener('resize', handleWindowResize);
+      return () => window.removeEventListener('resize', handleWindowResize);
+    }
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) {
+        return;
+      }
+      const nextWidth = entry.contentRect.width;
+      if (Math.abs(nextWidth - lastWidth) < 0.5) {
+        return;
+      }
+      lastWidth = nextWidth;
+      resizeToContent();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, [value]);
 
   return (

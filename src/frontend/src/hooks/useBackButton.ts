@@ -83,7 +83,7 @@ export function recordOverlayBackUrl(url: string): void {
 }
 
 const pushSentinel = (): void => {
-  if (sentinelActive || typeof window === 'undefined') {
+  if (sentinelActive || typeof window === 'undefined' || pendingDrops > 0) {
     return;
   }
   const current: unknown = window.history.state;
@@ -175,6 +175,9 @@ const handlePopState = (): void => {
       if (pendingDropResetTimer !== null) {
         window.clearTimeout(pendingDropResetTimer);
         pendingDropResetTimer = null;
+      }
+      if (entries.length > 0) {
+        pushSentinel();
       }
     }
     return;

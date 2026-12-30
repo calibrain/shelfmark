@@ -2989,58 +2989,81 @@ class HardcoverProvider(MetadataProvider):
             hits, found_count = _extract_typesense_hits(result)
             page_hits = list(hits)
             page_size = max(1, len(page_hits))
+            if options.sort == SortOrder.RATING and not page_hits:
+                if options.page > 1:
+                    return SearchResult(
+                        books=[], page=options.page, total_found=found_count, has_more=False
+                    )
+                if found_count > 0:
+                    raise RuntimeError(
+                        "Hardcover rating search returned no hits for a non-empty result set"
+                    )
             if options.sort == SortOrder.RATING and page_hits:
-                # Build one fixed, deduplicated pool from both sort orders so each
-                # page is a slice of the same ranked list rather than a fresh merge.
+                # Build deterministic bounded blocks from both sort orders. Each block is
+                # fetched completely (or the request fails uncached) and excludes books
+                # already seen in earlier blocks, so pages stay disjoint and deep pages
+                # remain reachable without an unbounded pool.
                 first_page_hits = page_hits if options.page == 1 else []
                 if not first_page_hits:
                     first_page_result = self._execute_search_query(
                         graphql_query, {**variables, "page": 1}
                     )
-                    if first_page_result:
-                        first_page_hits, first_page_found = _extract_typesense_hits(
-                            first_page_result
-                        )
-                        if first_page_found:
-                            found_count = first_page_found
-                if first_page_hits:
-                    page_size = len(first_page_hits)
-                    pool_pages = min(
-                        HARDCOVER_RATING_POOL_PAGES,
-                        max(1, math.ceil(found_count / page_size)),
+                    if not first_page_result:
+                        raise RuntimeError("Hardcover rating pool page 1 fetch failed")
+                    first_page_hits, first_page_found = _extract_typesense_hits(first_page_result)
+                    if first_page_found:
+                        found_count = first_page_found
+                    if not first_page_hits:
+                        raise RuntimeError("Hardcover rating pool page 1 returned no hits")
+                page_size = len(first_page_hits)
+                total_pages = max(1, math.ceil(found_count / page_size))
+                needed_pages = options.page * page_size
+                seen_book_ids: set[int] = set()
+                combined_hits: list[Any] = []
+                block_index = 0
+                while len(combined_hits) < needed_pages:
+                    start_page = block_index * HARDCOVER_RATING_POOL_PAGES + 1
+                    if start_page > total_pages:
+                        break
+                    end_page = min(
+                        total_pages,
+                        (block_index + 1) * HARDCOVER_RATING_POOL_PAGES,
                     )
-                    rating_pages: dict[int, list[dict[str, Any]]] = {
-                        1: first_page_hits,
-                    }
-                    if options.page <= pool_pages:
-                        rating_pages[options.page] = page_hits
-                    for page_number in range(2, pool_pages + 1):
-                        if page_number in rating_pages:
-                            continue
-                        page_result = self._execute_search_query(
-                            graphql_query, {**variables, "page": page_number}
-                        )
-                        if page_result:
-                            number_hits, _ = _extract_typesense_hits(page_result)
-                            rating_pages[page_number] = number_hits
+                    block_pages: list[list[Any]] = []
+                    for page_number in range(start_page, end_page + 1):
+                        if page_number == options.page:
+                            page_number_hits = page_hits
+                        elif page_number == 1:
+                            page_number_hits = first_page_hits
+                        else:
+                            page_result = self._execute_search_query(
+                                graphql_query, {**variables, "page": page_number}
+                            )
+                            if not page_result:
+                                raise RuntimeError(
+                                    f"Hardcover rating pool page {page_number} fetch failed"
+                                )
+                            page_number_hits, _ = _extract_typesense_hits(page_result)
+                        block_pages.append(page_number_hits)
                     popularity_variables = {
                         **variables,
                         "sort": SORT_MAPPING[SortOrder.POPULARITY],
                     }
-                    popularity_pages: dict[int, list[dict[str, Any]]] = {}
-                    for page_number in range(1, pool_pages + 1):
+                    popularity_block_pages: list[list[Any]] = []
+                    for page_number in range(start_page, end_page + 1):
                         popularity_result = self._execute_search_query(
                             graphql_query, {**popularity_variables, "page": page_number}
                         )
-                        if popularity_result:
-                            popularity_hits, _ = _extract_typesense_hits(popularity_result)
-                            popularity_pages[page_number] = popularity_hits
-                    seen_book_ids: set[int] = set()
-                    combined_hits: list[Any] = []
-                    for page_number in range(1, pool_pages + 1):
-                        page_items = list(rating_pages.get(page_number, []))
-                        page_items.extend(popularity_pages.get(page_number, []))
-                        for hit in page_items:
+                        if not popularity_result:
+                            raise RuntimeError(
+                                f"Hardcover popularity pool page {page_number} fetch failed"
+                            )
+                        popularity_hits, _ = _extract_typesense_hits(popularity_result)
+                        popularity_block_pages.append(popularity_hits)
+                    for rating_hits, popularity_hits in zip(
+                        block_pages, popularity_block_pages, strict=True
+                    ):
+                        for hit in [*rating_hits, *popularity_hits]:
                             item = _unwrap_hit_document(hit)
                             if item is None:
                                 continue
@@ -3050,8 +3073,13 @@ class HardcoverProvider(MetadataProvider):
                                     continue
                                 seen_book_ids.add(book_id)
                             combined_hits.append(hit)
-                    if combined_hits:
-                        hits = combined_hits
+                    if end_page >= total_pages:
+                        break
+                    block_index += 1
+                if combined_hits:
+                    hits = combined_hits
+                else:
+                    raise RuntimeError("Hardcover rating pool returned no hits")
             primary_hit_count = page_size if options.sort == SortOrder.RATING else len(hits)
 
             # Parse hits, filtering compilations and unreleased books if enabled
@@ -3077,7 +3105,6 @@ class HardcoverProvider(MetadataProvider):
                         continue
                 candidates.append((item, _matched_alternative_title(hit, item)))
 
-            rating_pool_total = len(candidates) if options.sort == SortOrder.RATING else 0
             if options.sort == SortOrder.RATING and candidates:
                 candidates.sort(
                     key=lambda pair: (
@@ -3121,10 +3148,8 @@ class HardcoverProvider(MetadataProvider):
             # Calculate if there are more results
             if options.sort == SortOrder.RATING:
                 page_start = (options.page - 1) * primary_hit_count
-                has_more = page_start + len(candidates) < rating_pool_total
-                total_found = (
-                    min(found_count, rating_pool_total) if found_count else rating_pool_total
-                )
+                has_more = page_start + len(candidates) < found_count
+                total_found = found_count
             else:
                 results_so_far = (options.page - 1) * HARDCOVER_PAGE_SIZE + primary_hit_count
                 has_more = results_so_far < found_count
