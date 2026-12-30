@@ -250,11 +250,15 @@ def _is_series_label(seg_tokens: list[str], title_tokens: set[str], series: set[
     so it must not vouch for the release. A segment that is the title itself ("Dune" in
     the Dune series) is not a label.
     """
-    words = {
-        tok
-        for tok in seg_tokens
-        if tok.isalpha() and tok not in STOPWORDS and tok not in PACKAGING_MARKERS
-    }
+    series_forms = {form for tok in series for form in token_forms(tok)}
+    words = set()
+    for tok in seg_tokens:
+        if not tok.isalpha() or tok in STOPWORDS:
+            continue
+        forms = token_forms(tok)
+        if forms & PACKAGING_MARKERS and not (forms & series_forms):
+            continue
+        words.add(tok)
     if not words:
         return False
     exact_series = words <= series and not words <= title_tokens

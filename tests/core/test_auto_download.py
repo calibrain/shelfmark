@@ -2289,6 +2289,16 @@ class TestNumberedVolumes:
         assert not _matches(book, "The Watcher The Watchers Book 2 - Some Author [m4b]")
         assert _matches(book, "The Watchers - Some Author [m4b]")
 
+    def test_plural_packaging_word_does_not_turn_series_label_into_title(self):
+        book = _book(title="Cross", authors=["James Patterson"], series_name="Alex Cross")
+
+        assert not _matches(book, "Alex Cross Reissues - Cross Justice - James Patterson [m4b]")
+
+    def test_packaging_word_that_is_part_of_the_series_name_is_kept(self):
+        book = _book(title="Magic", authors=["Some Author"], series_name="Magic Reissues")
+
+        assert not _matches(book, "Magic Reissues - Magic Dark - Some Author [m4b]")
+
 
 class TestAuthorLookup:
     """An AudiobookBay listing title without " - Author" names nobody; the detail page
