@@ -324,6 +324,31 @@ class TestProwlarrIndexerSeedSettings:
 
 
 class TestProwlarrLocalizedQueries:
+    def test_only_usenet_indexers_omit_apostrophes_from_titles(self, monkeypatch):
+        from shelfmark.core.search_plan import build_release_search_plan
+        from shelfmark.release_sources.prowlarr import source as prowlarr_source
+
+        monkeypatch.setattr(prowlarr_source.config, "get", lambda key, default=None: default)
+        client = FakeTorznabClient()
+        indexer = client.get_enabled_indexers_detailed()[0]
+        indexers = [
+            {**indexer, "protocol": "Usenet"},
+            {**indexer, "id": 2, "protocol": "torrent"},
+            {**indexer, "id": 3},
+        ]
+        monkeypatch.setattr(client, "get_enabled_indexers_detailed", lambda **_: indexers)
+        source = ProwlarrSource()
+        monkeypatch.setattr(source, "_get_client", lambda: client)
+        title = "O’Brien's Atlas"
+        book = BookMetadata(provider="test", provider_id="1", title=title, authors=[])
+
+        source.search(book, build_release_search_plan(book, languages=["en"]))
+        assert client.queries == ["OBriens Atlas", title, title]
+
+        client.queries.clear()
+        source.search(book, build_release_search_plan(book, languages=["en"], manual_query=title))
+        assert client.queries == [title, title, title]
+
     def test_manual_query_still_applies_content_type_categories(self, monkeypatch):
         import shelfmark.release_sources.prowlarr.source as prowlarr_source
 
