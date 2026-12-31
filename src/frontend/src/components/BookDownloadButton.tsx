@@ -92,7 +92,7 @@ export const BookDownloadButton = ({
   } else if (isInProgress) {
     primaryStateClasses =
       progressStyle && showProgressBar
-        ? `relative overflow-hidden ${progressStyle.bg} ${progressStyle.text} cursor-not-allowed disabled:opacity-100`
+        ? `relative overflow-hidden ${progressStyle.bg} ${progressStyle.text} cursor-not-allowed`
         : 'bg-gray-500 text-white cursor-not-allowed opacity-75';
   }
 
