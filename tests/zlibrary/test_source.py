@@ -129,6 +129,18 @@ def test_isbn_miss_falls_back_to_title_queries(config_values):
     assert len(releases) == 1
 
 
+@pytest.mark.parametrize(
+    ("value", "limit"), [(0.5, 1), (0, 1), (-3, 1), (40, 40), (500, 100), (True, 25), (None, 25)]
+)
+def test_result_limit_is_kept_within_the_allowed_range(config_values, value, limit):
+    config_values["ZLIB_SEARCH_MAX_RESULTS"] = value
+
+    with patch.object(zlibrary_source.ZLibraryClient, "search", return_value=[_BOOK]) as search:
+        zlibrary_source.ZLibrarySource().search(_book(), _plan())
+
+    assert search.call_args.kwargs["limit"] == limit
+
+
 def test_expanded_search_skips_the_isbn(config_values):
     calls = []
 
@@ -182,6 +194,12 @@ def test_disabled_or_audiobook_search_does_not_query(config_values, overrides, c
             ["https://z-lib.example", "https://zlib.example"],
         ),
         ("z-lib.example, https://zlib.example", ["https://z-lib.example", "https://zlib.example"]),
+        # The account is sent to these addresses, so never in clear text.
+        (
+            ["http://z-lib.example", "HTTP://zlib.example:8443/mirror/", "https://z-lib.example"],
+            ["https://z-lib.example", "https://zlib.example:8443/mirror"],
+        ),
+        (["/eapi", "https://"], []),
         # An unbalanced bracket is not a URL; the domains around it still count.
         (
             ["https://z-lib.example]", "z-lib.example", "https://[zlib.example", "z-lib.example/"],

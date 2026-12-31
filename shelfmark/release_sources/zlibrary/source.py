@@ -8,6 +8,7 @@ Z-Library catalogue directly; downloads resolve a link through the configured ac
 """
 
 from typing import TYPE_CHECKING, ClassVar
+from urllib.parse import urlsplit
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 _DEFAULT_MAX_RESULTS = 25
+_MAX_RESULTS_LIMIT = 100
 
 
 def _config_text(key: str) -> str:
@@ -47,6 +49,9 @@ def normalize_domains(value: object) -> list[str]:
     Only text entries count: anything else in the list (a null, a number) is dropped
     rather than turned into a URL such as ``https://None``. So is text that cannot be
     parsed as a URL, so one typo does not take the other domains down with it.
+
+    A domain typed with ``http://`` is used over https all the same: the password and the
+    session cookies are sent to it.
     """
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, list):
@@ -56,10 +61,13 @@ def normalize_domains(value: object) -> list[str]:
         if not isinstance(item, str):
             continue
         try:
-            domain = normalize_http_url(item, default_scheme="https")
+            parts = urlsplit(normalize_http_url(item, default_scheme="https"))
         except ValueError:  # e.g. an unbalanced IPv6 bracket
             continue
-        if domain and domain not in domains:
+        if not parts.hostname:
+            continue
+        domain = f"https://{parts.netloc}{parts.path}"
+        if domain not in domains:
             domains.append(domain)
     return domains
 
@@ -81,13 +89,15 @@ def build_client() -> ZLibraryClient:
     )
 
 
-def _coerce_positive_int(value: object, default: int) -> int:
-    """Return a positive integer config value or the provided default."""
-    if isinstance(value, bool):
-        return default
-    if isinstance(value, int | float) and value > 0:
-        return int(value)
-    return default
+def _max_results() -> int:
+    """The configured number of results, within the 1-100 the settings page allows.
+
+    The environment variable is not held to that range and may be a fraction.
+    """
+    value = config.get("ZLIB_SEARCH_MAX_RESULTS", _DEFAULT_MAX_RESULTS)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return _DEFAULT_MAX_RESULTS
+    return max(1, int(min(value, _MAX_RESULTS_LIMIT)))
 
 
 def _build_query_candidates(
@@ -163,9 +173,7 @@ class ZLibrarySource(ReleaseSource):
         if not queries:
             return []
 
-        max_results = _coerce_positive_int(
-            config.get("ZLIB_SEARCH_MAX_RESULTS", _DEFAULT_MAX_RESULTS), _DEFAULT_MAX_RESULTS
-        )
+        max_results = _max_results()
         extensions = list(get_supported_formats())
         client = build_client()
 

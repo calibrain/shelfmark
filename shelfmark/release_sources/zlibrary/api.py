@@ -50,6 +50,8 @@ _SESSION_REJECTED_ERRORS = frozenset({"invalid credentials", "please login"})
 # is put into a request path.
 _BOOK_ID_RE = re.compile(r"^\d{1,20}$")
 _BOOK_HASH_RE = re.compile(r"^[0-9A-Za-z]{1,64}$")
+# Visible ASCII except the semicolon that ends a cookie.
+_COOKIE_VALUE_RE = re.compile(r"[!-:<-~]+")
 
 
 class ZLibraryError(Exception):
@@ -108,6 +110,19 @@ class _Session:
     user_key: str
 
     def cookie_header(self) -> str:
+        """The session as a Cookie header.
+
+        A value that cannot be in one, such as a key pasted with a line break, is refused
+        here: requests would refuse it too, but quotes the header in its error, and that
+        error is logged.
+        """
+        for value in (self.user_id, self.user_key):
+            if not _COOKIE_VALUE_RE.fullmatch(value):
+                msg = (
+                    "The Z-Library User ID or User Key contains a space, a line break or "
+                    "another character that does not belong there; copy it again"
+                )
+                raise ZLibraryAuthError(msg)
         return f"remix_userid={self.user_id}; remix_userkey={self.user_key}"
 
 

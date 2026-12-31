@@ -341,6 +341,34 @@ def test_malformed_href_and_digit_lookalikes_do_not_break_parsing(calls):
     assert (book.year, book.info_url) == (None, None)
 
 
+@pytest.mark.parametrize(
+    ("name", "code"), [("Brazilian", "pt"), ("Moldavian", "ro"), ("Malaysian", "ms")]
+)
+def test_language_names_only_z_library_uses_are_resolved(calls, name, code):
+    _, routes = calls
+    row = {"id": 1, "hash": "ab", "title": "Example Book", "language": name}
+    routes["handler"] = lambda method, url, kwargs: _response({"success": 1, "books": [row]})
+
+    (book,) = ZLibraryClient(DOMAINS[1:]).search("example")
+
+    assert book.language == code
+
+
+@pytest.mark.parametrize(
+    ("user_id", "user_key"),
+    [("7", "SECRET\nKEY"), ("7", "SECRET KEY"), ("7", "SECRET; a=b"), ("7\r\nX: 1", "SECRET")],
+)
+def test_session_that_is_no_cookie_is_refused_without_quoting_it(calls, user_id, user_key):
+    """requests quotes a header it refuses, and its errors are logged."""
+    recorded, _ = calls
+
+    with pytest.raises(ZLibraryAuthError, match="copy it again") as error:
+        ZLibraryClient(DOMAINS, session_user_id=user_id, session_key=user_key).profile()
+
+    assert "SECRET" not in str(error.value)
+    assert recorded == []
+
+
 def test_malformed_download_link_is_an_error(calls):
     _, routes = calls
     routes["handler"] = lambda method, url, kwargs: _response(
