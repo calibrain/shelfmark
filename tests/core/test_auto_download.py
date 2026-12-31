@@ -1973,6 +1973,78 @@ class TestUnbracketedFormatWords:
 
         assert self._ebook_matches(book, release_title)
 
+    @pytest.mark.parametrize(
+        ("book_fields", "release_title"),
+        [
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later [epub]",
+            ),
+        ],
+    )
+    def test_numbers_inside_author_and_full_title_metadata_still_match(
+        self, book_fields, release_title
+    ):
+        assert self._ebook_matches(_book(**book_fields), release_title)
+
+    @pytest.mark.parametrize(
+        ("book_fields", "release_title"),
+        [
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III Book 2 [epub]",
+            ),
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III Book 3 [epub]",
+            ),
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III 3 [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later Book 2 [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later Book 20 [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later 20 [epub]",
+            ),
+        ],
+    )
+    def test_numbers_after_author_and_full_title_metadata_still_name_a_sequel(
+        self, book_fields, release_title
+    ):
+        assert not self._ebook_matches(_book(**book_fields), release_title)
+
     def test_a_hyphenated_sequel_keeps_its_last_word(self):
         book = _book(title="Dune", authors=["Frank Herbert"])
 

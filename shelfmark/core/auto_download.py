@@ -267,13 +267,13 @@ def _is_series_label(
     return bool(words) and words <= series and not words <= title_tokens
 
 
-def _series_name_positions(seg_tokens: list[str], series: list[str]) -> set[int]:
-    """Positions where the series name is written in the segment, stopwords aside.
+def _name_positions(seg_tokens: list[str], name: list[str]) -> set[int]:
+    """Positions where a metadata name is written in the segment, stopwords aside.
 
-    Only a number inside that span is the series name's own ("The Two Valleys"); the
+    Only a number inside that span is the name's own ("The Two Valleys"); the
     same digit anywhere else ("The Two Valleys 1 Book 2") is a volume number.
     """
-    wanted = [tok for tok in series if tok not in STOPWORDS]
+    wanted = [tok for tok in name if tok not in STOPWORDS]
     positions: set[int] = set()
     if not wanted:
         return positions
@@ -292,14 +292,19 @@ def _series_name_positions(seg_tokens: list[str], series: list[str]) -> set[int]
 
 
 def _carries_sequel_number(
-    seg_tokens: list[str], title: str, context: set[str], series: list[str], noise: set[str]
+    seg_tokens: list[str],
+    title: str,
+    context: set[str],
+    series: list[str],
+    metadata_names: list[list[str]],
+    noise: set[str],
 ) -> bool:
     """True when a bare number follows the title: "Mistborn 2", "Dune Chronicles Book 2".
 
     Series, author, packaging and format words between the title and the number are
-    skipped. A number is context only where the series name itself is written ("The
-    Two Valleys"); the same digit after the name is a volume number, not the series
-    word over again. 1 is the first book — under its series name, or after a title
+    skipped. A number is context only where an author, full title/subtitle or series
+    name itself is written; the same digit after the name is a volume number, not the
+    name over again. 1 is the first book — under its series name, or after a title
     that carries no number of its own — and anything of three digits or more is a year
     or a bitrate. None of these names a sequel by itself, so the scan reads past them
     and a later number ("The Valley 1 Book 2", "Dune 2015 EPUB 1 Book 2") still names
@@ -319,13 +324,16 @@ def _carries_sequel_number(
     if last is None:
         return False
     series_set = set(series)
-    in_series_name = _series_name_positions(seg_tokens, series)
+    in_series_name = _name_positions(seg_tokens, series)
+    in_metadata_name = {pos for name in metadata_names for pos in _name_positions(seg_tokens, name)}
     after_series = False
     for i in range(last + 1, len(seg_tokens)):
         tok = seg_tokens[i]
         if tok.isdigit():
             if i in in_series_name:
                 after_series = True
+            elif i in in_metadata_name:
+                after_series = False
             elif len(tok) >= 3:
                 # A year or a bitrate, not a volume number.
                 after_series = False
@@ -354,7 +362,12 @@ def _carries_sequel_number(
 
 
 def _segments_name_other_work(
-    text: str, title: str, context: set[str], series: list[str], noise: set[str]
+    text: str,
+    title: str,
+    context: set[str],
+    series: list[str],
+    metadata_names: list[list[str]],
+    noise: set[str],
 ) -> bool:
     """Apply the other-work rule to the parts of a release name that hold the title."""
     title_tokens = set(_tokens(title))
@@ -369,7 +382,7 @@ def _segments_name_other_work(
     # A title the separators split apart ("Star Wars: Thrawn") is judged whole.
     return all(
         bool(extra_work_tokens(set(_tokens(seg)), title, context) - noise)
-        or _carries_sequel_number(_tokens(seg), title, context, series, noise)
+        or _carries_sequel_number(_tokens(seg), title, context, series, metadata_names, noise)
         for seg in holding or [text]
     )
 
@@ -403,6 +416,12 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
             )
         )
     )
+    metadata_names = [_tokens(author) for author in book.authors or []]
+    metadata_names += [
+        _tokens(book.search_author),
+        _tokens(book.title),
+        _tokens(book.subtitle),
+    ]
     series = _tokens(book.series_name)
     title_toks = set(_tokens(title))
     # Known format names are noise even when the format is not enabled: eligibility is
@@ -433,10 +452,11 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
         if title_tokens_match(title, set(_tokens(part)), TITLE_MATCH_THRESHOLD)
     ]
     if len(holding_parts) > 1 and any(
-        _segments_name_other_work(part, title, context, series, noise) for part in holding_parts
+        _segments_name_other_work(part, title, context, series, metadata_names, noise)
+        for part in holding_parts
     ):
         return True
-    return _segments_name_other_work(text, title, context, series, noise)
+    return _segments_name_other_work(text, title, context, series, metadata_names, noise)
 
 
 def _seeders_ok(release: Release, min_seeders: int) -> bool:
