@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from shelfmark.download.network import get_session as _shared_session
+from shelfmark.download.network import get_browser_session as _shared_session
 from shelfmark.release_sources.zlibrary.api import (
     ZLibraryAuthError,
     ZLibraryClient,
@@ -150,6 +150,17 @@ def test_unusable_domain_falls_through_and_the_next_is_remembered(calls, unusabl
 
     hosts = [call["url"].split("/eapi")[0] for call in recorded]
     assert hosts == ["https://walled.example", "https://z-lib.example", "https://z-lib.example"]
+
+
+def test_requests_carry_the_headers_the_anti_bot_wall_asks_for(calls):
+    """DiamWall answers 513 when any of the three is missing."""
+    recorded, routes = calls
+    routes["handler"] = lambda method, url, kwargs: _response({"success": 1, "books": []})
+
+    ZLibraryClient(DOMAINS[1:]).search("example")
+
+    headers = recorded[0]["headers"]
+    assert {"Sec-Fetch-Dest", "Sec-Fetch-Mode", "Sec-Fetch-Site"} <= headers.keys()
 
 
 def test_every_domain_failing_names_each_problem(calls):

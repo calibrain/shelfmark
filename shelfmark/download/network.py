@@ -7,6 +7,7 @@ import http.cookiejar
 import ipaddress
 import os
 import socket
+import ssl
 import threading
 import time
 import urllib.parse
@@ -32,6 +33,7 @@ from urllib3.exceptions import (
     NewConnectionError,
 )
 from urllib3.util.connection import allowed_gai_family
+from urllib3.util.ssl_ import create_urllib3_context
 
 from shelfmark.config import env
 from shelfmark.core.config import config as app_config
@@ -478,6 +480,53 @@ def get_session() -> NetworkSession:
         session.cookies.set_policy(_NoCookies())
         _shared_session = session
     return _shared_session
+
+
+# The TLS 1.2 ciphers browsers put first. The list Python's ssl offers by default is how an
+# anti-bot wall such as DiamWall, in front of several Z-Library domains, tells a script.
+_BROWSER_CIPHERS = "ECDHE+AESGCM:ECDHE+CHACHA20"
+
+
+@functools.cache
+def _browser_tls_context(verify: bool | str) -> ssl.SSLContext:
+    """The TLS context that offers ``_BROWSER_CIPHERS``, one for each ``verify`` value.
+
+    urllib3 sets the verify mode and the CA bundle on the context it is given. With a shared
+    one, a request that checks no certificate could turn the check off for one that does.
+    """
+    return create_urllib3_context(
+        cert_reqs=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE, ciphers=_BROWSER_CIPHERS
+    )
+
+
+class _BrowserTLSAdapter(HTTPAdapter):
+    """Connect with ``_browser_tls_context()``, directly and through a proxy alike."""
+
+    def build_connection_pool_key_attributes(
+        self, request: Any, verify: Any, cert: Any = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Add the TLS context to what selects the connection pool."""
+        host, tls = super().build_connection_pool_key_attributes(request, verify, cert)
+        tls["ssl_context"] = _browser_tls_context(verify)
+        return host, tls
+
+
+_shared_browser_session: NetworkSession | None = None
+
+
+def get_browser_session() -> NetworkSession:
+    """``get_session()`` for a site whose anti-bot wall refuses Python's TLS handshake.
+
+    The proxy, DNS and certificate rules are the same. Such a wall also looks at the headers,
+    so the caller sends the ones a browser would, ``Sec-Fetch-*`` included.
+    """
+    global _shared_browser_session
+    if _shared_browser_session is None:
+        session = NetworkSession()
+        session.cookies.set_policy(_NoCookies())
+        session.mount("https://", _BrowserTLSAdapter())
+        _shared_browser_session = session
+    return _shared_browser_session
 
 
 _ssl_warnings_suppressed = False

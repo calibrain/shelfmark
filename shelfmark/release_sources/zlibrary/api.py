@@ -6,11 +6,14 @@ domain). Every answer is an envelope ``{"success": 1, ...}`` or
 the ``remix_userid`` / ``remix_userkey`` pair that ``/eapi/user/login`` returns, or that a
 browser session already holds; it is sent as cookies and works on every domain.
 
-Domains come and go, and several answer non-browser clients with a DiamWall page (HTTP
-307 back to themselves, 513 or 517) instead of JSON. Each request therefore walks the
-configured domains in order, starting with the last one that answered, and skips any that
-does not reply with an eAPI envelope. Redirects are never followed: the session cookies
-must not travel to wherever a redirect points.
+Several domains are behind DiamWall, which answers a client it takes for a script with a
+page (HTTP 307 back to themselves, 513 or 517) instead of JSON. It goes by the TLS cipher
+list and the ``Sec-Fetch-*`` headers, so requests are sent with a browser's.
+
+Domains come and go. Each request therefore walks the configured domains in order,
+starting with the last one that answered, and skips any that does not reply with an eAPI
+envelope. Redirects are never followed: the session cookies must not travel to wherever a
+redirect points.
 
 All shelfmark-stateful behaviour (config, task naming) lives in source.py/handler.py.
 """
@@ -36,10 +39,14 @@ logger = setup_logger(__name__)
 DEFAULT_TIMEOUT = (5, 15)
 
 # The search endpoint answers 400 "Access denied" to a request without a client
-# ``source`` header, with or without an account; the mobile apps send one.
+# ``source`` header, with or without an account; the mobile apps send one. DiamWall refuses
+# a request that lacks any of the three ``Sec-Fetch-*`` headers.
 _EAPI_HEADERS = {
     "User-Agent": downloader.DOWNLOAD_HEADERS["User-Agent"],
     "Accept": "application/json",
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
     "source": "android",
 }
 
@@ -278,7 +285,7 @@ class ZLibraryClient:
         for domain in self._ordered_domains():
             host = urlsplit(domain).hostname or domain
             try:
-                response = network.get_session().request(
+                response = network.get_browser_session().request(
                     method,
                     f"{domain}{path}",
                     data=data,
