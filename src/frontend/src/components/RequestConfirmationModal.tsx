@@ -112,7 +112,7 @@ function RequestConfirmationModalSession({
     setIsClosing(true);
     window.setTimeout(() => {
       onClose();
-    }, 180);
+    }, 220);
   }, [isSubmitting, onClose]);
 
   useBodyScrollLock(Boolean(payload));
@@ -213,7 +213,7 @@ function RequestConfirmationModalSession({
     <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[220ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close request confirmation"

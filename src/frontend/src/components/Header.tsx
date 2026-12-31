@@ -162,7 +162,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     const actingAsListboxRef = useRef<HTMLDivElement | null>(null);
     let dropdownAnimationClass = '';
     if (isClosing) {
-      dropdownAnimationClass = 'animate-fade-out-up';
+      dropdownAnimationClass = 'dropdown-panel-exit';
     } else if (shouldAnimateIn) {
       dropdownAnimationClass = 'dropdown-panel-enter';
     }
@@ -228,7 +228,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       setTimeout(() => {
         setIsDropdownOpen(false);
         setIsClosing(false);
-      }, 180); // Match the animation duration
+      }, 220); // Match the animation duration
     };
 
     useDismiss(
@@ -279,7 +279,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
         setIsActingAsOpen(false);
         setIsDropdownOpen(true);
         // Reset animation flag after animation completes
-        setTimeout(() => setShouldAnimateIn(false), 200);
+        setTimeout(() => setShouldAnimateIn(false), 220);
       }
     };
 

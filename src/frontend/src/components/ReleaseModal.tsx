@@ -3021,7 +3021,7 @@ export const ReleaseModal = ({
     setTimeout(() => {
       onClose();
       setIsClosing(false);
-    }, 180);
+    }, 220);
   }, [isMobile, onClose]);
 
   useBodyScrollLock(Boolean(book));

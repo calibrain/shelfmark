@@ -65,6 +65,7 @@ export const SettingsModal = ({
         : null;
     if (surface && !prefersReducedMotion()) {
       surface.style.pointerEvents = 'none';
+      surface.style.animation = 'none';
       surface.style.willChange = 'transform';
       surface.style.transition = 'none';
       surface.getBoundingClientRect();
@@ -81,7 +82,7 @@ export const SettingsModal = ({
       onClose();
       setIsClosing(false);
       setSessionVersion((current) => current + 1);
-    }, 180);
+    }, 220);
   }, [isMobile, onClose]);
 
   const handleEscape = useCallback(() => {
@@ -497,6 +498,7 @@ const SettingsModalSession = ({
       return;
     }
     const root = event.currentTarget;
+    root.style.animation = 'none';
     root.style.transition = '';
     root.style.transform = '';
     root.style.willChange = '';
@@ -816,7 +818,7 @@ const SettingsModalSession = ({
         {tabSync}
         <div
           data-settings-surface
-          className={`fixed inset-0 z-50 flex touch-pan-y touch-pinch-zoom flex-col ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
+          className="settings-root-enter fixed inset-0 z-50 flex touch-pan-y touch-pinch-zoom flex-col"
           {...dialogFocus}
           style={{ background: 'var(--panel-bg)' }}
           role="dialog"
@@ -885,7 +887,7 @@ const SettingsModalSession = ({
       {tabSync}
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-[180ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[220ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         style={{ willChange: 'opacity', contain: 'strict' }}
         onClick={handleClose}
         tabIndex={-1}

@@ -943,7 +943,6 @@ export const DetailsModal = ({
       fadeOutModalOverlay(modalOverlayFor(surface));
       closeTimeoutRef.current = window.setTimeout(() => {
         closeTimeoutRef.current = null;
-        surface.style.animation = '';
         onClose();
       }, 240);
       return;
@@ -952,7 +951,7 @@ export const DetailsModal = ({
     setTimeout(() => {
       onClose();
       setIsClosing(false);
-    }, 180);
+    }, 220);
   }, [
     clearLayerSnapshots,
     completeBackWithLayer,
@@ -1027,7 +1026,7 @@ export const DetailsModal = ({
           if (!surface.isConnected) {
             return;
           }
-          surface.style.transition = 'transform 360ms cubic-bezier(0.32, 0.72, 0, 1)';
+          surface.style.transition = 'transform 340ms cubic-bezier(0.32, 0.72, 0, 1)';
           surface.style.transform = 'translate3d(0, 0, 0)';
           if (layerTimerRef.current !== null) {
             window.clearTimeout(layerTimerRef.current);
@@ -1066,7 +1065,7 @@ export const DetailsModal = ({
             surface.style.transform = '';
             surface.style.willChange = '';
             surface.style.pointerEvents = '';
-          }, 380);
+          }, 360);
         });
       });
       return;

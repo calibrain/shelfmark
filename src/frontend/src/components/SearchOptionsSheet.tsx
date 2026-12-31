@@ -102,7 +102,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
       el.style.overflow = 'hidden';
       // Reading layout after the inline height commits it before the transition starts.
       lastHeightRef.current = el.getBoundingClientRect().height;
-      el.style.transition = 'height 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.transition = 'height 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
       el.style.height = `${to}px`;
       heightAnimatingRef.current = true;
       if (heightTimerRef.current !== null) {
@@ -121,7 +121,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
           // ease to the natural height instead of snapping when inline styles are released.
           animateSheetHeight(el, to, natural, false);
         }
-      }, 300);
+      }, 280);
     };
 
     useLayoutEffect(() => {
@@ -208,7 +208,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
     useMountEffect(() => {
       const openTimer = window.setTimeout(() => {
         openAnimationDoneRef.current = true;
-      }, 350);
+      }, 280);
       return () => window.clearTimeout(openTimer);
     });
 
@@ -262,7 +262,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
       if (animate && !prefersReducedMotion()) {
         sheet.style.transition = 'none';
         sheet.getBoundingClientRect();
-        sheet.style.transition = 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
+        sheet.style.transition = 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
       } else {
         sheet.style.transition = '';
       }
@@ -283,10 +283,10 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
       sheet.getBoundingClientRect();
       sheet.style.transition = prefersReducedMotion()
         ? 'none'
-        : 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
+        : 'transform 240ms cubic-bezier(0.32, 0.72, 0, 1)';
       sheet.style.transform = 'translate3d(0, 100%, 0)';
       sheet.style.willChange = 'transform';
-      closeTimerRef.current = window.setTimeout(finishClose, 220);
+      closeTimerRef.current = window.setTimeout(finishClose, 240);
     };
 
     const handleSheetTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
@@ -529,7 +529,7 @@ export const SearchOptionsSheet = forwardRef<SearchOptionsSheetHandle, SearchOpt
           tabIndex={-1}
           onClick={() => requestClose()}
           className={`fixed inset-0 cursor-default bg-black/50 ${
-            isClosing || isSwipeClosing ? 'animate-fade-out' : 'animate-fade-in'
+            isClosing || isSwipeClosing ? 'sheet-backdrop-exit' : 'sheet-backdrop-enter'
           }`}
         />
         <div

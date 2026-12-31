@@ -569,7 +569,7 @@
   }
   to {
     opacity: 0;
-    transform: scale3d(0.98, 0.98, 1);
+    transform: scale3d(0.96, 0.96, 1);
   }
 }
 
@@ -610,6 +610,17 @@
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dropdown-panel-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
   }
 }
 
@@ -990,7 +1001,12 @@
   }
 
   .mobile-modal-enter {
-    animation: mobile-modal-enter 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+    animation: mobile-modal-enter 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+
+  .settings-root-enter {
+    animation: settings-detail-enter 0.24s cubic-bezier(0.32, 0.72, 0, 1);
     will-change: transform;
   }
 
@@ -1000,7 +1016,7 @@
   }
 
   .settings-modal-exit {
-    animation: settings-modal-exit 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+    animation: settings-modal-exit 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
@@ -1008,7 +1024,7 @@
   }
 
   .settings-detail-enter {
-    animation: settings-detail-enter 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+    animation: settings-detail-enter 0.24s cubic-bezier(0.32, 0.72, 0, 1);
     will-change: transform;
   }
 
@@ -1023,6 +1039,10 @@
 
   .dropdown-panel-enter {
     animation: dropdown-panel-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dropdown-panel-exit {
+    animation: dropdown-panel-exit 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
   }
 
   .animate-fade-in {
@@ -1044,11 +1064,19 @@
   }
 
   .animate-sheet-up {
-    animation: sheet-up 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+    animation: sheet-up 0.24s cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   .animate-sheet-down {
-    animation: sheet-down 0.22s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    animation: sheet-down 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  }
+
+  .sheet-backdrop-enter {
+    animation: fade-in 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .sheet-backdrop-exit {
+    animation: fade-out 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
   }
 
   /* Advanced disclosure (search sheet) and Settings group expander: animates the
@@ -1341,6 +1369,24 @@
     }
   }
 }
+/* Phone Activity drawer: dismissal (X, swipe-down, Back) is a downward slide, so open
+   from the bottom with the same 240ms Apple curve. Unlayered to beat Tailwind's
+   translate/transition utilities on the aside. */
+@media (max-width: 639px) {
+  .activity-drawer {
+    translate: none;
+    transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .activity-drawer[data-activity-drawer-open='false'] {
+    transform: translate3d(0, 100%, 0);
+  }
+
+  .activity-drawer[data-activity-drawer-open='true'] {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 /* Phone sheets: use the small viewport height where supported so iOS browser chrome never
    pushes a tall/full-height sheet above the visible area (utility order for the duplicated
    arbitrary values put the 100vh rule last, so vh silently won). Unlayered to beat utilities. */
@@ -1384,15 +1430,19 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up,
   .animate-sheet-down,
+  .sheet-backdrop-enter,
+  .sheet-backdrop-exit,
   .animate-fade-in,
   .animate-fade-out,
   .settings-modal-enter,
   .settings-modal-exit,
   .mobile-modal-enter,
+  .settings-root-enter,
   .settings-detail-enter,
   .settings-detail-exit,
   .settings-tab-enter,
-  .dropdown-panel-enter {
+  .dropdown-panel-enter,
+  .dropdown-panel-exit {
     animation: none;
   }
 
@@ -1406,6 +1456,10 @@
   .details-enter-right,
   .details-enter-left {
     animation: none;
+  }
+
+  .activity-drawer {
+    transition: none;
   }
 }
 
