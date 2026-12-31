@@ -1,4 +1,9 @@
-from shelfmark.metadata_providers import MetadataSearchOptions, SearchResult, SortOrder
+from shelfmark.metadata_providers import (
+    BookMetadata,
+    MetadataSearchOptions,
+    SearchResult,
+    SortOrder,
+)
 from shelfmark.metadata_providers.hardcover import HardcoverProvider, _simplify_author_for_search
 
 
@@ -233,3 +238,52 @@ class TestHardcoverAuthorSearch:
         )
 
         assert provider._resolve_author_search_value("Frank Herbert") == 42
+
+    def test_author_highest_rated_uses_weighted_score(self, monkeypatch):
+        provider = HardcoverProvider(api_key="test-token")
+        rows = [
+            {
+                "contribution": "Author",
+                "book": {
+                    "id": 1,
+                    "title": "Single Review",
+                    "rating": 5.0,
+                    "ratings_count": 1,
+                },
+            },
+            {
+                "contribution": "Author",
+                "book": {
+                    "id": 2,
+                    "title": "Well Reviewed",
+                    "rating": 4.5,
+                    "ratings_count": 1000,
+                },
+            },
+        ]
+        monkeypatch.setattr(
+            provider,
+            "_fetch_author_rating_block_cached",
+            lambda *args: (rows, len(rows)),
+        )
+        monkeypatch.setattr(
+            provider,
+            "_parse_book",
+            lambda data: BookMetadata(
+                provider="hardcover",
+                provider_id=str(data["id"]),
+                title=str(data["title"]),
+                authors=["Frank Herbert"],
+            ),
+        )
+
+        result = provider._fetch_author_books_by_id(
+            42,
+            1,
+            10,
+            exclude_compilations=False,
+            exclude_unreleased=False,
+            sort=SortOrder.RATING,
+        )
+
+        assert [book.title for book in result.books] == ["Well Reviewed", "Single Review"]

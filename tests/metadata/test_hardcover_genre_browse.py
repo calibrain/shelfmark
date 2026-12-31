@@ -1,6 +1,6 @@
 import pytest
 
-from shelfmark.metadata_providers import MetadataSearchOptions, SortOrder
+from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions, SortOrder
 from shelfmark.metadata_providers.hardcover import (
     HARDCOVER_GENRE_BROWSE,
     HardcoverProvider,
@@ -193,3 +193,36 @@ def test_genre_query_failure_propagates_and_is_not_cached(monkeypatch):
     )
     assert result.books == []
     assert calls == 2
+
+
+def test_genre_highest_rated_uses_weighted_score(monkeypatch):
+    provider = HardcoverProvider(api_key="test-token")
+    rows = [
+        {"id": 1, "title": "Single Review", "rating": 5.0, "ratings_count": 1},
+        {"id": 2, "title": "Well Reviewed", "rating": 4.5, "ratings_count": 1000},
+    ]
+    monkeypatch.setattr(
+        provider,
+        "_fetch_genre_rating_block_cached",
+        lambda *args: (rows, len(rows)),
+    )
+    monkeypatch.setattr(
+        provider,
+        "_parse_book",
+        lambda data: BookMetadata(
+            provider="hardcover",
+            provider_id=str(data["id"]),
+            title=str(data["title"]),
+            authors=["Author"],
+        ),
+    )
+
+    result = provider._fetch_genre_books_by_weighted_rating(
+        "fantasy",
+        1,
+        10,
+        exclude_compilations=False,
+        exclude_unreleased=False,
+    )
+
+    assert [book.title for book in result.books] == ["Well Reviewed", "Single Review"]

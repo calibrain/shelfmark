@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 
 HARDCOVER_API_URL = "https://api.hardcover.app/v1/graphql"
 HARDCOVER_PAGE_SIZE = 25  # Hardcover API returns max 25 results per page
-HARDCOVER_RATING_POOL_PAGES = 4  # fixed pool so weighted pages stay disjoint and stable
+HARDCOVER_RATING_POOL_PAGES = 1  # fixed block so weighted pages stay disjoint and stable
 # Hardcover reading formats: 2 = audiobook, 4 = ebook. Physical editions are not release aliases.
 _RELEASE_FORMATS = {2: "audiobook", 4: "ebook"}
 HARDCOVER_MIN_AUTHOR_PARTS = 2
@@ -1701,41 +1701,64 @@ class HardcoverProvider(MetadataProvider):
         current_year = datetime.now(UTC).year
         rows: list[dict[str, Any]] = []
         total_found = 0
-        for sort_value in (SortOrder.RATING.value, SortOrder.POPULARITY.value):
-            query = (
-                HARDCOVER_GENRE_BOOKS_QUERY.replace(
-                    "__ORDER_BY__", _hardcover_genre_order_by(sort_value)
-                )
-                .replace("__YEAR_DECL__", year_decl)
-                .replace("__WHERE__", where_clause)
+        rating_query = (
+            HARDCOVER_GENRE_BOOKS_QUERY.replace(
+                "__ORDER_BY__", _hardcover_genre_order_by(SortOrder.RATING.value)
             )
-            for page_number in range(start_page, end_page + 1):
-                variables: dict[str, object] = {
-                    "tag_id": tag_id,
-                    "min_count": min_count,
-                    "limit": limit,
-                    "offset": (page_number - 1) * limit,
-                }
-                if exclude_unreleased:
-                    variables["current_year"] = current_year
-                result = self._execute_query(query, variables)
-                if result is None:
-                    raise RuntimeError(
-                        f"Hardcover genre rating pool page {page_number} fetch failed"
-                    )
-                if not isinstance(result, dict):
-                    raise RuntimeError("Hardcover genre rating pool returned an invalid response")  # noqa: TRY004
-                block_rows = result.get("books") or []
-                if isinstance(block_rows, list):
-                    rows.extend(row for row in block_rows if isinstance(row, dict))
-                aggregate = result.get("books_aggregate") or {}
-                aggregate_body = aggregate.get("aggregate") if isinstance(aggregate, dict) else {}
-                block_total = coerce_int(
-                    aggregate_body.get("count") if isinstance(aggregate_body, dict) else 0,
-                    0,
-                )
-                if block_total:
-                    total_found = block_total
+            .replace("__YEAR_DECL__", year_decl)
+            .replace("__WHERE__", where_clause)
+        )
+        popularity_query = (
+            HARDCOVER_GENRE_BOOKS_QUERY.replace(
+                "__ORDER_BY__", _hardcover_genre_order_by(SortOrder.POPULARITY.value)
+            )
+            .replace("__YEAR_DECL__", year_decl)
+            .replace("__WHERE__", where_clause)
+        )
+        pages = range(start_page, end_page + 1)
+
+        def base_variables(page_number: int) -> dict[str, object]:
+            variables: dict[str, object] = {
+                "tag_id": tag_id,
+                "min_count": min_count,
+                "limit": limit,
+                "offset": (page_number - 1) * limit,
+            }
+            if exclude_unreleased:
+                variables["current_year"] = current_year
+            return variables
+
+        jobs = [
+            (
+                f"genre rating pool page {page_number}",
+                rating_query,
+                base_variables(page_number),
+                False,
+            )
+            for page_number in pages
+        ] + [
+            (
+                f"genre popularity pool page {page_number}",
+                popularity_query,
+                base_variables(page_number),
+                False,
+            )
+            for page_number in pages
+        ]
+        for result in self._execute_query_jobs(jobs):
+            if not isinstance(result, dict):
+                raise RuntimeError("Hardcover genre rating pool returned an invalid response")  # noqa: TRY004
+            block_rows = result.get("books") or []
+            if isinstance(block_rows, list):
+                rows.extend(row for row in block_rows if isinstance(row, dict))
+            aggregate = result.get("books_aggregate") or {}
+            aggregate_body = aggregate.get("aggregate") if isinstance(aggregate, dict) else {}
+            block_total = coerce_int(
+                aggregate_body.get("count") if isinstance(aggregate_body, dict) else 0,
+                0,
+            )
+            if block_total:
+                total_found = block_total
         return rows, total_found
 
     def _fetch_genre_books_by_weighted_rating(
@@ -2384,42 +2407,51 @@ class HardcoverProvider(MetadataProvider):
         """Fetch one complete author block from both rating and popularity orders."""
         rows: list[dict[str, Any]] = []
         total_found = 0
-        for order_by in (
-            _AUTHOR_BOOKS_ORDER_BY[SortOrder.RATING],
-            _AUTHOR_BOOKS_DEFAULT_ORDER_BY,
-        ):
-            query = AUTHOR_BOOKS_BY_ID_QUERY.replace("__ORDER_BY__", order_by)
-            for page_number in range(start_page, end_page + 1):
-                offset = (page_number - 1) * limit
-                result = self._execute_query(
-                    query, {"authorId": author_id, "limit": limit, "offset": offset}
-                )
-                if not result:
-                    raise RuntimeError(
-                        f"Hardcover author rating pool page {page_number} fetch failed"
-                    )
-                author_items = result.get("authors")
-                if not isinstance(author_items, list) or not author_items:
-                    continue
-                author_data = author_items[0] if isinstance(author_items[0], dict) else {}
-                aggregate = (
-                    author_data.get("contributions_aggregate", {})
-                    if isinstance(author_data, dict)
-                    else {}
-                )
-                block_total = coerce_int(
-                    aggregate.get("aggregate", {}).get("count")
-                    if isinstance(aggregate, dict)
-                    else 0,
-                    0,
-                )
-                if block_total:
-                    total_found = block_total
-                contributions = (
-                    author_data.get("contributions", []) if isinstance(author_data, dict) else []
-                )
-                if isinstance(contributions, list):
-                    rows.extend(row for row in contributions if isinstance(row, dict))
+        rating_query = AUTHOR_BOOKS_BY_ID_QUERY.replace(
+            "__ORDER_BY__", _AUTHOR_BOOKS_ORDER_BY[SortOrder.RATING]
+        )
+        popularity_query = AUTHOR_BOOKS_BY_ID_QUERY.replace(
+            "__ORDER_BY__", _AUTHOR_BOOKS_DEFAULT_ORDER_BY
+        )
+        pages = range(start_page, end_page + 1)
+        jobs = [
+            (
+                f"author rating pool page {page_number}",
+                rating_query,
+                {"authorId": author_id, "limit": limit, "offset": (page_number - 1) * limit},
+                False,
+            )
+            for page_number in pages
+        ] + [
+            (
+                f"author popularity pool page {page_number}",
+                popularity_query,
+                {"authorId": author_id, "limit": limit, "offset": (page_number - 1) * limit},
+                False,
+            )
+            for page_number in pages
+        ]
+        for result in self._execute_query_jobs(jobs):
+            author_items = result.get("authors")
+            if not isinstance(author_items, list) or not author_items:
+                continue
+            author_data = author_items[0] if isinstance(author_items[0], dict) else {}
+            aggregate = (
+                author_data.get("contributions_aggregate", {})
+                if isinstance(author_data, dict)
+                else {}
+            )
+            block_total = coerce_int(
+                aggregate.get("aggregate", {}).get("count") if isinstance(aggregate, dict) else 0,
+                0,
+            )
+            if block_total:
+                total_found = block_total
+            contributions = (
+                author_data.get("contributions", []) if isinstance(author_data, dict) else []
+            )
+            if isinstance(contributions, list):
+                rows.extend(row for row in contributions if isinstance(row, dict))
         return rows, total_found
 
     def _fetch_author_books_by_weighted_rating(
@@ -3316,6 +3348,29 @@ class HardcoverProvider(MetadataProvider):
         base_cache_key = f"{options.query}:{options.search_type.value}:{options.sort.value}:{options.limit}:{fields_key}:excl_comp={exclude_compilations}:excl_unrel={exclude_unreleased}"
         return self._search_cached(cache_key, base_cache_key, options)
 
+    def _execute_query_jobs(
+        self,
+        jobs: list[tuple[str, str, dict[str, Any], bool]],
+    ) -> list[Any]:
+        """Run independent Hardcover requests concurrently, keeping input order."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run(job: tuple[str, str, dict[str, Any], bool]) -> Any:
+            label, query, variables, is_search = job
+            result = (
+                self._execute_search_query(query, variables)
+                if is_search
+                else self._execute_query(query, variables)
+            )
+            if not result:
+                raise RuntimeError(f"Hardcover {label} fetch failed")
+            return result
+
+        if len(jobs) <= 1:
+            return [run(job) for job in jobs]
+        with ThreadPoolExecutor(max_workers=min(2, len(jobs))) as executor:
+            return list(executor.map(run, jobs))
+
     @cacheable(
         ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:rating-block"
     )
@@ -3329,26 +3384,36 @@ class HardcoverProvider(MetadataProvider):
     ) -> list[Any]:
         """Fetch and cache one complete bounded rating/popularity block."""
         del base_cache_key  # used only for the cache key
-        block_hits: list[Any] = []
-        for page_number in range(start_page, end_page + 1):
-            page_result = self._execute_search_query(
-                graphql_query, {**variables, "page": page_number}
-            )
-            if not page_result:
-                raise RuntimeError(f"Hardcover rating pool page {page_number} fetch failed")
-            page_hits, _ = _extract_typesense_hits(page_result)
-            block_hits.extend(page_hits)
+        pages = range(start_page, end_page + 1)
         popularity_variables = {
             **variables,
             "sort": SORT_MAPPING[SortOrder.POPULARITY],
         }
-        for page_number in range(start_page, end_page + 1):
-            popularity_result = self._execute_search_query(
-                graphql_query, {**popularity_variables, "page": page_number}
+        jobs = [
+            (
+                f"rating pool page {page_number}",
+                graphql_query,
+                {**variables, "page": page_number},
+                True,
             )
-            if not popularity_result:
-                raise RuntimeError(f"Hardcover popularity pool page {page_number} fetch failed")
-            popularity_hits, _ = _extract_typesense_hits(popularity_result)
+            for page_number in pages
+        ] + [
+            (
+                f"popularity pool page {page_number}",
+                graphql_query,
+                {**popularity_variables, "page": page_number},
+                True,
+            )
+            for page_number in pages
+        ]
+        results = self._execute_query_jobs(jobs)
+        page_count = len(pages)
+        block_hits: list[Any] = []
+        for result in results[:page_count]:
+            page_hits, _ = _extract_typesense_hits(result)
+            block_hits.extend(page_hits)
+        for result in results[page_count:]:
+            popularity_hits, _ = _extract_typesense_hits(result)
             block_hits.extend(popularity_hits)
         return block_hits
 

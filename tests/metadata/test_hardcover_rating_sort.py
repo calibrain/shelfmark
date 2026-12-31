@@ -178,7 +178,7 @@ def test_weighted_rating_pool_failure_is_retryable_and_not_cached(monkeypatch):
     def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object] | None:
         nonlocal should_fail
         page = int(str(variables["page"]))
-        if should_fail and variables["sort"] == "users_count:desc" and page == 2:
+        if should_fail and variables["sort"] == "users_count:desc" and page == 1:
             return None
         start = (page - 1) * 25 + 1
         return {"search": {"results": {"hits": make_hits(range(start, start + 25)), "found": 50}}}
@@ -195,7 +195,7 @@ def test_weighted_rating_pool_failure_is_retryable_and_not_cached(monkeypatch):
         ),
     )
 
-    with pytest.raises(RuntimeError, match="popularity pool page 2 fetch failed"):
+    with pytest.raises(RuntimeError, match="popularity pool page 1 fetch failed"):
         provider.search_paginated(
             MetadataSearchOptions(query="dune", page=1, limit=25, sort=SortOrder.RATING)
         )
