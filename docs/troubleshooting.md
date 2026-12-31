@@ -54,7 +54,7 @@ Anna's Archive has lost access to its servers and may not come back. Follow [#18
 
 Direct Download, including the **Direct** search mode, can still search OceanofPDF, for ebooks. Turn on **Enable Direct Download Source** under **Download Sources**, add the OceanofPDF URL under **Mirrors**, keep the bypass enabled, and check that OceanofPDF is on under **Download Sources > Slow downloads**. The Z-Library, LibGen and Welib mirrors only download results that were found through Anna's Archive, so adding them does not give Direct Download anything to search.
 
-The other release sources search on their own and are used in **Universal** search mode: Libgen search (ebooks and comics, using your LibGen mirrors), Prowlarr, Jackett, Newznab, IRC, Soulseek, Webshare.cz and AudiobookBay.
+The other release sources search on their own and are used in **Universal** search mode: Libgen search (ebooks and comics, using your LibGen mirrors), Prowlarr, Jackett, Newznab, IRC, Soulseek, Webshare.cz, Z-Library and AudiobookBay.
 
 ## A Test button or a save asks for a password again
 
