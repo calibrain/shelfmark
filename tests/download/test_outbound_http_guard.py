@@ -203,16 +203,22 @@ def _walk(node: ast.AST, scopes: Aliases, found: set[str]) -> None:
         _walk(child, inner if any(child is statement for statement in body) else scopes, found)
 
 
+def _client_libraries(module: str) -> set[str]:
+    """The client libraries that importing ``module``, or a submodule of one, brings in."""
+    return {
+        library
+        for library in _CLIENT_LIBRARIES
+        if module == library or module.startswith(f"{library}.")
+    }
+
+
 def _note(node: ast.AST, scopes: Aliases, found: set[str]) -> None:
     """Record what this one node uses, if anything."""
     if isinstance(node, ast.Import):
-        found.update(alias.name for alias in node.names if alias.name in _CLIENT_LIBRARIES)
+        for alias in node.names:
+            found |= _client_libraries(alias.name)
     elif isinstance(node, ast.ImportFrom) and node.module:
-        found.update(
-            library
-            for library in _CLIENT_LIBRARIES
-            if node.module == library or node.module.startswith(f"{library}.")
-        )
+        found |= _client_libraries(node.module)
     elif isinstance(node, ast.Dict):
         # request kwargs built as a dict literal: {"verify": get_ssl_verify(url), ...}
         for key, value in zip(node.keys, node.values, strict=True):
@@ -306,6 +312,24 @@ def test_the_scan_catches_each_kind_of_bypass(tmp_path):
         ("shelfmark/planted.py", "socket.socket"),
         ("shelfmark/planted.py", "verify=get_ssl_verify()"),
         ("shelfmark/planted.py", "proxies=get_proxies()"),
+    }
+
+
+def test_the_scan_catches_a_submodule_import(tmp_path):
+    """``import curl_cffi.requests as client`` is reported like ``import curl_cffi``."""
+    package = tmp_path / "shelfmark"
+    package.mkdir()
+    (package / "submodule.py").write_text(
+        "import curl_cffi.requests as client\n"
+        "import http.client\n"
+        "import urllib.parse\n"
+        "client.get('https://example.com')\n",
+        encoding="utf-8",
+    )
+
+    assert scan(package, tmp_path) == {
+        ("shelfmark/submodule.py", "curl_cffi"),
+        ("shelfmark/submodule.py", "http.client"),
     }
 
 
