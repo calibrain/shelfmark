@@ -36,6 +36,14 @@ _AUDIO_MARKERS = ("numAudioFiles", "audioFiles", "numTracks")
 _EBOOK_MARKERS = ("ebookFormat", "ebookFile", "numEbooks")
 
 
+class _LibraryEntries(list[LibraryEntry]):
+    """A listing that knows whether its empty result was explicitly confirmed."""
+
+    def __init__(self, entries: list[LibraryEntry], *, authoritative_empty: bool) -> None:
+        super().__init__(entries)
+        self.authoritative_empty = authoritative_empty
+
+
 def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str, list[str]]:
     enabled = bool(setting(app_config, "LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED", False, overrides))
     url = normalize_http_url(str(setting(app_config, "AUDIOBOOKSHELF_URL", "", overrides) or ""))
@@ -198,6 +206,7 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
         selected.append(lib_id)
 
     entries: list[LibraryEntry] = []
+    saw_items = False
     for lib_id in selected:
         page = 0
         while True:
@@ -224,7 +233,10 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
                 raise ValueError(msg)
             # An item the server flags as missing has no file on disk: counting it as
             # owned would hide the book from the user who actually needs a copy.
-            entries.extend(_item_to_entry(item) for item in results if not item.get("isMissing"))
+            for item in results:
+                saw_items = True
+                if not item.get("isMissing"):
+                    entries.append(_item_to_entry(item))
             page += 1
             if not results:
                 break
@@ -236,7 +248,10 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
                 # only a short page says the library is exhausted.
                 break
 
-    return entries
+    return _LibraryEntries(
+        entries,
+        authoritative_empty=saw_items and not entries,
+    )
 
 
 def search_books(

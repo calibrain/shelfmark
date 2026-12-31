@@ -764,6 +764,39 @@ def test_an_item_the_server_flags_missing_is_not_counted(monkeypatch: pytest.Mon
     assert [entry.title for entry in entries] == ["Here"]
 
 
+def test_an_all_missing_library_clears_the_previous_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _Session(
+        libraries=[{"id": "books", "mediaType": "book"}],
+        pages={0: {"results": [{**_item("Here", "A"), "id": "1"}], "total": 1}},
+    )
+    _install(monkeypatch, session)
+    overrides = {
+        "LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED": True,
+        "AUDIOBOOKSHELF_URL": "http://abs",
+        "AUDIOBOOKSHELF_TOKEN": "token",
+    }
+    provider = audiobookshelf.AudiobookshelfLibrary(overrides)
+
+    assert [entry.title for entry in library_index.entries_for_provider(provider)] == ["Here"]
+
+    session.pages = {
+        0: {
+            "results": [{**_item("Gone", "B"), "id": "2", "isMissing": True}],
+            "total": 1,
+        }
+    }
+    monkeypatch.setattr(library_index, "_CACHE_TTL_SECONDS", 0)
+
+    assert library_index.entries_for_provider(provider) == []
+    assert library_index.entries_for_provider(provider, strict=True) == []
+
+    checked = library_index.test_connection("audiobookshelf", overrides)
+    assert checked["success"] is True
+    assert "indexed 0 item(s)" in checked["message"]
+
+
 def test_a_podcast_library_listed_by_id_is_not_indexed(monkeypatch: pytest.MonkeyPatch) -> None:
     session = _Session(
         libraries=[

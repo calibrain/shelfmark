@@ -109,7 +109,7 @@ def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[Lib
         entries = provider.fetch_entries()
         with _lock:
             had_entries = bool(slot.entries)
-        if had_entries and not entries:
+        if had_entries and not entries and not getattr(entries, "authoritative_empty", False):
             # A library that held books a moment ago and now lists none is far more likely a
             # changed answer from the server than an emptied shelf. Indexing it would make
             # every owned book look missing, so it is treated like any other failed read
