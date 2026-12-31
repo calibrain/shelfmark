@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
 import { refreshLibraryOwnership } from '../../services/api';
@@ -6,6 +6,7 @@ import type { Book } from '../../types';
 import {
   applyLibraryOwnershipUpdate,
   applyLibraryOwnershipUpdates,
+  applyLibraryRemovalTracking,
 } from '../../utils/libraryOwnershipRefresh';
 import { useDependencyEffect } from '../useMountEffect';
 
@@ -24,6 +25,7 @@ interface UseLibraryOwnershipSyncOptions {
 
 interface UseLibraryOwnershipSyncReturn {
   requestRefresh: () => void;
+  removedLibraryKeys: Set<string>;
 }
 
 const canRefresh = (book: Book): boolean =>
@@ -45,6 +47,7 @@ export const useLibraryOwnershipSync = ({
   const requestSeqRef = useRef(0);
   const inFlightRef = useRef(false);
   const timersRef = useRef<number[]>([]);
+  const [removedLibraryKeys, setRemovedLibraryKeys] = useState<Set<string>>(new Set());
 
   useDependencyEffect(() => {
     booksRef.current = books;
@@ -61,6 +64,16 @@ export const useLibraryOwnershipSync = ({
     try {
       const updates = await refreshLibraryOwnership(snapshot);
       if (requestSeq !== requestSeqRef.current) return;
+      setRemovedLibraryKeys((current) => {
+        let next = current;
+        for (const book of snapshot) {
+          const update = updates.get(book.id);
+          if (update === undefined) continue;
+          const updated = applyLibraryRemovalTracking(book, update, next);
+          if (updated) next = updated;
+        }
+        return next;
+      });
       setBooks((previous) => applyLibraryOwnershipUpdates(previous, updates));
       setSelectedBook((previous) => applyLibraryOwnershipUpdate(previous, updates));
       setReleaseBook((previous) => applyLibraryOwnershipUpdate(previous, updates));
@@ -103,5 +116,5 @@ export const useLibraryOwnershipSync = ({
     };
   }, [enabled, refresh]);
 
-  return { requestRefresh };
+  return { requestRefresh, removedLibraryKeys };
 };

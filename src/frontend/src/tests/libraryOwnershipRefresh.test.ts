@@ -4,6 +4,7 @@ import type { Book, LibraryOwnership } from '../types';
 import {
   applyLibraryOwnershipUpdate,
   applyLibraryOwnershipUpdates,
+  applyLibraryRemovalTracking,
   isLibraryFormatMissing,
 } from '../utils/libraryOwnershipRefresh';
 
@@ -59,6 +60,23 @@ describe('libraryOwnershipRefresh', () => {
     expect(isLibraryFormatMissing(book('a', { audiobook: 'owned' }), 'audiobook')).toBe(false);
     expect(isLibraryFormatMissing(book('a', { ebook: 'owned' }), 'audiobook')).toBe(false);
     expect(isLibraryFormatMissing(book('a', { audiobook: null }), 'audiobook')).toBe(true);
+  });
+
+  it('tracks a format removed from the library and clears the marker when it returns', () => {
+    const owned = book('a', { audiobook: 'owned', ebook: null });
+    const removed = applyLibraryRemovalTracking(owned, { audiobook: null, ebook: null }, new Set());
+    expect(removed?.has('a:audiobook')).toBe(true);
+
+    const restored = applyLibraryRemovalTracking(
+      owned,
+      { audiobook: 'collection', ebook: null },
+      removed ?? new Set(),
+    );
+    expect(restored?.has('a:audiobook')).toBe(false);
+
+    expect(
+      applyLibraryRemovalTracking(book('b', { audiobook: null }), { audiobook: null }, new Set()),
+    ).toBeNull();
   });
 
   it('leaves books without an update untouched', () => {

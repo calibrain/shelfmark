@@ -286,6 +286,7 @@ function App() {
   // Download tracking for universal mode
   const {
     bookToReleaseMap,
+    sessionCompletedBookIds,
     trackRelease,
     markBookCompleted,
     clearTracking,
@@ -552,13 +553,14 @@ function App() {
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
   const libraryCheckAvailable = books.some((book) => book.library !== undefined);
-  const { requestRefresh: requestLibraryOwnershipRefresh } = useLibraryOwnershipSync({
-    books,
-    enabled: isAuthenticated && libraryCheckAvailable,
-    setBooks,
-    setSelectedBook,
-    setReleaseBook,
-  });
+  const { requestRefresh: requestLibraryOwnershipRefresh, removedLibraryKeys } =
+    useLibraryOwnershipSync({
+      books,
+      enabled: isAuthenticated && libraryCheckAvailable,
+      setBooks,
+      setSelectedBook,
+      setReleaseBook,
+    });
   const [activeResultsSort, setActiveResultsSort] = useState('');
 
   const resetSearchResultsState = useCallback(() => {
@@ -1971,6 +1973,16 @@ function App() {
     [effectiveContentType],
   );
 
+  const shouldUnlockCompletedDownload = useCallback(
+    (book: Book, type: ContentType): boolean => {
+      if (!isLibraryFormatMissing(book, type)) return false;
+      return !(
+        sessionCompletedBookIds.has(book.id) && !removedLibraryKeys.has(`${book.id}:${type}`)
+      );
+    },
+    [removedLibraryKeys, sessionCompletedBookIds],
+  );
+
   const getDirectActionButtonState = useCallback(
     (bookId: string): ButtonStateInfo => {
       const baseState = getButtonState(bookId);
@@ -1982,7 +1994,7 @@ function App() {
       }
       if (
         baseState.state === 'complete' &&
-        isLibraryFormatMissing(book, resolveBookContentType(book))
+        shouldUnlockCompletedDownload(book, resolveBookContentType(book))
       ) {
         return applyDirectPolicyModeToButtonState(
           { text: 'Download', state: 'download' },
@@ -2005,6 +2017,7 @@ function App() {
       isDownloadTaskDismissed,
       resolveBookContentType,
       selectedBook,
+      shouldUnlockCompletedDownload,
     ],
   );
 
@@ -2022,7 +2035,7 @@ function App() {
       if (
         baseState.state === 'complete' &&
         book &&
-        isLibraryFormatMissing(book, resolveBookContentType(book))
+        shouldUnlockCompletedDownload(book, resolveBookContentType(book))
       ) {
         return applyUniversalPolicyModeToButtonState(
           { text: 'Get', state: 'download' },
@@ -2049,6 +2062,7 @@ function App() {
       isDownloadTaskDismissed,
       resolveBookContentType,
       selectedBook,
+      shouldUnlockCompletedDownload,
     ],
   );
 
@@ -2802,6 +2816,7 @@ function App() {
               defaultLanguages={defaultLanguageCodes}
               bookLanguages={bookLanguages}
               currentStatus={statusForButtonState}
+              shouldUnlockCompletedDownload={shouldUnlockCompletedDownload}
               defaultReleaseSource={config?.default_release_source}
               defaultAudiobookReleaseSource={config?.default_release_source_audiobook}
               searchAllSources={config?.search_all_release_sources === true}
