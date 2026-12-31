@@ -1781,6 +1781,35 @@ class HardcoverProvider(MetadataProvider):
         hits, _found_count = _extract_typesense_hits(result)
         return hits
 
+    def _resolve_author_search_value(self, author_value: str) -> int | None:
+        """Resolve a typed author field value to a canonical Hardcover author id."""
+        normalized_value = _normalize_search_text(author_value)
+        if not normalized_value:
+            return None
+        options = self._search_author_options(normalized_value)
+        if not options:
+            return None
+        normalized_lookup = _fold_name(normalized_value)
+        exact = [option for option in options if _fold_name(option["label"]) == normalized_lookup]
+        chosen = (
+            exact[0]
+            if exact
+            else next(
+                (
+                    option
+                    for option in options
+                    if _query_matches_author_name(normalized_value, option["label"])
+                ),
+                None,
+            )
+        )
+        if chosen is None:
+            return None
+        try:
+            return self._parse_prefixed_int(chosen["value"], "author id")
+        except ValueError:
+            return None
+
     def _search_series_by_matching_author(self, query: str) -> list[dict[str, Any]]:
         """Return direct series rows when the query clearly matches an author."""
         author_hits = self._search_field_hits(
@@ -2926,6 +2955,31 @@ class HardcoverProvider(MetadataProvider):
                 exclude_compilations=exclude_compilations,
                 exclude_unreleased=exclude_unreleased,
             )
+        if author_value_from_field:
+            other_field_values = {
+                key: str(value).strip()
+                for key, value in options.fields.items()
+                if key != "author" and str(value).strip()
+            }
+            if not other_field_values and not options.query.strip():
+                resolved_author_id = self._resolve_author_search_value(author_value_from_field)
+                if resolved_author_id is None:
+                    return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+                exclude_compilations = coerce_bool(
+                    app_config.get("HARDCOVER_EXCLUDE_COMPILATIONS", False),
+                    default=False,
+                )
+                exclude_unreleased = coerce_bool(
+                    app_config.get("HARDCOVER_EXCLUDE_UNRELEASED", False),
+                    default=False,
+                )
+                return self._fetch_author_books_by_id(
+                    resolved_author_id,
+                    options.page,
+                    options.limit,
+                    exclude_compilations=exclude_compilations,
+                    exclude_unreleased=exclude_unreleased,
+                )
 
         # Handle ISBN search separately
         if options.search_type == SearchType.ISBN:

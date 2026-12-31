@@ -137,3 +137,68 @@ class TestHardcoverAuthorSearch:
         assert result.has_more is False
         assert [book.title for book in result.books] == ["The Shining"]
         assert result.books[0].authors == ["Stephen King"]
+
+    def test_plain_author_field_resolves_to_author_books(self, monkeypatch):
+        provider = HardcoverProvider(api_key="test-token")
+        expected = SearchResult(books=[], page=2, total_found=14, has_more=True)
+        captured: dict[str, int] = {}
+
+        monkeypatch.setattr(
+            "shelfmark.metadata_providers.hardcover.app_config.get",
+            lambda key, default=None: {
+                "HARDCOVER_EXCLUDE_COMPILATIONS": True,
+                "HARDCOVER_EXCLUDE_UNRELEASED": False,
+            }.get(key, default),
+        )
+        monkeypatch.setattr(provider, "_resolve_author_search_value", lambda value: 42)
+
+        def fake_fetch(
+            author_id: int,
+            page: int,
+            limit: int,
+            *,
+            exclude_compilations: bool,
+            exclude_unreleased: bool,
+        ) -> SearchResult:
+            captured.update(
+                author_id=author_id,
+                page=page,
+                limit=limit,
+                exclude_compilations=int(exclude_compilations),
+                exclude_unreleased=int(exclude_unreleased),
+            )
+            return expected
+
+        monkeypatch.setattr(provider, "_fetch_author_books_by_id", fake_fetch)
+
+        result = provider.search_paginated(
+            MetadataSearchOptions(
+                query="",
+                page=2,
+                limit=20,
+                fields={"author": "Frank Herbert"},
+            )
+        )
+
+        assert result == expected
+        assert captured == {
+            "author_id": 42,
+            "page": 2,
+            "limit": 20,
+            "exclude_compilations": 1,
+            "exclude_unreleased": 0,
+        }
+
+    def test_resolving_author_prefers_exact_name_match(self, monkeypatch):
+        provider = HardcoverProvider(api_key="test-token")
+        hits = [
+            {"document": {"id": 43, "name": "Brian Herbert"}},
+            {"document": {"id": 42, "name": "Frank Herbert"}},
+        ]
+        monkeypatch.setattr(
+            provider,
+            "_execute_search_query",
+            lambda query, variables: {"search": {"results": {"hits": hits, "found": len(hits)}}},
+        )
+
+        assert provider._resolve_author_search_value("Frank Herbert") == 42
