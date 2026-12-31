@@ -1838,6 +1838,26 @@ class TestUnbracketedFormatWords:
             ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley (epub)"),
             ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 1 (epub)"),
             ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 2015 (epub)"),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys (epub)",
+            ),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day Two Valleys 1 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 2015 (epub)",
+            ),
         ],
     )
     def test_the_series_own_number_is_not_another_volume(self, wanted, series, release_title):
@@ -1894,6 +1914,41 @@ class TestUnbracketedFormatWords:
                 "The Valley",
                 "Ann Author - One Summer Day The Valley 2015 1 (epub)",
             ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 Book 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 Book II (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 Book Two (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 2 (epub)",
+            ),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB 1 Book 2"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB 1 Book II"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune EPUB 1 Book 2"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune EPUB 1 2"),
+            ("Dune", "Frank Herbert", "Dune", "Frank Herbert - Dune EPUB 1 Book 2"),
         ],
     )
     def test_another_work_behind_the_format_words_is_still_rejected(
@@ -1909,6 +1964,8 @@ class TestUnbracketedFormatWords:
             "Frank Herbert - Dune 2015 EPUB",
             "Frank Herbert - Dune 2015 EPUB 2020",
             "Frank Herbert - Dune 320 EPUB",
+            "Frank Herbert - Dune 2015 EPUB 1",
+            "Frank Herbert - Dune EPUB 1 Book 1",
         ],
     )
     def test_a_year_or_bitrate_without_a_sequel_number_still_matches(self, release_title):
@@ -2125,6 +2182,12 @@ class TestSequelNumberGuard:
         assert _matches(book, "Ann Author - One Summer Day The Valley 1 [m4b]")
         assert not _matches(book, "Ann Author - One Summer Day The Valley 2 [m4b]")
         assert not _matches(book, "Ann Author - One Summer Day 1 [m4b]")
+
+    def test_a_number_in_the_series_name_does_not_exempt_a_later_volume(self):
+        book = _book(title="One Summer Day", authors=["Ann Author"], series_name="The Two Valleys")
+
+        assert _matches(book, "Ann Author - One Summer Day The Two Valleys 1 [m4b]")
+        assert not _matches(book, "Ann Author - One Summer Day The Two Valleys 1 Book 2 [m4b]")
 
 
 def test_every_processable_audiobook_format_outranks_an_unknown_one():
