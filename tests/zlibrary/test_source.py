@@ -148,6 +148,28 @@ def test_title_query_adds_the_other_languages_to_an_isbn_match(config_values):
     assert releases[0].extra["domain"] == "z-lib.example"
 
 
+def test_title_alone_is_tried_when_title_and_author_add_nothing_to_an_isbn_match(config_values):
+    french = replace(_BOOK, id="1000002", language="fr")
+    answers = {"9780000000002": [_BOOK], "Example Book": [french]}
+
+    with patch.object(
+        zlibrary_source.ZLibraryClient, "search", side_effect=lambda q, **k: answers.get(q, [])
+    ):
+        releases = zlibrary_source.ZLibrarySource().search(_book(), _plan())
+
+    assert [release.language for release in releases] == ["en", "fr"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(25, 25), (0.5, 1), (500, 100), (0, 20), (-3, 20), (True, 20), ("x", 20)],
+)
+def test_result_limit_stays_within_1_to_100(config_values, monkeypatch, value, expected):
+    monkeypatch.setattr(zlibrary_source, "_DEFAULT_MAX_RESULTS", 20)
+    config_values["ZLIB_SEARCH_MAX_RESULTS"] = value
+    assert zlibrary_source._max_results() == expected
+
+
 def test_isbn_match_survives_a_failed_title_query(config_values):
     with patch.object(
         zlibrary_source.ZLibraryClient, "search", side_effect=[[_BOOK], ZLibraryError("down")]
@@ -213,6 +235,7 @@ def test_disabled_or_audiobook_search_does_not_query(config_values, overrides, c
             ["https://z-lib.example", "https://zlib.example"],
         ),
         ("z-lib.example, https://zlib.example", ["https://z-lib.example", "https://zlib.example"]),
+        (["https://[", "z-lib.example"], ["https://z-lib.example"]),
         (None, []),
     ],
 )

@@ -46,7 +46,7 @@ def normalize_domains(value: object) -> list[str]:
     """Turn a domain list, or comma-separated text, into unique https URLs, in order.
 
     Only text entries count: anything else in the list (a null, a number) is dropped
-    rather than turned into a URL such as ``https://None``.
+    rather than turned into a URL such as ``https://None``. So is one that is not a URL.
     """
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, list):
@@ -55,7 +55,10 @@ def normalize_domains(value: object) -> list[str]:
     for item in items:
         if not isinstance(item, str):
             continue
-        domain = normalize_http_url(item, default_scheme="https")
+        try:
+            domain = normalize_http_url(item, default_scheme="https")
+        except ValueError:  # e.g. an unbalanced IPv6 bracket
+            continue
         if domain and domain not in domains:
             domains.append(domain)
     return domains
@@ -78,13 +81,12 @@ def build_client() -> ZLibraryClient:
     )
 
 
-def _coerce_positive_int(value: object, default: int) -> int:
-    """Return a positive integer config value or the provided default."""
-    if isinstance(value, bool):
-        return default
-    if isinstance(value, int | float) and value > 0:
-        return int(value)
-    return default
+def _max_results() -> int:
+    """The configured number of results, kept within 1-100: a variable can hold any number."""
+    value = config.get("ZLIB_SEARCH_MAX_RESULTS", _DEFAULT_MAX_RESULTS)
+    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+        return _DEFAULT_MAX_RESULTS
+    return int(min(max(1, value), 100))
 
 
 def _build_query_candidates(
@@ -160,9 +162,7 @@ class ZLibrarySource(ReleaseSource):
         if not queries:
             return []
 
-        max_results = _coerce_positive_int(
-            config.get("ZLIB_SEARCH_MAX_RESULTS", _DEFAULT_MAX_RESULTS), _DEFAULT_MAX_RESULTS
-        )
+        max_results = _max_results()
         extensions = list(get_supported_formats())
         client = build_client()
 
@@ -178,7 +178,7 @@ class ZLibrarySource(ReleaseSource):
             for item in books:
                 found.setdefault(item.id, item)
             # An ISBN is one edition in one language: the title query adds the others.
-            if len(found) >= max_results or (found and query not in plan.isbn_candidates):
+            if len(found) >= max_results or (books and query not in plan.isbn_candidates):
                 break
         return [self._book_to_release(item) for item in list(found.values())[:max_results]]
 

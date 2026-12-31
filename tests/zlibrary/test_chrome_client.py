@@ -112,3 +112,18 @@ def test_network_settings_are_applied(monkeypatch, verify):
     _send("https://z-lib.example/")
     assert used["verify"] is verify and used["proxy"] == "socks5://proxy:1080"
     assert used["allow_redirects"] is False and used["thread"] == "gevent"
+
+
+def test_proxy_choice_ignores_the_environment_of_libcurl(server, monkeypatch):
+    """libcurl matches NO_PROXY on parent domains too, and reads http_proxy by itself."""
+    base, seen = server
+    monkeypatch.setenv("NO_PROXY", "z-lib.invalid")
+    monkeypatch.setenv("no_proxy", "z-lib.invalid")
+    monkeypatch.setattr(chrome_client.network, "proxy_for", lambda url: base)
+    assert _send("http://www.z-lib.invalid/through").status_code == 200
+    assert [path for _, path, _, _ in seen] == ["http://www.z-lib.invalid/through"]
+
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setattr(chrome_client.network, "proxy_for", lambda url: None)
+    assert _send(base + "/direct").status_code == 200
+    assert seen[-1][1] == "/direct"

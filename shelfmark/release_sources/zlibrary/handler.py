@@ -7,6 +7,7 @@ shared downloader (retries, resume, destination checks) without the session cook
 """
 
 import shutil
+import uuid
 from typing import TYPE_CHECKING
 
 import requests
@@ -33,6 +34,11 @@ logger = setup_logger(__name__)
 _MIN_VALID_FILE_SIZE = 10 * 1024
 # Longest file name, in bytes, that common filesystems accept.
 _MAX_NAME_BYTES = 255
+
+
+def _is_html_page(start: bytes) -> bool:
+    """Whether a file starts like a web page, which the CDN may send instead of the book."""
+    return start.lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith((b"<!doctype html", b"<html"))
 
 
 def _book_ref(task_id: str) -> tuple[str, str] | None:
@@ -107,18 +113,26 @@ class ZLibraryHandler(DownloadHandler):
                 return None
 
             with data:
-                if data.tell() < _MIN_VALID_FILE_SIZE:
-                    logger.warning("Z-Library file %s too small, treating as failure", book_id)
+                size = data.tell()
+                data.seek(0)
+                web_page = normalize_format(task.format) not in ("html", "htm") and _is_html_page(
+                    data.read(512)
+                )
+                if size < _MIN_VALID_FILE_SIZE or web_page:
+                    logger.warning("Z-Library file %s is not a book, treating as failure", book_id)
                     client.raise_if_limit_reached()
                     status_callback("error", "Z-Library returned an invalid file")
                     return None
                 book_path = _target_path(task, book_id)
+                # A retry may be writing the same book: each attempt fills its own file.
+                part_path = book_path.with_name(f"{uuid.uuid4().hex}.part")
                 data.seek(0)
                 try:
-                    with book_path.open("wb") as file:
+                    with part_path.open("wb") as file:
                         shutil.copyfileobj(data, file)
+                    part_path.replace(book_path)
                 except OSError:
-                    book_path.unlink(missing_ok=True)
+                    part_path.unlink(missing_ok=True)
                     raise
             return str(book_path)
         except (ZLibraryError, requests.exceptions.RequestException, OSError, ValueError) as exc:

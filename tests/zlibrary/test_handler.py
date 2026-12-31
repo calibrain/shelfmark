@@ -26,9 +26,9 @@ def _task(task_id="zlibrary:1000001:a1b2c3"):
     )
 
 
-def _spooled(nbytes=20000):
+def _spooled(nbytes=20000, start=b""):
     buffer = SpooledTemporaryFile()
-    buffer.write(b"x" * nbytes)  # download_url returns the buffer positioned at its end
+    buffer.write(start + b"x" * nbytes)  # download_url returns the buffer positioned at its end
     return buffer
 
 
@@ -131,6 +131,25 @@ def test_tiny_file_is_rejected(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("start", [b"<!DOCTYPE html>", b"\xef\xbb\xbf\r\n <HTML lang='en'>"])
+def test_web_page_instead_of_the_book_is_rejected(tmp_path, start):
+    result, status, client, _ = _run(tmp_path, download_url=lambda *a, **k: _spooled(start=start))
+
+    assert result is None
+    client.raise_if_limit_reached.assert_called_once()
+    status.assert_called_with("error", "Z-Library returned an invalid file")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_book_in_html_format_is_kept(tmp_path):
+    task = _task()
+    task.format = "html"
+    result, _, _, _ = _run(
+        tmp_path, task=task, download_url=lambda *a, **k: _spooled(start=b"<html>")
+    )
+    assert Path(result).read_bytes().startswith(b"<html>x")
+
+
 def test_cancel_before_start_does_nothing(tmp_path):
     cancel = threading.Event()
     cancel.set()
@@ -171,3 +190,18 @@ def test_failed_copy_removes_the_partial_file(tmp_path):
     assert result is None
     status.assert_called_with("error", "disk full")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_copy_leaves_the_file_of_a_retry(tmp_path):
+    """A cancelled attempt may still be copying when the retry has staged the same book."""
+    staged = tmp_path / "zlibrary-1000001.epub"
+
+    def fail_after_the_retry(source, target):
+        staged.write_bytes(b"retry")
+        raise OSError("disk full")
+
+    with patch.object(zlibrary_handler.shutil, "copyfileobj", side_effect=fail_after_the_retry):
+        assert _run(tmp_path)[0] is None
+
+    assert staged.read_bytes() == b"retry"
+    assert list(tmp_path.iterdir()) == [staged]

@@ -14,6 +14,7 @@ from typing import Literal, cast
 from urllib.parse import urlsplit
 
 import requests
+from curl_cffi import CurlOpt
 from curl_cffi import requests as curl_requests
 from curl_cffi.curl import CURL_WRITEFUNC_ERROR
 
@@ -48,6 +49,9 @@ def send_as_chrome(
     """Send one request as Chrome and return its answer as a ``requests.Response``."""
     parts = urlsplit(url)
     kept = {k: v for k, v in headers.items() if k.lower() not in ("user-agent", "accept")}
+    proxy = network.proxy_for(url)
+    # Without these, libcurl would apply its own reading of the proxy environment variables.
+    own_proxy_rules = {CurlOpt.NOPROXY: ""} if proxy else {CurlOpt.PROXY: ""}
     body = bytearray()
     too_large = False
 
@@ -61,7 +65,7 @@ def send_as_chrome(
 
     try:
         # thread="gevent": the request runs beside the event loop instead of freezing the app.
-        with curl_requests.Session(thread="gevent") as session:
+        with curl_requests.Session(thread="gevent", curl_options=own_proxy_rules) as session:
             answer = session.request(
                 cast(Literal["GET", "POST"], method),
                 url,
@@ -71,7 +75,7 @@ def send_as_chrome(
                 timeout=timeout,
                 allow_redirects=False,
                 verify=network.get_ssl_verify(url),
-                proxy=network.proxy_for(url),
+                proxy=proxy,
                 content_callback=receive,
             )
     except curl_requests.exceptions.RequestException as exc:
