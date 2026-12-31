@@ -1,4 +1,5 @@
 import type { Book, LibraryOwnership } from '../types';
+import { isRecord } from './objectHelpers';
 
 export const isLibraryFormatMissing = (
   book: Pick<Book, 'library'> | null | undefined,
@@ -23,6 +24,38 @@ const sameLibraryOwnership = (
       Object.hasOwn(first, format) === Object.hasOwn(second, format) &&
       (first[format] ?? null) === (second[format] ?? null),
   );
+};
+
+const parseLibraryOwnershipValue = (value: unknown): 'owned' | 'collection' | null | undefined => {
+  if (value === null) return null;
+  if (value === 'owned' || value === 'collection') return value;
+  return undefined;
+};
+
+export const parseLibraryOwnershipUpdates = (
+  books: Book[],
+  rawOwnership: unknown,
+): Map<string, LibraryOwnership | null> => {
+  const updates = new Map<string, LibraryOwnership | null>();
+  if (!Array.isArray(rawOwnership)) return updates;
+  rawOwnership.forEach((raw, index) => {
+    const book = books[index];
+    if (!book) return;
+    if (raw === null) {
+      updates.set(book.id, null);
+      return;
+    }
+    if (!isRecord(raw)) return;
+    const ownership: LibraryOwnership = {};
+    for (const format of LIBRARY_FORMATS) {
+      if (!(format in raw)) continue;
+      const value = parseLibraryOwnershipValue(raw[format]);
+      if (value === undefined) continue;
+      ownership[format] = value;
+    }
+    updates.set(book.id, ownership);
+  });
+  return updates;
 };
 
 export const applyLibraryRemovalTracking = (

@@ -796,7 +796,46 @@ def test_a_strict_check_still_answers_from_a_stale_cache(
 def test_a_down_library_leaves_the_badges_fail_open(providers: list[_Provider]) -> None:
     providers.append(_Provider("ebook", {"ebook"}, error=OSError("mount gone")))
 
-    assert library_index.ownership(_book()) == {"ebook": None}
+    # Fail-open is "not owned", but the format is omitted so the UI can tell it is unknown
+    # rather than a confirmed deletion (which would unlock re-download).
+    assert library_index.ownership(_book()) == {}
+
+
+def test_a_down_library_does_not_hide_a_known_holding_from_another_provider(
+    providers: list[_Provider],
+) -> None:
+    providers.append(_Provider("calibre", {"ebook"}, [_DCC_ENTRY]))
+    providers.append(_Provider("abs", {"ebook"}, error=OSError("abs down")))
+
+    assert library_index.ownership(_book()) == {"ebook": "owned"}
+
+
+def test_a_stale_cache_still_answers_when_the_library_goes_down(
+    providers: list[_Provider], clock: list[float]
+) -> None:
+    provider = _Provider("ebook", {"ebook"}, [_DCC_ENTRY])
+    providers.append(provider)
+    assert library_index.ownership(_book()) == {"ebook": "owned"}
+
+    provider.error = OSError("mount gone")
+    clock[0] += library_index._CACHE_TTL_SECONDS + 1
+
+    assert library_index.ownership(_book()) == {"ebook": "owned"}
+
+
+def test_a_fingerprint_error_does_not_freeze_the_first_index(
+    providers: list[_Provider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _Provider("ebook", {"ebook"}, [_DCC_ENTRY])
+
+    def bad_fingerprint() -> object | None:
+        raise RuntimeError("bad fingerprint")
+
+    monkeypatch.setattr(provider, "fingerprint", bad_fingerprint)
+    providers.append(provider)
+
+    assert library_index.is_in_library(_book(), "ebook") is True
+    assert provider.fetches == 1
 
 
 def test_require_ready_names_the_library_that_cannot_be_read(providers: list[_Provider]) -> None:

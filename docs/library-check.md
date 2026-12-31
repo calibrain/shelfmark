@@ -65,8 +65,10 @@ In order of confidence:
 Sequels and other near-miss titles fail the title rule; the same title by a different author fails the surname rule. A series label in front of a library title ("Alex Cross 02: Kiss the Girls", "HHG 5: Mostly Harmless") is read as the series, not as part of the title, when the entry is in a series, so renaming a shelf to show reading order doesn't make its books look unowned. A shelf title whose bracketed words name another edition ("Full Cast Edition", "Dramatized Adaptation") is not the book either: owning the adaptation is not owning the recording asked for. Printing words ("Illustrated Edition", "Unabridged") change nothing, and in a Calibre title a numbered parenthetical ("(Alex Cross Series #11)") is read as the series, not as an edition. A searched title that ends in its series and volume ("This Inevitable Ruin: Dungeon Crawler Carl, Book 7") can also match the plain library title when the library files that book in the same series at the same number.
 
 - **It fails open for badges.** If a library cannot be read, Shelfmark logs a warning, reuses
-  the last successful read if it has one, and otherwise treats the book as not owned. A
-  broken path degrades the badge, it never blocks a search.
+  the last successful read if it has one, and otherwise leaves that format's badge unknown
+  (omitted from the ownership result) rather than presenting it as not owned, so a failed read
+  is never mistaken for a deletion that would unlock re-download. A broken path degrades the
+  badge, it never blocks a search.
 - **It fails closed for anything that acts on the answer.** The Hardcover sync and automatic
   downloads would otherwise request or download books the library already holds, so when an
   enabled library cannot be read and has not been read before, the sync cycle is skipped and

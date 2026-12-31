@@ -30,6 +30,7 @@ import {
   transformReleaseToDirectBook,
   transformSourceRecordToBook,
 } from '../utils/bookTransformers';
+import { parseLibraryOwnershipUpdates } from '../utils/libraryOwnershipRefresh';
 import { isRecord, toStringValue } from '../utils/objectHelpers';
 import type { FulfilAdminRequestBody, RejectAdminRequestBody } from './requestApiHelpers';
 import {
@@ -416,47 +417,38 @@ export const getMetadataSearchConfig = async (
   return fetchJSON<MetadataSearchConfig>(`${API.metadataConfig}?${params.toString()}`);
 };
 
-const parseLibraryOwnershipValue = (value: unknown): 'owned' | 'collection' | null =>
-  value === 'owned' || value === 'collection' ? value : null;
-
 export const refreshLibraryOwnership = async (
   books: Book[],
 ): Promise<Map<string, LibraryOwnership | null>> => {
-  const payload = books.map((book) => ({
-    provider: book.provider,
-    provider_id: book.provider_id,
-    title: book.title,
-    authors: book.authors ?? (book.author ? [book.author] : []),
-    isbn_10: book.isbn_10,
-    isbn_13: book.isbn_13,
-    search_title: book.search_title,
-    search_author: book.search_author,
-  }));
-  const response = await fetchJSON<{ ownership?: unknown }>(API.metadataLibraryOwnership, {
-    method: 'POST',
-    body: JSON.stringify({ books: payload }),
-  });
-
   const updates = new Map<string, LibraryOwnership | null>();
-  if (!Array.isArray(response.ownership)) {
-    return updates;
+  // Keep each request within the backend cap even if many pages are loaded at once.
+  const chunks: Book[][] = [];
+  for (let start = 0; start < books.length; start += 500) {
+    chunks.push(books.slice(start, start + 500));
   }
-  response.ownership.forEach((raw, index) => {
-    const book = books[index];
-    if (!book) {
-      return;
+  const responses = await Promise.all(
+    chunks.map((chunk) => {
+      const payload = chunk.map((book) => ({
+        provider: book.provider,
+        provider_id: book.provider_id,
+        title: book.title,
+        authors: book.authors ?? (book.author ? [book.author] : []),
+        isbn_10: book.isbn_10,
+        isbn_13: book.isbn_13,
+        search_title: book.search_title,
+        search_author: book.search_author,
+      }));
+      return fetchJSON<{ ownership?: unknown }>(API.metadataLibraryOwnership, {
+        method: 'POST',
+        body: JSON.stringify({ books: payload }),
+      });
+    }),
+  );
+  responses.forEach((response, index) => {
+    const chunk = chunks[index] ?? [];
+    for (const [id, update] of parseLibraryOwnershipUpdates(chunk, response.ownership)) {
+      updates.set(id, update);
     }
-    if (raw === null) {
-      updates.set(book.id, null);
-      return;
-    }
-    if (!isRecord(raw)) {
-      return;
-    }
-    updates.set(book.id, {
-      ...('ebook' in raw ? { ebook: parseLibraryOwnershipValue(raw.ebook) } : {}),
-      ...('audiobook' in raw ? { audiobook: parseLibraryOwnershipValue(raw.audiobook) } : {}),
-    });
   });
   return updates;
 };
