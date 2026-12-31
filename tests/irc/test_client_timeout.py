@@ -107,10 +107,6 @@ def test_wait_for_dcc_extends_deadline_on_matches_found(monkeypatch) -> None:
     sock = _ClockedSocket(
         [
             (
-                start + 0.8,
-                ':SearchOok!bot@host NOTICE reader :Your search for "1984 George Orwell" has been accepted.',
-            ),
-            (
                 start + 57.8,
                 ':SearchOok!bot@host NOTICE reader :Your search for "1984 George Orwell" returned 198 matches.',
             ),
@@ -248,33 +244,33 @@ def test_wait_for_dcc_ignores_stale_progress_notices(monkeypatch) -> None:
     assert sock.now - start == pytest.approx(60.0, abs=0.1)
 
 
-def test_wait_for_dcc_extension_respects_active_search_deadline() -> None:
-    """Extending on SEARCH_ACCEPTED must never outlive the outer search_deadline."""
-    from shelfmark.core import search_deadline
+def test_wait_for_dcc_extension_respects_active_search_deadline(monkeypatch) -> None:
+    """Extending on SEARCH_ACCEPTED must stop at the outer search_deadline, not at 2*timeout."""
+    import shelfmark.core.search_deadline as deadline_mod
+    import shelfmark.release_sources.irc.client as irc_client
 
-    class _AcceptedThenSilentSocket(_SilentSocket):
-        def __init__(self) -> None:
-            super().__init__()
-            self._sent_accepted = False
-
-        def recv(self, bufsize: int) -> bytes:
-            if not self._sent_accepted:
-                self._sent_accepted = True
-                return (
-                    b':SearchOok!bot@host NOTICE reader :Your search for "T" has been accepted.\r\n'
-                )
-            return super().recv(bufsize)
+    start = 1000.0
+    sock = _ClockedSocket(
+        [
+            (
+                start + 5.0,
+                ':SearchOok!bot@host NOTICE reader :Your search for "T" has been accepted.',
+            ),
+        ],
+        start=start,
+    )
+    monkeypatch.setattr(irc_client.time, "time", sock.time)
+    monkeypatch.setattr(deadline_mod.time, "monotonic", sock.time)
 
     client = IRCClient(nick="reader", server="irc.example.test", port=6697)
-    client._socket = _AcceptedThenSilentSocket()
+    client._socket = sock
     client._connected = True
 
-    started = time.monotonic()
-    with search_deadline.search_deadline(0.25):
-        offer = client.wait_for_dcc(timeout=0.2, result_type=True, expected_query="T")
-    elapsed = time.monotonic() - started
+    # Without the outer cap, SEARCH_ACCEPTED at +5s would extend a 60s wait to +125s.
+    with deadline_mod.search_deadline(90.0):
+        offer = client.wait_for_dcc(timeout=60.0, result_type=True, expected_query="T")
 
     assert offer is None
     assert client.last_wait_accepted is True
     assert client.last_wait_timed_out is True
-    assert elapsed < 0.6
+    assert sock.now - start == pytest.approx(90.0, abs=0.1)
