@@ -1,3 +1,5 @@
+import pytest
+
 from shelfmark.metadata_providers import MetadataSearchOptions, SortOrder
 from shelfmark.metadata_providers.hardcover import (
     HARDCOVER_GENRE_BROWSE,
@@ -163,3 +165,31 @@ def test_genre_query_applies_exclusions_before_paging(monkeypatch):
     variables = captured["variables"]
     assert isinstance(variables, dict)
     assert isinstance(variables["current_year"], int)
+
+
+def test_genre_query_failure_propagates_and_is_not_cached(monkeypatch):
+    provider = HardcoverProvider(api_key="test-token")
+    should_fail = True
+    calls = 0
+
+    def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object] | None:
+        nonlocal calls, should_fail
+        del query, variables
+        calls += 1
+        if should_fail:
+            return None
+        return {"books": [], "books_aggregate": {"aggregate": {"count": 0}}}
+
+    monkeypatch.setattr(provider, "_execute_query", fake_execute)
+
+    with pytest.raises(RuntimeError, match="genre query failed"):
+        provider.search_paginated(
+            MetadataSearchOptions(query="", fields={"genre": "fantasy"}, page=1, limit=5)
+        )
+
+    should_fail = False
+    result = provider.search_paginated(
+        MetadataSearchOptions(query="", fields={"genre": "fantasy"}, page=1, limit=5)
+    )
+    assert result.books == []
+    assert calls == 2

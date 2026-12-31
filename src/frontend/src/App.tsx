@@ -3277,7 +3277,6 @@ function App() {
   // Handle "View Series" - trigger search with series field and series order sort
   const handleSearchSeries = useCallback(
     (seriesName: string, seriesId?: string) => {
-      setGenreBrowse(null);
       const seriesTarget = seriesBrowseTarget;
       const seriesFieldKey = seriesTarget?.field?.key;
       const seriesSort = seriesBrowseCapability?.sort;
@@ -3285,6 +3284,7 @@ function App() {
         return;
       }
 
+      setGenreBrowse(null);
       captureInfoSearchReturn();
 
       if (activityDetailsOriginRef.current) {
@@ -3350,7 +3350,6 @@ function App() {
   const handleSearchAuthor = useCallback(
     (authorName: string) => {
       const trimmedAuthor = authorName.trim();
-      setGenreBrowse(null);
       if (!trimmedAuthor) {
         return;
       }
@@ -3365,6 +3364,7 @@ function App() {
         return;
       }
 
+      setGenreBrowse(null);
       captureInfoSearchReturn();
 
       if (activityDetailsOriginRef.current) {
