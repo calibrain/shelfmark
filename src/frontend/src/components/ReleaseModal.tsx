@@ -36,6 +36,7 @@ import {
   releaseLanguageMatchesFilter,
   buildLanguageNormalizer,
 } from '../utils/languageFilters';
+import { isLibraryFormatMissing } from '../utils/libraryOwnershipRefresh';
 import { getNestedValue, toComparableText, toStringValue } from '../utils/objectHelpers';
 import { toBookPlanPayload } from '../utils/packReview';
 import { getReleaseFormats } from '../utils/releaseFormats';
@@ -1199,8 +1200,13 @@ const ReleaseModalSession = ({
         }
         return failedDownloadButtonState(currentStatus.error[releaseId]);
       }
-      // Check completed
-      if (currentStatus.complete && currentStatus.complete[releaseId]) {
+      // Check completed (unless the library check now says this format was removed:
+      // a completed task must not block re-downloading after a delete in Audiobookshelf)
+      if (
+        currentStatus.complete &&
+        currentStatus.complete[releaseId] &&
+        !isLibraryFormatMissing(book, contentType)
+      ) {
         return { text: 'Downloaded', state: 'complete' };
       }
       // Check in-progress states
@@ -1229,7 +1235,7 @@ const ReleaseModalSession = ({
       }
       return { text: 'Download', state: 'download' };
     },
-    [currentStatus, getReleaseActionMode],
+    [book, contentType, currentStatus, getReleaseActionMode],
   );
 
   // Handle row action based on resolved policy mode.

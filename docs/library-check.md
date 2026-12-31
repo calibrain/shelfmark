@@ -71,9 +71,17 @@ Sequels and other near-miss titles fail the title rule; the same title by a diff
   downloads would otherwise request or download books the library already holds, so when an
   enabled library cannot be read and has not been read before, the sync cycle is skipped and
   the request stays pending until the next one. A library that listed items a moment ago and
-  now lists none is treated as unreadable too, not as an emptied shelf.
-- **Results are cached** for ten minutes, and refreshed early when the database file
-  changes, so a large library costs one read rather than one per search.
+  now returns an unreadable list is treated as unreadable too, not as an emptied shelf; an
+  Audiobookshelf shelf that returns a valid empty listing for its selected book libraries is
+  treated as genuinely emptied, so deleting its last book clears the old badges.
+- **Results are cached** for ten minutes. Calibre refreshes early when the database file
+  changes; Audiobookshelf checks a lightweight fingerprint (each selected library's item count
+  plus its last scan and update times, reused for 5 seconds so a search page does not repeat
+  it per result), so additions and deletions are noticed without waiting out the cache. An
+  open results page also rechecks the badges for the books on screen after a download
+  completes and every 20 seconds while visible; if Audiobookshelf reports that the book's
+  format is no longer in the library, a completed download no longer blocks downloading that
+  release again.
 - **Each library answers for the formats it holds.** Calibre holds ebooks; Audiobookshelf
   holds audiobooks and ebooks, and an item can be both. An entry without a format of its
   own counts as holding every format its library answers for. The provider interface in

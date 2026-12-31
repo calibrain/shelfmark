@@ -14,6 +14,7 @@ import type {
   MetadataSearchConfig,
   PackBook,
   InspectReleaseResponse,
+  LibraryOwnership,
 } from '../types';
 import type {
   ActionResult,
@@ -42,6 +43,7 @@ const API_BASE = getApiBase();
 // API endpoints
 const API = {
   metadataSearch: `${API_BASE}/metadata/search`,
+  metadataLibraryOwnership: `${API_BASE}/metadata/library-ownership`,
   metadataConfig: `${API_BASE}/metadata/config`,
   metadataProviders: `${API_BASE}/metadata/providers`,
   status: `${API_BASE}/status`,
@@ -412,6 +414,51 @@ export const getMetadataSearchConfig = async (
   }
 
   return fetchJSON<MetadataSearchConfig>(`${API.metadataConfig}?${params.toString()}`);
+};
+
+const parseLibraryOwnershipValue = (value: unknown): 'owned' | 'collection' | null =>
+  value === 'owned' || value === 'collection' ? value : null;
+
+export const refreshLibraryOwnership = async (
+  books: Book[],
+): Promise<Map<string, LibraryOwnership | null>> => {
+  const payload = books.map((book) => ({
+    provider: book.provider,
+    provider_id: book.provider_id,
+    title: book.title,
+    authors: book.authors ?? (book.author ? [book.author] : []),
+    isbn_10: book.isbn_10,
+    isbn_13: book.isbn_13,
+    search_title: book.search_title,
+    search_author: book.search_author,
+  }));
+  const response = await fetchJSON<{ ownership?: unknown }>(API.metadataLibraryOwnership, {
+    method: 'POST',
+    body: JSON.stringify({ books: payload }),
+  });
+
+  const updates = new Map<string, LibraryOwnership | null>();
+  if (!Array.isArray(response.ownership)) {
+    return updates;
+  }
+  response.ownership.forEach((raw, index) => {
+    const book = books[index];
+    if (!book) {
+      return;
+    }
+    if (raw === null) {
+      updates.set(book.id, null);
+      return;
+    }
+    if (!isRecord(raw)) {
+      return;
+    }
+    updates.set(book.id, {
+      ...('ebook' in raw ? { ebook: parseLibraryOwnershipValue(raw.ebook) } : {}),
+      ...('audiobook' in raw ? { audiobook: parseLibraryOwnershipValue(raw.audiobook) } : {}),
+    });
+  });
+  return updates;
 };
 
 export const fetchFieldOptions = async (

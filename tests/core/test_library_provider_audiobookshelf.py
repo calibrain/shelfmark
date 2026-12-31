@@ -383,7 +383,8 @@ def test_provider_is_enabled_only_when_configured(
 
     assert provider.is_enabled() is enabled
     assert provider.describe() == "Audiobookshelf at http://abs"
-    assert provider.fingerprint() is None
+    if not enabled:
+        assert provider.fingerprint() is None
 
 
 def test_fetch_entries_requires_url_and_token() -> None:
@@ -392,6 +393,51 @@ def test_fetch_entries_requires_url_and_token() -> None:
     assert provider.describe() == "Audiobookshelf"
     with pytest.raises(ValueError, match="URL and token"):
         provider.fetch_entries()
+
+
+def test_fingerprint_tracks_library_count_and_scan_times(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _Session(
+        libraries=[{"id": "books", "mediaType": "book", "lastScan": 100, "lastUpdate": 200}],
+        pages={0: {"results": [_item("One", "Someone")], "total": 1}},
+    )
+    _install(monkeypatch, session)
+    config.update(
+        {
+            "LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED": True,
+            "AUDIOBOOKSHELF_URL": "http://abs/",
+            "AUDIOBOOKSHELF_TOKEN": "t",
+        }
+    )
+    provider = audiobookshelf.AudiobookshelfLibrary()
+
+    fingerprint = provider.fingerprint()
+
+    assert fingerprint == (("books", 1, 100, 200),)
+    session.pages[0]["total"] = 3
+    assert provider.fingerprint() == (("books", 3, 100, 200),)
+    session.libraries[0]["lastUpdate"] = 300
+    assert provider.fingerprint() == (("books", 3, 100, 300),)
+
+
+def test_fingerprint_tolerates_a_missing_item_count(
+    config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _Session(
+        libraries=[{"id": "books", "mediaType": "book"}],
+        pages={0: {"results": []}},
+    )
+    _install(monkeypatch, session)
+    config.update(
+        {
+            "LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED": True,
+            "AUDIOBOOKSHELF_URL": "http://abs/",
+            "AUDIOBOOKSHELF_TOKEN": "t",
+        }
+    )
+
+    assert audiobookshelf.AudiobookshelfLibrary().fingerprint() == (("books", None, None, None),)
 
 
 @pytest.mark.parametrize(
@@ -674,6 +720,7 @@ def test_the_ownership_check_reports_each_format_the_shelf_holds(
     ]
     provider = audiobookshelf.AudiobookshelfLibrary()
     monkeypatch.setattr(provider, "fetch_entries", lambda: list(entries))
+    monkeypatch.setattr(provider, "fingerprint", lambda: "fingerprint")
     monkeypatch.setattr(library_index, "all_providers", lambda overrides=None: [provider])
 
     assert library_index.enabled_content_types() == ["ebook", "audiobook"]
@@ -712,6 +759,7 @@ def test_the_test_button_message_reports_each_format_count(
     ]
     provider = audiobookshelf.AudiobookshelfLibrary()
     monkeypatch.setattr(provider, "fetch_entries", lambda: list(entries))
+    monkeypatch.setattr(provider, "fingerprint", lambda: "fingerprint")
     monkeypatch.setattr(library_index, "all_providers", lambda overrides=None: [provider])
 
     result = library_index.test_connection("audiobookshelf", None)
@@ -809,6 +857,30 @@ def test_a_podcast_library_listed_by_id_is_not_indexed(monkeypatch: pytest.Monke
 
     assert audiobookshelf._fetch_library_entries("http://abs", "token", ["pods"]) == []
     assert [url for url, _ in session.calls if url.endswith("/items")] == []
+
+
+def test_deleting_the_last_book_clears_the_previous_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _Session(
+        libraries=[{"id": "books", "mediaType": "book"}],
+        pages={0: {"results": [{**_item("Here", "A"), "id": "1"}], "total": 1}},
+    )
+    _install(monkeypatch, session)
+    overrides = {
+        "LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED": True,
+        "AUDIOBOOKSHELF_URL": "http://abs",
+        "AUDIOBOOKSHELF_TOKEN": "token",
+    }
+    provider = audiobookshelf.AudiobookshelfLibrary(overrides)
+
+    assert [entry.title for entry in library_index.entries_for_provider(provider)] == ["Here"]
+
+    session.pages = {0: {"results": [], "total": 0}}
+    monkeypatch.setattr(library_index, "_CACHE_TTL_SECONDS", 0)
+
+    assert library_index.entries_for_provider(provider) == []
+    assert library_index.entries_for_provider(provider, strict=True) == []
 
 
 def test_paging_continues_when_the_server_omits_a_total(monkeypatch: pytest.MonkeyPatch) -> None:

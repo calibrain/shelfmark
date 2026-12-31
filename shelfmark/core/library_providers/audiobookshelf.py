@@ -44,6 +44,71 @@ class _LibraryEntries(list[LibraryEntry]):
         self.authoritative_empty = authoritative_empty
 
 
+def _selected_libraries(libraries: object, lib_ids: list[str]) -> list[dict[str, Any]]:
+    """The book libraries to index: configured ids, or every book library."""
+    if not isinstance(libraries, list):
+        return []
+    selected: list[dict[str, Any]] = []
+    for lib in libraries:
+        if not isinstance(lib, dict):
+            continue
+        lib_id = lib.get("id")
+        if not lib_id:
+            continue
+        # Only book libraries: a podcast library has no audio or ebook files and its
+        # items carry none of the format markers, so listing its id by hand must not
+        # index its podcasts as books.
+        if lib.get("mediaType") != "book":
+            continue
+        if lib_ids and lib_id not in lib_ids:
+            continue
+        selected.append(lib)
+    return selected
+
+
+def _timestamp(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def _fetch_library_fingerprint(url: str, token: str, lib_ids: list[str]) -> tuple[Any, ...]:
+    """A cheap change marker: item count plus scan/update times per selected library.
+
+    Audiobookshelf updates an item count as soon as the watcher adds or deletes a book;
+    ``lastScan`` / ``lastUpdate`` catch rescans and settings changes. The item request asks
+    for one row only, so polling this is cheap compared with re-indexing the whole shelf.
+    """
+    session = _session(url, token)
+    resp = session.get(f"{url}/api/libraries", timeout=_REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    payload = resp.json()
+    libraries = payload.get("libraries", []) if isinstance(payload, dict) else []
+    selected = _selected_libraries(libraries, lib_ids)
+
+    fingerprint: list[tuple[str, int | None, int | None, int | None]] = []
+    for lib in selected:
+        lib_id = str(lib["id"])
+        resp = session.get(
+            f"{url}/api/libraries/{lib_id}/items",
+            params={"limit": 1, "page": 0},
+            timeout=_REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        total = data.get("total") if isinstance(data, dict) else None
+        item_count = total if isinstance(total, int) and not isinstance(total, bool) else None
+        fingerprint.append(
+            (
+                lib_id,
+                item_count,
+                _timestamp(lib.get("lastScan")),
+                _timestamp(lib.get("lastUpdate")),
+            )
+        )
+    return tuple(fingerprint)
+
+
 def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str, list[str]]:
     enabled = bool(setting(app_config, "LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED", False, overrides))
     url = normalize_http_url(str(setting(app_config, "AUDIOBOOKSHELF_URL", "", overrides) or ""))
@@ -189,25 +254,15 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
 
     resp = session.get(f"{url}/api/libraries", timeout=_REQUEST_TIMEOUT)
     resp.raise_for_status()
-    libraries = resp.json().get("libraries", [])
-
-    selected: list[str] = []
-    for lib in libraries:
-        lib_id = lib.get("id")
-        if not lib_id:
-            continue
-        # Only book libraries: a podcast library has no audio or ebook files and its
-        # items carry none of the format markers, so listing its id by hand must not
-        # index its podcasts as books.
-        if lib.get("mediaType") != "book":
-            continue
-        if lib_ids and lib_id not in lib_ids:
-            continue
-        selected.append(lib_id)
+    payload = resp.json()
+    libraries = payload.get("libraries", []) if isinstance(payload, dict) else []
+    selected = _selected_libraries(libraries, lib_ids)
 
     entries: list[LibraryEntry] = []
     saw_items = False
-    for lib_id in selected:
+    confirmed_empty = 0
+    for lib in selected:
+        lib_id = str(lib["id"])
         page = 0
         while True:
             resp = session.get(
@@ -231,12 +286,13 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
             if page == 0 and not results and total:
                 msg = f"Audiobookshelf reports {total} items in library {lib_id} but listed none"
                 raise ValueError(msg)
+            if page == 0 and not results and total == 0:
+                confirmed_empty += 1
+            if results:
+                saw_items = True
             # An item the server flags as missing has no file on disk: counting it as
             # owned would hide the book from the user who actually needs a copy.
-            for item in results:
-                saw_items = True
-                if not item.get("isMissing"):
-                    entries.append(_item_to_entry(item))
+            entries.extend(_item_to_entry(item) for item in results if not item.get("isMissing"))
             page += 1
             if not results:
                 break
@@ -250,7 +306,9 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
 
     return _LibraryEntries(
         entries,
-        authoritative_empty=saw_items and not entries,
+        authoritative_empty=bool(selected)
+        and not entries
+        and (saw_items or confirmed_empty == len(selected)),
     )
 
 
@@ -345,6 +403,8 @@ class AudiobookshelfLibrary:
     name = "audiobookshelf"
     display_name = "Audiobookshelf"
     content_types = frozenset({"audiobook", "ebook"})
+    # Checking the item count costs one request per library, so search pages reuse it briefly.
+    fingerprint_cache_seconds = 5
 
     def __init__(self, overrides: Mapping[str, Any] | None = None) -> None:
         self._overrides = overrides
@@ -357,8 +417,11 @@ class AudiobookshelfLibrary:
         _enabled, url, _token, _lib_ids = _config(self._overrides)
         return f"Audiobookshelf at {url}" if url else "Audiobookshelf"
 
-    def fingerprint(self) -> None:
-        return None
+    def fingerprint(self) -> object | None:
+        enabled, url, token, lib_ids = _config(self._overrides)
+        if not enabled or not url or not token:
+            return None
+        return _fetch_library_fingerprint(url, token, lib_ids)
 
     def fetch_entries(self) -> list[LibraryEntry]:
         _enabled, url, token, lib_ids = _config(self._overrides)

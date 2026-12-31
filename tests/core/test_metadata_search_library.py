@@ -93,3 +93,62 @@ def test_search_passes_the_logged_in_user_to_the_provider(main_module, client):
 
     assert response.status_code == 200, response.get_json()
     assert seen == [7]
+
+
+def test_library_ownership_endpoint_rechecks_the_supplied_books(main_module, client):
+    seen: list[BookMetadata] = []
+
+    def fake_ownership(book: BookMetadata):
+        seen.append(book)
+        return {"ebook": None, "audiobook": "owned"}
+
+    payload = {
+        "books": [
+            {
+                "provider": "hardcover",
+                "provider_id": "1",
+                "title": "The Shadow of What Was Lost",
+                "authors": ["James Islington"],
+                "isbn_13": "9780316206704",
+                "search_title": "Shadow of What Was Lost",
+            },
+            {"provider": "", "provider_id": "2", "title": "Bad Row"},
+        ]
+    }
+    with (
+        patch.object(main_module, "get_auth_mode", return_value="none"),
+        patch("shelfmark.core.library_index.any_provider_enabled", return_value=True),
+        patch("shelfmark.core.library_index.ownership", side_effect=fake_ownership),
+    ):
+        response = client.post("/api/metadata/library-ownership", json=payload)
+
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json() == {"ownership": [{"ebook": None, "audiobook": "owned"}, None]}
+    assert len(seen) == 1
+    assert seen[0].title == "The Shadow of What Was Lost"
+    assert seen[0].authors == ["James Islington"]
+    assert seen[0].isbn_13 == "9780316206704"
+    assert seen[0].search_title == "Shadow of What Was Lost"
+
+
+def test_library_ownership_endpoint_is_empty_when_the_check_is_off(main_module, client):
+    with (
+        patch.object(main_module, "get_auth_mode", return_value="none"),
+        patch("shelfmark.core.library_index.any_provider_enabled", return_value=False),
+        patch("shelfmark.core.library_index.ownership") as ownership,
+    ):
+        response = client.post(
+            "/api/metadata/library-ownership",
+            json={"books": [{"provider": "hardcover", "provider_id": "1", "title": "One"}]},
+        )
+
+    assert response.status_code == 200
+    assert response.get_json() == {"ownership": [None]}
+    ownership.assert_not_called()
+
+
+def test_library_ownership_endpoint_rejects_a_bad_body(main_module, client):
+    with patch.object(main_module, "get_auth_mode", return_value="none"):
+        response = client.post("/api/metadata/library-ownership", json={"books": "nope"})
+
+    assert response.status_code == 400

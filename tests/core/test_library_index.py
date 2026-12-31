@@ -54,6 +54,8 @@ class _Provider:
         self.error = error
         self.token = token
         self.fetches = 0
+        self.fingerprint_calls = 0
+        self.fingerprint_cache_seconds = 0
 
     def is_enabled(self) -> bool:
         return self.enabled
@@ -62,6 +64,7 @@ class _Provider:
         return f"{self.display_name} (test)"
 
     def fingerprint(self) -> object | None:
+        self.fingerprint_calls += 1
         return self.token
 
     def fetch_entries(self) -> list[LibraryEntry]:
@@ -315,6 +318,31 @@ def test_fingerprint_change_refreshes_before_the_ttl(
     provider.entries = [_DCC_ENTRY]
     provider.token = 2.0
     assert library_index.is_in_library(_book(), "ebook") is True
+    assert provider.fetches == 2
+
+
+def test_network_fingerprint_is_checked_on_its_own_interval(
+    providers: list[_Provider], clock: list[float]
+) -> None:
+    provider = _Provider("audio", {"audiobook"}, [], token=1.0)
+    provider.fingerprint_cache_seconds = 5
+    providers.append(provider)
+
+    assert library_index.is_in_library(_book(), "audiobook") is False
+    assert provider.fingerprint_calls == 1
+
+    clock[0] += 4
+    assert library_index.is_in_library(_book(), "audiobook") is False
+    assert provider.fingerprint_calls == 1
+
+    provider.entries = [_DCC_ENTRY]
+    provider.token = 2.0
+    assert library_index.is_in_library(_book(), "audiobook") is False
+    assert provider.fingerprint_calls == 1
+
+    clock[0] += 2
+    assert library_index.is_in_library(_book(), "audiobook") is True
+    assert provider.fingerprint_calls == 2
     assert provider.fetches == 2
 
 

@@ -52,6 +52,7 @@ class _CacheSlot:
     entries: list[LibraryEntry] | None = None
     fetched_at: float = 0.0
     fingerprint: object | None = None
+    fingerprint_at: float = 0.0
     failed_at: float | None = None
 
 
@@ -66,10 +67,12 @@ def _slot(provider_name: str) -> _CacheSlot:
 
 def _store(provider_name: str, entries: list[LibraryEntry], fingerprint: object | None) -> None:
     slot = _slot(provider_name)
+    now = time.monotonic()
     with _lock:
         slot.entries = entries
-        slot.fetched_at = time.monotonic()
+        slot.fetched_at = now
         slot.fingerprint = fingerprint
+        slot.fingerprint_at = now
         slot.failed_at = None
 
 
@@ -85,11 +88,17 @@ def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[Lib
     which suits badges. ``strict`` raises instead, for callers that act on the answer.
     """
     slot = _slot(provider.name)
+    now = time.monotonic()
+    fingerprint_interval = float(getattr(provider, "fingerprint_cache_seconds", 0) or 0)
     with _lock:
         backing_off = slot.failed_at is not None and (
-            time.monotonic() - slot.failed_at < _FAILURE_BACKOFF_SECONDS
+            now - slot.failed_at < _FAILURE_BACKOFF_SECONDS
         )
         stale = slot.entries
+        fresh = stale is not None and now - slot.fetched_at < _CACHE_TTL_SECONDS
+        fingerprint_fresh = (
+            fresh and fingerprint_interval > 0 and now - slot.fingerprint_at < fingerprint_interval
+        )
     if backing_off:
         # Same answer the failure gave: the stale index, or (strict) a refusal to guess.
         if stale is not None:
@@ -98,6 +107,10 @@ def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[Lib
             msg = f"{provider.describe()} is unavailable (retrying after a short back-off)"
             raise LibraryUnavailableError(msg)
         return []
+    if fresh and fingerprint_fresh and stale is not None:
+        # A fingerprint that costs network requests is checked on an interval of its own;
+        # every result in one search page reuses the check instead of repeating it.
+        return stale
     try:
         fingerprint = provider.fingerprint()
         with _lock:
@@ -105,6 +118,8 @@ def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[Lib
             fresh = time.monotonic() - slot.fetched_at < _CACHE_TTL_SECONDS
             unchanged = fingerprint == slot.fingerprint
         if cached is not None and fresh and unchanged:
+            with _lock:
+                slot.fingerprint_at = time.monotonic()
             return cached
         entries = provider.fetch_entries()
         with _lock:
