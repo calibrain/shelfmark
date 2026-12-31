@@ -13,12 +13,13 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Self
 
+from shelfmark.core import search_deadline
 from shelfmark.core.logger import setup_logger
 
 from .dcc import DCCError, DCCOffer, parse_dcc_send, validate_dcc_endpoint
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 logger = setup_logger(__name__)
 
@@ -28,6 +29,10 @@ SOCKET_TIMEOUT = 300.0  # 5 minutes - long because we wait for DCC offers
 RECV_BUFFER = 4096
 # How often a deadline-bound read wakes up to re-check the clock
 POLL_INTERVAL = 2.0
+# Extra wait (as multiples of the initial timeout) once the bot accepts a search
+# or reports matches, bounded so a stalled bot cannot hold the search indefinitely.
+_ACCEPTED_TIMEOUT_MULTIPLIER = 2.0
+_MAX_EXTENDED_TIMEOUT_MULTIPLIER = 3.0
 
 # IRC channel user prefixes that indicate elevated status (ops, voice, etc.)
 # These are the download bots/servers
@@ -157,6 +162,9 @@ class IRCClient:
         # Whether the last wait_for_dcc returned None because its timeout ran out,
         # rather than on an answer such as a "Sorry" notice.
         self.last_wait_timed_out = False
+        # Whether the search bot acknowledged the last wait_for_dcc (accepted it or
+        # reported a match count), so a later timeout is not mistaken for silence.
+        self.last_wait_accepted = False
 
         # Track online servers (elevated users in channel)
         self.online_servers: set[str] = set()
@@ -374,7 +382,10 @@ class IRCClient:
         data = f"{message}\r\n".encode()
         self._socket.sendall(data)
 
-    def _recv_lines(self, deadline: float | None = None) -> Iterator[str]:
+    def _recv_lines(
+        self,
+        deadline: float | Callable[[], float] | None = None,
+    ) -> Iterator[str]:
         """Receive and yield complete CRLF-delimited IRC lines.
 
         A deadline stops the read once it passes, even if nothing ever arrives.
@@ -394,7 +405,8 @@ class IRCClient:
                         yield line
 
                 if deadline is not None:
-                    remaining = deadline - time.time()
+                    current_deadline = deadline() if callable(deadline) else deadline
+                    remaining = current_deadline - time.time()
                     if remaining <= 0:
                         return
                     # Wake up often enough to notice the deadline pass
@@ -533,7 +545,7 @@ class IRCClient:
         self,
         *,
         auto_handle: bool = True,
-        deadline: float | None = None,
+        deadline: float | Callable[[], float] | None = None,
     ) -> Iterator[IRCMessage]:
         """Read and yield IRC messages, optionally auto-handling PING/VERSION."""
         for line in self._recv_lines(deadline):
@@ -551,6 +563,15 @@ class IRCClient:
 
             yield msg
 
+    def _is_stale_notice(self, trailing: str, expected_query: str | None) -> bool:
+        """True if a bot notice names an earlier timed-out query rather than this one."""
+        if not expected_query:
+            return False
+        named = notice_query(trailing)
+        if named is None or _alnum(named) == _alnum(expected_query):
+            return False
+        return any(_alnum(named) == _alnum(q) for q in self._stale_queries)
+
     def wait_for_dcc(
         self,
         timeout: float = 60.0,
@@ -561,16 +582,32 @@ class IRCClient:
     ) -> DCCOffer | None:
         """Wait for a DCC SEND offer. Returns None on timeout or no results.
 
-        With ``expected_query``, a results file or "Sorry" notice that belongs to an earlier
+        With ``expected_query``, a results file or bot notice that belongs to an earlier
         query whose wait timed out is skipped, so a late answer is not cached under this
         one. Anything else is accepted: the bot's naming is not known well enough to
         reject a file on a mismatch alone.
+
+        For search results, receiving ``SEARCH_ACCEPTED`` or ``MATCHES_FOUND`` extends
+        the wait (bounded by the outer search deadline and an overall cap) so slow
+        broad searches are not cut off mid-flight.
         """
         target_event = IRCEvent.SEARCH_RESULT if result_type else IRCEvent.BOOK_RESULT
-        deadline = time.time() + timeout
+        start = time.time()
+        deadline = start + timeout
+        max_deadline = start + max(timeout * _MAX_EXTENDED_TIMEOUT_MULTIPLIER, timeout)
         self.last_wait_timed_out = False
+        self.last_wait_accepted = False
 
-        for msg in self.read_messages(deadline=deadline):
+        def extend_deadline(extra: float) -> None:
+            nonlocal deadline
+            now = time.time()
+            cap = max_deadline
+            active_deadline = search_deadline.current()
+            if active_deadline is not None:
+                cap = min(cap, now + active_deadline.remaining)
+            deadline = max(deadline, min(now + extra, cap))
+
+        for msg in self.read_messages(deadline=lambda: deadline):
             if msg.event == target_event:
                 if not self._is_allowed_dcc_sender(msg, expected_senders):
                     continue
@@ -602,14 +639,7 @@ class IRCClient:
                 # The bot refused to search at all, so this is not "no results".
                 raise IRCError(_IRC_FORMATTING.sub("", msg.trailing or "Search denied"))
             if msg.event == IRCEvent.NO_RESULTS:
-                named = notice_query(msg.trailing or "")
-                if (
-                    result_type
-                    and expected_query
-                    and named is not None
-                    and _alnum(named) != _alnum(expected_query)
-                    and any(_alnum(named) == _alnum(q) for q in self._stale_queries)
-                ):
+                if result_type and self._is_stale_notice(msg.trailing or "", expected_query):
                     logger.warning("Ignoring a late no-results notice for another query")
                     continue
                 logger.info("Server reports no results")
@@ -618,15 +648,26 @@ class IRCClient:
                 logger.warning("Server unavailable")
                 return None
             if msg.event == IRCEvent.SEARCH_ACCEPTED:
+                if result_type and self._is_stale_notice(msg.trailing or "", expected_query):
+                    logger.warning("Ignoring a late accepted notice for another query")
+                    continue
                 logger.info("Search accepted, waiting for results...")
-            elif (
-                msg.event == IRCEvent.MATCHES_FOUND and msg.trailing and "returned" in msg.trailing
-            ):
-                # Extract count from "returned X matches"
-                match = re.search(r"returned\s+(\d+)\s+matches", msg.trailing)
-                if match:
-                    count = match.group(1)
-                    logger.info("Found %s matches", count)
+                if result_type:
+                    self.last_wait_accepted = True
+                    extend_deadline(timeout * _ACCEPTED_TIMEOUT_MULTIPLIER)
+            elif msg.event == IRCEvent.MATCHES_FOUND:
+                if result_type and self._is_stale_notice(msg.trailing or "", expected_query):
+                    logger.warning("Ignoring a late matches notice for another query")
+                    continue
+                if msg.trailing and "returned" in msg.trailing:
+                    # Extract count from "returned X matches"
+                    match = re.search(r"returned\s+(\d+)\s+matches", msg.trailing)
+                    if match:
+                        count = match.group(1)
+                        logger.info("Found %s matches", count)
+                if result_type:
+                    self.last_wait_accepted = True
+                    extend_deadline(timeout)
 
         if time.time() >= deadline:
             logger.warning("Timeout waiting for DCC offer")
