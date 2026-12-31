@@ -132,6 +132,49 @@ def test_tiny_file_is_rejected(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def _spooled_page():
+    buffer = SpooledTemporaryFile()
+    buffer.write(b"\n<!DOCTYPE html><html>" + b"x" * 20000)
+    return buffer
+
+
+def test_html_page_instead_of_the_book_is_rejected(tmp_path):
+    """Without a listed size the downloader cannot tell a full-sized page from the file."""
+    task = _task()
+    task.size = None
+
+    result, status, client, _ = _run(
+        tmp_path, task=task, download_url=lambda *a, **k: _spooled_page()
+    )
+
+    assert result is None
+    client.raise_if_limit_reached.assert_called_once()
+    status.assert_called_with("error", "Z-Library returned an invalid file")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_html_page_reports_a_spent_allowance(tmp_path):
+    def limit_check():
+        msg = "Z-Library daily download limit reached (5 of 5 used today)"
+        raise ZLibraryLimitError(msg)
+
+    result, status, _, _ = _run(
+        tmp_path, download_url=lambda *a, **k: _spooled_page(), limit_check=limit_check
+    )
+
+    assert result is None
+    status.assert_called_with("error", "Z-Library daily download limit reached (5 of 5 used today)")
+
+
+def test_html_release_may_be_html(tmp_path):
+    task = _task()
+    task.format = "html"
+
+    result, _, _, _ = _run(tmp_path, task=task, download_url=lambda *a, **k: _spooled_page())
+
+    assert result == str(tmp_path / "zlibrary-1000001.html")
+
+
 def test_cancel_before_start_does_nothing(tmp_path):
     cancel = threading.Event()
     cancel.set()
@@ -174,18 +217,25 @@ def test_failed_copy_removes_the_partial_file(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_replaced_attempt_leaves_the_file_at_the_shared_path(tmp_path):
+@pytest.mark.parametrize("copy_fails", [True, False])
+def test_a_replaced_attempt_leaves_the_retrys_file_alone(tmp_path, copy_fails):
     cancel = AttemptFlag()
+    retry_file = tmp_path / "zlibrary-1000001.epub"
 
-    def replaced_then_fail(source, target):
-        # Queued again during the copy; the file at this path is the retry's now.
+    def replaced_during_copy(source, target):
+        # Queued again while this attempt copies; the retry has already staged its file.
         cancel.replaced = True
         cancel.set()
-        raise OSError("disk full")
+        retry_file.write_bytes(b"r" * 20000)
+        target.write(b"old")
+        target.flush()
+        if copy_fails:
+            raise OSError("disk full")
 
-    with patch.object(zlibrary_handler.shutil, "copyfileobj", side_effect=replaced_then_fail):
+    with patch.object(zlibrary_handler.shutil, "copyfileobj", side_effect=replaced_during_copy):
         result, status, _, _ = _run(tmp_path, cancel=cancel)
 
     assert result is None
     status.assert_called_with("cancelled", "Cancelled")
-    assert (tmp_path / "zlibrary-1000001.epub").exists()
+    assert retry_file.read_bytes() == b"r" * 20000
+    assert list(tmp_path.iterdir()) == [retry_file]

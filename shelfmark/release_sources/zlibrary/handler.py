@@ -7,6 +7,8 @@ shared downloader (retries, resume, destination checks) without the session cook
 """
 
 import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import requests
@@ -15,7 +17,6 @@ from shelfmark.config.env import TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import build_filename, normalize_format, resolve_staged_path
-from shelfmark.core.queue import is_replaced
 from shelfmark.download import http as downloader
 from shelfmark.release_sources import DownloadHandler, register_handler
 from shelfmark.release_sources.zlibrary.api import ZLibraryError, is_valid_book_ref
@@ -23,7 +24,6 @@ from shelfmark.release_sources.zlibrary.source import build_client
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
     from threading import Event
 
     from shelfmark.core.models import DownloadTask
@@ -32,6 +32,8 @@ logger = setup_logger(__name__)
 
 # Files under this size are almost certainly an error page, not a book.
 _MIN_VALID_FILE_SIZE = 10 * 1024
+_HTML_SIGNATURES = (b"<!doctype", b"<html")
+_HTML_FORMATS = ("html", "htm")
 # Longest file name, in bytes, that common filesystems accept.
 _MAX_NAME_BYTES = 255
 
@@ -108,21 +110,31 @@ class ZLibraryHandler(DownloadHandler):
                 return None
 
             with data:
-                if data.tell() < _MIN_VALID_FILE_SIZE:
-                    logger.warning("Z-Library file %s too small, treating as failure", book_id)
+                size = data.tell()
+                data.seek(0)
+                head = data.read(64).lstrip().lower()
+                is_page = head.startswith(_HTML_SIGNATURES)
+                if size < _MIN_VALID_FILE_SIZE or (
+                    is_page and normalize_format(task.format) not in _HTML_FORMATS
+                ):
+                    logger.warning(
+                        "Z-Library file %s is an HTML page or a stub (%s bytes)", book_id, size
+                    )
                     client.raise_if_limit_reached()
                     status_callback("error", "Z-Library returned an invalid file")
                     return None
                 book_path = _target_path(task, book_id)
                 data.seek(0)
-                try:
-                    with book_path.open("wb") as file:
+                # A newer attempt at the same release stages to the same path, so each one
+                # copies into a directory of its own and moves only a finished file there.
+                with TemporaryDirectory(prefix="zlibrary-", dir=TMP_DIR) as attempt_dir:
+                    attempt_path = Path(attempt_dir) / book_path.name
+                    with attempt_path.open("wb") as file:
                         shutil.copyfileobj(data, file)
-                except OSError:
-                    # A newer attempt at the same release downloads to the same path.
-                    if not is_replaced(cancel_flag):
-                        book_path.unlink(missing_ok=True)
-                    raise
+                    if cancel_flag.is_set():
+                        status_callback("cancelled", "Cancelled")
+                        return None
+                    attempt_path.replace(book_path)
             return str(book_path)
         except (ZLibraryError, requests.exceptions.RequestException, OSError, ValueError) as exc:
             if cancel_flag.is_set():

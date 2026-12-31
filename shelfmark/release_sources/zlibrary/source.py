@@ -45,7 +45,8 @@ def normalize_domains(value: object) -> list[str]:
     """Turn a domain list, or comma-separated text, into unique https URLs, in order.
 
     Only text entries count: anything else in the list (a null, a number) is dropped
-    rather than turned into a URL such as ``https://None``.
+    rather than turned into a URL such as ``https://None``. So is text that cannot be
+    parsed as a URL, so one typo does not take the other domains down with it.
     """
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, list):
@@ -54,7 +55,10 @@ def normalize_domains(value: object) -> list[str]:
     for item in items:
         if not isinstance(item, str):
             continue
-        domain = normalize_http_url(item, default_scheme="https")
+        try:
+            domain = normalize_http_url(item, default_scheme="https")
+        except ValueError:  # e.g. an unbalanced IPv6 bracket
+            continue
         if domain and domain not in domains:
             domains.append(domain)
     return domains

@@ -182,8 +182,13 @@ def test_disabled_or_audiobook_search_does_not_query(config_values, overrides, c
             ["https://z-lib.example", "https://zlib.example"],
         ),
         ("z-lib.example, https://zlib.example", ["https://z-lib.example", "https://zlib.example"]),
+        # An unbalanced bracket is not a URL; the domains around it still count.
+        (
+            ["https://z-lib.example]", "z-lib.example", "https://[zlib.example", "z-lib.example/"],
+            ["https://z-lib.example"],
+        ),
         (None, []),
     ],
 )
-def test_normalize_domains_keeps_only_text_entries(value, expected):
+def test_normalize_domains_keeps_only_usable_entries(value, expected):
     assert zlibrary_source.normalize_domains(value) == expected
