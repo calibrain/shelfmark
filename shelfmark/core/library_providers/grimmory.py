@@ -127,6 +127,11 @@ def _split_title(title: str) -> tuple[str, list[str]]:
     return _NUMBERED_PARENTHETICAL.sub(" ", title).strip(), extra
 
 
+def _series_index(value: object) -> float | None:
+    """Grimmory's ``seriesNumber``, the book's position in its series."""
+    return float(value) if isinstance(value, int | float) else None
+
+
 def _book_to_entry(book: dict[str, Any]) -> LibraryEntry:
     meta = book.get("metadata") or {}
     shown_title = str(meta.get("title") or book.get("title") or "")
@@ -148,6 +153,7 @@ def _book_to_entry(book: dict[str, Any]) -> LibraryEntry:
         title=shown_title,
         author=authors[0] if authors else None,
         series_name=series_name,
+        series_index=_series_index(meta.get("seriesNumber")) if series_name else None,
     )
 
 

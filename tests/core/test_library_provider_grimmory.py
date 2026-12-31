@@ -70,6 +70,23 @@ def test_book_to_entry_tolerates_missing_metadata() -> None:
 
 
 @pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        ({"seriesName": "Old Kingdom", "seriesNumber": 2.0}, 2.0),
+        ({"seriesName": "Old Kingdom", "seriesNumber": 0}, 0.0),
+        ({"seriesName": "Old Kingdom"}, None),
+        ({"seriesNumber": 2.0}, None),
+    ],
+)
+def test_book_to_entry_reads_the_series_position(
+    meta: dict[str, Any], expected: float | None
+) -> None:
+    entry = grimmory._book_to_entry(_book("Lirael", ["Garth Nix"], **meta))
+
+    assert entry.series_index == expected
+
+
+@pytest.mark.parametrize(
     ("shelf_title", "author", "searching"),
     [
         ("The Lost Metal--A Mistborn Novel", "Brandon Sanderson", "The Lost Metal"),
