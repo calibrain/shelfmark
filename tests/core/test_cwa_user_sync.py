@@ -119,6 +119,7 @@ def test_upsert_renames_existing_cwa_user_matched_by_email(user_db):
     assert action == "updated"
     assert user["id"] == cwa_user["id"]
     assert user["username"] == "renamed_reader"
+    assert user["session_nonce"] == cwa_user["session_nonce"]
     assert user_db.get_user(username="old_reader") is None
 
 

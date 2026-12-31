@@ -45,6 +45,8 @@ On login, Shelfmark matches the OIDC identity to a user account in this order:
 2. **Email** — a local account with the same (unique) email address. This only happens when the provider also asserts `email_verified: true` for the address; an unverified email would let anyone claim a local account by registering its address at the IdP.
 3. Otherwise, a new account is created when **Auto-Provision Users** is enabled (username conflicts get a numeric suffix), or the login is rejected with "Account not found" when it is disabled.
 
+Linking by email removes the local account's password and signs out its open sessions, so from then on the user logs in through OIDC only. Admins keep their password as a fallback. An account that loses its password also loses its saved delivery email address and notification routes, so set them again after signing in. While OIDC or Calibre-Web login is on, only an admin can change a local account's email address.
+
 If the `email_verified` claim is missing or `false`, email linking is silently skipped — a common surprise when the address was never verified at the identity provider (e.g. Keycloak's **Email verified** toggle on the user, or Authentik accounts created without email verification). Make sure the `email` scope is requested and the address is marked verified in your IdP.
 
 ## Environment Variables

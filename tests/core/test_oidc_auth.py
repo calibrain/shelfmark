@@ -367,6 +367,39 @@ class TestProvisionOIDCUser:
         assert user["oidc_subject"] == "sub-456"
         assert user["auth_source"] == "oidc"
 
+    def test_provision_never_reuses_another_subjects_account(self, user_db):
+        """Neither the username nor a verified email hands over a linked account."""
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"username": "alice", "email": "alice@example.com"}
+        alice = provision_oidc_user(user_db, {"oidc_subject": "sub-a", **claims})
+
+        other = provision_oidc_user(
+            user_db, {"oidc_subject": "sub-b", **claims}, allow_email_link=True
+        )
+
+        assert other["id"] != alice["id"]
+        assert user_db.get_user(user_id=alice["id"])["oidc_subject"] == "sub-a"
+
+    def test_provision_links_local_account_when_a_linked_account_has_its_email(self, user_db):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"username": "other", "email": "victor@example.com"}
+        local = user_db.create_user(username="victor", email=claims["email"], password_hash="hash")
+        provision_oidc_user(user_db, {"oidc_subject": "sub-m", **claims})
+
+        user = provision_oidc_user(
+            user_db, {"oidc_subject": "sub-v", **claims}, allow_email_link=True
+        )
+
+        assert user["id"] == local["id"]
+
+    def test_provision_rejects_a_login_without_a_subject(self, user_db):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        with pytest.raises(ValueError, match="no subject"):
+            provision_oidc_user(user_db, {"oidc_subject": "", "username": "alice"})
+
     def test_provision_links_to_existing_user_by_email(self, user_db):
         """When allow_email_link=True and emails match, link to existing local user."""
         from shelfmark.core.oidc_auth import provision_oidc_user
@@ -393,6 +426,42 @@ class TestProvisionOIDCUser:
         assert user["oidc_subject"] == "oidc-sub-789"
         assert user["auth_source"] == "oidc"
         assert user["email"] == "shared@example.com"
+
+    @pytest.mark.parametrize(
+        ("role", "is_admin", "keeps_access"),
+        [
+            ("user", True, False),
+            ("admin", False, False),
+            ("admin", True, True),
+            ("admin", None, True),
+        ],
+    )
+    def test_linking_by_email_ends_local_access_unless_still_admin(
+        self, user_db, role, is_admin, keeps_access
+    ):
+        """Whoever set this email on a local account may not be its owner."""
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        local = user_db.create_user(
+            username="mallory", email="boss@example.com", password_hash="hash", role=role
+        )
+        claims = {"oidc_subject": "sub-b", "username": "boss", "email": "boss@example.com"}
+
+        user = provision_oidc_user(user_db, claims, is_admin=is_admin, allow_email_link=True)
+
+        assert user["id"] == local["id"]
+        assert (user["password_hash"] == "hash") is keeps_access
+        assert (user["session_nonce"] == local["session_nonce"]) is keeps_access
+
+    def test_later_logins_keep_the_users_sessions(self, user_db):
+        from shelfmark.core.oidc_auth import provision_oidc_user
+
+        claims = {"oidc_subject": "sub-a", "username": "alice", "email": "alice@example.com"}
+        first = provision_oidc_user(user_db, claims, allow_email_link=True)
+
+        again = provision_oidc_user(user_db, claims, allow_email_link=True)
+
+        assert again["session_nonce"] == first["session_nonce"]
 
     def test_provision_does_not_link_by_email_when_disabled(self, user_db):
         """When allow_email_link=False (default), don't link by email."""
@@ -448,14 +517,18 @@ class TestAvatarFollowsTheIdentity:
     def test_kept_for_the_same_identity_when_the_avatar_is_unknown(self, user_db, user):
         assert self._login(user_db, "old-sub")["avatar_url"] == self.AVATAR
 
-    def test_cleared_when_another_subject_takes_the_account(self, user_db, user):
-        linked = self._login(user_db, "new-sub")
-        assert (linked["id"], linked["oidc_subject"]) == (user["id"], "new-sub")
-        assert linked["avatar_url"] is None
+    def test_not_shown_to_another_subject(self, user_db, user):
+        other = self._login(user_db, "new-sub")
+        assert other["id"] != user["id"]
+        assert other["avatar_url"] is None
+        assert user_db.get_user(user_id=user["id"])["avatar_url"] == self.AVATAR
 
-    def test_replaced_when_the_new_subject_sends_one(self, user_db, user):
-        new = "https://img.example.com/new.png"
-        assert self._login(user_db, "new-sub", avatar_url=new)["avatar_url"] == new
+    @pytest.mark.parametrize("new", [None, "https://img.example.com/new.png"])
+    def test_not_kept_when_an_unlinked_account_gets_a_new_subject(self, user_db, user, new):
+        user_db.update_user(user["id"], oidc_subject=None, auth_source="builtin")
+        linked = self._login(user_db, "new-sub", **({"avatar_url": new} if new else {}))
+        assert (linked["id"], linked["oidc_subject"]) == (user["id"], "new-sub")
+        assert linked["avatar_url"] == new
 
     def test_cleared_when_a_proxy_login_takes_the_account(self, user_db, user):
         from shelfmark.core.external_user_linking import upsert_external_user

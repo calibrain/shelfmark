@@ -105,6 +105,9 @@ def provision_oidc_user(
     Returns None when no existing user is matchable and `allow_create=False`.
     """
     oidc_subject = user_info["oidc_subject"]
+    if not oidc_subject:
+        msg = "OIDC authentication failed: the provider sent no subject (sub)"
+        raise ValueError(msg)
     user, _ = upsert_external_user(
         db,
         auth_source="oidc",

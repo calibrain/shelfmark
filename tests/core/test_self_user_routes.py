@@ -990,3 +990,27 @@ def test_users_me_leaves_out_the_avatar_url(app, user_db):
     assert resp.status_code == 200
     assert resp.json["user"]["username"] == "alice"
     assert "avatar_url" not in resp.json["user"]
+
+
+@pytest.mark.parametrize(
+    ("auth_mode", "role", "status"),
+    [
+        ("oidc", "user", 400),
+        ("cwa", "user", 400),
+        ("oidc", "admin", 200),
+        ("builtin", "user", 200),
+    ],
+)
+def test_users_me_update_email_is_admin_only_while_logins_link_by_it(
+    app, user_db, monkeypatch, auth_mode, role, status
+):
+    """An address a user typed themselves must not be able to claim a login."""
+    monkeypatch.setattr("shelfmark.core.self_user_routes.load_active_auth_mode", lambda: auth_mode)
+    user = user_db.create_user(username="mallory", role=role)
+    client = _authed_client_for_user(app, user)
+
+    resp = client.put("/api/users/me", json={"email": "alice@example.org"})
+
+    assert resp.status_code == status
+    saved = user_db.get_user(user_id=user["id"])["email"]
+    assert saved == ("alice@example.org" if status == 200 else None)

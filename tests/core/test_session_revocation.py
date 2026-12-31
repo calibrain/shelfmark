@@ -17,6 +17,8 @@ from unittest.mock import patch
 import pytest
 from werkzeug.security import generate_password_hash
 
+from shelfmark.core.cwa_user_sync import upsert_cwa_user
+from shelfmark.core.oidc_auth import provision_oidc_user
 from shelfmark.core.session_auth import SESSION_NONCE_KEY, revalidate_session
 from shelfmark.core.user_db import UserDB
 from tests.core.sessions import forge_session
@@ -73,6 +75,27 @@ def _signed_in(main_module, user: dict, password: str = PASSWORD):
 
 def _check(client) -> dict:
     return client.get("/api/auth/check").get_json()
+
+
+@pytest.mark.parametrize("matched_by", ["email", "username"])
+@pytest.mark.parametrize("old_role", ["user", "admin"])
+def test_a_cwa_login_that_takes_a_local_account_ends_its_sessions(
+    main_module, auth_mode, old_role, matched_by
+):
+    """The Calibre-Web user who gets the account may not be the local user who had it."""
+    user_db = main_module.user_db
+    user = _user(main_module, prefix="local", role=old_role)
+    email = f"{user['username']}@example.invalid"
+    user_db.update_user(user["id"], email=email)
+    client = _signed_in(main_module, user)
+    auth_mode.mode = "cwa"
+
+    name = user["username"]
+    login = (f"cwa-{name}", email) if matched_by == "email" else (name, None)
+    linked, _ = upsert_cwa_user(user_db, *login, "admin")
+
+    assert (linked["id"], linked["role"]) == (user["id"], "admin")
+    assert client.get("/api/users/me/edit-context").status_code == 401
 
 
 class TestDemotedAdmin:
@@ -200,6 +223,44 @@ class TestPasswordChange:
 
         assert here.get("/api/admin/users").status_code == 200
         assert _check(elsewhere)["authenticated"] is False
+
+    @pytest.mark.parametrize("linked", ["before the password is written", "just after"])
+    def test_a_change_that_races_an_oidc_link_gives_no_access(self, main_module, auth_mode, linked):
+        """The email's owner is linked to this account while its password is being changed."""
+        user_db = main_module.user_db
+        user = _user(main_module, prefix="racer")
+        email = f"{user['username']}@example.invalid"
+        user_db.update_user(user["id"], email=email)
+        client = _signed_in(main_module, user)
+        auth_mode.mode = "oidc"
+
+        def link() -> None:
+            claims = {"oidc_subject": email, "username": "owner", "email": email}
+            provision_oidc_user(user_db, claims, allow_email_link=True)
+
+        write = user_db.update_user
+
+        def racing_write(user_id, **fields):
+            if "oidc_subject" in fields:
+                return write(user_id, **fields)
+            if linked == "just after":
+                write(user_id, **fields)
+                return link()
+            link()
+            return write(user_id, **fields)
+
+        with (
+            patch.object(user_db, "update_user", side_effect=racing_write),
+            patch.dict(main_module.app.config, {"PROPAGATE_EXCEPTIONS": False}),
+        ):
+            client.put(
+                "/api/users/me", json={"current_password": PASSWORD, "password": "fake-password-2"}
+            )
+
+        after = user_db.get_user(user_id=user["id"])
+        assert after["oidc_subject"] == email
+        assert after["password_hash"] is None
+        assert client.get("/api/users/me/edit-context").status_code == 401
 
     def test_user_payloads_never_carry_the_session_nonce(self, main_module, auth_mode):
         admin = _user(main_module, prefix="admin", role="admin")
