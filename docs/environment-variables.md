@@ -3558,6 +3558,7 @@ Keep Chrome's sandbox on in the built-in bypasser. The container must be created
 
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
+| `AA_ENABLED` | While off, Shelfmark does not search, check or download from Anna's Archive. Your saved mirrors and donator key are kept. | boolean | `false` |
 | `AA_BASE_URL` | Select Auto to try mirrors from your list on startup and fail over on errors. Choosing a specific mirror pins Shelfmark to that URL. | string (choice) | `auto` |
 | `AA_MIRROR_URLS` | List the Anna's Archive mirror URLs you want Shelfmark to use. Type a URL and press Enter to add it. Order matters when Auto is selected. | string (comma-separated) | _empty list_ |
 | `LIBGEN_MIRROR_URLS` | Mirrors are tried in the order you add them until one works. | string (comma-separated) | _empty list_ |
@@ -3567,6 +3568,15 @@ Keep Chrome's sandbox on in the built-in bypasser. The container must be created
 
 <details>
 <summary>Detailed descriptions</summary>
+
+#### `AA_ENABLED`
+
+**Use Anna's Archive**
+
+While off, Shelfmark does not search, check or download from Anna's Archive. Your saved mirrors and donator key are kept.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `AA_BASE_URL`
 

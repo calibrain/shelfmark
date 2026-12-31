@@ -443,6 +443,9 @@ def get_unavailable_reason() -> str | None:
             "Direct Download is disabled. Enable the source in Settings and add your mirror URLs."
         )
 
+    if not mirrors.is_aa_enabled():
+        return "Anna's Archive is switched off. You can switch it on in Settings under Mirrors."
+
     if not mirrors.has_aa_mirror_configuration():
         return (
             "Direct Download is not configured. Add at least one Anna's Archive mirror URL in "

@@ -64,6 +64,7 @@ def test_get_onboarding_config_uses_release_source_settings_pages():
     assert "FAST_SOURCES_DISPLAY" not in direct_download_fields
     assert "SOURCE_PRIORITY" not in direct_download_fields
     assert "AA_DONATOR_KEY" in direct_download_fields
+    assert "AA_ENABLED" in direct_download_fields
     assert "AA_MIRROR_URLS" in direct_download_fields
     assert "LIBGEN_ADDITIONAL_URLS" not in direct_download_fields
     assert "ZLIB_PRIMARY_URL" not in direct_download_fields
@@ -77,8 +78,12 @@ def test_get_onboarding_config_uses_release_source_settings_pages():
 
 
 def test_save_onboarding_settings_enables_selected_release_sources(monkeypatch):
+    """Each value is saved to its own tab, and the saved mirrors are put to use."""
     import shelfmark.core.config as app_config
     import shelfmark.core.onboarding as onboarding
+
+    applied: list[bool] = []
+    monkeypatch.setattr(onboarding, "_apply_mirrors_after_onboarding", lambda: applied.append(True))
 
     save_calls: list[tuple[str, dict[str, object]]] = []
 
@@ -100,6 +105,7 @@ def test_save_onboarding_settings_enables_selected_release_sources(monkeypatch):
                 "audiobookbay",
                 "prowlarr",
             ],
+            "AA_ENABLED": True,
             "AA_MIRROR_URLS": ["https://annas-archive.example"],
             "PROWLARR_URL": "http://prowlarr:9696",
             "PROWLARR_API_KEY": "secret-key",
@@ -118,6 +124,8 @@ def test_save_onboarding_settings_enables_selected_release_sources(monkeypatch):
         payload.get("AA_MIRROR_URLS") == ["https://annas-archive.example"]
         for payload in grouped_calls["mirrors"]
     )
+    assert any(payload.get("AA_ENABLED") is True for payload in grouped_calls["mirrors"])
+    assert applied == [True]
     assert any(
         payload.get("PROWLARR_ENABLED") is True for payload in grouped_calls["prowlarr_config"]
     )

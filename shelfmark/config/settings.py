@@ -324,12 +324,12 @@ def _string_setting(value: object) -> str:
 def _get_aa_base_url_options() -> list[dict[str, str]]:
     """Build AA URL options dynamically from user-supplied mirrors."""
     from shelfmark.core.config import config
-    from shelfmark.core.mirrors import get_aa_mirrors
+    from shelfmark.core.mirrors import get_saved_aa_mirrors
     from shelfmark.core.utils import normalize_http_url
 
     options = [{"value": "auto", "label": "Auto (Recommended)"}]
 
-    all_mirrors = get_aa_mirrors()
+    all_mirrors = get_saved_aa_mirrors()
 
     configured_url = normalize_http_url(
         _string_setting(config.get("AA_BASE_URL", "auto")),
@@ -2062,9 +2062,18 @@ def mirror_settings() -> list[SettingsField]:
             key="aa_mirrors_heading",
             title="Anna's Archive",
             description=(
-                "Add your own Anna's Archive mirror URLs here. Auto mode will try them in the "
-                "order listed below."
+                "Anna's Archive is down and may not return, so it is off unless you switch it "
+                "on. Auto mode will try your mirrors in the order listed below."
             ),
+        ),
+        CheckboxField(
+            key="AA_ENABLED",
+            label="Use Anna's Archive",
+            description=(
+                "While off, Shelfmark does not search, check or download from Anna's Archive. "
+                "Your saved mirrors and donator key are kept."
+            ),
+            default=False,
         ),
         SelectField(
             key="AA_BASE_URL",
