@@ -47,6 +47,7 @@ def normalize_domains(value: object) -> list[str]:
 
     Only text entries count: anything else in the list (a null, a number) is dropped
     rather than turned into a URL such as ``https://None``. So is one that is not a URL.
+    ``http://`` becomes ``https://``: the account must not travel in clear text.
     """
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, list):
@@ -59,6 +60,8 @@ def normalize_domains(value: object) -> list[str]:
             domain = normalize_http_url(item, default_scheme="https")
         except ValueError:  # e.g. an unbalanced IPv6 bracket
             continue
+        if domain.lower().startswith("http://"):
+            domain = "https://" + domain[len("http://") :]
         if domain and domain not in domains:
             domains.append(domain)
     return domains

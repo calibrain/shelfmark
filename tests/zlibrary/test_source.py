@@ -236,6 +236,10 @@ def test_disabled_or_audiobook_search_does_not_query(config_values, overrides, c
         ),
         ("z-lib.example, https://zlib.example", ["https://z-lib.example", "https://zlib.example"]),
         (["https://[", "z-lib.example"], ["https://z-lib.example"]),
+        (
+            ["http://z-lib.example", "HTTP://zlib.example/"],
+            ["https://z-lib.example", "https://zlib.example"],
+        ),
         (None, []),
     ],
 )
