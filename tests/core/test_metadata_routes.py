@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shelfmark.metadata_providers import BookMetadata
+from shelfmark.metadata_providers import BookMetadata, MetadataProviderUnavailableError
 
 
 @pytest.fixture(scope="module")
@@ -202,6 +202,17 @@ class TestSearchErrors:
 
         assert resp.status_code == 503
         assert resp.json["error"] == "Metadata provider 'stub' is not available"
+
+    def test_failed_provider_search_is_a_503_with_its_message(self, client, stub) -> None:
+        def fail(_options):
+            raise MetadataProviderUnavailableError("Stub search failed")
+
+        stub.search_paginated = fail
+        with patch("shelfmark.metadata_providers.is_provider_enabled", return_value=True):
+            resp = client.get("/api/metadata/search?provider=stub&query=x")
+
+        assert resp.status_code == 503
+        assert resp.json == {"error": "Stub search failed"}
 
     def test_no_query_and_no_fields_is_a_400(self, client) -> None:
         with patch("shelfmark.metadata_providers.is_provider_enabled", return_value=True):

@@ -41,6 +41,10 @@ SORT_LABELS: dict[SortOrder, str] = {
 }
 
 
+class MetadataProviderUnavailableError(RuntimeError):
+    """A provider could not answer a search. The message is shown to the user."""
+
+
 @dataclass
 class MetadataCapability:
     """Declarative provider capability consumed by shared UI code."""
