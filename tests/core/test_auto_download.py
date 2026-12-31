@@ -1837,6 +1837,7 @@ class TestUnbracketedFormatWords:
             ("Last Summer Day", "The Valley", "Ann Author - Last Summer Day The Valley 1 (epub)"),
             ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley (epub)"),
             ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 1 (epub)"),
+            ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 2015 (epub)"),
         ],
     )
     def test_the_series_own_number_is_not_another_volume(self, wanted, series, release_title):
@@ -1884,6 +1885,15 @@ class TestUnbracketedFormatWords:
                 "The Valley",
                 "Ann Author - One Summer Day 1 (epub)",
             ),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB 2"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB II"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 320 EPUB 2"),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 2015 1 (epub)",
+            ),
         ],
     )
     def test_another_work_behind_the_format_words_is_still_rejected(
@@ -1892,6 +1902,19 @@ class TestUnbracketedFormatWords:
         book = _book(title=wanted, authors=[author], series_name=series)
 
         assert not self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        "release_title",
+        [
+            "Frank Herbert - Dune 2015 EPUB",
+            "Frank Herbert - Dune 2015 EPUB 2020",
+            "Frank Herbert - Dune 320 EPUB",
+        ],
+    )
+    def test_a_year_or_bitrate_without_a_sequel_number_still_matches(self, release_title):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert self._ebook_matches(book, release_title)
 
     def test_a_hyphenated_sequel_keeps_its_last_word(self):
         book = _book(title="Dune", authors=["Frank Herbert"])

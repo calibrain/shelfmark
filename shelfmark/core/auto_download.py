@@ -278,9 +278,9 @@ def _carries_sequel_number(
     of its own ("Part II", "Ready Player Two") is another matter: any other number in
     that place, 1 included, names another volume — unless the number sits right after the
     series words, where it is the series' own volume number ("One Summer Day The Valley
-    1"). Scanning reads past that series 1, so a later number ("The Valley 1 Book 2")
-    still names another volume. Numbers written as words or roman numerals arrive here
-    already in digit form.
+    1"). Scanning reads past that series 1 and past years and bitrates, so a later
+    number ("The Valley 1 Book 2", "Dune 2015 EPUB 2") still names another volume.
+    Numbers written as words or roman numerals arrive here already in digit form.
     """
     title_seq = _tokens(title)
     title_toks = set(title_seq)
@@ -309,6 +309,11 @@ def _carries_sequel_number(
         if tok.isdigit() and len(tok) <= 2 and int(tok) == 1 and after_series:
             # The series' own first volume number. Read past it: a later number
             # ("The Valley 1 Book 2") still names another volume.
+            after_series = False
+            continue
+        if tok.isdigit() and len(tok) >= 3:
+            # A year or a bitrate, not a volume number. Read past it too: a later
+            # number ("Dune 2015 EPUB 2") still names another volume.
             after_series = False
             continue
         return (
