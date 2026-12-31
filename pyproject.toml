@@ -30,6 +30,9 @@ dependencies = [
     # requests cannot speak. Includes socks (socksio) so DoH works over a SOCKS5 proxy.
     # See shelfmark/download/doh_wireformat.py.
     "httpx[http2,socks]>=0.29.0",
+    # Sends Z-Library requests with Chrome's TLS and HTTP/2 fingerprint: its anti-bot wall
+    # refuses requests' own. See shelfmark/release_sources/zlibrary/chrome_client.py.
+    "curl-cffi>=0.18.0",
     "publicsuffixlist>=1.1.2.20261220",
     # Runs Tor and WireGuard under tor.sh and wireguard.sh. Installed here and not from apt, which
     # pulls in Debian's Python 3.13.

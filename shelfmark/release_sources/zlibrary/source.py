@@ -8,6 +8,7 @@ Z-Library catalogue directly; downloads resolve a link through the configured ac
 """
 
 from typing import TYPE_CHECKING, ClassVar
+from urllib.parse import urlsplit
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
@@ -165,15 +166,21 @@ class ZLibrarySource(ReleaseSource):
         extensions = list(get_supported_formats())
         client = build_client()
 
+        found: dict[str, ZLibraryBook] = {}
         for query in queries:
             logger.info("Searching Z-Library for: %s", query)
             try:
                 books = client.search(query, extensions=extensions, limit=max_results)
             except ZLibraryError as exc:
+                if found:
+                    break
                 raise SourceUnavailableError(str(exc)) from exc
-            if books:
-                return [self._book_to_release(item) for item in books]
-        return []
+            for item in books:
+                found.setdefault(item.id, item)
+            # An ISBN is one edition in one language: the title query adds the others.
+            if len(found) >= max_results or (found and query not in plan.isbn_candidates):
+                break
+        return [self._book_to_release(item) for item in list(found.values())[:max_results]]
 
     def _book_to_release(self, book: ZLibraryBook) -> Release:
         """Normalize a Z-Library search hit into a Release.
@@ -198,6 +205,9 @@ class ZLibrarySource(ReleaseSource):
                 "author": book.author,
                 "year": book.year,
                 "language": book.language,
+                "rating": book.rating,
+                "rating_display": f"★ {book.rating:.1f}" if book.rating else None,
+                "domain": urlsplit(book.info_url or "").hostname,
                 "zlibrary_id": book.id,
             },
         )
@@ -207,9 +217,19 @@ class ZLibrarySource(ReleaseSource):
         return True
 
     def get_column_config(self) -> ReleaseColumnConfig:
-        """Language, format and size badges, the same layout as Libgen."""
+        """Domain that answered and readers' rating, then the same columns as Libgen."""
         return ReleaseColumnConfig(
             columns=[
+                ColumnSchema(key="extra.domain", label="Source", width="100px"),
+                ColumnSchema(
+                    key="extra.rating_display",
+                    label="Rating",
+                    render_type=ColumnRenderType.NUMBER,
+                    align=ColumnAlign.CENTER,
+                    width="50px",
+                    sortable=True,
+                    sort_key="extra.rating",
+                ),
                 ColumnSchema(
                     key="extra.language",
                     label="Language",
@@ -238,6 +258,6 @@ class ZLibrarySource(ReleaseSource):
                     sort_key="size_bytes",
                 ),
             ],
-            grid_template="minmax(0,2fr) 60px 80px 80px",
+            grid_template="minmax(0,2fr) 100px 50px 60px 80px 80px",
             supported_filters=["format", "language"],
         )

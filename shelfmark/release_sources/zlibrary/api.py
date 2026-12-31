@@ -8,9 +8,10 @@ browser session already holds; it is sent as cookies and works on every domain.
 
 Domains come and go, and several answer non-browser clients with a DiamWall page (HTTP
 307 back to themselves, 513 or 517) instead of JSON. Each request therefore walks the
-configured domains in order, starting with the last one that answered, and skips any that
-does not reply with an eAPI envelope. Redirects are never followed: the session cookies
-must not travel to wherever a redirect points.
+configured domains in order, starting with the last one that answered. A domain that does
+not reply with an eAPI envelope is asked once more as Chrome (chrome_client.py), then
+skipped. Redirects are never followed: the session cookies must not travel to wherever a
+redirect points.
 
 All shelfmark-stateful behaviour (config, task naming) lives in source.py/handler.py.
 """
@@ -30,10 +31,17 @@ from shelfmark.core.languages import normalize_language
 from shelfmark.core.logger import setup_logger
 from shelfmark.download import http as downloader
 from shelfmark.download import network
+from shelfmark.release_sources.zlibrary.chrome_client import (
+    ResponseTooLargeError,
+    send_as_chrome,
+)
 
 logger = setup_logger(__name__)
 
 DEFAULT_TIMEOUT = (5, 15)
+
+# Largest answer kept in memory, counted after decompression.
+_MAX_ANSWER_BYTES = 10 * 1024 * 1024
 
 # The search endpoint answers 400 "Access denied" to a request without a client
 # ``source`` header, with or without an account; the mobile apps send one.
@@ -42,6 +50,9 @@ _EAPI_HEADERS = {
     "Accept": "application/json",
     "source": "android",
 }
+
+# Z-Library's own names for languages that Shelfmark knows under another one.
+_LANGUAGE_NAMES = {"brazilian": "pt", "simplified chinese": "zh"}
 
 # Errors the eAPI answers when it does not accept the session sent with a request.
 _SESSION_REJECTED_ERRORS = frozenset({"invalid credentials", "please login"})
@@ -82,6 +93,7 @@ class ZLibraryBook:
     size_bytes: int | None
     size: str | None
     info_url: str | None
+    rating: float | None = None  # readers' rating, out of 5
 
 
 @dataclass(frozen=True)
@@ -129,6 +141,21 @@ def _int_or_none(value: object) -> int | None:
     return None
 
 
+def _rating_or_none(value: object) -> float | None:
+    """Read a rating out of 5; Z-Library sends 0 for a book that nobody rated."""
+    try:
+        rating = float(str(value))
+    except ValueError:
+        return None
+    return rating if 0 < rating <= 5 else None
+
+
+def _language_or_none(value: object) -> str | None:
+    """Return the language code, for the names of Z-Library too."""
+    name = str(value or "").strip()
+    return normalize_language(_LANGUAGE_NAMES.get(name.lower(), name))
+
+
 def _text_or_none(value: object) -> str | None:
     if isinstance(value, str | int) and not isinstance(value, bool):
         text = str(value).strip()
@@ -152,6 +179,21 @@ def _http_url_or_none(value: object) -> str | None:
 def _error_text(payload: dict[str, Any], fallback: str) -> str:
     error = payload.get("error")
     return error.strip() if isinstance(error, str) and error.strip() else fallback
+
+
+def _read_body(response: requests.Response) -> requests.Response:
+    """Load the body of a ``stream=True`` response, refusing one that is too large."""
+    body = bytearray()
+    try:
+        for chunk in response.iter_content(chunk_size=64 * 1024):
+            body += chunk
+            if len(body) > _MAX_ANSWER_BYTES:
+                msg = f"answer larger than {_MAX_ANSWER_BYTES} bytes"
+                raise ResponseTooLargeError(msg)
+    finally:
+        response.close()
+    response._content = bytes(body)  # what .json() reads
+    return response
 
 
 def _envelope(response: requests.Response) -> dict[str, Any]:
@@ -187,11 +229,12 @@ def _parse_book(item: object) -> ZLibraryBook | None:
         title=title,
         author=_text_or_none(item.get("author")),
         year=str(year) if year else None,
-        language=normalize_language(item.get("language")),
+        language=_language_or_none(item.get("language")),
         extension=extension.lower() if extension else None,
         size_bytes=_int_or_none(item.get("filesize")) or None,
         size=_text_or_none(item.get("filesizeString")),
         info_url=_http_url_or_none(item.get("href")),
+        rating=_rating_or_none(item.get("interestScore")),
     )
 
 
@@ -208,6 +251,7 @@ class ZLibraryClient:
     _lock = threading.Lock()
     _sessions: dict[str, tuple[str, _Session]] = {}  # noqa: RUF012 - email -> (password, session)
     _last_good_domain: str | None = None
+    _chrome_domains: set[str] = set()  # noqa: RUF012 - those that only answer Chrome
 
     def __init__(
         self,
@@ -242,6 +286,48 @@ class ZLibraryClient:
             return [last_good, *(domain for domain in self.domains if domain != last_good)]
         return list(self.domains)
 
+    def _ask(
+        self,
+        method: str,
+        domain: str,
+        path: str,
+        *,
+        data: list[tuple[str, str]] | None,
+        headers: dict[str, str],
+        timeout: tuple[int, int],
+    ) -> dict[str, Any]:
+        """Send one eAPI request to ``domain``, as Chrome when it refuses plain requests."""
+        url = f"{domain}{path}"
+        if domain not in self._chrome_domains:
+            response = network.get_session().request(
+                method,
+                url,
+                data=data,
+                headers=headers,
+                timeout=timeout,
+                allow_redirects=False,
+                stream=True,
+            )
+            try:
+                return _envelope(_read_body(response))
+            except _UnusableDomainError as exc:
+                logger.debug("Z-Library domain %s asked again as Chrome: %s", domain, exc)
+
+        # Forgotten until Chrome gets an answer, so a failure starts over with a plain request.
+        self._chrome_domains.discard(domain)
+        payload = _envelope(
+            send_as_chrome(
+                method,
+                url,
+                data=data,
+                headers=headers,
+                timeout=timeout,
+                max_bytes=_MAX_ANSWER_BYTES,
+            )
+        )
+        self._chrome_domains.add(domain)
+        return payload
+
     def _request(
         self,
         method: str,
@@ -263,20 +349,14 @@ class ZLibraryClient:
         for domain in self._ordered_domains():
             host = urlsplit(domain).hostname or domain
             try:
-                response = network.get_session().request(
-                    method,
-                    f"{domain}{path}",
-                    data=data,
-                    headers=headers,
-                    timeout=timeout,
-                    allow_redirects=False,
+                payload = self._ask(
+                    method, domain, path, data=data, headers=headers, timeout=timeout
                 )
             except requests.exceptions.RequestException as exc:
-                logger.debug("Z-Library request to %s failed: %s", host, exc)
+                # The type only: an invalid-header error quotes the Cookie header.
+                logger.debug("Z-Library request to %s failed: %s", host, type(exc).__name__)
                 problems.append(f"{host}: {type(exc).__name__}")
                 continue
-            try:
-                payload = _envelope(response)
             except _UnusableDomainError as exc:
                 logger.debug("Z-Library domain %s skipped: %s", host, exc)
                 problems.append(f"{host}: {exc}")

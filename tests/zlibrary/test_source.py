@@ -1,5 +1,6 @@
 """Tests for ZLibrarySource: availability, query order, release mapping."""
 
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -96,7 +97,7 @@ def test_search_maps_release_and_filters_formats(config_values):
     with patch.object(zlibrary_source.ZLibraryClient, "search", return_value=[_BOOK]) as search:
         releases = zlibrary_source.ZLibrarySource().search(_book(), _plan())
 
-    search.assert_called_once_with("9780000000002", extensions=["epub", "mobi"], limit=20)
+    search.assert_any_call("9780000000002", extensions=["epub", "mobi"], limit=20)
     (release,) = releases
     assert release.source == "zlibrary"
     assert release.source_id == "zlibrary:1000001:a1b2c3"
@@ -127,6 +128,36 @@ def test_isbn_miss_falls_back_to_title_queries(config_values):
         "Example Book",
     ]
     assert len(releases) == 1
+
+
+def test_title_query_adds_the_other_languages_to_an_isbn_match(config_values):
+    french = replace(_BOOK, id="1000002", language="fr", rating=4.5)
+    calls = []
+
+    def search(query, **kwargs):
+        calls.append(query)
+        return [_BOOK] if query == "9780000000002" else [_BOOK, french]
+
+    with patch.object(zlibrary_source.ZLibraryClient, "search", side_effect=search):
+        releases = zlibrary_source.ZLibrarySource().search(_book(), _plan())
+
+    assert calls == ["9780000000002", "Example Book Jane Example"]
+    assert [release.language for release in releases] == ["en", "fr"]
+    assert [release.extra["rating_display"] for release in releases] == [None, "★ 4.5"]
+    assert releases[1].extra["rating"] == 4.5
+    assert releases[0].extra["domain"] == "z-lib.example"
+
+
+def test_isbn_match_survives_a_failed_title_query(config_values):
+    with patch.object(
+        zlibrary_source.ZLibraryClient, "search", side_effect=[[_BOOK], ZLibraryError("down")]
+    ):
+        assert len(zlibrary_source.ZLibrarySource().search(_book(), _plan())) == 1
+
+
+def test_every_column_has_a_width():
+    config = zlibrary_source.ZLibrarySource().get_column_config()
+    assert config.grid_template.split()[1:] == [column.width for column in config.columns]
 
 
 def test_expanded_search_skips_the_isbn(config_values):

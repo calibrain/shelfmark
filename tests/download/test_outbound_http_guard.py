@@ -22,6 +22,7 @@ _HTTPX_CALLS = {"Client", "AsyncClient", *_REQUESTS_CALLS, "stream"}
 _SOCKET_CALLS = {"socket", "create_connection"}
 _CLIENT_LIBRARIES = {
     "aiohttp",
+    "curl_cffi",
     "http.client",
     "httpx",
     "nodriver",
@@ -61,6 +62,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ),
     ("shelfmark/release_sources/irc/dcc.py", "socket.socket"): (
         "DCC transfers are raw TCP connections, which an HTTP proxy does not carry"
+    ),
+    ("shelfmark/release_sources/zlibrary/chrome_client.py", "curl_cffi"): (
+        "requests cannot send Chrome's TLS fingerprint; the proxy and TLS settings are passed by hand"
+    ),
+    ("shelfmark/release_sources/zlibrary/chrome_client.py", "verify=get_ssl_verify()"): (
+        "curl_cffi has no NetworkSession to choose it"
     ),
 }
 

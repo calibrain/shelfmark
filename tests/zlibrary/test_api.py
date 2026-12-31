@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from shelfmark.download.network import get_session as _shared_session
+from shelfmark.release_sources.zlibrary import api as zlibrary_api
 from shelfmark.release_sources.zlibrary.api import (
     ZLibraryAuthError,
     ZLibraryClient,
@@ -61,11 +62,20 @@ def _response(payload=None, *, status=200, redirect=False, text_only=False):
 
 
 @pytest.fixture(autouse=True)
+def _chrome_is_refused(monkeypatch):
+    """Keep these tests off the network: the Chrome attempt meets the wall too."""
+    refused = _response(status=513, text_only=True)
+    monkeypatch.setattr(zlibrary_api, "send_as_chrome", lambda *a, **k: refused)
+
+
+@pytest.fixture(autouse=True)
 def _reset_client_state():
     ZLibraryClient._sessions.clear()
+    ZLibraryClient._chrome_domains.clear()
     ZLibraryClient._last_good_domain = None
     yield
     ZLibraryClient._sessions.clear()
+    ZLibraryClient._chrome_domains.clear()
     ZLibraryClient._last_good_domain = None
 
 
@@ -150,6 +160,50 @@ def test_unusable_domain_falls_through_and_the_next_is_remembered(calls, unusabl
 
     hosts = [call["url"].split("/eapi")[0] for call in recorded]
     assert hosts == ["https://walled.example", "https://z-lib.example", "https://z-lib.example"]
+
+
+@pytest.mark.parametrize(("status", "redirect"), [(307, True), (513, False), (517, False)])
+def test_walled_domain_is_asked_as_chrome_then_directly_so(calls, monkeypatch, status, redirect):
+    recorded, routes = calls
+    routes["handler"] = lambda method, url, kwargs: _response(
+        status=status, redirect=redirect, text_only=True
+    )
+    as_chrome = []
+
+    def chrome(method, url, **kwargs):
+        as_chrome.append({"method": method, "url": url, **kwargs})
+        return _response(SEARCH_PAYLOAD)
+
+    monkeypatch.setattr(zlibrary_api, "send_as_chrome", chrome)
+    for _ in range(2):
+        assert ZLibraryClient(DOMAINS).search("example")
+
+    assert len(recorded) == 1 and len(as_chrome) == 2
+    for name in ("method", "url", "data", "headers", "timeout"):
+        assert as_chrome[0][name] == recorded[0][name]
+
+
+def test_domain_that_stops_answering_chrome_starts_over_with_a_plain_request(calls, monkeypatch):
+    recorded, routes = calls
+    routes["handler"] = lambda method, url, kwargs: _response(SEARCH_PAYLOAD)
+    ZLibraryClient._chrome_domains.add(DOMAINS[1])
+
+    client = ZLibraryClient(DOMAINS[1:])
+    with pytest.raises(ZLibraryError, match="blocked"):
+        client.search("example")
+    assert recorded == []
+    assert client.search("example")
+
+
+def test_unreachable_domain_is_not_asked_again_as_chrome(calls, monkeypatch):
+    _, routes = calls
+    routes["handler"] = lambda method, url, kwargs: requests.exceptions.ConnectionError("refused")
+    chrome = MagicMock()
+    monkeypatch.setattr(zlibrary_api, "send_as_chrome", chrome)
+
+    with pytest.raises(ZLibraryError, match="ConnectionError"):
+        ZLibraryClient(DOMAINS).search("example")
+    chrome.assert_not_called()
 
 
 def test_every_domain_failing_names_each_problem(calls):
@@ -350,3 +404,19 @@ def test_malformed_download_link_is_an_error(calls):
 
     with pytest.raises(ZLibraryError, match="did not return a download link"):
         client.file_link("1", "ab")
+
+
+@pytest.mark.parametrize(
+    ("score", "rating"),
+    [("5.0", 5.0), ("3.5", 3.5), ("0", None), (None, None), ("nan", None), ("9", None)],
+)
+def test_rating_is_out_of_five_or_unknown(score, rating):
+    assert zlibrary_api._rating_or_none(score) == rating
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [("French", "fr"), ("Brazilian", "pt"), ("Simplified chinese", "zh"), ("", None), (None, None)],
+)
+def test_language_names_become_codes(name, code):
+    assert zlibrary_api._language_or_none(name) == code
