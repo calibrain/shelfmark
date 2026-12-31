@@ -1,4 +1,4 @@
-from shelfmark.metadata_providers import MetadataSearchOptions, SearchResult
+from shelfmark.metadata_providers import MetadataSearchOptions, SearchResult, SortOrder
 from shelfmark.metadata_providers.hardcover import HardcoverProvider, _simplify_author_for_search
 
 
@@ -46,12 +46,14 @@ class TestHardcoverAuthorSearch:
             *,
             exclude_compilations: bool,
             exclude_unreleased: bool,
+            sort: SortOrder = SortOrder.RELEVANCE,
         ) -> SearchResult:
             captured["author_id"] = author_id
             captured["page"] = page
             captured["limit"] = limit
             captured["exclude_compilations"] = int(exclude_compilations)
             captured["exclude_unreleased"] = int(exclude_unreleased)
+            captured["sort"] = sort
             return expected
 
         monkeypatch.setattr(provider, "_fetch_author_books_by_id", fake_fetch)
@@ -62,6 +64,7 @@ class TestHardcoverAuthorSearch:
                 page=2,
                 limit=20,
                 fields={"author": "id:42"},
+                sort=SortOrder.NEWEST,
             )
         )
 
@@ -72,6 +75,7 @@ class TestHardcoverAuthorSearch:
             "limit": 20,
             "exclude_compilations": 1,
             "exclude_unreleased": 0,
+            "sort": SortOrder.NEWEST,
         }
 
     def test_fetch_author_books_by_id_returns_books(self, monkeypatch):
@@ -138,6 +142,27 @@ class TestHardcoverAuthorSearch:
         assert [book.title for book in result.books] == ["The Shining"]
         assert result.books[0].authors == ["Stephen King"]
 
+    def test_fetch_author_books_by_id_applies_requested_sort(self, monkeypatch):
+        provider = HardcoverProvider(api_key="test-token")
+        captured: dict[str, object] = {}
+
+        def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object]:
+            captured.update(query=query, variables=variables)
+            return {"authors": []}
+
+        monkeypatch.setattr(provider, "_execute_query", fake_execute)
+
+        provider._fetch_author_books_by_id(
+            42,
+            page=1,
+            limit=20,
+            exclude_compilations=False,
+            exclude_unreleased=False,
+            sort=SortOrder.RATING,
+        )
+
+        assert "rating: desc_nulls_last" in str(captured["query"])
+
     def test_plain_author_field_resolves_to_author_books(self, monkeypatch):
         provider = HardcoverProvider(api_key="test-token")
         expected = SearchResult(books=[], page=2, total_found=14, has_more=True)
@@ -159,6 +184,7 @@ class TestHardcoverAuthorSearch:
             *,
             exclude_compilations: bool,
             exclude_unreleased: bool,
+            sort: SortOrder = SortOrder.RELEVANCE,
         ) -> SearchResult:
             captured.update(
                 author_id=author_id,
@@ -166,6 +192,7 @@ class TestHardcoverAuthorSearch:
                 limit=limit,
                 exclude_compilations=int(exclude_compilations),
                 exclude_unreleased=int(exclude_unreleased),
+                sort=sort,
             )
             return expected
 
@@ -177,6 +204,7 @@ class TestHardcoverAuthorSearch:
                 page=2,
                 limit=20,
                 fields={"author": "Frank Herbert"},
+                sort=SortOrder.OLDEST,
             )
         )
 
@@ -187,6 +215,7 @@ class TestHardcoverAuthorSearch:
             "limit": 20,
             "exclude_compilations": 1,
             "exclude_unreleased": 0,
+            "sort": SortOrder.OLDEST,
         }
 
     def test_resolving_author_prefers_exact_name_match(self, monkeypatch):

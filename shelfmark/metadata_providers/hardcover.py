@@ -443,13 +443,8 @@ query GetAuthorBooks($authorId: Int!, $limit: Int!, $offset: Int!) {
                     state: {_in: ["normalized", "normalizing"]}
                 }
             },
-            order_by: [
-                {book: {users_count: desc_nulls_last}},
-                {book: {ratings_count: desc_nulls_last}},
-                {book: {release_date: asc_nulls_last}},
-                {book: {id: asc}}
-            ],
-            limit: $limit,
+            order_by: __ORDER_BY__
+            limit: $limit
             offset: $offset
         ) {
             contribution
@@ -504,6 +499,30 @@ query GetAuthorBooks($authorId: Int!, $limit: Int!, $offset: Int!) {
     }
 }
 """
+
+_AUTHOR_BOOKS_DEFAULT_ORDER_BY = (
+    "[{book: {users_count: desc_nulls_last}}, {book: {ratings_count: desc_nulls_last}}, "
+    "{book: {release_date: asc_nulls_last}}, {book: {id: asc}}]"
+)
+_AUTHOR_BOOKS_ORDER_BY: dict[SortOrder, str] = {
+    SortOrder.RELEVANCE: _AUTHOR_BOOKS_DEFAULT_ORDER_BY,
+    SortOrder.POPULARITY: _AUTHOR_BOOKS_DEFAULT_ORDER_BY,
+    SortOrder.RATING: (
+        "[{book: {rating: desc_nulls_last}}, {book: {ratings_count: desc_nulls_last}}, "
+        "{book: {users_count: desc_nulls_last}}, {book: {id: asc}}]"
+    ),
+    SortOrder.NEWEST: "[{book: {release_date: desc_nulls_last}}, {book: {id: asc}}]",
+    SortOrder.OLDEST: "[{book: {release_date: asc_nulls_last}}, {book: {id: asc}}]",
+    SortOrder.SERIES_ORDER: (
+        "[{book: {featured_book_series: {position: asc_nulls_last}}}, "
+        "{book: {title: asc_nulls_last}}, {book: {id: asc}}]"
+    ),
+}
+
+
+def _author_books_order_by(sort_value: SortOrder) -> str:
+    return _AUTHOR_BOOKS_ORDER_BY.get(sort_value, _AUTHOR_BOOKS_DEFAULT_ORDER_BY)
+
 
 HARDCOVER_STATUS_PREFIX = "status:"
 HARDCOVER_STATUSES: list[dict] = [
@@ -2211,16 +2230,23 @@ class HardcoverProvider(MetadataProvider):
         *,
         exclude_compilations: bool,
         exclude_unreleased: bool,
+        sort: SortOrder = SortOrder.RELEVANCE,
     ) -> SearchResult:
         """Fetch books for a selected Hardcover author."""
         if not self.api_key:
             return SearchResult(books=[], page=page, total_found=0, has_more=False)
 
         offset = (page - 1) * limit
+        order_by = _author_books_order_by(sort)
         result = self._execute_query(
-            AUTHOR_BOOKS_BY_ID_QUERY,
+            AUTHOR_BOOKS_BY_ID_QUERY.replace("__ORDER_BY__", order_by),
             {"authorId": author_id, "limit": limit, "offset": offset},
         )
+        if not result and order_by != _AUTHOR_BOOKS_DEFAULT_ORDER_BY:
+            result = self._execute_query(
+                AUTHOR_BOOKS_BY_ID_QUERY.replace("__ORDER_BY__", _AUTHOR_BOOKS_DEFAULT_ORDER_BY),
+                {"authorId": author_id, "limit": limit, "offset": offset},
+            )
         if not result:
             return SearchResult(books=[], page=page, total_found=0, has_more=False)
 
@@ -2954,6 +2980,7 @@ class HardcoverProvider(MetadataProvider):
                 options.limit,
                 exclude_compilations=exclude_compilations,
                 exclude_unreleased=exclude_unreleased,
+                sort=options.sort,
             )
         if author_value_from_field:
             other_field_values = {
@@ -2979,6 +3006,7 @@ class HardcoverProvider(MetadataProvider):
                     options.limit,
                     exclude_compilations=exclude_compilations,
                     exclude_unreleased=exclude_unreleased,
+                    sort=options.sort,
                 )
 
         # Handle ISBN search separately
