@@ -46,6 +46,7 @@ services:
       PGID: "${SM_PGID:-1000}"
       # --- source / mirror config (cluster 2/3) ---
       DIRECT_DOWNLOAD_ENABLED: "${SM_DIRECT_DOWNLOAD_ENABLED:-true}"
+      AA_ENABLED: "true"
       AA_ADDITIONAL_URLS: "${SM_AA_URL:-http://mock-aa}"
       # --- bypasser config (cluster 1) ---
       USE_CF_BYPASS: "${SM_USE_CF_BYPASS:-false}"

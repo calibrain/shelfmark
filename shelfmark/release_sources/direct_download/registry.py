@@ -35,12 +35,13 @@ def enabled_providers(
 def get_unavailable_reason(
     providers: Sequence[DirectDownloadProvider] | None = None,
 ) -> str | None:
+    """Return why Direct Download cannot search, or None when it can."""
     if not config.get("DIRECT_DOWNLOAD_ENABLED", False):
         return "Direct Download is disabled. Enable the source in Settings."
     if not enabled_providers(providers):
         return (
-            "Direct Download is not configured. Add at least one Anna's Archive or OceanofPDF mirror URL in "
-            "Settings. Z-Library, LibGen and Welib mirrors only download results found through "
+            "Direct Download is not configured. In Settings, add an OceanofPDF mirror URL, or "
+            "switch Anna's Archive on under Mirrors and make sure it has a mirror. Z-Library, LibGen and Welib mirrors only download results found through "
             "Anna's Archive."
         )
     return None

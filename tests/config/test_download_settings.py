@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 
 def _base_email_mode_values() -> dict[str, object]:
     return {
@@ -415,6 +417,7 @@ def test_fast_source_options_lock_entries_without_mirror_or_donator_requirements
         del user_id
         values = {
             "AA_DONATOR_KEY": "",
+            "AA_ENABLED": True,
         }
         return values.get(key, default)
 
@@ -455,3 +458,20 @@ def test_slow_source_options_lock_entries_until_mirror_dependencies_exist(monkey
     assert options["welib"]["disabledReason"] == "Add at least one Welib mirror in Mirrors"
     assert options["zlib"]["isLocked"] is True
     assert options["zlib"]["disabledReason"] == "Add at least one Z-Library mirror in Mirrors"
+
+
+@pytest.mark.parametrize(
+    ("enabled", "reason"),
+    [
+        (False, "Switch on Use Anna's Archive in Mirrors"),
+        (True, "Add at least one Anna's Archive mirror in Mirrors"),
+    ],
+)
+def test_a_locked_aa_source_says_what_unlocks_it(monkeypatch, enabled, reason):
+    """While AA is off, saved mirrors are not the thing that is missing."""
+    from shelfmark.core import mirrors
+
+    monkeypatch.setattr(mirrors, "is_aa_enabled", lambda: enabled)
+    monkeypatch.setattr(mirrors, "has_aa_mirror_configuration", lambda: False)
+
+    assert mirrors.get_download_source_missing_mirror_reason("aa-slow") == reason

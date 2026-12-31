@@ -23,8 +23,9 @@ def _enable_direct_download(monkeypatch):
     original_get = config.get
 
     def _fake_get(key: str, default=None, user_id=None):
+        """Report Direct Download and AA as on; read the rest as configured."""
         del user_id
-        if key == "DIRECT_DOWNLOAD_ENABLED":
+        if key in ("DIRECT_DOWNLOAD_ENABLED", "AA_ENABLED"):
             return True
         return original_get(key, default)
 

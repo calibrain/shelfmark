@@ -133,7 +133,7 @@ def test_pinned_aa_base_url_on_a_private_address_is_allowed(monkeypatch):
     # The Primary Mirror setting can pin a URL that is not in the mirror list, and
     # network uses it as the active AA base, so the guard must trust it too.
     monkeypatch.setattr(
-        mirrors, "_get_config", lambda: {"AA_BASE_URL": "http://aa.lan:8080", "AA_MIRROR_URLS": []}
+        mirrors, "_get_config", lambda: {"AA_ENABLED": True, "AA_BASE_URL": "http://aa.lan:8080"}
     )
     _resolve_to(monkeypatch, {"aa.lan": "192.168.1.30", "other.lan": "192.168.1.31"})
 
