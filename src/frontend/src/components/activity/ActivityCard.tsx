@@ -11,7 +11,8 @@ import {
 import { Tooltip } from '../shared/Tooltip';
 import type { ActivityCardAction } from './activityCardModel';
 import { buildActivityCardModel } from './activityCardModel';
-import { STATUS_BADGE_STYLES, STATUS_TOOLTIP_CLASSES, getProgressConfig } from './activityStyles';
+import { ActivityProgressFill } from './ActivityProgressFill';
+import { STATUS_BADGE_STYLES, STATUS_TOOLTIP_CLASSES } from './activityStyles';
 import type { ActivityItem } from './activityTypes';
 
 interface RequestApproveOptions {
@@ -983,9 +984,6 @@ export const ActivityCard = ({
                 {model.badges.map((badge, index) => {
                   const badgeId = `${badge.key}-${index}`;
                   const badgeStyle = STATUS_BADGE_STYLES[badge.visualStatus];
-                  const progressConfig = badge.isActiveDownload
-                    ? getProgressConfig(badge.visualStatus, badge.progress)
-                    : null;
 
                   const isError = badge.visualStatus === 'error';
 
@@ -1009,24 +1007,11 @@ export const ActivityCard = ({
                         }}
                         className={`relative truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
                       >
-                        {progressConfig && badgeStyle.fillColor && (
-                          <span
-                            className="absolute inset-y-0 left-0 overflow-hidden rounded transition-[width] duration-300"
-                            style={{ width: `${progressConfig.percent}%` }}
-                          >
-                            <span
-                              className="absolute inset-0 rounded"
-                              style={{ backgroundColor: badgeStyle.fillColor }}
-                            />
-                            <span
-                              className="activity-wave absolute inset-0 rounded-md opacity-30"
-                              style={{
-                                background:
-                                  'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%)',
-                                backgroundSize: '200% 100%',
-                              }}
-                            />
-                          </span>
+                        {badge.isActiveDownload && (
+                          <ActivityProgressFill
+                            status={badge.visualStatus}
+                            progress={badge.progress}
+                          />
                         )}
                         <span className="relative">{badge.text}</span>
                       </span>

@@ -3,7 +3,7 @@ import type { ActivityVisualStatus } from './activityTypes';
 export const STATUS_ACCENT_CLASSES: Record<ActivityVisualStatus, string> = {
   queued: 'border-l-amber-500',
   pending: 'border-l-amber-500',
-  resolving: 'border-l-indigo-500',
+  resolving: 'border-l-sky-500',
   locating: 'border-l-teal-500',
   downloading: 'border-l-sky-500',
   complete: 'border-l-green-500',
@@ -16,7 +16,7 @@ export const STATUS_ACCENT_CLASSES: Record<ActivityVisualStatus, string> = {
 export const STATUS_LABELS: Record<ActivityVisualStatus, string> = {
   queued: 'Queued',
   pending: 'Pending',
-  resolving: 'Resolving',
+  resolving: 'Preparing',
   locating: 'Locating files',
   downloading: 'Downloading',
   complete: 'Complete',
@@ -45,10 +45,10 @@ export const STATUS_BADGE_STYLES: Record<ActivityVisualStatus, StatusBadgeStyle>
     text: 'text-amber-700 dark:text-amber-300',
   },
   resolving: {
-    bg: 'bg-indigo-500/15',
-    text: 'text-indigo-700 dark:text-indigo-300',
-    waveColor: 'rgba(79, 70, 229, 0.3)',
-    fillColor: 'rgba(79, 70, 229, 0.4)',
+    bg: 'bg-sky-500/15',
+    text: 'text-sky-700 dark:text-sky-300',
+    waveColor: 'rgba(2, 132, 199, 0.3)',
+    fillColor: 'rgba(2, 132, 199, 0.4)',
   },
   locating: {
     bg: 'bg-teal-500/15',
@@ -90,7 +90,7 @@ export const STATUS_TOOLTIP_CLASSES: Record<ActivityVisualStatus, string> = {
   pending:
     'bg-amber-50 text-amber-800 border border-amber-300/50 dark:bg-amber-950 dark:text-amber-200 dark:border-amber-700/50',
   resolving:
-    'bg-indigo-50 text-indigo-800 border border-indigo-300/50 dark:bg-indigo-950 dark:text-indigo-200 dark:border-indigo-700/50',
+    'bg-sky-50 text-sky-800 border border-sky-300/50 dark:bg-sky-950 dark:text-sky-200 dark:border-sky-700/50',
   locating:
     'bg-teal-50 text-teal-800 border border-teal-300/50 dark:bg-teal-950 dark:text-teal-200 dark:border-teal-700/50',
   downloading:
@@ -107,7 +107,7 @@ export const STATUS_TOOLTIP_CLASSES: Record<ActivityVisualStatus, string> = {
     'bg-gray-50 text-gray-700 border border-gray-300/50 dark:bg-gray-900 dark:text-gray-300 dark:border-gray-600/50',
 };
 
-export const isActiveDownloadStatus = (status: ActivityVisualStatus): boolean =>
+export const isActiveDownloadStatus = (status: string): status is ActivityVisualStatus =>
   status === 'queued' ||
   status === 'resolving' ||
   status === 'locating' ||
@@ -123,7 +123,7 @@ export const getProgressConfig = (
     case 'queued':
       return { percent: 5, color: 'bg-amber-600', animated: true };
     case 'resolving':
-      return { percent: 15, color: 'bg-indigo-600', animated: true };
+      return { percent: 20, color: 'bg-sky-600', animated: true };
     case 'locating':
       return { percent: 90, color: 'bg-teal-600', animated: true };
     case 'downloading': {

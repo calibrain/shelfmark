@@ -73,7 +73,7 @@ const getDownloadProgress = (
   bookProgress: unknown,
 ): number | undefined => {
   if (status === 'queued') return 5;
-  if (status === 'resolving') return 15;
+  if (status === 'resolving') return 20;
   if (status === 'locating') return 90;
   if (status === 'downloading') {
     const progress =

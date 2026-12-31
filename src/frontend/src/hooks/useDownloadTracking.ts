@@ -1,6 +1,8 @@
 import { useState, useCallback } from 'react';
 
+import { STATUS_LABELS } from '../components/activity/activityStyles';
 import type { StatusData, ButtonStateInfo } from '../types';
+import { activeStatusText } from '../utils/downloadStatusText';
 import { addFailedRelease, failedDownloadButtonState } from '../utils/failedDownloadButton';
 
 interface UseDownloadTrackingReturn {
@@ -53,19 +55,31 @@ export function useDownloadTracking(currentStatus: StatusData): UseDownloadTrack
       if (currentStatus.downloading && currentStatus.downloading[bookId]) {
         const book = currentStatus.downloading[bookId];
         return {
-          text: 'Downloading',
+          text: activeStatusText(book.status_message, STATUS_LABELS.downloading),
           state: 'downloading',
           progress: book.progress,
         };
       }
       if (currentStatus.locating && currentStatus.locating[bookId]) {
-        return { text: 'Locating files', state: 'locating' };
+        const book = currentStatus.locating[bookId];
+        return {
+          text: activeStatusText(book.status_message, STATUS_LABELS.locating),
+          state: 'locating',
+        };
       }
       if (currentStatus.resolving && currentStatus.resolving[bookId]) {
-        return { text: 'Resolving', state: 'resolving' };
+        const book = currentStatus.resolving[bookId];
+        return {
+          text: activeStatusText(book.status_message, STATUS_LABELS.resolving),
+          state: 'resolving',
+        };
       }
       if (currentStatus.queued && currentStatus.queued[bookId]) {
-        return { text: 'Queued', state: 'queued' };
+        const book = currentStatus.queued[bookId];
+        return {
+          text: activeStatusText(book.status_message, STATUS_LABELS.queued),
+          state: 'queued',
+        };
       }
       return { text: 'Download', state: 'download' };
     },
@@ -97,22 +111,34 @@ export function useDownloadTracking(currentStatus: StatusData): UseDownloadTrack
         if (currentStatus.downloading && currentStatus.downloading[releaseId]) {
           const downloadingBook = currentStatus.downloading[releaseId];
           return {
-            text: 'Downloading',
+            text: activeStatusText(downloadingBook.status_message, STATUS_LABELS.downloading),
             state: 'downloading',
             progress: downloadingBook.progress,
           };
         }
 
         if (currentStatus.locating && currentStatus.locating[releaseId]) {
-          return { text: 'Locating files', state: 'locating' };
+          const locatingBook = currentStatus.locating[releaseId];
+          return {
+            text: activeStatusText(locatingBook.status_message, STATUS_LABELS.locating),
+            state: 'locating',
+          };
         }
 
         if (currentStatus.resolving && currentStatus.resolving[releaseId]) {
-          return { text: 'Resolving', state: 'resolving' };
+          const resolvingBook = currentStatus.resolving[releaseId];
+          return {
+            text: activeStatusText(resolvingBook.status_message, STATUS_LABELS.resolving),
+            state: 'resolving',
+          };
         }
 
         if (currentStatus.queued && currentStatus.queued[releaseId]) {
-          return { text: 'Queued', state: 'queued' };
+          const queuedBook = currentStatus.queued[releaseId];
+          return {
+            text: activeStatusText(queuedBook.status_message, STATUS_LABELS.queued),
+            state: 'queued',
+          };
         }
 
         if (!foundActiveState) {

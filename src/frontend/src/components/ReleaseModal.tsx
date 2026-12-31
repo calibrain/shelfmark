@@ -36,6 +36,7 @@ import type {
   PackPlan,
 } from '../types';
 import { getColorStyleFromHint } from '../utils/colorMaps';
+import { activeStatusText } from '../utils/downloadStatusText';
 import { failedDownloadButtonState } from '../utils/failedDownloadButton';
 import { groupFilesByFormat, type FormatGroup } from '../utils/formatReview';
 import {
@@ -71,6 +72,7 @@ import {
   restoreModalOverlay,
   setModalOverlaySwipeProgress,
 } from '../utils/swipeOverlay';
+import { STATUS_LABELS } from './activity/activityStyles';
 import { BookDownloadButton } from './BookDownloadButton';
 import { Dropdown } from './Dropdown';
 import { DropdownList } from './DropdownList';
@@ -1523,19 +1525,31 @@ const ReleaseModalSession = ({
       if (currentStatus.downloading && currentStatus.downloading[releaseId]) {
         const downloadingBook = currentStatus.downloading[releaseId];
         return {
-          text: 'Downloading',
+          text: activeStatusText(downloadingBook.status_message, STATUS_LABELS.downloading),
           state: 'downloading',
           progress: downloadingBook.progress,
         };
       }
       if (currentStatus.locating && currentStatus.locating[releaseId]) {
-        return { text: 'Locating files', state: 'locating' };
+        const locatingBook = currentStatus.locating[releaseId];
+        return {
+          text: activeStatusText(locatingBook.status_message, STATUS_LABELS.locating),
+          state: 'locating',
+        };
       }
       if (currentStatus.resolving && currentStatus.resolving[releaseId]) {
-        return { text: 'Resolving', state: 'resolving' };
+        const resolvingBook = currentStatus.resolving[releaseId];
+        return {
+          text: activeStatusText(resolvingBook.status_message, STATUS_LABELS.resolving),
+          state: 'resolving',
+        };
       }
       if (currentStatus.queued && currentStatus.queued[releaseId]) {
-        return { text: 'Queued', state: 'queued' };
+        const queuedBook = currentStatus.queued[releaseId];
+        return {
+          text: activeStatusText(queuedBook.status_message, STATUS_LABELS.queued),
+          state: 'queued',
+        };
       }
       if (mode === 'request_release') {
         return { text: 'Request', state: 'download' };
