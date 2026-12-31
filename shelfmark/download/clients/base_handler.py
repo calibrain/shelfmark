@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Protocol, TypeGuard
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.queue import is_replaced
+from shelfmark.core.redaction import redact_urls_in_text
 from shelfmark.core.request_helpers import coerce_int, normalize_optional_text
 from shelfmark.core.utils import AUDIOBOOK_FORMATS, DEFAULT_EBOOK_FORMATS, is_audiobook
 from shelfmark.download import torrent_ledger
@@ -1267,7 +1268,9 @@ class ExternalClientHandler(DownloadHandler, ABC):
                                 continue
 
                         logger.exception("Failed to add to %s", client.name)
-                        status_callback("error", f"Failed to add to {client.name}: {e}")
+                        # A client error quotes the request URL, API key included.
+                        reason = redact_urls_in_text(str(e))
+                        status_callback("error", f"Failed to add to {client.name}: {reason}")
                         return None
                     break
 
