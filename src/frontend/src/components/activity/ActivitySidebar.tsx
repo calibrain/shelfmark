@@ -1943,7 +1943,7 @@ export const ActivitySidebar = ({
         ref={asideRef}
         className={`fixed top-0 right-0 z-50 flex h-full w-full flex-col transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] sm:inset-y-3 sm:h-auto sm:w-96 sm:rounded-2xl sm:border sm:border-(--border-muted) ${
           isOpen
-            ? 'translate-x-0 shadow-2xl sm:right-3'
+            ? 'translate-x-0 sm:right-3 sm:shadow-2xl'
             : 'pointer-events-none translate-x-[calc(100%+1rem)] shadow-none sm:right-0'
         }`}
         style={{ background: 'var(--panel-bg)' }}
