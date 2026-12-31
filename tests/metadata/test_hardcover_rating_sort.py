@@ -312,3 +312,50 @@ def test_weighted_rating_later_block_does_not_reorder_earlier_pages(monkeypatch)
 
     assert [int(book.provider_id) for book in first.books] == list(range(1, 26))
     assert [int(book.provider_id) for book in fifth.books] == list(range(101, 126))
+
+
+def test_weighted_rating_exhaustion_detects_all_books_in_first_block(monkeypatch):
+    provider = HardcoverProvider(api_key="test-token")
+    monkeypatch.setattr(
+        "shelfmark.metadata_providers.hardcover.app_config.get",
+        lambda key, default=None: default,
+    )
+    popularity_order = list(range(26, 126)) + list(range(1, 26))
+
+    def make_hits(ids: list[int]) -> list[dict[str, object]]:
+        return [
+            {
+                "document": {
+                    "id": book_id,
+                    "title": f"Book {book_id}",
+                    "rating": 4.5,
+                    "ratings_count": 100,
+                }
+            }
+            for book_id in ids
+        ]
+
+    def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object]:
+        page = int(str(variables["page"]))
+        start = (page - 1) * 25
+        order = popularity_order if variables["sort"] == "users_count:desc" else list(range(1, 126))
+        return {"search": {"results": {"hits": make_hits(order[start : start + 25]), "found": 125}}}
+
+    monkeypatch.setattr(provider, "_execute_search_query", fake_execute)
+    monkeypatch.setattr(
+        provider,
+        "_parse_search_result",
+        lambda item, matched_title=None: BookMetadata(
+            provider="hardcover",
+            provider_id=str(item["id"]),
+            title=str(item["title"]),
+            authors=["Author"],
+        ),
+    )
+
+    fifth = provider.search_paginated(
+        MetadataSearchOptions(query="dune", page=5, limit=25, sort=SortOrder.RATING)
+    )
+
+    assert [int(book.provider_id) for book in fifth.books] == list(range(101, 126))
+    assert fifth.has_more is False

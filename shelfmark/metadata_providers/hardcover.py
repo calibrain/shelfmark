@@ -3101,6 +3101,11 @@ class HardcoverProvider(MetadataProvider):
                         item = _unwrap_hit_document(hit)
                         if item is None:
                             continue
+                        book_id = coerce_int(item.get("id"), 0)
+                        if book_id > 0:
+                            if book_id in seen_book_ids or book_id in block_seen_ids:
+                                continue
+                            block_seen_ids.add(book_id)
                         if exclude_compilations and item.get("compilation"):
                             continue
                         if exclude_unreleased:
@@ -3110,11 +3115,6 @@ class HardcoverProvider(MetadataProvider):
                                 and coerce_int(release_year, 0) > current_year
                             ):
                                 continue
-                        book_id = coerce_int(item.get("id"), 0)
-                        if book_id > 0:
-                            if book_id in seen_book_ids or book_id in block_seen_ids:
-                                continue
-                            block_seen_ids.add(book_id)
                         block_hits.append(hit)
                     block_hits.sort(key=_weighted_rating_hit_key, reverse=True)
                     combined_hits.extend(block_hits)
@@ -3122,7 +3122,7 @@ class HardcoverProvider(MetadataProvider):
                     if end_page >= total_pages:
                         break
                     block_index += 1
-                rating_more_upstream = end_page < total_pages
+                rating_more_upstream = end_page < total_pages and len(seen_book_ids) < found_count
                 rating_eligible_total = len(combined_hits)
                 hits = combined_hits
             primary_hit_count = page_size if options.sort == SortOrder.RATING else len(hits)
