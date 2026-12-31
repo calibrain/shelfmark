@@ -193,6 +193,8 @@ interface ReleaseModalProps {
   showReleaseSourceLinks?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onOpenDetails?: (book: Book) => void;
+  overlayZIndex?: number;
+  onDownloadSuccess?: () => void;
   // Combined mode (ebook + audiobook in one transaction)
   combinedMode?: CombinedModeConfig | null;
 }
@@ -753,6 +755,8 @@ const ReleaseModalSession = ({
   isRequestMode = false,
   showReleaseSourceLinks = true,
   onOpenDetails,
+  overlayZIndex = 1000,
+  onDownloadSuccess,
   combinedMode = null,
   isClosing,
   animateEnter,
@@ -1605,6 +1609,7 @@ const ReleaseModalSession = ({
           );
         }
         await onDownload(book, release, contentType, multiBook ? { multiBook: true } : {});
+        onDownloadSuccess?.();
         handleClose();
         return;
       }
@@ -1620,6 +1625,7 @@ const ReleaseModalSession = ({
       isCombinedMode,
       getReleaseActionMode,
       onDownload,
+      onDownloadSuccess,
       onRequestRelease,
       contentType,
       handleClose,
@@ -1638,13 +1644,14 @@ const ReleaseModalSession = ({
       setPackSubmitting(true);
       try {
         await onDownload(book, formatReview.release, contentType, { ignoredFiles });
+        onDownloadSuccess?.();
         handleClose();
       } finally {
         setPackSubmitting(false);
       }
     },
     // oxlint-disable-next-line react/memo-dependencies
-    [book, formatReview, onDownload, contentType, handleClose],
+    [book, formatReview, onDownload, onDownloadSuccess, contentType, handleClose],
   );
 
   const handlePackConfirm = useCallback(
@@ -1660,6 +1667,7 @@ const ReleaseModalSession = ({
           contentType,
           books ? { multiBook: true, bookPlan: toBookPlanPayload(books), ignoredFiles } : {},
         );
+        onDownloadSuccess?.();
         handleClose();
       } finally {
         setPackSubmitting(false);
@@ -1668,7 +1676,7 @@ const ReleaseModalSession = ({
     // Same as handleRequestBook above: the body reads `onDownload`, `contentType` and
     // `handleClose`, so they stay in the list whatever the advisory infers.
     // oxlint-disable-next-line react/memo-dependencies
-    [book, packReview, onDownload, contentType, handleClose],
+    [book, packReview, onDownload, onDownloadSuccess, contentType, handleClose],
   );
 
   const titleId = `release-modal-title-${book.id}`;
@@ -1761,6 +1769,7 @@ const ReleaseModalSession = ({
   const modal = (
     <div
       className={`modal-overlay active sm:px-6 sm:py-6 ${isClosing ? 'modal-overlay-exit' : 'modal-overlay-enter'}`}
+      style={{ zIndex: overlayZIndex }}
     >
       <button
         type="button"

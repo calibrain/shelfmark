@@ -46,6 +46,16 @@ const SWIPE_SWAP_OFFSET_PX = 1.5;
 const SWIPE_MAX_PROGRESS_VELOCITY = 4;
 const SWIPE_MAX_OFFSET_VELOCITY = 240;
 const SWIPE_SAMPLE_WINDOW_MS = 120;
+const SWIPE_PROGRESS_SPRING_CONFIG = {
+  ...SWIPE_SPRING_CONFIG,
+  restDelta: 0.002,
+  restSpeed: 0.02,
+};
+const SWIPE_OFFSET_SPRING_CONFIG = {
+  ...SWIPE_SPRING_CONFIG,
+  restDelta: 0.05,
+  restSpeed: 0.5,
+};
 
 function activityHeaderIconClass(active: boolean, open = false): string {
   if (active) {
@@ -244,6 +254,9 @@ export const ActivitySidebar = ({
   const tabSwipeMetricsRef = useRef<Record<string, { left: number; width: number }>>({});
   const swipeSamplesRef = useRef<Array<{ x: number; time: number }>>([]);
   const swipeNextTabRef = useRef<ActivityTabKey | null>(null);
+  const swipeBaseTabRef = useRef<ActivityTabKey>('all');
+  const swipePendingCommitRef = useRef<ActivityTabKey | null>(null);
+  const activeTabRef = useRef<ActivityTabKey>('all');
   const swipeSpringRafRef = useRef<number | null>(null);
   const swipeSpringRunningRef = useRef(false);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -288,6 +301,7 @@ export const ActivitySidebar = ({
         viewport.style.willChange = '';
       }
       swipeNextTabRef.current = null;
+      swipePendingCommitRef.current = null;
       swipeSamplesRef.current = [];
       if (wasRunning && snapTab) {
         snapIndicatorToTab(snapTab);
@@ -308,6 +322,7 @@ export const ActivitySidebar = ({
       if (nextTab === 'rejected') {
         void loadRejected();
       }
+      activeTabRef.current = nextTab;
       setActiveTab(nextTab);
       onActiveTabChange?.(nextTab);
     },
@@ -332,6 +347,9 @@ export const ActivitySidebar = ({
   if (effectiveActiveTab !== activeTab) {
     setActiveTab(effectiveActiveTab);
   }
+  useLayoutEffect(() => {
+    activeTabRef.current = effectiveActiveTab;
+  }, [effectiveActiveTab]);
 
   // Give the tab pill a brief head start before swapping lists so the new rows do
   // not block the swipe animation; keep the longer settle for History/Rejected.
@@ -353,9 +371,9 @@ export const ActivitySidebar = ({
     return () => window.clearTimeout(timer);
   }, [effectiveActiveTab, contentTab]);
 
-  // Start the top-to-bottom pop-in before paint so the new list never flashes fully
-  // opaque for one frame; replay it on every tab change so swiped lists load in.
-  const rowAnimationKey = isOpen ? contentTab : null;
+  // Play the top-to-bottom pop-in only when Activity opens. Swiping between
+  // sections keeps rows immediately visible so posters never flash or replay.
+  const rowAnimationKey = isOpen ? 'open' : null;
   useLayoutEffect(() => {
     for (const animation of rowAnimationsRef.current) {
       animation.cancel();
@@ -476,6 +494,7 @@ export const ActivitySidebar = ({
         swipeSpringRafRef.current = null;
       }
       swipeSpringRunningRef.current = true;
+      swipePendingCommitRef.current = commitTab;
       const viewport = scrollViewportRef.current;
       let progressState: SpringState = {
         position: initialProgress,
@@ -491,6 +510,7 @@ export const ActivitySidebar = ({
           return;
         }
         committed = true;
+        swipePendingCommitRef.current = null;
         setContentTab(commitTab);
         handleTabChange(commitTab, { fromSwipe: true });
       };
@@ -498,6 +518,7 @@ export const ActivitySidebar = ({
       const finish = () => {
         swipeSpringRunningRef.current = false;
         swipeSpringRafRef.current = null;
+        swipePendingCommitRef.current = null;
         applyIndicatorGeometry(fromTab, toTab, targetProgress);
         clearSwipeTransform();
         swipeNextTabRef.current = null;
@@ -506,14 +527,15 @@ export const ActivitySidebar = ({
       const tick = (now: number) => {
         const dt = (now - lastTime) / 1000;
         lastTime = now;
-        const progressStep = stepSpring(progressState, targetProgress, dt, SWIPE_SPRING_CONFIG);
+        const progressStep = stepSpring(
+          progressState,
+          targetProgress,
+          dt,
+          SWIPE_PROGRESS_SPRING_CONFIG,
+        );
         progressState = { position: progressStep.position, velocity: progressStep.velocity };
         applyIndicatorGeometry(fromTab, toTab, progressState.position);
-        const offsetStep = stepSpring(offsetState, 0, dt, {
-          ...SWIPE_SPRING_CONFIG,
-          restDelta: 0.05,
-          restSpeed: 0.5,
-        });
+        const offsetStep = stepSpring(offsetState, 0, dt, SWIPE_OFFSET_SPRING_CONFIG);
         offsetState = { position: offsetStep.position, velocity: offsetStep.velocity };
         if (viewport) {
           viewport.style.transform = `translate3d(${offsetState.position}px, 0, 0)`;
@@ -552,6 +574,17 @@ export const ActivitySidebar = ({
       swipeStartRef.current = null;
       return;
     }
+    // A new swipe during an in-flight settle adopts the pending destination instead
+    // of cancelling back to the source tab, so quick consecutive swipes never jump back.
+    const pendingCommit = swipeSpringRunningRef.current ? swipePendingCommitRef.current : null;
+    if (pendingCommit) {
+      activeTabRef.current = pendingCommit;
+      setContentTab(pendingCommit);
+      handleTabChange(pendingCommit, { fromSwipe: true });
+    }
+    cancelSwipeSpring();
+    const baseTab = pendingCommit ?? activeTabRef.current;
+    swipeBaseTabRef.current = baseTab;
     const firstButton = Object.values(tabRefs.current).find(
       (b): b is HTMLButtonElement => b !== null,
     );
@@ -565,8 +598,7 @@ export const ActivitySidebar = ({
       }
       tabSwipeMetricsRef.current = metrics;
     }
-    cancelSwipeSpring();
-    applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+    applyIndicatorGeometry(baseTab, baseTab, 1);
     const viewport = scrollViewportRef.current;
     if (viewport) {
       viewport.style.transition = '';
@@ -620,15 +652,16 @@ export const ActivitySidebar = ({
       viewport.style.transform = `translate3d(${offset}px, 0, 0)`;
     }
 
-    const currentIndex = swipeTabOrder.indexOf(effectiveActiveTab);
+    const baseTab = swipeBaseTabRef.current;
+    const currentIndex = swipeTabOrder.indexOf(baseTab);
     const nextTab = swipeTabOrder[currentIndex + (deltaX < 0 ? 1 : -1)];
     swipeNextTabRef.current = nextTab ?? null;
     if (currentIndex >= 0) {
       if (nextTab) {
         const progress = Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
-        applyIndicatorGeometry(effectiveActiveTab, nextTab, progress);
+        applyIndicatorGeometry(baseTab, nextTab, progress);
       } else {
-        applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+        applyIndicatorGeometry(baseTab, baseTab, 1);
       }
     }
   };
@@ -638,17 +671,18 @@ export const ActivitySidebar = ({
     swipeStartRef.current = null;
     const axis = swipeAxisRef.current;
     swipeAxisRef.current = 'none';
+    const baseTab = swipeBaseTabRef.current;
     if (!start) {
       cancelSwipeSpring();
-      applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+      applyIndicatorGeometry(activeTabRef.current, activeTabRef.current, 1);
       clearSwipeTransform();
       return;
     }
     const touch = event.changedTouches[0];
-    const currentIndex = swipeTabOrder.indexOf(effectiveActiveTab);
+    const currentIndex = swipeTabOrder.indexOf(baseTab);
     if (!touch || currentIndex < 0) {
       cancelSwipeSpring();
-      applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+      applyIndicatorGeometry(baseTab, baseTab, 1);
       clearSwipeTransform();
       return;
     }
@@ -675,9 +709,9 @@ export const ActivitySidebar = ({
     const passed =
       horizontal && elapsed <= 800 && candidateNext !== null && (Math.abs(deltaX) >= 36 || flick);
     const nextTab = passed ? candidateNext : null;
-    const toTab = nextTab ?? swipeNextTabRef.current ?? candidateNext ?? effectiveActiveTab;
+    const toTab = nextTab ?? swipeNextTabRef.current ?? candidateNext ?? baseTab;
     const initialProgress =
-      toTab === effectiveActiveTab ? 0 : Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
+      toTab === baseTab ? 0 : Math.min(1, Math.abs(deltaX) / SWIPE_PROGRESS_DISTANCE);
     const initialOffset =
       axis === 'x'
         ? Math.max(-SWIPE_OFFSET_LIMIT, Math.min(SWIPE_OFFSET_LIMIT, deltaX * SWIPE_OFFSET_FACTOR))
@@ -705,14 +739,14 @@ export const ActivitySidebar = ({
         setContentTab(nextTab);
         handleTabChange(nextTab, { fromSwipe: true });
       } else {
-        applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+        applyIndicatorGeometry(baseTab, baseTab, 1);
       }
       clearSwipeTransform();
       swipeNextTabRef.current = null;
       return;
     }
     runSwipeSpring({
-      fromTab: effectiveActiveTab,
+      fromTab: baseTab,
       toTab,
       targetProgress: passed ? 1 : 0,
       initialProgress,
@@ -727,7 +761,7 @@ export const ActivitySidebar = ({
     cancelSwipeSpring();
     swipeStartRef.current = null;
     swipeAxisRef.current = 'none';
-    applyIndicatorGeometry(effectiveActiveTab, effectiveActiveTab, 1);
+    applyIndicatorGeometry(swipeBaseTabRef.current, swipeBaseTabRef.current, 1);
     clearSwipeTransform();
   };
 
@@ -1897,7 +1931,7 @@ export const ActivitySidebar = ({
       <button
         ref={backdropRef}
         type="button"
-        className={`fixed inset-0 z-45 bg-black/60 transition-opacity duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+        className={`fixed inset-0 z-45 bg-black/60 transition-opacity duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] max-sm:bg-transparent ${
           isOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
         onClick={onClose}

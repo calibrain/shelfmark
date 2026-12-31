@@ -51,6 +51,7 @@ interface DetailsModalProps {
   onBack?: () => void;
   transitionDirection?: 'forward' | 'back' | null;
   buttonState: ButtonStateInfo;
+  suppressEscape?: boolean;
   showReleaseSourceLinks?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   pendingRequests?: PendingRequestKeys;
@@ -431,6 +432,7 @@ export const DetailsModal = ({
   onBack,
   transitionDirection,
   buttonState,
+  suppressEscape = false,
   showReleaseSourceLinks = true,
   onShowToast,
   pendingRequests = NO_PENDING_REQUESTS,
@@ -1088,7 +1090,7 @@ export const DetailsModal = ({
   ]);
 
   useBodyScrollLock(Boolean(book));
-  useEscapeKey(Boolean(book), handleClose);
+  useEscapeKey(Boolean(book) && !suppressEscape, handleClose);
   useBackButtonHandler(Boolean(book), 1000, handleClose);
   const dialogFocus = useDialogFocus();
   const dialogFocusRef = dialogFocus.ref;

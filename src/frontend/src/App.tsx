@@ -615,6 +615,7 @@ function App() {
   const [detailsStack, setDetailsStack] = useState<Book[]>([]);
   const [detailsDirection, setDetailsDirection] = useState<'forward' | 'back' | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
+  const [releaseLayerAboveDetails, setReleaseLayerAboveDetails] = useState(false);
   const [activeResultsSort, setActiveResultsSort] = useState('');
   const [genreBrowse, setGenreBrowse] = useState<{
     value: string;
@@ -632,10 +633,24 @@ function App() {
     setDetailsDirection(null);
     setSelectedBook(null);
     setReleaseBook(null);
+    setReleaseLayerAboveDetails(false);
     setActiveResultsSort('');
     setGenreBrowse(null);
     clearTracking();
   }, [clearTracking, setBooks]);
+
+  // After a download starts, Info was only kept behind Releases to avoid a load flash;
+  // dismiss it too so the next surface is Activity/results rather than stale Info.
+  const dismissDetailsBehindRelease = useCallback(() => {
+    if (!releaseLayerAboveDetails) {
+      return;
+    }
+    similarBookRequestSeqRef.current += 1;
+    setDetailsStack([]);
+    setDetailsDirection(null);
+    setSelectedBook(null);
+    setReleaseLayerAboveDetails(false);
+  }, [releaseLayerAboveDetails]);
 
   const loadAdminUsers = useCallback(async () => {
     if (!isAuthenticated || !authIsAdmin || !requestRoleIsAdmin) {
@@ -772,9 +787,10 @@ function App() {
   const headerObserverRef = useRef<ResizeObserver | null>(null);
   const isDesktopViewport = useMediaQuery('(min-width: 1024px)');
   const openDownloadsSidebar = useCallback(() => {
+    dismissDetailsBehindRelease();
     setDownloadsSidebarOpen(true);
     prefetchActivityHistory();
-  }, [prefetchActivityHistory]);
+  }, [dismissDetailsBehindRelease, prefetchActivityHistory]);
   // Capture the signed-in account when a self-settings write is authorized so queued
   // writes can never be dispatched under a successor session in the same SPA tab.
   const getAuthIdentity = useLatestCallback(() =>
@@ -2016,7 +2032,14 @@ function App() {
   };
 
   // Universal-mode "Get" action (open releases, request-book, or block by policy).
-  const handleGetReleases = async (book: Book) => {
+  const handleGetReleases = async (book: Book, options?: { fromInfo?: boolean }) => {
+    const fromInfo = options?.fromInfo === true;
+    const openReleaseBook = (nextBook: Book) => {
+      // When opened from Book Info, keep Info mounted underneath so closing Releases
+      // returns to it and the search page never flashes through during the fetch.
+      setReleaseLayerAboveDetails(fromInfo);
+      setReleaseBook(nextBook);
+    };
     let mode = getUniversalDefaultPolicyMode();
     const normalizedContentType = toContentType(effectiveContentType);
     policyTrace('universal.get:start', {
@@ -2117,7 +2140,7 @@ function App() {
           ...mergeMetadataBookFields(book, fullBook),
         };
         void preloadBookDetailsCovers(mergedBook);
-        setReleaseBook(mergedBook);
+        openReleaseBook(mergedBook);
       } catch (error) {
         console.error('Failed to load book description, using search data:', error);
         policyTrace('universal.get:open_release_modal_fallback', {
@@ -2125,14 +2148,14 @@ function App() {
           contentType: normalizedContentType,
           message: error instanceof Error ? error.message : String(error),
         });
-        setReleaseBook(book);
+        openReleaseBook(book);
       }
     } else {
       policyTrace('universal.get:open_release_modal_no_provider', {
         bookId: book.id,
         contentType: normalizedContentType,
       });
-      setReleaseBook(book);
+      openReleaseBook(book);
     }
   };
 
@@ -2259,14 +2282,22 @@ function App() {
         });
         setCombinedState(null);
         setReleaseBook(null);
+        dismissDetailsBehindRelease();
         return;
       }
 
       await executeCombinedAction(releaseBook, nextCombinedState);
       setCombinedState(null);
       setReleaseBook(null);
+      dismissDetailsBehindRelease();
     },
-    [combinedState, effectiveActingAsUser, executeCombinedAction, releaseBook],
+    [
+      combinedState,
+      dismissDetailsBehindRelease,
+      effectiveActingAsUser,
+      executeCombinedAction,
+      releaseBook,
+    ],
   );
 
   const handleRequestCancel = useCallback(
@@ -3651,6 +3682,7 @@ function App() {
   useBackButtonHandler(infoSearchReturn !== null, 20, handleInfoSearchBack);
 
   const handleReleaseModalClose = useCallback(() => {
+    setReleaseLayerAboveDetails(false);
     if (isBrowseFulfilMode) {
       setFulfillingRequest(null);
       return;
@@ -3894,14 +3926,20 @@ function App() {
               closeRequest={detailsCloseRequest}
               onBack={detailsStack.length > 0 ? handleDetailsBack : undefined}
               transitionDirection={detailsDirection}
+              suppressEscape={Boolean(releaseBook) && releaseLayerAboveDetails}
               onDownload={handleDownload}
               onShowToast={showToast}
               onFindDownloads={(book) => {
                 similarBookRequestSeqRef.current += 1;
                 setDetailsStack([]);
                 setDetailsDirection(null);
-                setSelectedBook(null);
-                void handleGetReleases(book);
+                if (releaseBook?.id === book.id) {
+                  // Info was opened from Releases; close Info to reveal the existing panel.
+                  setSelectedBook(null);
+                  setReleaseLayerAboveDetails(false);
+                  return;
+                }
+                void handleGetReleases(book, { fromInfo: true });
               }}
               onSearchSeries={canSearchSeriesForBook(selectedBook) ? handleSearchSeries : undefined}
               onSearchAuthor={handleSearchAuthor}
@@ -3954,9 +3992,12 @@ function App() {
               }
               isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
               showReleaseSourceLinks={config?.show_release_source_links !== false}
+              overlayZIndex={releaseLayerAboveDetails && selectedBook ? 1020 : 1000}
+              onDownloadSuccess={dismissDetailsBehindRelease}
               onShowToast={showToast}
               onOpenDetails={(book) => {
                 activityDetailsOriginRef.current = false;
+                setReleaseLayerAboveDetails(false);
                 const requestSeq = similarBookRequestSeqRef.current + 1;
                 similarBookRequestSeqRef.current = requestSeq;
                 setDetailsStack([]);
@@ -3967,7 +4008,10 @@ function App() {
                   }
                 });
               }}
-              suppressEscape={Boolean(pendingRequestPayload) || Boolean(selectedBook)}
+              suppressEscape={
+                Boolean(pendingRequestPayload) ||
+                (Boolean(selectedBook) && !releaseLayerAboveDetails)
+              }
               combinedMode={
                 effectiveCombinedState
                   ? {

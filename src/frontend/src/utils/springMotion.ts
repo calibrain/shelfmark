@@ -57,8 +57,8 @@ export function stepSpring(
   return { position, velocity, done: atRest(position, velocity) };
 }
 
-/** A gentle response/damping pair for swipe settles: ~175ms to 90%, <1% overshoot. */
+/** A snappy response/damping pair for swipe settles: ~130ms to 90%, ~2.4% overshoot. */
 export const SWIPE_SPRING_CONFIG: SpringConfig = {
-  response: 0.36,
-  dampingFraction: 0.82,
+  response: 0.3,
+  dampingFraction: 0.74,
 };
