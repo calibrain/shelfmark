@@ -144,10 +144,11 @@ class TestHardcoverAuthorSearch:
 
     def test_fetch_author_books_by_id_applies_requested_sort(self, monkeypatch):
         provider = HardcoverProvider(api_key="test-token")
-        captured: dict[str, object] = {}
+        queries: list[str] = []
 
         def fake_execute(query: str, variables: dict[str, object]) -> dict[str, object]:
-            captured.update(query=query, variables=variables)
+            del variables
+            queries.append(query)
             return {"authors": []}
 
         monkeypatch.setattr(provider, "_execute_query", fake_execute)
@@ -161,7 +162,8 @@ class TestHardcoverAuthorSearch:
             sort=SortOrder.RATING,
         )
 
-        assert "rating: desc_nulls_last" in str(captured["query"])
+        assert any("rating: desc_nulls_last" in query for query in queries)
+        assert any("users_count: desc_nulls_last" in query for query in queries)
 
     def test_plain_author_field_resolves_to_author_books(self, monkeypatch):
         provider = HardcoverProvider(api_key="test-token")
