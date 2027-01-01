@@ -2309,11 +2309,13 @@ export const DetailsModal = ({
                 disabled={
                   isMetadata ? buttonState.state === 'blocked' : buttonState.state !== 'download'
                 }
-                className={`release-primary-control relative inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-none after:absolute after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm ${
+                className={`release-primary-control relative inline-flex h-9 w-52 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-none after:absolute after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 sm:w-64 sm:text-sm ${
                   isMetadata ? 'focus-visible:ring-emerald-500/50' : 'focus-visible:ring-sky-500/50'
                 } ${downloadButtonClassName}`}
               >
-                {isMetadata ? metadataActionText : buttonState.text}
+                <span className="truncate">
+                  {isMetadata ? metadataActionText : buttonState.text}
+                </span>
               </button>
             </div>
           </footer>

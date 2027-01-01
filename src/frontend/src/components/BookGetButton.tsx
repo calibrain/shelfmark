@@ -1,8 +1,7 @@
 import type { CSSProperties } from 'react';
 
 import type { Book, ButtonStateInfo } from '../types';
-import { ActivityProgressFill } from './activity/ActivityProgressFill';
-import { STATUS_BADGE_STYLES, isActiveDownloadStatus } from './activity/activityStyles';
+import { isActiveDownloadStatus } from './activity/activityStyles';
 import { CircularProgress } from './shared';
 
 type ButtonSize = 'sm' | 'md';
@@ -69,8 +68,7 @@ export const BookGetButton = ({
     isInProgress && buttonState && !isLoading && isActiveDownloadStatus(buttonState.state)
       ? buttonState.state
       : null;
-  const showProgressBar = Boolean(progressStatus) && !isIconVariant;
-  const progressStyle = progressStatus ? STATUS_BADGE_STYLES[progressStatus] : null;
+  const showSolidStatus = Boolean(progressStatus) && !isIconVariant;
 
   // Disable button while loading metadata
   const isDisabled = isLoading || isBlocked;
@@ -100,9 +98,9 @@ export const BookGetButton = ({
       if (isIconVariant) {
         return 'bg-sky-700 text-white';
       }
-      // Search-card action bars mirror the Activity progress bar while active.
-      if (progressStyle) {
-        return `relative overflow-hidden ${progressStyle.bg} ${progressStyle.text} press-opacity`;
+      // Match the Details primary button: solid emerald with the live status text.
+      if (progressStatus) {
+        return 'bg-emerald-600 text-white press-primary-emerald';
       }
       return 'relative overflow-hidden bg-sky-500/15 text-sky-700 dark:text-sky-400 press-opacity';
     }
@@ -230,11 +228,8 @@ export const BookGetButton = ({
       style={style}
       aria-label={getAriaLabel()}
     >
-      {showProgressBar && progressStatus && buttonState && (
-        <ActivityProgressFill status={progressStatus} progress={buttonState.progress} />
-      )}
       <span className="relative inline-flex max-w-full min-w-0 items-center justify-center gap-1.5">
-        {!showProgressBar && renderIcon()}
+        {!showSolidStatus && renderIcon()}
         <span className="truncate">{getDisplayText()}</span>
       </span>
     </button>
