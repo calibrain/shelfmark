@@ -94,6 +94,7 @@ import { resolveDefaultLanguageCodes } from './utils/languageFilters';
 import { getConfiguredMetadataProviderForContentType } from './utils/metadataProviders';
 import { getEffectiveMetadataSort } from './utils/metadataSort';
 import { isRecord } from './utils/objectHelpers';
+import { shouldAutoOpenOnboarding } from './utils/onboarding';
 import { policyTrace } from './utils/policyTrace';
 import { buildQueryTargets, findQueryTarget, getDefaultQueryTargetKey } from './utils/queryTargets';
 import { buildReleaseDownloadPayload, type ReleaseDownloadOptions } from './utils/releasePayload';
@@ -871,8 +872,8 @@ function App() {
         setConfiguredAudiobookMetadataProvider(metadataProviderState.configured_provider_audiobook);
         setConfiguredCombinedMetadataProvider(metadataProviderState.configured_provider_combined);
 
-        // Show onboarding modal on first run (settings enabled but not completed yet)
-        if (mode === 'initial' && cfg.settings_enabled && !cfg.onboarding_complete) {
+        // Show onboarding modal on first run, to an admin (settings enabled but not completed yet)
+        if (mode === 'initial' && shouldAutoOpenOnboarding(cfg, authIsAdmin)) {
           setOnboardingOpen(true);
         }
 
@@ -907,6 +908,7 @@ function App() {
       }
     },
     [
+      authIsAdmin,
       combinedMode,
       effectiveContentType,
       getDefaultMode,
