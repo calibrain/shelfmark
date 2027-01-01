@@ -203,7 +203,7 @@ try:
     )
     from shelfmark.core.series_gap_routes import register_series_gap_routes
 
-    register_oidc_routes(app, user_db)
+    register_oidc_routes(app, user_db, ws_manager=ws_manager)
     register_admin_routes(app, user_db, ws_manager=ws_manager)
     register_self_user_routes(
         app,

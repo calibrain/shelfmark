@@ -59,13 +59,19 @@ def _get_by_subject(
     return None
 
 
-def find_unique_user_by_email(user_db: UserDB, email: str | None) -> dict[str, Any] | None:
-    """Return the unique local user matching an email address, if any."""
+def find_unique_user_by_email(
+    user_db: UserDB, email: str | None, subject_field: str | None = None
+) -> dict[str, Any] | None:
+    """Return the unique user matching an email address and not yet linked to a subject."""
     key = _email_key(_normalize_email(email))
     if not key:
         return None
 
-    matches = [u for u in user_db.list_users() if _email_key(u.get("email")) == key]
+    matches = [
+        u
+        for u in user_db.list_users()
+        if _email_key(u.get("email")) == key and not (subject_field and u.get(subject_field))
+    ]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -87,7 +93,8 @@ def find_external_user_match(
     if by_subject is not None:
         return by_subject, "subject_match"
 
-    by_username = user_db.get_user(username=normalized_username)
+    # A username is not proof of identity, so sources with subjects never match on it.
+    by_username = None if subject_field else user_db.get_user(username=normalized_username)
     if (
         by_username
         and normalize_auth_source(
@@ -99,7 +106,9 @@ def find_external_user_match(
         return by_username, "existing_source_username_match"
 
     if allow_email_link:
-        return find_unique_user_by_email(user_db, normalized_email), "unique_email_match"
+        return find_unique_user_by_email(
+            user_db, normalized_email, subject_field
+        ), "unique_email_match"
     return None, None
 
 
@@ -126,6 +135,32 @@ def _build_updates(
     if subject_field == "oidc_subject" and subject:
         updates["oidc_subject"] = subject
     return updates
+
+
+# Settings that send a user's books and notices somewhere.
+_DELIVERY_SETTINGS = ("EMAIL_RECIPIENT", "USER_NOTIFICATION_ROUTES")
+
+
+def _drop_local_access(user_db: UserDB, updates: dict[str, Any], user: dict[str, Any]) -> None:
+    """Clear the password, which also ends open sessions, when a login first takes an account.
+
+    Whoever used the account so far may be someone else: local users can set any email.
+    """
+    source = updates["auth_source"]
+    if source == "oidc":
+        first_login = updates.get("oidc_subject") != user.get("oidc_subject")
+        # Admins keep their password: it is the way in if the provider breaks.
+        old_role = _normalize_role(user.get("role"))
+        keep = old_role == "admin" and updates.get("role", old_role) == "admin"
+    else:
+        old_source = normalize_auth_source(user.get("auth_source"), user.get("oidc_subject"))
+        first_login = source == "cwa" and old_source != "cwa"
+        keep = False
+    if first_login and not keep:
+        updates["password_hash"] = None
+        # Only an account with a password can have had another person choose these.
+        if user.get("password_hash"):
+            user_db.set_user_settings(user["id"], dict.fromkeys(_DELIVERY_SETTINGS))
 
 
 def _next_suffix_username(
@@ -298,6 +333,7 @@ def upsert_external_user(
         subject=subject,
     )
     if matched is not None:
+        _drop_local_access(user_db, updates, matched)
         user_db.update_user(matched["id"], **updates)
         mapped = user_db.get_user(user_id=matched["id"]) or matched
         logger.info(
@@ -328,6 +364,7 @@ def upsert_external_user(
         alias_suffix=resolved_alias_suffix,
     )
     if takeover_target is not None:
+        _drop_local_access(user_db, updates, takeover_target)
         user_db.update_user(takeover_target["id"], **updates)
         mapped = user_db.get_user(user_id=takeover_target["id"]) or takeover_target
         logger.info(

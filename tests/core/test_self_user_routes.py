@@ -978,3 +978,27 @@ def test_users_me_secret_rejects_anything_but_a_visible_password_field(app, user
     for resp in (plain_field, unknown, hidden_section, anonymous):
         assert "alice-token-value" not in resp.get_data(as_text=True)
         assert "/books/alice" not in resp.get_data(as_text=True)
+
+
+@pytest.mark.parametrize(
+    ("auth_mode", "role", "status"),
+    [
+        ("oidc", "user", 400),
+        ("cwa", "user", 400),
+        ("oidc", "admin", 200),
+        ("builtin", "user", 200),
+    ],
+)
+def test_users_me_update_email_is_admin_only_while_logins_link_by_it(
+    app, user_db, monkeypatch, auth_mode, role, status
+):
+    """An address a user typed themselves must not be able to claim a login."""
+    monkeypatch.setattr("shelfmark.core.self_user_routes.load_active_auth_mode", lambda: auth_mode)
+    user = user_db.create_user(username="mallory", role=role)
+    client = _authed_client_for_user(app, user)
+
+    resp = client.put("/api/users/me", json={"email": "alice@example.org"})
+
+    assert resp.status_code == status
+    saved = user_db.get_user(user_id=user["id"])["email"]
+    assert saved == ("alice@example.org" if status == 200 else None)

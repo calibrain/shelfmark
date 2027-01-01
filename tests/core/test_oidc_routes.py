@@ -56,13 +56,18 @@ MOCK_OIDC_CONFIG = {
 
 
 @pytest.fixture
-def app(user_db):
+def ws_manager():
+    return Mock()
+
+
+@pytest.fixture
+def app(user_db, ws_manager):
     from shelfmark.core.oidc_routes import register_oidc_routes
 
     test_app = Flask(__name__)
     test_app.config["SECRET_KEY"] = "test-secret"
     test_app.config["TESTING"] = True
-    register_oidc_routes(test_app, user_db)
+    register_oidc_routes(test_app, user_db, ws_manager=ws_manager)
     return test_app
 
 
@@ -651,6 +656,33 @@ class TestOIDCCallbackEndpoint:
         with client.session_transaction() as sess:
             assert sess["user_id"] == "alice"
             assert sess.get("db_user_id") is not None
+
+    @pytest.mark.parametrize("stays_admin", [False, True])
+    @patch("shelfmark.core.oidc_routes._get_oidc_client")
+    def test_callback_disconnects_live_sockets_only_when_linking_ends_sessions(
+        self, mock_get_client, client, user_db, ws_manager, stays_admin
+    ):
+        role, groups = ("admin", ["shelfmark-admins"]) if stays_admin else ("user", [])
+        local = user_db.create_user(
+            username="alice", email="alice@example.com", password_hash="hash", role=role
+        )
+        fake_client = Mock()
+        fake_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "sub": "oidc-alice-sub",
+                "email": "alice@example.com",
+                "email_verified": True,
+                "preferred_username": "alice",
+                "groups": groups,
+            }
+        }
+        mock_get_client.return_value = (fake_client, MOCK_OIDC_CONFIG)
+
+        for _ in range(2):
+            client.get("/api/auth/oidc/callback?code=abc123&state=test-state")
+
+        calls = [args for args, _ in ws_manager.disconnect_user.call_args_list]
+        assert calls == ([] if stays_admin else [(local["id"],)])
 
     @patch("shelfmark.core.oidc_routes._get_oidc_client")
     def test_callback_does_not_link_when_no_email_and_no_provision(
