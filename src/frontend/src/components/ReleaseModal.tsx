@@ -28,6 +28,7 @@ import type {
 import { isMetadataBook } from '../types';
 import { bookSupportsTargets } from '../utils/bookTargetLoader';
 import { getColorStyleFromHint } from '../utils/colorMaps';
+import { COVER_THUMB_WIDTH, coverUrlWithWidth } from '../utils/coverUrl';
 import { failedDownloadButtonState } from '../utils/failedDownloadButton';
 import { groupFilesByFormat, type FormatGroup } from '../utils/formatReview';
 import {
@@ -247,7 +248,7 @@ const ReleaseThumbnail = ({ preview, title }: { preview?: string; title?: string
         <div className="absolute inset-0 animate-pulse bg-linear-to-r from-gray-200 via-gray-100 to-gray-200 dark:from-gray-700 dark:via-gray-600 dark:to-gray-700" />
       )}
       <img
-        src={preview}
+        src={coverUrlWithWidth(preview, COVER_THUMB_WIDTH)}
         alt={title || 'Book cover'}
         className="h-full w-full object-cover object-top"
         loading="lazy"
@@ -1473,7 +1474,7 @@ const ReleaseModalSession = ({
                 {coverPreview ? (
                   <img
                     key={coverPreview}
-                    src={coverPreview}
+                    src={coverUrlWithWidth(coverPreview, COVER_THUMB_WIDTH)}
                     onError={onCoverError}
                     alt=""
                     width={book.cover_aspect === 'square' ? 68 : 46}
@@ -1515,7 +1516,7 @@ const ReleaseModalSession = ({
                   {coverPreview ? (
                     <img
                       key={coverPreview}
-                      src={coverPreview}
+                      src={coverUrlWithWidth(coverPreview, COVER_THUMB_WIDTH)}
                       onError={onCoverError}
                       alt=""
                       width={book.cover_aspect === 'square' ? 68 : 46}
@@ -1586,7 +1587,7 @@ const ReleaseModalSession = ({
                 {coverPreview ? (
                   <img
                     key={coverPreview}
-                    src={coverPreview}
+                    src={coverUrlWithWidth(coverPreview, COVER_THUMB_WIDTH)}
                     onError={onCoverError}
                     alt="Book cover"
                     className={`hidden shrink-0 rounded-lg object-cover shadow-md sm:block ${coverAspectClassName} ${coverSizeClassName}`}

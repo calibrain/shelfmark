@@ -371,7 +371,12 @@ def register_queue_routes(
             import base64
 
             from shelfmark.config.env import is_covers_cache_enabled
-            from shelfmark.core.image_cache import cover_cache_key, get_image_cache
+            from shelfmark.core.image_cache import (
+                cover_cache_key,
+                cover_variant_cache_key,
+                get_image_cache,
+                normalize_cover_variant_width,
+            )
 
             # Check if caching is enabled
             if not is_covers_cache_enabled():
@@ -391,6 +396,35 @@ def register_queue_routes(
             # let any user cache an image of their choosing under another book's link.
             cache = get_image_cache()
             cache_key = cover_cache_key(original_url)
+            raw_width = request.args.get("w")
+            variant_width = normalize_cover_variant_width(raw_width)
+            if (
+                raw_width is not None
+                and str(raw_width).strip().lower() not in {"", "full", "original", "0"}
+                and variant_width is None
+            ):
+                return jsonify({"error": "Invalid cover width"}), 400
+            if variant_width is not None:
+                variant_key = cover_variant_cache_key(original_url, variant_width)
+                cached_variant = cache.get(variant_key)
+                if cached_variant:
+                    image_data, content_type = cached_variant
+                    response = app.response_class(
+                        response=image_data, status=200, mimetype=content_type
+                    )
+                    response.headers["Cache-Control"] = "public, max-age=86400"
+                    response.headers["X-Cache"] = "HIT"
+                    return response
+                variant = cache.get_or_create_variant(original_url, variant_width)
+                if not variant:
+                    return jsonify({"error": "Failed to fetch cover image"}), 404
+                image_data, content_type = variant
+                response = app.response_class(
+                    response=image_data, status=200, mimetype=content_type
+                )
+                response.headers["Cache-Control"] = "public, max-age=86400"
+                response.headers["X-Cache"] = "MISS"
+                return response
 
             cached = cache.get(cache_key)
             if cached:

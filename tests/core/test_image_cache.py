@@ -193,3 +193,116 @@ def test_a_failed_fetch_is_remembered_until_it_expires(tmp_path, monkeypatch):
 )
 def test_riff_data_is_an_image_only_when_it_is_webp(data, expected):
     assert raster_content_type(data) == expected
+
+
+def _make_image_bytes(width=800, height=1200, fmt="PNG") -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (width, height), (120, 40, 200)).save(buffer, format=fmt)
+    return buffer.getvalue()
+
+
+def test_normalize_cover_variant_width_allows_only_known_sizes() -> None:
+    from shelfmark.core.image_cache import normalize_cover_variant_width
+
+    assert normalize_cover_variant_width("160") == 160
+    assert normalize_cover_variant_width(" 240 ") == 240
+    assert normalize_cover_variant_width("full") is None
+    assert normalize_cover_variant_width("999") is None
+    assert normalize_cover_variant_width("abc") is None
+    assert normalize_cover_variant_width(None) is None
+
+
+def test_cover_variant_resizes_the_url_variant_separately_from_original(tmp_path) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/cover.png"
+    original = _make_image_bytes(800, 1200)
+    assert cache.put(cover_cache_key(url), original, "image/png")
+
+    result = cache.get_or_create_variant(url, 160)
+
+    assert result is not None
+    data, content_type = result
+    assert content_type == "image/webp"
+    with Image.open(BytesIO(data)) as resized:
+        assert resized.width == 160
+        assert resized.height == 240
+    assert cover_variant_cache_key(url, 160) in cache._index
+    assert cover_cache_key(url) in cache._index
+    # A second lookup reuses the cached variant.
+    assert cache.get_or_create_variant(url, 160) == result
+
+
+def test_cover_variant_reuses_cached_original_without_fetching(tmp_path, monkeypatch) -> None:
+    from shelfmark.core.image_cache import cover_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/cover.png"
+    assert cache.put(cover_cache_key(url), _make_image_bytes(), "image/png")
+
+    def fail_fetch(*_args, **_kwargs):
+        raise AssertionError("cached original should not be fetched again")
+
+    monkeypatch.setattr(cache, "fetch_and_cache", fail_fetch)
+    assert cache.get_or_create_variant(url, 96) is not None
+
+
+def test_cover_variant_falls_back_to_original_for_corrupt_image(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/broken.jpg"
+    original = b"\xff\xd8\xffnot-a-real-jpeg"
+    assert cache.put(cover_cache_key(url), original, "image/jpeg")
+
+    result = cache.get_or_create_variant(url, 160)
+
+    assert result == (original, "image/jpeg")
+
+
+def test_cover_variant_returns_original_when_image_is_smaller_than_requested(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/small.png"
+    original = _make_image_bytes(100, 150)
+    assert cache.put(cover_cache_key(url), original, "image/png")
+
+    result = cache.get_or_create_variant(url, 320)
+
+    assert result == (original, "image/png")
+
+
+def test_cover_variant_negative_caches_corrupt_resize(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/broken2.jpg"
+    original = b"\xff\xd8\xffstill-not-a-jpeg"
+    assert cache.put(cover_cache_key(url), original, "image/jpeg")
+
+    assert cache.get_or_create_variant(url, 160) == (original, "image/jpeg")
+    assert cache.has_failed(cover_variant_cache_key(url, 160))
+
+
+def test_cover_variant_rejects_oversized_pixel_dimensions(tmp_path, monkeypatch) -> None:
+    from shelfmark.core import image_cache
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    monkeypatch.setattr(image_cache, "MAX_COVER_PIXELS", 100)
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/huge.png"
+    original = _make_image_bytes(100, 150)
+    assert cache.put(cover_cache_key(url), original, "image/png")
+
+    assert cache.get_or_create_variant(url, 96) == (original, "image/png")
+    assert cache.has_failed(cover_variant_cache_key(url, 96))

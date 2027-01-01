@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
 
 import requests
+from gevent import Timeout as GeventTimeout
+from gevent.threadpool import ThreadPool
 
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import coerce_int
@@ -41,6 +43,7 @@ FETCH_HEADERS = {
 
 # Maximum image size to fetch (5 MB)
 MAX_IMAGE_SIZE = 5 * 1024 * 1024
+MAX_COVER_PIXELS = 40_000_000
 MAX_REDIRECTS = 5
 
 # Negative cache TTL (for failed fetches) - 1 hour
@@ -69,6 +72,69 @@ def cover_cache_key(url: str) -> str:
     matter which id the proxy link carries.
     """
     return hashlib.sha256(url.strip().encode()).hexdigest()[:32]
+
+
+COVER_VARIANT_WIDTHS = (96, 160, 240, 320, 480, 640, 960)
+
+
+def normalize_cover_variant_width(value: object) -> int | None:
+    """Return an allowed thumbnail width, or None for the full-size original."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip().lower()
+    if text in {"", "full", "original", "0"}:
+        return None
+    try:
+        width = int(text)
+    except ValueError:
+        return None
+    return width if width in COVER_VARIANT_WIDTHS else None
+
+
+def cover_variant_cache_key(url: str, width: int) -> str:
+    """Return the cache key for a resized cover variant of `url`."""
+    return f"{cover_cache_key(url)}_w{width}"
+
+
+def _resize_cover_image(
+    data: bytes, width: int, original_content_type: str = "image/jpeg"
+) -> tuple[bytes, str] | None:
+    """Downscale an encoded cover to WebP, preserving aspect ratio and EXIF rotation."""
+    try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+    except ImportError:
+        return None
+    try:
+        with Image.open(BytesIO(data)) as source:
+            if source.width * source.height > MAX_COVER_PIXELS:
+                return None
+            image = ImageOps.exif_transpose(source)
+            if image.width <= width:
+                return data, original_content_type
+            new_height = max(1, round(image.height * (width / image.width)))
+            resized = image.resize((width, new_height), Image.Resampling.LANCZOS)
+            if resized.mode not in ("RGB", "RGBA"):
+                resized = resized.convert("RGBA" if "A" in resized.getbands() else "RGB")
+            output = BytesIO()
+            resized.save(output, format="WEBP", quality=82, method=4)
+            return output.getvalue(), "image/webp"
+    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+        return None
+
+
+_COVER_RESIZE_POOL = ThreadPool(maxsize=4)
+
+
+def resize_cover_variant(
+    data: bytes, width: int, original_content_type: str = "image/jpeg"
+) -> tuple[bytes, str] | None:
+    """Run cover resizing on a native gevent worker thread."""
+    try:
+        return _COVER_RESIZE_POOL.spawn(
+            _resize_cover_image, data, width, original_content_type
+        ).get(timeout=20)
+    except GeventTimeout, TimeoutError, OSError, ValueError, RuntimeError:
+        return None
 
 
 def _detect_image_type(data: bytes) -> tuple[str, str] | None:
@@ -131,6 +197,7 @@ class ImageCacheService:
         self.index_path = cache_dir / "cache_index.json"
         self._lock = threading.RLock()
         self._index: dict[str, dict[str, Any]] = {}
+        self._variant_locks = [threading.Lock() for _ in range(64)]
         self._last_saved = time.monotonic()
 
         # Stats tracking
@@ -619,6 +686,30 @@ class ImageCacheService:
             current_url = next_url
 
         return None
+
+    def get_or_create_variant(self, url: str, width: int) -> tuple[bytes, str] | None:
+        """Return a cached resized cover variant, creating it from the cached/fetched original."""
+        key = cover_variant_cache_key(url, width)
+        lock = self._variant_locks[hash(key) % len(self._variant_locks)]
+        with lock:
+            cached = self.get(key)
+            if cached is not None:
+                return cached
+            original_key = cover_cache_key(url)
+            original = self.get(original_key)
+            if original is None:
+                original = self.fetch_and_cache(original_key, url)
+            if original is None:
+                return None
+            if self.has_failed(key):
+                return original
+            resized = resize_cover_variant(original[0], width, original[1])
+            if resized is None:
+                self.put_negative(key, transient=True)
+                return original
+            if not self.put(key, resized[0], resized[1]):
+                logger.warning("Failed to cache cover variant for %s", key)
+            return resized
 
     def fetch_and_cache(
         self, cache_id: str, url: str, *, trusted_url: str | None = None
