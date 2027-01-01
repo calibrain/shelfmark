@@ -138,6 +138,41 @@ class TestHardcoverSeriesFiltering:
         assert page_two.extras == []
         assert page_two.editions == []
 
+    def test_series_keeps_numbered_volume_marked_as_compilation(self, monkeypatch):
+        provider = HardcoverProvider(api_key="test-token")
+        rows = [
+            _series_row(0, "Omnibus", 501),
+            _series_row(1, "Book One", 502),
+            _series_row(2, "Book Two", 503),
+            _series_row(3, "Book Three", 504),
+        ]
+        rows[0]["book"]["compilation"] = True
+        rows[2]["book"]["compilation"] = True
+        monkeypatch.setattr(
+            provider,
+            "_execute_query",
+            lambda query, variables: {
+                "series": [
+                    {
+                        "id": 988,
+                        "name": "Mislabelled Series",
+                        "primary_books_count": 3,
+                        "book_series": rows,
+                    }
+                ]
+            },
+        )
+        result = provider._fetch_series_books_by_id(
+            988, page=1, limit=20, exclude_compilations=True, exclude_unreleased=False
+        )
+        assert [book.title for book in result.books] == [
+            "Book One",
+            "Book Two",
+            "Book Three",
+        ]
+        assert result.extras == []
+        assert result.editions == []
+
     def test_series_without_primary_count_keeps_all_positioned_rows_as_primary(self, monkeypatch):
         provider = HardcoverProvider(api_key="test-token")
         monkeypatch.setattr(

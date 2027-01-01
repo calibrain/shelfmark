@@ -2376,9 +2376,14 @@ class HardcoverProvider(MetadataProvider):
             if not isinstance(book_data, dict) or not book_data:
                 continue
             position = _normalize_series_position(row.get("position"))
-            if exclude_compilations and book_data.get("compilation"):
-                if position is not None and position >= 1 and float(position).is_integer():
-                    filtered_numbered_positions.add(position)
+            is_numbered_position = (
+                position is not None and position >= 1 and float(position).is_integer()
+            )
+            if exclude_compilations and book_data.get("compilation") and not is_numbered_position:
+                # Hardcover occasionally marks a real numbered primary volume as a
+                # compilation (for example The Two Towers as #2). Keep numbered
+                # candidates so the per-position sort can still choose the volume,
+                # but still drop compilations from extras and editions below.
                 continue
 
             release_date = _parse_release_date(book_data.get("release_date"))
@@ -2439,7 +2444,10 @@ class HardcoverProvider(MetadataProvider):
                     break
                 if position >= 1 and float(position).is_integer():
                     chosen_positions.add(position)
-            if len(chosen_positions) < primary_count and not filtered_numbered_positions:
+            if (
+                len(chosen_positions) < primary_count
+                and len(chosen_positions) + len(filtered_numbered_positions) < primary_count
+            ):
                 for position, _entry in ordered_entries:
                     if len(chosen_positions) >= primary_count:
                         break
@@ -2472,6 +2480,8 @@ class HardcoverProvider(MetadataProvider):
         for candidate in extra_candidates:
             row = candidate["row"]
             book_data = row.get("book", {}) if isinstance(row, dict) else {}
+            if exclude_compilations and book_data.get("compilation"):
+                continue
             title = str(book_data.get("title") or "")
             full_title = _normalized_full_title(title)
             is_primary_variant = bool(full_title) and any(
@@ -2508,6 +2518,8 @@ class HardcoverProvider(MetadataProvider):
         for candidate in edition_candidates:
             row = candidate["row"]
             book_data = row.get("book", {}) if isinstance(row, dict) else {}
+            if exclude_compilations and book_data.get("compilation"):
+                continue
             title = str(book_data.get("title") or "")
             dedupe_key = (_normalize_search_text(title).casefold(), candidate["position"])
             existing_edition = editions_by_title.get(dedupe_key)
