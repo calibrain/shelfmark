@@ -30,6 +30,7 @@ def _book(title: str, authors: list[Any], library_id: int = 1, **meta: Any) -> d
     return {
         "id": 7,
         "libraryId": library_id,
+        "primaryFile": {"bookType": "EPUB"},
         "metadata": {"title": title, "authors": authors, **meta},
     }
 
@@ -199,6 +200,44 @@ def test_fetch_honours_the_library_id_filter(monkeypatch: pytest.MonkeyPatch) ->
     entries = grimmory._fetch_entries("http://g", "u", "p", {2})
 
     assert [entry.title for entry in entries] == ["Two"]
+
+
+@pytest.mark.parametrize(
+    ("files", "kept"),
+    [
+        ({"primaryFile": {"bookType": "EPUB"}}, True),
+        ({"primaryFile": {"bookType": "AUDIOBOOK"}}, False),
+        (
+            {
+                "primaryFile": {"bookType": "AUDIOBOOK"},
+                "alternativeFormats": [{"bookType": "PDF"}],
+            },
+            True,
+        ),
+        ({"isPhysical": True}, False),
+    ],
+    ids=["ebook", "audiobook-only", "audiobook-and-ebook", "physical-only"],
+)
+def test_fetch_keeps_only_books_with_an_ebook_file(
+    monkeypatch: pytest.MonkeyPatch, files: dict[str, Any], kept: bool
+) -> None:
+    book = _book("One", ["A"])
+    del book["primaryFile"]
+    _install(monkeypatch, _Session([{**book, **files}]))
+
+    entries = grimmory._fetch_entries("http://g", "u", "p", set())
+
+    assert bool(entries) is kept
+
+
+@pytest.mark.parametrize("shelf_title", ["(Dune Messiah 2)", "Dune Messiah 02 - (Book 2)"])
+def test_a_title_that_is_all_brackets_does_not_match_a_shorter_one(shelf_title: str) -> None:
+    entry = grimmory._book_to_entry(_book(shelf_title, ["Frank Herbert"]))
+
+    assert library_index.match_entries(_searching("Dune", "Frank Herbert"), [entry]) is None
+    assert (
+        library_index.match_entries(_searching("Dune Messiah", "Frank Herbert"), [entry]) == "owned"
+    )
 
 
 @pytest.mark.parametrize("payload", [{"books": []}, None, "x"])

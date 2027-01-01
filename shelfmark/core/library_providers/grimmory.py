@@ -113,6 +113,7 @@ def _author_names(value: object) -> list[str]:
 def _split_title(title: str) -> tuple[str, list[str]]:
     """The work's own title, and the subtitle, series and edition words cut from it."""
     extra: list[str] = []
+    original = title.strip()
     head, *rest = _SUBTITLE_SEPARATOR.split(title.strip(), maxsplit=1)
     if rest and head:
         title, extra = head, [*extra, *rest]
@@ -122,14 +123,24 @@ def _split_title(title: str) -> tuple[str, list[str]]:
     if prefix := _SERIES_PREFIX.match(title):
         extra.append(f"{prefix['label']} {prefix['number']}")
         title = title[prefix.end() :]
-    for parenthetical in _NUMBERED_PARENTHETICAL.findall(title):
-        extra.append(parenthetical)
-    return _NUMBERED_PARENTHETICAL.sub(" ", title).strip(), extra
+    work = _NUMBERED_PARENTHETICAL.sub(" ", title).strip()
+    if not tokens(work):
+        # Nothing outside the brackets, so they name the work itself. An empty title set
+        # would let any shorter search by the same author match.
+        return original, []
+    extra.extend(_NUMBERED_PARENTHETICAL.findall(title))
+    return work, extra
 
 
 def _series_index(value: object) -> float | None:
     """Grimmory's ``seriesNumber``, the book's position in its series."""
     return float(value) if isinstance(value, int | float) else None
+
+
+def _has_ebook_file(book: dict[str, Any]) -> bool:
+    """Whether a book has a file to read, not only audio or a physical copy."""
+    files = [book.get("primaryFile"), *(book.get("alternativeFormats") or [])]
+    return any(isinstance(file, dict) and file.get("bookType") != "AUDIOBOOK" for file in files)
 
 
 def _book_to_entry(book: dict[str, Any]) -> LibraryEntry:
@@ -176,7 +187,9 @@ def _fetch_entries(
     return [
         _book_to_entry(book)
         for book in books
-        if isinstance(book, dict) and (not library_ids or book.get("libraryId") in library_ids)
+        if isinstance(book, dict)
+        and (not library_ids or book.get("libraryId") in library_ids)
+        and _has_ebook_file(book)
     ]
 
 

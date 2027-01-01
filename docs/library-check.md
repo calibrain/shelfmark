@@ -45,7 +45,8 @@ series, not as a different book, so a search for `Kiss the Girls` still matches.
 
 Shelfmark signs in to Grimmory (formerly BookLore) over its REST API and reads the title,
 authors and ISBNs of every book. It uses the login you set for Grimmory uploads, so
-Grimmory does not need to be the download destination.
+Grimmory does not need to be the download destination. Only books with an ebook file count:
+audiobook-only and physical-only books do not.
 
 1. In **Settings, Downloads**, set the Grimmory **URL**, **Username** and **Password** and
    save. The Grimmory user only needs to see the libraries to check. The three fields show
