@@ -5,6 +5,7 @@ import { io } from 'socket.io-client';
 
 import { useMountEffect } from '../hooks/useMountEffect';
 import { withBasePath } from '../utils/basePath';
+import { attachSocketLifecycle } from './SocketContext.helpers';
 
 interface SocketContextValue {
   socket: Socket | null;
@@ -38,19 +39,24 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
 
     setSocket(nextSocket);
 
-    nextSocket.on('connect', () => {
-      console.log('✅ Socket connected via', nextSocket.io.engine.transport.name);
-      setConnected(true);
-    });
-
-    nextSocket.on('disconnect', (reason) => {
-      console.log('Socket disconnected:', reason);
-      setConnected(false);
-    });
-
-    nextSocket.on('connect_error', (err) => {
-      console.error('Socket connection error:', err.message);
-      setConnected(false);
+    attachSocketLifecycle(nextSocket, {
+      onConnect: (transportName) => {
+        console.log('✅ Socket connected via', transportName);
+        setConnected(true);
+      },
+      onDisconnect: (reason) => {
+        console.log('Socket disconnected:', reason);
+        setConnected(false);
+      },
+      onConnectError: (err, stoppedReconnecting) => {
+        console.error('Socket connection error:', err.message);
+        setConnected(false);
+        if (stoppedReconnecting) {
+          console.warn(
+            'SocketProvider: Stopping reconnection after HTTP 400 polling error (falling back to HTTP polling)',
+          );
+        }
+      },
     });
 
     return () => {
