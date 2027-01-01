@@ -871,8 +871,9 @@ function App() {
         setConfiguredAudiobookMetadataProvider(metadataProviderState.configured_provider_audiobook);
         setConfiguredCombinedMetadataProvider(metadataProviderState.configured_provider_combined);
 
-        // Show onboarding modal on first run (settings enabled but not completed yet)
-        if (mode === 'initial' && cfg.settings_enabled && !cfg.onboarding_complete) {
+        // Show onboarding modal on first run (settings enabled but not completed yet).
+        // Only admins can load or save it.
+        if (mode === 'initial' && authIsAdmin && cfg.settings_enabled && !cfg.onboarding_complete) {
           setOnboardingOpen(true);
         }
 
@@ -907,6 +908,7 @@ function App() {
       }
     },
     [
+      authIsAdmin,
       combinedMode,
       effectiveContentType,
       getDefaultMode,
