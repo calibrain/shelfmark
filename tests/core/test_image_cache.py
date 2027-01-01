@@ -383,6 +383,11 @@ def test_cover_etag_uses_file_metadata_and_changes_with_content(tmp_path) -> Non
     assert cover_etag(cache, key, second_data) == cover_etag(cache, key, second_data)
     assert "digest" in cache._index[key]
 
+    other_data = b"\xff\xd8\xff" + b"c" * 64
+    assert cover_etag(cache, key, other_data, trust_stored=False) != cover_etag(
+        cache, key, second_data
+    )
+
 
 def test_stats_treats_non_cover_cache_entries_as_other(tmp_path) -> None:
     cache = ImageCacheService(tmp_path)
@@ -503,6 +508,29 @@ def test_clear_removes_orphaned_images(tmp_path) -> None:
     assert not orphan.exists()
     assert notes.exists()
     assert cache.index_path.exists()
+
+
+def test_clear_does_not_count_failed_unlinks(tmp_path, monkeypatch) -> None:
+    from pathlib import Path
+
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    def fail_unlink(self, *args, **kwargs):
+        raise PermissionError("locked")
+
+    url = "https://example.com/locked.jpg"
+    for method in ("clear_with_details", "clear_variants"):
+        cache = ImageCacheService(tmp_path / method)
+        cache.put(cover_cache_key(url), b"\xff\xd8\xff" + b"o" * 60, "image/jpeg")
+        cache.put(
+            cover_variant_cache_key(url, 160),
+            b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"v" * 20,
+            "image/webp",
+        )
+        monkeypatch.setattr(Path, "unlink", fail_unlink)
+        result = getattr(cache, method)()
+        assert result["bytes"] == 0
+        monkeypatch.undo()
 
 
 def test_variant_entries_are_included_in_size_eviction(tmp_path) -> None:

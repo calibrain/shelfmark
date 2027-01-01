@@ -117,9 +117,9 @@ def _image_digest(data: bytes) -> str:
     return hashlib.blake2b(data, digest_size=8).hexdigest()
 
 
-def cover_etag(cache: Any, cache_id: str, data: bytes) -> str:
+def cover_etag(cache: Any, cache_id: str, data: bytes, *, trust_stored: bool = True) -> str:
     """Return a content-based ETag for a cached cover."""
-    entry = cache.get_metadata(cache_id)
+    entry = cache.get_metadata(cache_id) if trust_stored else None
     if entry is not None:
         stored_digest = entry.get("digest")
         if stored_digest:
@@ -660,8 +660,9 @@ class ImageCacheService:
                 image_path = self._get_image_path(cache_id, ext)
                 try:
                     if image_path.exists():
-                        freed_bytes += image_path.stat().st_size
+                        size = image_path.stat().st_size
                         image_path.unlink()
+                        freed_bytes += size
                 except OSError:
                     pass
 
@@ -675,8 +676,9 @@ class ImageCacheService:
                 if not file_path.is_file() or file_path.suffix.lower() not in _IMAGE_EXTENSIONS:
                     continue
                 try:
-                    freed_bytes += file_path.stat().st_size
+                    size = file_path.stat().st_size
                     file_path.unlink()
+                    freed_bytes += size
                 except OSError:
                     pass
 
@@ -712,8 +714,9 @@ class ImageCacheService:
                 image_path = self._get_image_path(cache_id, ext)
                 try:
                     if image_path.exists():
-                        freed_bytes += image_path.stat().st_size
+                        size = image_path.stat().st_size
                         image_path.unlink()
+                        freed_bytes += size
                         cleared_count += 1
                 except OSError:
                     pass
@@ -725,8 +728,9 @@ class ImageCacheService:
                 if _cover_variant_width_from_key(file_path.stem) is None:
                     continue
                 try:
-                    freed_bytes += file_path.stat().st_size
+                    size = file_path.stat().st_size
                     file_path.unlink()
+                    freed_bytes += size
                     cleared_count += 1
                 except OSError:
                     pass

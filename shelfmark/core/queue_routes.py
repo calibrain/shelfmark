@@ -418,9 +418,16 @@ def register_queue_routes(
                 return jsonify({"error": "Invalid cover width"}), 400
 
             def image_response(
-                image_data: bytes, content_type: str, etag_cache_id: str, x_cache: str
+                image_data: bytes,
+                content_type: str,
+                etag_cache_id: str,
+                x_cache: str,
+                *,
+                etag_from_bytes: bool = False,
             ) -> Response:
-                etag = cover_etag(cache, etag_cache_id, image_data)
+                etag = cover_etag(
+                    cache, etag_cache_id, image_data, trust_stored=not etag_from_bytes
+                )
                 if _if_none_match_matches(request.headers.get("If-None-Match"), etag):
                     not_modified = app.response_class(status=304)
                     not_modified.headers["ETag"] = etag
@@ -445,11 +452,20 @@ def register_queue_routes(
                 if not variant:
                     return jsonify({"error": "Failed to fetch cover image"}), 404
                 image_data, content_type = variant
-                if cache.get_metadata(variant_key) or not cache.has_failed(variant_key):
+                variant_metadata = cache.get_metadata(variant_key)
+                if variant_metadata or not cache.has_failed(variant_key):
                     etag_key = variant_key
+                    etag_from_bytes = False
                 else:
                     etag_key = cache_key
-                return image_response(image_data, content_type, etag_key, "MISS")
+                    etag_from_bytes = True
+                return image_response(
+                    image_data,
+                    content_type,
+                    etag_key,
+                    "MISS",
+                    etag_from_bytes=etag_from_bytes,
+                )
 
             cached = cache.get(cache_key)
             if cached:
