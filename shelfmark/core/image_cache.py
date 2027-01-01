@@ -120,7 +120,14 @@ def _resize_cover_image(
             output = BytesIO()
             resized.save(output, format="WEBP", quality=82, method=4)
             return output.getvalue(), "image/webp"
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        IndexError,
+        SyntaxError,
+        Image.DecompressionBombError,
+    ):
         return None
 
 
@@ -297,7 +304,7 @@ class ImageCacheService:
             temp_path = self.index_path.with_suffix(".tmp")
             with temp_path.open("w") as f:
                 json.dump(self._index, f)
-            temp_path.rename(self.index_path)
+            temp_path.replace(self.index_path)
             self._last_saved = time.monotonic()
         except OSError:
             pass

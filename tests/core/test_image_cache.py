@@ -333,3 +333,28 @@ def test_cover_variant_preserves_palette_transparency(tmp_path) -> None:
     with Image.open(BytesIO(data)) as resized:
         assert resized.mode == "RGBA"
         assert resized.getpixel((0, 0))[3] == 0
+
+
+def _insert_png_chunk_before_iend(data: bytes, chunk_type: bytes, payload: bytes) -> bytes:
+    import struct
+    import zlib
+
+    iend = data.rindex(b"IEND") - 4
+    chunk = (
+        struct.pack(">I", len(payload))
+        + chunk_type
+        + payload
+        + struct.pack(">I", zlib.crc32(chunk_type + payload) & 0xFFFFFFFF)
+    )
+    return data[:iend] + chunk + data[iend:]
+
+
+def test_cover_variant_falls_back_on_malformed_png_icc_chunks(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    for payload, name in ((b"", "empty"), (b"\x01", "compression")):
+        url = f"https://example.com/malformed-{name}.png"
+        original = _insert_png_chunk_before_iend(_make_image_bytes(), b"iCCP", payload)
+        assert cache.put(cover_cache_key(url), original, "image/png")
+        assert cache.get_or_create_variant(url, 160) == (original, "image/png")
