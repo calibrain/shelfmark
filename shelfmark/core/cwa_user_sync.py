@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -13,8 +14,9 @@ from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
+    from shelfmark.api.websocket import WebSocketManager
     from shelfmark.core.user_db import UserDB
 
 logger = setup_logger(__name__)
@@ -114,6 +116,33 @@ def _normalize_email(value: object) -> str | None:
         return None
     email = str(value).strip()
     return email or None
+
+
+@contextmanager
+def disconnect_changed_users(
+    user_db: UserDB, ws_manager: WebSocketManager | None
+) -> Iterator[None]:
+    """Close the live connections of users whose access changes inside the block.
+
+    A Calibre-Web login or sync can take over a local account, change a user's role or
+    delete a user. Requests check for that themselves, but an open connection keeps the
+    rooms it joined when it connected.
+    """
+    if ws_manager is None:
+        yield
+        return
+
+    def access() -> dict[int, tuple[Any, Any]]:
+        return {int(u["id"]): (u["session_nonce"], u["role"]) for u in user_db.list_users()}
+
+    before = access()
+    try:
+        yield
+    finally:
+        after = access()
+        for user_id, old in before.items():
+            if after.get(user_id) != old:
+                ws_manager.disconnect_user(user_id)
 
 
 def upsert_cwa_user(

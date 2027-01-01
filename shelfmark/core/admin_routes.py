@@ -33,7 +33,11 @@ from shelfmark.core.auth_modes import (
 from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
 from shelfmark.core.cross_format_routes import register_cross_format_routes
-from shelfmark.core.cwa_user_sync import connect_cwa_db, sync_cwa_users_from_rows
+from shelfmark.core.cwa_user_sync import (
+    connect_cwa_db,
+    disconnect_changed_users,
+    sync_cwa_users_from_rows,
+)
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_helpers import get_session_db_user_id
 from shelfmark.core.session_auth import SESSION_NONCE_KEY, stamp_session_nonce
@@ -473,7 +477,8 @@ def register_admin_routes(
             ), 400
 
         try:
-            summary = _sync_all_cwa_users(user_db)
+            with disconnect_changed_users(user_db, ws_manager):
+                summary = _sync_all_cwa_users(user_db)
         except FileNotFoundError:
             return jsonify(
                 {

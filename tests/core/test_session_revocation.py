@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib
 import sqlite3
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from unittest.mock import patch
 
 import pytest
@@ -71,6 +71,34 @@ def _signed_in(main_module, user: dict, password: str = PASSWORD):
     resp = client.post("/api/auth/login", json={"username": user["username"], "password": password})
     assert resp.status_code == 200, resp.get_json()
     return client
+
+
+@pytest.fixture
+def app_db(main_module, tmp_path):
+    """Return a function that writes Calibre-Web's app.db from (name, role, email) rows."""
+    path = tmp_path / "app.db"
+
+    def write(*rows) -> None:
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("DROP TABLE IF EXISTS user")
+            conn.execute("CREATE TABLE user (name TEXT, password TEXT, role INTEGER, email TEXT)")
+            conn.executemany(
+                "INSERT INTO user VALUES (?, ?, ?, ?)",
+                [(name, generate_password_hash(PASSWORD), role, mail) for name, role, mail in rows],
+            )
+
+    with (
+        patch.object(main_module, "CWA_DB_PATH", path),
+        patch("shelfmark.core.admin_routes.CWA_DB_PATH", path),
+    ):
+        yield write
+
+
+def _sync(main_module) -> None:
+    """Run the admin user sync from Calibre-Web as ``cwa-admin``."""
+    admin = _signed_in(main_module, {"username": "cwa-admin"})
+    resp = admin.post("/api/admin/users/sync-cwa")
+    assert resp.status_code == 200, resp.get_json()
 
 
 def _check(client) -> dict:
@@ -363,6 +391,55 @@ class TestSocketIO:
         assert socket.is_connected()
 
         _signed_in(main_module, admin).delete(f"/api/admin/users/{victim['id']}")
+
+        assert not socket.is_connected()
+
+    @pytest.mark.parametrize("through", ["login", "sync"])
+    def test_a_calibre_web_takeover_disconnects_the_old_users_open_sockets(
+        self, main_module, auth_mode, app_db, through
+    ):
+        """The tab was opened by the local user, who may not be the Calibre-Web user."""
+        user = _user(main_module, prefix="local")
+        bystander = _user(main_module, prefix="bystander", role="admin")
+        email = f"{user['username']}@example.invalid"
+        main_module.user_db.update_user(user["id"], email=email)
+        socket, _ = self._connect(main_module, _signed_in(main_module, user))
+        other, _ = self._connect(main_module, _signed_in(main_module, bystander))
+        app_db((f"cwa-{user['username']}", 0, email), ("cwa-admin", 1, None))
+        auth_mode.mode = "cwa"
+
+        if through == "login":
+            _signed_in(main_module, {"username": f"cwa-{user['username']}"})
+        else:
+            _sync(main_module)
+
+        assert not socket.is_connected()
+        assert other.is_connected()
+
+    def test_a_calibre_web_login_leaves_the_users_other_tabs_connected(
+        self, main_module, auth_mode, app_db
+    ):
+        name = f"reader-{uuid.uuid4().hex[:8]}"
+        app_db((name, 0, None))
+        auth_mode.mode = "cwa"
+        socket, _ = self._connect(main_module, _signed_in(main_module, {"username": name}))
+
+        _signed_in(main_module, {"username": name})
+
+        assert socket.is_connected()
+
+    @pytest.mark.parametrize("change", ["demoted", "deleted"])
+    def test_a_sync_disconnects_users_calibre_web_demoted_or_deleted(
+        self, main_module, auth_mode, app_db, change
+    ):
+        name = f"former-{uuid.uuid4().hex[:8]}"
+        app_db((name, 1, None), ("cwa-admin", 1, None))
+        auth_mode.mode = "cwa"
+        socket, _ = self._connect(main_module, _signed_in(main_module, {"username": name}))
+        rows = [("cwa-admin", 1, None)]
+        app_db(*rows, *([(name, 0, None)] if change == "demoted" else []))
+
+        _sync(main_module)
 
         assert not socket.is_connected()
 
