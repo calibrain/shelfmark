@@ -216,7 +216,9 @@ def test_normalize_cover_variant_width_allows_only_known_sizes() -> None:
     assert normalize_cover_variant_width(None) is None
 
 
-def test_cover_variant_resizes_the_url_variant_separately_from_original(tmp_path) -> None:
+def test_cover_variant_resizes_the_url_variant_separately_from_original(
+    tmp_path, monkeypatch
+) -> None:
     from io import BytesIO
 
     from PIL import Image
@@ -238,7 +240,14 @@ def test_cover_variant_resizes_the_url_variant_separately_from_original(tmp_path
         assert resized.height == 240
     assert cover_variant_cache_key(url, 160) in cache._index
     assert cover_cache_key(url) in cache._index
-    # A second lookup reuses the cached variant.
+    # A second lookup reuses the cached variant without resizing again.
+    import shelfmark.core.image_cache as image_cache
+
+    monkeypatch.setattr(
+        image_cache,
+        "resize_cover_variant",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("unexpected resize")),
+    )
     assert cache.get_or_create_variant(url, 160) == result
 
 

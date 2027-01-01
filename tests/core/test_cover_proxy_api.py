@@ -252,3 +252,6 @@ def test_if_none_match_matches_weak_list_and_wildcard() -> None:
     assert _if_none_match_matches(f'"other", {etag}', etag) is True
     assert _if_none_match_matches('W/"other", W/' + etag, etag) is True
     assert _if_none_match_matches('"other"', etag) is False
+    assert _if_none_match_matches('"a,*,b"', etag) is False
+    assert _if_none_match_matches('"a,*,b"', '"a,*,b"') is True
+    assert _if_none_match_matches('"a,*,b", *', etag) is True

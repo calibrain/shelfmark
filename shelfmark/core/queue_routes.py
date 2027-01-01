@@ -46,11 +46,23 @@ def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
     """Return True when an If-None-Match header matches the supplied ETag."""
     if not header_value:
         return False
+    candidates: list[str] = []
+    start = 0
+    in_quotes = False
+    for index, char in enumerate(header_value):
+        if char == '"':
+            in_quotes = not in_quotes
+        elif char == "," and not in_quotes:
+            candidates.append(header_value[start:index])
+            start = index + 1
+    candidates.append(header_value[start:])
+
     target = etag.removeprefix("W/")
-    return any(
-        candidate.strip() == "*" or candidate.strip().removeprefix("W/") == target
-        for candidate in header_value.split(",")
-    )
+    for candidate in candidates:
+        tag = candidate.strip()
+        if tag == "*" or tag.removeprefix("W/") == target:
+            return True
+    return False
 
 
 def _task_owned_by_actor(
