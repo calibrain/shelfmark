@@ -9,9 +9,9 @@ import { LANGUAGE_OPTION_DEFAULT } from '../utils/languageFilters';
 import { describeSearchFailure } from '../utils/searchFailureMessage';
 
 const DEFAULT_FORMAT_SELECTION = DEFAULT_SUPPORTED_FORMATS;
-const RESULT_COVER_PRELOAD_BATCH = 12;
-const RESULT_COVER_PRELOAD_BUDGET_MS = 1000;
-const RESULT_COVER_BACKGROUND_BUDGET_MS = 2500;
+const RESULT_COVER_PRELOAD_BATCH = 8;
+const RESULT_COVER_PRELOAD_BUDGET_MS = 600;
+const RESULT_COVER_BACKGROUND_BUDGET_MS = 2000;
 
 /**
  * Preload the first visible batch before painting the results grid so above-the-fold

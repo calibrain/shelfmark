@@ -360,6 +360,8 @@ const DetailsCover = ({
 };
 
 const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean }) => {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = failedSrc === src;
   const [ratioState, setRatioState] = useState<{ src: string; ratio: number } | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
     src && isCoverLoaded(src) ? src : null,
@@ -377,7 +379,7 @@ const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean
     }
   }, [src]);
 
-  if (!src) {
+  if (!src || failed) {
     return (
       <div className="flex aspect-[2/3] w-full items-center justify-center rounded-md border border-(--border-muted) bg-(--panel-bg) p-1 text-center text-[9px] text-gray-500">
         No cover
@@ -400,6 +402,10 @@ const SimilarBookCover = ({ src, isLoading }: { src?: string; isLoading: boolean
         alt=""
         loading="eager"
         decoding="sync"
+        onError={() => {
+          setFailedSrc(src);
+          setLoadedSrc(null);
+        }}
         onLoad={(event) => {
           const image = event.currentTarget;
           markCoverLoaded(src);
@@ -1576,7 +1582,7 @@ export const DetailsModal = ({
     const similarAuthor = similar.authors?.join(', ') || 'Unknown author';
     return (
       <button
-        key={similar.provider_id}
+        key={`${book.id}:${similar.provider_id}`}
         type="button"
         onClick={() => {
           void handleSimilarBookClick(similar.provider_id);

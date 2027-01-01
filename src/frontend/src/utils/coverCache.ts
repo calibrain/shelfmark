@@ -98,8 +98,8 @@ export const preloadCovers = async (
 };
 
 const DETAILS_SIMILAR_COVER_BATCH = 12;
-const DETAILS_COVER_PRELOAD_BUDGET_MS = 2500;
-const DETAILS_COVER_BACKGROUND_TIMEOUT_MS = 2500;
+const DETAILS_COVER_PRELOAD_BUDGET_MS = 1200;
+const DETAILS_COVER_BACKGROUND_TIMEOUT_MS = 2000;
 
 /** Preload the main cover and visible Similar Books covers before opening Info. */
 export const preloadDetailsCovers = async (

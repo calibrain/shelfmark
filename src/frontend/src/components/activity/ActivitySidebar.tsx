@@ -43,6 +43,8 @@ const SWIPE_OFFSET_FACTOR = 0.14;
 const SWIPE_OFFSET_LIMIT = 12;
 const SWIPE_SWAP_THRESHOLD = 0.88;
 const SWIPE_SWAP_OFFSET_PX = 1.5;
+const INITIAL_ACTIVITY_ROWS = 15;
+const ACTIVITY_ROW_STEP = 30;
 const SWIPE_MAX_PROGRESS_VELOCITY = 4;
 const SWIPE_MAX_OFFSET_VELOCITY = 240;
 const SWIPE_SAMPLE_WINDOW_MS = 120;
@@ -241,6 +243,7 @@ export const ActivitySidebar = ({
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const [activeTab, setActiveTab] = useState<ActivityTabKey>('all');
   const [contentTab, setContentTab] = useState<ActivityTabKey>('all');
+  const [rowLimits, setRowLimits] = useState<Record<string, number>>({});
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
   const [selectedUser, setSelectedUser] = useState(ALL_USERS_FILTER);
@@ -249,6 +252,16 @@ export const ActivitySidebar = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const rowAnimationsRef = useRef<Animation[]>([]);
+  const openRowAnimationDoneRef = useRef(false);
+  const [hasEnteredOpenState, setHasEnteredOpenState] = useState(!isOpen);
+  useLayoutEffect(() => {
+    if (!isOpen || hasEnteredOpenState) {
+      return undefined;
+    }
+    const frame = window.requestAnimationFrame(() => setHasEnteredOpenState(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [hasEnteredOpenState, isOpen]);
+  const drawerVisible = isOpen && hasEnteredOpenState;
   const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const swipeAxisRef = useRef<'none' | 'x' | 'y'>('none');
   const tabSwipeMetricsRef = useRef<Record<string, { left: number; width: number }>>({});
@@ -375,42 +388,70 @@ export const ActivitySidebar = ({
   // sections keeps rows immediately visible so posters never flash or replay.
   const rowAnimationKey = isOpen ? 'open' : null;
   useLayoutEffect(() => {
-    for (const animation of rowAnimationsRef.current) {
-      animation.cancel();
-    }
-    rowAnimationsRef.current = [];
-    const viewport = scrollViewportRef.current;
-    if (!viewport || rowAnimationKey === null || prefersReducedMotion()) {
-      return undefined;
-    }
-    const rows = Array.from(viewport.querySelectorAll<HTMLElement>('[data-activity-row]')).slice(
-      0,
-      24,
-    );
-    if (rows.length === 0) {
-      return undefined;
-    }
-    for (const [index, row] of rows.entries()) {
-      const animation = row.animate(
-        [
-          { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
-          { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-        ],
-        {
-          duration: 350,
-          delay: Math.min(index * 50, 300),
-          easing: 'ease-out',
-          fill: 'both',
-        },
-      );
-      void animation.finished.then(() => animation.cancel()).catch(() => undefined);
-      rowAnimationsRef.current.push(animation);
-    }
-    return () => {
+    const cancelAnimations = () => {
       for (const animation of rowAnimationsRef.current) {
         animation.cancel();
       }
       rowAnimationsRef.current = [];
+    };
+    cancelAnimations();
+    const viewport = scrollViewportRef.current;
+    if (rowAnimationKey === null) {
+      openRowAnimationDoneRef.current = false;
+      return undefined;
+    }
+    if (!viewport || prefersReducedMotion() || openRowAnimationDoneRef.current) {
+      return undefined;
+    }
+    const animateRows = (rows: HTMLElement[]) => {
+      openRowAnimationDoneRef.current = true;
+      for (const [index, row] of rows.entries()) {
+        const animation = row.animate(
+          [
+            { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ],
+          {
+            duration: 350,
+            delay: Math.min(index * 50, 300),
+            easing: 'ease-out',
+            fill: 'both',
+          },
+        );
+        void animation.finished.then(() => animation.cancel()).catch(() => undefined);
+        rowAnimationsRef.current.push(animation);
+      }
+    };
+    const initialRows = Array.from(
+      viewport.querySelectorAll<HTMLElement>('[data-activity-row]'),
+    ).slice(0, 24);
+    if (initialRows.length > 0) {
+      animateRows(initialRows);
+    } else {
+      // Rows may arrive just after the panel mounts; observe the viewport so
+      // the first-open stagger still runs without a post-paint polling flash.
+      const observer = new MutationObserver(() => {
+        const currentRows = Array.from(
+          viewport.querySelectorAll<HTMLElement>('[data-activity-row]'),
+        ).slice(0, 24);
+        if (currentRows.length === 0) {
+          return;
+        }
+        observer.disconnect();
+        if (!openRowAnimationDoneRef.current && rowAnimationKey !== null) {
+          animateRows(currentRows);
+        }
+      });
+      observer.observe(viewport, { childList: true, subtree: true });
+      return () => {
+        observer.disconnect();
+        cancelAnimations();
+        openRowAnimationDoneRef.current = false;
+      };
+    }
+    return () => {
+      cancelAnimations();
+      openRowAnimationDoneRef.current = false;
     };
   }, [rowAnimationKey]);
 
@@ -1284,17 +1325,40 @@ export const ActivitySidebar = ({
     [visibleItems, visibleRequestItems],
   );
 
-  const visibleCategoryOrder = useMemo(() => getVisibleCategoryOrder(contentTab), [contentTab]);
+  const visibleCategoryOrder = useMemo(() => {
+    if (contentTab === 'history' || contentTab === 'rejected') {
+      return getVisibleCategoryOrder(contentTab);
+    }
+    // Keep the same section order across All / Downloads / Requests so switching
+    // tabs reuses the existing row DOM instead of moving and repainting whole sections.
+    return getVisibleCategoryOrder('all');
+  }, [contentTab]);
 
   const groupedVisibleItems = useMemo(() => {
     if (contentTab === 'history' || contentTab === 'rejected') {
       return [];
     }
 
+    // All and Downloads share the same download row tree so switching between
+    // them reuses every download row/img; Downloads then excludes request rows.
+    const filteredAllItems =
+      effectiveSelectedUser === ALL_USERS_FILTER
+        ? allItems
+        : allItems.filter((item) => getItemUsername(item) === effectiveSelectedUser);
+    const filteredDownloadItems =
+      effectiveSelectedUser === ALL_USERS_FILTER
+        ? mergedDownloadItems
+        : mergedDownloadItems.filter((item) => getItemUsername(item) === effectiveSelectedUser);
+    let groupedSourceItems = visibleItems;
+    if (contentTab === 'downloads') {
+      groupedSourceItems = filteredDownloadItems;
+    } else if (contentTab === 'all') {
+      groupedSourceItems = filteredAllItems;
+    }
     const grouped = new Map<ActivityCategoryKey, ActivityItem[]>();
     visibleCategoryOrder.forEach((key) => grouped.set(key, []));
 
-    visibleItems.forEach((item) => {
+    groupedSourceItems.forEach((item) => {
       const category = getActivityCategory(item);
       if (!grouped.has(category)) {
         grouped.set(category, []);
@@ -1305,15 +1369,28 @@ export const ActivitySidebar = ({
       }
     });
 
-    return visibleCategoryOrder
-      .map((key) => ({
-        key,
-        label: getCategoryLabel(key, isAdmin),
-        hint: getCategoryHint(key, isAdmin),
-        items: (grouped.get(key) ?? []).toSorted((left, right) => right.timestamp - left.timestamp),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [contentTab, isAdmin, visibleItems, visibleCategoryOrder]);
+    const groups = visibleCategoryOrder.map((key) => ({
+      key,
+      label: getCategoryLabel(key, isAdmin),
+      hint: getCategoryHint(key, isAdmin),
+      items: (grouped.get(key) ?? []).toSorted((left, right) => right.timestamp - left.timestamp),
+    }));
+    if (contentTab === 'downloads') {
+      return groups.map((group) => ({
+        ...group,
+        items: group.items.filter((item) => item.kind !== 'request'),
+      }));
+    }
+    return groups;
+  }, [
+    contentTab,
+    isAdmin,
+    visibleItems,
+    visibleCategoryOrder,
+    allItems,
+    mergedDownloadItems,
+    effectiveSelectedUser,
+  ]);
 
   const handleTogglePinned = () => {
     const next = !isPinned;
@@ -1717,15 +1794,22 @@ export const ActivitySidebar = ({
             );
           }
 
-          return groupedVisibleItems.map((group) => (
-            <section key={group.key} className="mb-4 last:mb-0">
-              {contentTab !== 'downloads' && (
+          return groupedVisibleItems.map((group) => {
+            const rowLimit = rowLimits[group.key] ?? INITIAL_ACTIVITY_ROWS;
+            const isCollapsed = contentTab !== 'downloads' && (collapsedGroups[group.key] ?? false);
+            return (
+              <section
+                key={group.key}
+                className={group.items.length === 0 ? 'hidden' : 'mb-4 last:mb-0'}
+              >
                 <button
                   type="button"
                   onClick={() =>
                     setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                   }
-                  className="press-opacity mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity"
+                  className={`press-opacity mb-2 flex w-full cursor-pointer items-center justify-between text-xs font-semibold tracking-wider uppercase opacity-70 transition-opacity ${
+                    contentTab === 'downloads' ? 'hidden' : ''
+                  }`}
                 >
                   <div className="flex items-center gap-1.5">
                     <svg
@@ -1747,112 +1831,132 @@ export const ActivitySidebar = ({
                     {group.items.length}
                   </span>
                 </button>
-              )}
-              {group.hint && !collapsedGroups[group.key] && (
-                <p className="px-0 pb-1.5 text-xs leading-snug opacity-60">{group.hint}</p>
-              )}
-              {!collapsedGroups[group.key] && (
-                <div className="divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
-                  {group.items.map((item) => {
-                    const showRequestActions = contentTab === 'requests' || contentTab === 'all';
-                    const requestId = item.requestId;
-                    const shouldShowRejectDialog =
-                      showRequestActions &&
-                      effectiveRejectingRequest !== null &&
-                      requestId === effectiveRejectingRequest.requestId;
-                    const requestRecord = item.requestRecord;
-                    const canShowRequestReview =
-                      showRequestActions &&
-                      isAdmin &&
-                      item.kind === 'request' &&
-                      typeof requestId === 'number' &&
-                      requestRecord?.status === 'pending';
-                    const shouldShowRequestReview =
-                      canShowRequestReview &&
-                      effectiveReviewingRequestId !== null &&
-                      requestId === effectiveReviewingRequestId &&
-                      requestRecord !== undefined;
+                {group.hint && !isCollapsed && (
+                  <p className="px-0 pb-1.5 text-xs leading-snug opacity-60">{group.hint}</p>
+                )}
+                {!isCollapsed && (
+                  <div
+                    key="rows"
+                    className="divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]"
+                  >
+                    {group.items.slice(0, rowLimit).map((item) => {
+                      const showRequestActions = contentTab === 'requests' || contentTab === 'all';
+                      const requestId = item.requestId;
+                      const shouldShowRejectDialog =
+                        showRequestActions &&
+                        effectiveRejectingRequest !== null &&
+                        requestId === effectiveRejectingRequest.requestId;
+                      const requestRecord = item.requestRecord;
+                      const canShowRequestReview =
+                        showRequestActions &&
+                        isAdmin &&
+                        item.kind === 'request' &&
+                        typeof requestId === 'number' &&
+                        requestRecord?.status === 'pending';
+                      const shouldShowRequestReview =
+                        canShowRequestReview &&
+                        effectiveReviewingRequestId !== null &&
+                        requestId === effectiveReviewingRequestId &&
+                        requestRecord !== undefined;
 
-                    return (
-                      <div key={item.id}>
-                        <ActivityCard
-                          item={item}
-                          isAdmin={isAdmin}
-                          onShowBookDetails={onShowBookDetails}
-                          canOpenBookDetails={canOpenBookDetails}
-                          showToast={showToast}
-                          onDownloadCancel={onCancel}
-                          onDownloadRetry={onRetry}
-                          onDownloadDismiss={onDownloadDismiss}
-                          onRequestCancel={
-                            onRequestCancel
-                              ? (nextRequestId) => {
-                                  void onRequestCancel(nextRequestId);
-                                }
-                              : undefined
-                          }
-                          onRequestApprove={onRequestApprove}
-                          onRequestDismiss={onRequestDismiss}
-                          onRequestReject={
-                            showRequestActions && onRequestReject
-                              ? (nextRequestId) => {
-                                  setReviewingRequestId(null);
-                                  setRejectingRequest({ requestId: nextRequestId });
-                                }
-                              : undefined
-                          }
-                          onRequestReopen={onRequestReopen}
-                          showRequestDetailsToggle={canShowRequestReview}
-                          isRequestDetailsOpen={shouldShowRequestReview}
-                          isSelected={shouldShowRequestReview || shouldShowRejectDialog}
-                          onRequestReviewApprove={
-                            onRequestApprove
-                              ? async (approvedRequestId, record, options) => {
-                                  await onRequestApprove(approvedRequestId, record, options);
-                                  setReviewingRequestId(null);
-                                }
-                              : undefined
-                          }
-                          isRequestRejectOpen={shouldShowRejectDialog}
-                          onRequestRejectClose={() => setRejectingRequest(null)}
-                          onRequestRejectConfirm={
-                            onRequestReject
-                              ? async (rejectedRequestId, adminNote) => {
-                                  await onRequestReject(rejectedRequestId, adminNote);
-                                  setRejectingRequest(null);
-                                }
-                              : undefined
-                          }
-                          onRequestDetailsToggle={
-                            canShowRequestReview && typeof requestId === 'number'
-                              ? () => {
-                                  if (shouldShowRejectDialog) {
-                                    setRejectingRequest(null);
-                                    return;
+                      return (
+                        <div key={item.id}>
+                          <ActivityCard
+                            item={item}
+                            isAdmin={isAdmin}
+                            onShowBookDetails={onShowBookDetails}
+                            canOpenBookDetails={canOpenBookDetails}
+                            showToast={showToast}
+                            onDownloadCancel={onCancel}
+                            onDownloadRetry={onRetry}
+                            onDownloadDismiss={onDownloadDismiss}
+                            onRequestCancel={
+                              onRequestCancel
+                                ? (nextRequestId) => {
+                                    void onRequestCancel(nextRequestId);
                                   }
-                                  setRejectingRequest(null);
-                                  setReviewingRequestId((current) =>
-                                    current === requestId ? null : requestId,
-                                  );
-                                }
-                              : undefined
-                          }
-                          onRequestDetailsOpen={
-                            canShowRequestReview && typeof requestId === 'number'
-                              ? () => {
-                                  setRejectingRequest(null);
-                                  setReviewingRequestId(requestId);
-                                }
-                              : undefined
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ));
+                                : undefined
+                            }
+                            onRequestApprove={onRequestApprove}
+                            onRequestDismiss={onRequestDismiss}
+                            onRequestReject={
+                              showRequestActions && onRequestReject
+                                ? (nextRequestId) => {
+                                    setReviewingRequestId(null);
+                                    setRejectingRequest({ requestId: nextRequestId });
+                                  }
+                                : undefined
+                            }
+                            onRequestReopen={onRequestReopen}
+                            showRequestDetailsToggle={canShowRequestReview}
+                            isRequestDetailsOpen={shouldShowRequestReview}
+                            isSelected={shouldShowRequestReview || shouldShowRejectDialog}
+                            onRequestReviewApprove={
+                              onRequestApprove
+                                ? async (approvedRequestId, record, options) => {
+                                    await onRequestApprove(approvedRequestId, record, options);
+                                    setReviewingRequestId(null);
+                                  }
+                                : undefined
+                            }
+                            isRequestRejectOpen={shouldShowRejectDialog}
+                            onRequestRejectClose={() => setRejectingRequest(null)}
+                            onRequestRejectConfirm={
+                              onRequestReject
+                                ? async (rejectedRequestId, adminNote) => {
+                                    await onRequestReject(rejectedRequestId, adminNote);
+                                    setRejectingRequest(null);
+                                  }
+                                : undefined
+                            }
+                            onRequestDetailsToggle={
+                              canShowRequestReview && typeof requestId === 'number'
+                                ? () => {
+                                    if (shouldShowRejectDialog) {
+                                      setRejectingRequest(null);
+                                      return;
+                                    }
+                                    setRejectingRequest(null);
+                                    setReviewingRequestId((current) =>
+                                      current === requestId ? null : requestId,
+                                    );
+                                  }
+                                : undefined
+                            }
+                            onRequestDetailsOpen={
+                              canShowRequestReview && typeof requestId === 'number'
+                                ? () => {
+                                    setRejectingRequest(null);
+                                    setReviewingRequestId(requestId);
+                                  }
+                                : undefined
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {!isCollapsed && group.items.length > rowLimit && (
+                  <div className="pt-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRowLimits((limits) => ({
+                          ...limits,
+                          [group.key]:
+                            (limits[group.key] ?? INITIAL_ACTIVITY_ROWS) + ACTIVITY_ROW_STEP,
+                        }))
+                      }
+                      className="press-link inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-(--direct-accent-text) sm:min-h-9"
+                    >
+                      Show {Math.min(ACTIVITY_ROW_STEP, group.items.length - rowLimit)} more
+                    </button>
+                  </div>
+                )}
+              </section>
+            );
+          });
         })()}
       </div>
 
@@ -1929,7 +2033,7 @@ export const ActivitySidebar = ({
         ref={backdropRef}
         type="button"
         className={`fixed inset-0 z-45 bg-black/60 transition-opacity duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] max-sm:bg-transparent ${
-          isOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+          drawerVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
         onClick={onClose}
         aria-label="Close activity sidebar"
@@ -1938,9 +2042,9 @@ export const ActivitySidebar = ({
 
       <aside
         ref={asideRef}
-        data-activity-drawer-open={isOpen ? 'true' : 'false'}
+        data-activity-drawer-open={drawerVisible ? 'true' : 'false'}
         className={`activity-drawer fixed top-0 right-0 z-50 flex h-full w-full flex-col transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] sm:inset-y-3 sm:h-auto sm:w-96 sm:rounded-2xl sm:border sm:border-(--border-muted) ${
-          isOpen
+          drawerVisible
             ? 'translate-x-0 sm:right-3 sm:shadow-2xl'
             : 'pointer-events-none translate-x-[calc(100%+1rem)] shadow-none sm:right-0'
         }`}

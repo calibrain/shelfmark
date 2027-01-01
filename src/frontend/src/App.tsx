@@ -792,6 +792,12 @@ function App() {
     typeof window !== 'undefined' &&
     window.matchMedia('(min-width: 1024px)').matches;
   const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(initialPinnedOpen);
+  const [activitySidebarMounted, setActivitySidebarMounted] = useState(initialPinnedOpen);
+  useDependencyEffect(() => {
+    if (downloadsSidebarOpen) {
+      setActivitySidebarMounted(true);
+    }
+  }, [downloadsSidebarOpen]);
   const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(initialPinnedPreference);
   useMountEffect(() => {
     if (initialPinnedOpen) {
@@ -4224,46 +4230,48 @@ function App() {
         </div>
       </div>
 
-      <ActivitySidebar
-        isOpen={downloadsSidebarOpen}
-        onClose={() => setDownloadsSidebarOpen(false)}
-        status={activitySidebarStatus}
-        isAdmin={requestRoleIsAdmin}
-        onClearCompleted={handleClearCompleted}
-        onCancel={(id) => {
-          void handleCancel(id);
-        }}
-        onRetry={(id) => {
-          void handleRetry(id);
-        }}
-        onDownloadDismiss={handleDownloadDismiss}
-        onShowBookDetails={handleActivityBookDetails}
-        canOpenBookDetails={canOpenMetadataBookDetails}
-        showToast={showToast}
-        suppressEscape={Boolean(selectedBook)}
-        requestItems={requestItems}
-        dismissedItemKeys={dismissedActivityKeys}
-        historyItems={historyItems}
-        historyLoaded={activityHistoryLoaded}
-        historyHasMore={activityHistoryHasMore}
-        historyLoading={activityHistoryLoading}
-        onHistoryLoadMore={handleActivityHistoryLoadMore}
-        onClearHistory={handleClearHistory}
-        onActiveTabChange={handleActivityTabChange}
-        pendingRequestCount={pendingRequestCount}
-        showRequestsTab={showRequestsTab}
-        isRequestsLoading={isActivitySnapshotLoading}
-        onRequestCancel={handleRequestCancel}
-        onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
-        onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
-        onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
-        onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
-        onPinnedOpenChange={setSidebarPinnedOpen}
-        pinnedTopOffset={headerHeight}
-        onOpenSeriesGaps={
-          requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
-        }
-      />
+      {(activitySidebarMounted || downloadsSidebarOpen) && (
+        <ActivitySidebar
+          isOpen={downloadsSidebarOpen}
+          onClose={() => setDownloadsSidebarOpen(false)}
+          status={activitySidebarStatus}
+          isAdmin={requestRoleIsAdmin}
+          onClearCompleted={handleClearCompleted}
+          onCancel={(id) => {
+            void handleCancel(id);
+          }}
+          onRetry={(id) => {
+            void handleRetry(id);
+          }}
+          onDownloadDismiss={handleDownloadDismiss}
+          onShowBookDetails={handleActivityBookDetails}
+          canOpenBookDetails={canOpenMetadataBookDetails}
+          showToast={showToast}
+          suppressEscape={Boolean(selectedBook)}
+          requestItems={requestItems}
+          dismissedItemKeys={dismissedActivityKeys}
+          historyItems={historyItems}
+          historyLoaded={activityHistoryLoaded}
+          historyHasMore={activityHistoryHasMore}
+          historyLoading={activityHistoryLoading}
+          onHistoryLoadMore={handleActivityHistoryLoadMore}
+          onClearHistory={handleClearHistory}
+          onActiveTabChange={handleActivityTabChange}
+          pendingRequestCount={pendingRequestCount}
+          showRequestsTab={showRequestsTab}
+          isRequestsLoading={isActivitySnapshotLoading}
+          onRequestCancel={handleRequestCancel}
+          onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
+          onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
+          onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
+          onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
+          onPinnedOpenChange={setSidebarPinnedOpen}
+          pinnedTopOffset={headerHeight}
+          onOpenSeriesGaps={
+            requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
+          }
+        />
+      )}
 
       <ToastContainer toasts={toasts} />
 
