@@ -306,3 +306,30 @@ def test_cover_variant_rejects_oversized_pixel_dimensions(tmp_path, monkeypatch)
 
     assert cache.get_or_create_variant(url, 96) == (original, "image/png")
     assert cache.has_failed(cover_variant_cache_key(url, 96))
+
+
+def test_cover_variant_preserves_palette_transparency(tmp_path) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from shelfmark.core.image_cache import cover_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/transparent.png"
+    buffer = BytesIO()
+    image = Image.new("P", (800, 1200), 0)
+    image.putpalette([255, 0, 0, 0, 255, 0] + [0, 0, 0] * 254)
+    image.info["transparency"] = 0
+    image.save(buffer, format="PNG", transparency=0)
+    original = buffer.getvalue()
+    assert cache.put(cover_cache_key(url), original, "image/png")
+
+    result = cache.get_or_create_variant(url, 160)
+
+    assert result is not None
+    data, content_type = result
+    assert content_type == "image/webp"
+    with Image.open(BytesIO(data)) as resized:
+        assert resized.mode == "RGBA"
+        assert resized.getpixel((0, 0))[3] == 0

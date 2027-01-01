@@ -111,6 +111,8 @@ def _resize_cover_image(
             image = ImageOps.exif_transpose(source)
             if image.width <= width:
                 return data, original_content_type
+            if "transparency" in image.info:
+                image = image.convert("RGBA")
             new_height = max(1, round(image.height * (width / image.width)))
             resized = image.resize((width, new_height), Image.Resampling.LANCZOS)
             if resized.mode not in ("RGB", "RGBA"):
@@ -129,10 +131,14 @@ def resize_cover_variant(
     data: bytes, width: int, original_content_type: str = "image/jpeg"
 ) -> tuple[bytes, str] | None:
     """Run cover resizing on a native gevent worker thread."""
+    started = time.monotonic()
     try:
-        return _COVER_RESIZE_POOL.spawn(
-            _resize_cover_image, data, width, original_content_type
-        ).get(timeout=20)
+        with GeventTimeout(20):
+            request = _COVER_RESIZE_POOL.spawn(
+                _resize_cover_image, data, width, original_content_type
+            )
+            remaining = max(0.001, 20 - (time.monotonic() - started))
+            return request.get(timeout=remaining)
     except GeventTimeout, TimeoutError, OSError, ValueError, RuntimeError:
         return None
 
