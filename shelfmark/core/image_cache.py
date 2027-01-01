@@ -59,6 +59,7 @@ TRANSIENT_CACHE_TTL = 60
 ACCESS_FLUSH_SECONDS = 30
 
 _MIN_WEBP_HEADER_LENGTH = 12
+_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp"})
 HTTP_NOT_FOUND = HTTPStatus.NOT_FOUND
 
 
@@ -94,6 +95,39 @@ def normalize_cover_variant_width(value: object) -> int | None:
 def cover_variant_cache_key(url: str, width: int) -> str:
     """Return the cache key for a resized cover variant of `url`."""
     return f"{cover_cache_key(url)}_w{width}"
+
+
+def _is_cover_cache_key(cache_id: str) -> bool:
+    """Return True for a full-size cover cache key (32 lowercase hex characters)."""
+    return len(cache_id) == 32 and all(char in "0123456789abcdef" for char in cache_id)
+
+
+def _cover_variant_width_from_key(cache_id: str) -> int | None:
+    """Return the width encoded in a cover variant cache key, if it is one."""
+    base, sep, suffix = cache_id.rpartition("_w")
+    if not sep or not _is_cover_cache_key(base):
+        return None
+    if not (suffix.isascii() and suffix.isdigit()):
+        return None
+    return int(suffix)
+
+
+def _image_digest(data: bytes) -> str:
+    """Return a short content digest used to build a strong ETag."""
+    return hashlib.blake2b(data, digest_size=8).hexdigest()
+
+
+def cover_etag(cache: Any, cache_id: str, data: bytes) -> str:
+    """Return a content-based ETag for a cached cover."""
+    entry = cache.get_metadata(cache_id)
+    if entry is not None:
+        stored_digest = entry.get("digest")
+        if stored_digest:
+            return f'"{cache_id}-{stored_digest}"'
+        digest = _image_digest(data)
+        cache.record_digest(cache_id, digest)
+        return f'"{cache_id}-{digest}"'
+    return f'"{cache_id}-{_image_digest(data)}"'
 
 
 def _resize_cover_image(
@@ -243,7 +277,6 @@ class ImageCacheService:
         - Removes entries for files that no longer exist (non-negative only)
         - Preserves negative cache entries (they have no files)
         """
-        image_extensions = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
         added_count = 0
         removed_count = 0
 
@@ -252,7 +285,7 @@ class ImageCacheService:
         for file_path in self.cache_dir.iterdir():
             if not file_path.is_file():
                 continue
-            if file_path.suffix.lower() not in image_extensions:
+            if file_path.suffix.lower() not in _IMAGE_EXTENSIONS:
                 continue
             existing_files[file_path.stem] = file_path
 
@@ -458,6 +491,23 @@ class ImageCacheService:
                 return False
             return not self._is_negative_expired(entry)
 
+    def get_metadata(self, cache_id: str) -> dict[str, Any] | None:
+        """Return a copy of the index entry for a live cached file, or None."""
+        with self._lock:
+            entry = self._index.get(cache_id)
+            if not entry or entry.get("negative", False) or self._is_expired(entry):
+                return None
+            return dict(entry)
+
+    def record_digest(self, cache_id: str, digest: str) -> None:
+        """Persist a content digest for a legacy cache entry that predates ETags."""
+        with self._lock:
+            entry = self._index.get(cache_id)
+            if not entry or entry.get("negative", False) or entry.get("digest"):
+                return
+            entry["digest"] = digest
+            self._save_index()
+
     def put(self, cache_id: str, data: bytes, content_type: str) -> bool:
         """Store an image in the cache.
 
@@ -506,6 +556,7 @@ class ImageCacheService:
                 "ext": ext,
                 "content_type": content_type,
                 "size": image_size,
+                "digest": _image_digest(data),
                 "cached_at": now,
                 "accessed_at": now,
                 "negative": False,
@@ -558,36 +609,130 @@ class ImageCacheService:
             self._save_index()
             return True
 
+    def _entry_breakdown(self) -> dict[str, Any]:
+        """Summarize indexed image files, excluding negative-cache entries."""
+        original_count = 0
+        variant_count = 0
+        other_count = 0
+        original_bytes = 0
+        variant_bytes = 0
+        other_bytes = 0
+        variant_widths: dict[str, int] = {}
+        for cache_id, entry in self._index.items():
+            if entry.get("negative", False):
+                continue
+            size = entry.get("size", 0)
+            width = _cover_variant_width_from_key(cache_id)
+            if width is not None:
+                variant_count += 1
+                variant_bytes += size
+                width_key = str(width)
+                variant_widths[width_key] = variant_widths.get(width_key, 0) + 1
+            elif _is_cover_cache_key(cache_id):
+                original_count += 1
+                original_bytes += size
+            else:
+                other_count += 1
+                other_bytes += size
+        return {
+            "original_count": original_count,
+            "variant_count": variant_count,
+            "other_count": other_count,
+            "original_bytes": original_bytes,
+            "variant_bytes": variant_bytes,
+            "other_bytes": other_bytes,
+            "variant_widths": variant_widths,
+        }
+
+    def clear_with_details(self) -> dict[str, Any]:
+        """Clear all cached images and report what was removed."""
+        with self._lock:
+            breakdown = self._entry_breakdown()
+            file_entries = [
+                (cache_id, entry)
+                for cache_id, entry in self._index.items()
+                if not entry.get("negative", False)
+            ]
+            freed_bytes = 0
+
+            for cache_id, entry in file_entries:
+                ext = entry.get("ext", "jpg")
+                image_path = self._get_image_path(cache_id, ext)
+                try:
+                    if image_path.exists():
+                        freed_bytes += image_path.stat().st_size
+                        image_path.unlink()
+                except OSError:
+                    pass
+
+            self._index = {}
+            self._save_index()
+            self._hits = 0
+            self._misses = 0
+
+            # Remove any image files left on disk without an index entry.
+            for file_path in self.cache_dir.iterdir():
+                if not file_path.is_file() or file_path.suffix.lower() not in _IMAGE_EXTENSIONS:
+                    continue
+                try:
+                    freed_bytes += file_path.stat().st_size
+                    file_path.unlink()
+                except OSError:
+                    pass
+
+            return {
+                "count": len(file_entries),
+                "bytes": freed_bytes,
+                **breakdown,
+            }
+
     def clear(self) -> int:
         """Clear all cached images.
 
         Returns:
-            Number of entries cleared
-
+            Number of indexed file entries cleared
         """
+        return self.clear_with_details()["count"]
+
+    def clear_variants(self) -> dict[str, int]:
+        """Clear resized cover variants while preserving cached originals."""
         with self._lock:
-            count = len(self._index)
+            variant_ids = [
+                cache_id
+                for cache_id in self._index
+                if _cover_variant_width_from_key(cache_id) is not None
+            ]
+            cleared_count = 0
+            freed_bytes = 0
+            for cache_id in variant_ids:
+                entry = self._index.pop(cache_id, None)
+                if not entry or entry.get("negative", False):
+                    continue
+                ext = entry.get("ext", "jpg")
+                image_path = self._get_image_path(cache_id, ext)
+                try:
+                    if image_path.exists():
+                        freed_bytes += image_path.stat().st_size
+                        image_path.unlink()
+                        cleared_count += 1
+                except OSError:
+                    pass
 
-            # Delete all image files
-            for cache_id, entry in self._index.items():
-                if not entry.get("negative", False):
-                    ext = entry.get("ext", "jpg")
-                    image_path = self._get_image_path(cache_id, ext)
-                    try:
-                        if image_path.exists():
-                            image_path.unlink()
-                    except OSError:
-                        pass
+            # Also remove orphaned variant files that are not in the index.
+            for file_path in self.cache_dir.iterdir():
+                if not file_path.is_file() or file_path.suffix.lower() not in _IMAGE_EXTENSIONS:
+                    continue
+                if _cover_variant_width_from_key(file_path.stem) is None:
+                    continue
+                try:
+                    freed_bytes += file_path.stat().st_size
+                    file_path.unlink()
+                    cleared_count += 1
+                except OSError:
+                    pass
 
-            # Clear index
-            self._index = {}
             self._save_index()
-
-            # Reset stats
-            self._hits = 0
-            self._misses = 0
-
-            return count
+            return {"count": cleared_count, "bytes": freed_bytes}
 
     def stats(self) -> dict[str, Any]:
         """Get cache statistics.
@@ -600,12 +745,19 @@ class ImageCacheService:
             total_size = self._calculate_total_size()
             entry_count = len(self._index)
             negative_count = sum(1 for e in self._index.values() if e.get("negative", False))
+            breakdown = self._entry_breakdown()
             total_requests = self._hits + self._misses
             hit_rate = (self._hits / total_requests * 100) if total_requests > 0 else 0
 
             return {
                 "entry_count": entry_count,
+                "file_count": (
+                    breakdown["original_count"]
+                    + breakdown["variant_count"]
+                    + breakdown["other_count"]
+                ),
                 "negative_count": negative_count,
+                **breakdown,
                 "total_size_bytes": total_size,
                 "total_size_mb": round(total_size / (1024 * 1024), 2),
                 "max_size_mb": self.max_size_bytes / (1024 * 1024),

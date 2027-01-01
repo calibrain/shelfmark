@@ -154,3 +154,101 @@ def test_cover_proxy_rejects_bad_encoding(cover_client) -> None:
 
     assert response.status_code == 400
     assert fetched == []
+
+
+def _valid_png_bytes(width: int = 800, height: int = 1200) -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (width, height), (90, 120, 180)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_cover_proxy_returns_etag_and_honors_if_none_match(cover_client) -> None:
+    client, images, fetched = cover_client
+    legit_url = "https://covers.example.com/etag.jpg"
+    images[legit_url] = JPEG_BYTES
+
+    first = client.get(f"/api/covers/hardcover_1?url={_encode(legit_url)}")
+    assert first.status_code == 200
+    etag = first.headers["ETag"]
+    assert etag
+    assert first.headers["Cache-Control"] == "public, max-age=86400"
+
+    cached = client.get(
+        f"/api/covers/hardcover_1?url={_encode(legit_url)}",
+        headers={"If-None-Match": etag},
+    )
+    assert cached.status_code == 304
+    assert cached.data == b""
+    assert cached.headers["ETag"] == etag
+    assert cached.headers["Cache-Control"] == "public, max-age=86400"
+    assert cached.headers["X-Cache"] == "HIT"
+
+    stale = client.get(
+        f"/api/covers/hardcover_1?url={_encode(legit_url)}",
+        headers={"If-None-Match": '"not-the-etag"'},
+    )
+    assert stale.status_code == 200
+    assert stale.data == JPEG_BYTES
+    assert fetched == [legit_url]
+
+
+def test_cover_proxy_variant_etags_differ_and_support_304(cover_client) -> None:
+    client, images, _fetched = cover_client
+    url = "https://covers.example.com/variant.png"
+    images[url] = _valid_png_bytes()
+
+    original = client.get(f"/api/covers/hardcover_1?url={_encode(url)}")
+    variant_160 = client.get(f"/api/covers/hardcover_1?url={_encode(url)}&w=160")
+    variant_240 = client.get(f"/api/covers/hardcover_1?url={_encode(url)}&w=240")
+
+    assert original.status_code == 200
+    assert variant_160.status_code == 200
+    assert variant_160.mimetype == "image/webp"
+    assert variant_240.status_code == 200
+    assert (
+        len({original.headers["ETag"], variant_160.headers["ETag"], variant_240.headers["ETag"]})
+        == 3
+    )
+
+    cached = client.get(
+        f"/api/covers/hardcover_1?url={_encode(url)}&w=160",
+        headers={"If-None-Match": variant_160.headers["ETag"]},
+    )
+    assert cached.status_code == 304
+    assert cached.data == b""
+
+    stale = client.get(
+        f"/api/covers/hardcover_1?url={_encode(url)}&w=160",
+        headers={"If-None-Match": '"not-the-variant-etag"'},
+    )
+    assert stale.status_code == 200
+    assert stale.data == variant_160.data
+
+
+def test_cover_proxy_variant_fallback_keeps_original_etag(cover_client) -> None:
+    client, images, _fetched = cover_client
+    url = "https://covers.example.com/corrupt.jpg"
+    images[url] = JPEG_BYTES
+
+    original = client.get(f"/api/covers/hardcover_1?url={_encode(url)}")
+    fallback = client.get(f"/api/covers/hardcover_1?url={_encode(url)}&w=160")
+
+    assert fallback.status_code == 200
+    assert fallback.data == JPEG_BYTES
+    assert fallback.headers["ETag"] == original.headers["ETag"]
+
+
+def test_if_none_match_matches_weak_list_and_wildcard() -> None:
+    from shelfmark.core.queue_routes import _if_none_match_matches
+
+    etag = '"key-digest"'
+    assert _if_none_match_matches(None, etag) is False
+    assert _if_none_match_matches("*", etag) is True
+    assert _if_none_match_matches(f"W/{etag}", etag) is True
+    assert _if_none_match_matches(f'"other", {etag}', etag) is True
+    assert _if_none_match_matches('W/"other", W/' + etag, etag) is True
+    assert _if_none_match_matches('"other"', etag) is False

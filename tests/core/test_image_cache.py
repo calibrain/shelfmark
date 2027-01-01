@@ -358,3 +358,167 @@ def test_cover_variant_falls_back_on_malformed_png_icc_chunks(tmp_path) -> None:
         original = _insert_png_chunk_before_iend(_make_image_bytes(), b"iCCP", payload)
         assert cache.put(cover_cache_key(url), original, "image/png")
         assert cache.get_or_create_variant(url, 160) == (original, "image/png")
+
+
+def test_cover_etag_uses_file_metadata_and_changes_with_content(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key, cover_etag
+
+    cache = ImageCacheService(tmp_path)
+    key = cover_cache_key("https://example.com/etag.jpg")
+    first_data = b"\xff\xd8\xff" + b"a" * 64
+    second_data = b"\xff\xd8\xff" + b"b" * 64
+
+    assert cache.put(key, first_data, "image/jpeg")
+    first_etag = cover_etag(cache, key, first_data)
+    assert first_etag == cover_etag(cache, key, first_data)
+
+    assert cache.put(key, second_data, "image/jpeg")
+    assert cover_etag(cache, key, second_data) != first_etag
+
+    image_path = cache._get_image_path(key, "jpg")
+    image_path.unlink()
+    assert cover_etag(cache, key, second_data) != first_etag
+
+    cache._index[key].pop("digest")
+    assert cover_etag(cache, key, second_data) == cover_etag(cache, key, second_data)
+    assert "digest" in cache._index[key]
+
+
+def test_stats_treats_non_cover_cache_entries_as_other(tmp_path) -> None:
+    cache = ImageCacheService(tmp_path)
+    assert cache.put("avatar-" + "a" * 32, b"\xff\xd8\xff" + b"x" * 20, "image/jpeg")
+
+    stats = cache.stats()
+
+    assert stats["original_count"] == 0
+    assert stats["other_count"] == 1
+    assert stats["other_bytes"] == stats["total_size_bytes"]
+
+
+def test_variant_key_parser_rejects_non_ascii_digits() -> None:
+    from shelfmark.core.image_cache import _cover_variant_width_from_key
+
+    assert _cover_variant_width_from_key(f"{'a' * 32}_w²") is None
+    assert _cover_variant_width_from_key(f"{'a' * 32}_w160") == 160
+
+
+def test_settings_cover_cache_actions_report_and_clear(tmp_path, monkeypatch) -> None:
+    import shelfmark.config.settings as settings
+    import shelfmark.core.image_cache as image_cache
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    url = "https://example.com/settings.jpg"
+    original_key = cover_cache_key(url)
+    variant_key = cover_variant_cache_key(url, 160)
+    cache.put(original_key, b"\xff\xd8\xff" + b"o" * 100, "image/jpeg")
+    cache.put(variant_key, b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"v" * 20, "image/webp")
+    cache.put_negative("negative-entry")
+    monkeypatch.setattr(image_cache, "get_image_cache", lambda: cache)
+    monkeypatch.setattr(image_cache, "reset_image_cache", lambda: None)
+
+    usage = settings._show_cover_cache_usage({})
+    assert usage["success"] is True
+    assert "1 originals" in usage["message"]
+    assert "1 thumbnails" in usage["message"]
+    assert "160px: 1" in usage["message"]
+
+    cleared_thumbnails = settings._clear_cover_thumbnails({})
+    assert cleared_thumbnails["success"] is True
+    assert "Cleared 1 cached cover thumbnails" in cleared_thumbnails["message"]
+    assert "Kept 1 cached originals" in cleared_thumbnails["message"]
+    assert cache.get(original_key) is not None
+
+    cleared_all = settings._clear_covers_cache({})
+    assert cleared_all["success"] is True
+    assert "1 originals" in cleared_all["message"]
+    assert cache.stats()["entry_count"] == 0
+
+
+def test_stats_splits_originals_and_variants_and_excludes_negatives(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    original_key = cover_cache_key("https://example.com/book.jpg")
+    variant_key = cover_variant_cache_key("https://example.com/book.jpg", 160)
+    original_data = b"\xff\xd8\xff" + b"o" * 100
+    variant_data = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"v" * 20
+    assert cache.put(original_key, original_data, "image/jpeg")
+    assert cache.put(variant_key, variant_data, "image/webp")
+    cache.put_negative("failed-key")
+
+    stats = cache.stats()
+
+    assert stats["original_count"] == 1
+    assert stats["variant_count"] == 1
+    assert stats["original_bytes"] == len(original_data)
+    assert stats["variant_bytes"] == len(variant_data)
+    assert stats["file_count"] == 2
+    assert stats["negative_count"] == 1
+    assert stats["variant_widths"] == {"160": 1}
+    assert stats["total_size_bytes"] == len(original_data) + len(variant_data)
+
+
+def test_clear_variants_keeps_originals_and_removes_orphans(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    original_url = "https://example.com/book.jpg"
+    original_key = cover_cache_key(original_url)
+    variant_key = cover_variant_cache_key(original_url, 160)
+    original_data = b"\xff\xd8\xff" + b"o" * 100
+    variant_data = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"v" * 20
+    assert cache.put(original_key, original_data, "image/jpeg")
+    assert cache.put(variant_key, variant_data, "image/webp")
+    cache.put_negative(cover_variant_cache_key(original_url, 240))
+    orphan_variant = tmp_path / f"{cover_variant_cache_key(original_url, 320)}.webp"
+    orphan_variant.write_bytes(variant_data)
+    orphan_original = tmp_path / f"{cover_cache_key('https://example.com/orphan.jpg')}.jpg"
+    orphan_original.write_bytes(original_data)
+    non_image = tmp_path / f"{cover_variant_cache_key(original_url, 480)}.txt"
+    non_image.write_text("keep me", encoding="utf-8")
+
+    result = cache.clear_variants()
+
+    assert result["count"] == 2
+    assert result["bytes"] == len(variant_data) * 2
+    assert cache.get(original_key) == (original_data, "image/jpeg")
+    assert cache.get(variant_key) is None
+    assert not orphan_variant.exists()
+    assert orphan_original.exists()
+    assert non_image.exists()
+    assert cache.stats()["variant_count"] == 0
+    assert cache.stats()["original_count"] == 1
+
+
+def test_clear_removes_orphaned_images(tmp_path) -> None:
+    cache = ImageCacheService(tmp_path)
+    orphan = tmp_path / "orphan.jpg"
+    orphan.write_bytes(b"\xff\xd8\xff" + b"x" * 30)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("keep me", encoding="utf-8")
+
+    cache.clear()
+
+    assert not orphan.exists()
+    assert notes.exists()
+    assert cache.index_path.exists()
+
+
+def test_variant_entries_are_included_in_size_eviction(tmp_path) -> None:
+    from shelfmark.core.image_cache import cover_cache_key, cover_variant_cache_key
+
+    cache = ImageCacheService(tmp_path)
+    cache.max_size_bytes = 300
+    original_key = cover_cache_key("https://example.com/book.jpg")
+    variant_key = cover_variant_cache_key("https://example.com/book.jpg", 160)
+    original_data = b"\xff\xd8\xff" + b"o" * 247
+    variant_data = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"v" * 247
+
+    assert cache.put(original_key, original_data, "image/jpeg")
+    assert cache.put(variant_key, variant_data, "image/webp")
+
+    stats = cache.stats()
+    assert stats["original_count"] == 0
+    assert stats["variant_count"] == 1
+    assert cache.get(variant_key) == (variant_data, "image/webp")
