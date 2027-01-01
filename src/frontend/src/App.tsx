@@ -1,16 +1,23 @@
 import type { CSSProperties } from 'react';
-import { lazy, Suspense, useState, useCallback, useRef, useMemo } from 'react';
+import { useState, useCallback, useRef, useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import logoDataUrl from './assets/logo-256.webp?inline';
+import { ActivitySidebar, SeriesGapModal } from './components/activity';
 import { AdvancedFilters } from './components/AdvancedFilters';
 import { ConfigSetupBanner } from './components/ConfigSetupBanner';
+import { DetailsModal } from './components/DetailsModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { MetadataConfigPrefetch } from './components/MetadataConfigPrefetch';
 import { MetadataConfigSession } from './components/MetadataConfigSession';
+import { OnBehalfConfirmationModal } from './components/OnBehalfConfirmationModal';
+import { OnboardingModal } from './components/OnboardingModal';
+import { ReleaseModal } from './components/ReleaseModal';
+import { RequestConfirmationModal } from './components/RequestConfirmationModal';
 import { ResultsSection } from './components/ResultsSection';
 import { SearchSection } from './components/SearchSection';
+import { SelfSettingsModal, SettingsModal } from './components/settings';
 import { ToastContainer } from './components/ToastContainer';
 import { UrlSearchBootstrapMount } from './components/UrlSearchBootstrapMount';
 import { SearchModeProvider } from './contexts/SearchModeContext';
@@ -43,6 +50,7 @@ import { primeSettingsCache } from './hooks/useSettings';
 import { useToast } from './hooks/useToast';
 import { useExternalHashChange, useSyncUrlSearchHash, useUrlSearch } from './hooks/useUrlSearch';
 import { primeUsersCache } from './hooks/useUsersFetch';
+import { LoginPage } from './pages/LoginPage';
 import {
   getMetadataBookInfo,
   getSourceRecordInfo,
@@ -136,65 +144,6 @@ import {
   setSearchByScopePreference,
 } from './utils/searchByPreference';
 import { buildUrlSearchHash } from './utils/urlSearchHash';
-
-// Heavy views are split into their own chunks so the initial search screen loads less
-// JavaScript. They still mount on demand with the same props and lifecycle; idle
-// prefetching hides the chunk fetch from the first interaction.
-const loadDetailsModal = () => import('./components/DetailsModal');
-const loadReleaseModal = () => import('./components/ReleaseModal');
-const loadRequestConfirmationModal = () => import('./components/RequestConfirmationModal');
-const loadOnBehalfConfirmationModal = () => import('./components/OnBehalfConfirmationModal');
-const loadOnboardingModal = () => import('./components/OnboardingModal');
-const loadSettingsModal = () => import('./components/settings/SettingsModal');
-const loadSelfSettingsModal = () => import('./components/settings/SelfSettingsModal');
-const loadSeriesGapModal = () => import('./components/activity/SeriesGapModal');
-const loadActivitySidebar = () => import('./components/activity/ActivitySidebar');
-const loadLoginPage = () => import('./pages/LoginPage');
-
-const DetailsModal = lazy(() =>
-  loadDetailsModal().then((module) => ({ default: module.DetailsModal })),
-);
-const ReleaseModal = lazy(() =>
-  loadReleaseModal().then((module) => ({ default: module.ReleaseModal })),
-);
-const RequestConfirmationModal = lazy(() =>
-  loadRequestConfirmationModal().then((module) => ({
-    default: module.RequestConfirmationModal,
-  })),
-);
-const OnBehalfConfirmationModal = lazy(() =>
-  loadOnBehalfConfirmationModal().then((module) => ({
-    default: module.OnBehalfConfirmationModal,
-  })),
-);
-const OnboardingModal = lazy(() =>
-  loadOnboardingModal().then((module) => ({ default: module.OnboardingModal })),
-);
-const SettingsModal = lazy(() =>
-  loadSettingsModal().then((module) => ({ default: module.SettingsModal })),
-);
-const SelfSettingsModal = lazy(() =>
-  loadSelfSettingsModal().then((module) => ({ default: module.SelfSettingsModal })),
-);
-const SeriesGapModal = lazy(() =>
-  loadSeriesGapModal().then((module) => ({ default: module.SeriesGapModal })),
-);
-const ActivitySidebar = lazy(() =>
-  loadActivitySidebar().then((module) => ({ default: module.ActivitySidebar })),
-);
-const LoginPage = lazy(() => loadLoginPage().then((module) => ({ default: module.LoginPage })));
-
-const preloadLazyViews = () => {
-  void loadDetailsModal();
-  void loadReleaseModal();
-  void loadRequestConfirmationModal();
-  void loadOnBehalfConfirmationModal();
-  void loadOnboardingModal();
-  void loadSettingsModal();
-  void loadSelfSettingsModal();
-  void loadSeriesGapModal();
-  void loadActivitySidebar();
-};
 
 interface InfoSearchReturn {
   activeTarget: string;
@@ -843,30 +792,11 @@ function App() {
     typeof window !== 'undefined' &&
     window.matchMedia('(min-width: 1024px)').matches;
   const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(initialPinnedOpen);
-  const [activitySidebarMounted, setActivitySidebarMounted] = useState(initialPinnedOpen);
   const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(initialPinnedPreference);
-  useDependencyEffect(() => {
-    if (downloadsSidebarOpen) {
-      setActivitySidebarMounted(true);
-    }
-  }, [downloadsSidebarOpen]);
   useMountEffect(() => {
     if (initialPinnedOpen) {
       prefetchActivityHistory();
     }
-  });
-  useMountEffect(() => {
-    type IdleWindow = Window & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (handle: number) => void;
-    };
-    const idleWindow = window as IdleWindow;
-    if (idleWindow.requestIdleCallback) {
-      const handle = idleWindow.requestIdleCallback(preloadLazyViews, { timeout: 2500 });
-      return () => idleWindow.cancelIdleCallback?.(handle);
-    }
-    const timer = window.setTimeout(preloadLazyViews, 1500);
-    return () => window.clearTimeout(timer);
   });
   const [headerHeight, setHeaderHeight] = useState(0);
   const headerObserverRef = useRef<ResizeObserver | null>(null);
@@ -4144,154 +4074,144 @@ function App() {
           />
 
           {selectedBook && (
-            <Suspense fallback={null}>
-              <DetailsModal
-                book={selectedBook}
-                pendingRequests={pendingRequests}
-                onClose={handleDetailsClose}
-                closeRequest={detailsCloseRequest}
-                onBack={detailsStack.length > 0 ? handleDetailsBack : undefined}
-                transitionDirection={detailsDirection}
-                suppressEscape={Boolean(releaseBook) && releaseLayerAboveDetails}
-                onDownload={handleDownload}
-                onShowToast={showToast}
-                onFindDownloads={(book) => {
-                  similarBookRequestSeqRef.current += 1;
-                  setDetailsStack([]);
-                  setDetailsDirection(null);
-                  if (releaseBook?.id === book.id) {
-                    // Info was opened from Releases; close Info to reveal the existing panel.
-                    setSelectedBook(null);
-                    setReleaseLayerAboveDetails(false);
-                    return;
-                  }
-                  void handleGetReleases(book, { fromInfo: true });
-                }}
-                onSearchSeries={
-                  canSearchSeriesForBook(selectedBook) ? handleSearchSeries : undefined
+            <DetailsModal
+              book={selectedBook}
+              pendingRequests={pendingRequests}
+              onClose={handleDetailsClose}
+              closeRequest={detailsCloseRequest}
+              onBack={detailsStack.length > 0 ? handleDetailsBack : undefined}
+              transitionDirection={detailsDirection}
+              suppressEscape={Boolean(releaseBook) && releaseLayerAboveDetails}
+              onDownload={handleDownload}
+              onShowToast={showToast}
+              onFindDownloads={(book) => {
+                similarBookRequestSeqRef.current += 1;
+                setDetailsStack([]);
+                setDetailsDirection(null);
+                if (releaseBook?.id === book.id) {
+                  // Info was opened from Releases; close Info to reveal the existing panel.
+                  setSelectedBook(null);
+                  setReleaseLayerAboveDetails(false);
+                  return;
                 }
-                onSearchAuthor={handleSearchAuthor}
-                onOpenSimilarBook={handleOpenSimilarBook}
-                buttonState={
-                  isMetadataBook(selectedBook)
-                    ? getUniversalActionButtonState(selectedBook.id)
-                    : getDirectActionButtonState(selectedBook.id)
-                }
-                showReleaseSourceLinks={config?.show_release_source_links !== false}
-              />
-            </Suspense>
+                void handleGetReleases(book, { fromInfo: true });
+              }}
+              onSearchSeries={canSearchSeriesForBook(selectedBook) ? handleSearchSeries : undefined}
+              onSearchAuthor={handleSearchAuthor}
+              onOpenSimilarBook={handleOpenSimilarBook}
+              buttonState={
+                isMetadataBook(selectedBook)
+                  ? getUniversalActionButtonState(selectedBook.id)
+                  : getDirectActionButtonState(selectedBook.id)
+              }
+              showReleaseSourceLinks={config?.show_release_source_links !== false}
+            />
           )}
 
           {activeReleaseBook && (
-            <Suspense fallback={null}>
-              <ReleaseModal
-                book={activeReleaseBook}
-                onClose={handleReleaseModalClose}
-                onDownload={isBrowseFulfilMode ? handleBrowseFulfilDownload : handleReleaseDownload}
-                onRequestRelease={isBrowseFulfilMode ? undefined : handleReleaseRequest}
-                onRequestBook={
-                  canRequestBookFromReleaseModal({
-                    isBrowseFulfilMode,
-                    isAdmin: requestRoleIsAdmin,
-                    requestsEnabled: requestsPolicyEnabled,
-                    allowBookRequestWithDownload,
-                    bookRequestMode: getSourceMode('*', activeReleaseContentType),
-                  })
-                    ? handleReleaseBookRequest
-                    : undefined
-                }
-                getPolicyModeForSource={
-                  isBrowseFulfilMode ? () => 'download' : (source, ct) => getSourceMode(source, ct)
-                }
-                supportedFormats={supportedFormats}
-                supportedAudiobookFormats={config?.supported_audiobook_formats || []}
-                contentType={activeReleaseContentType}
-                defaultLanguages={defaultLanguageCodes}
-                bookLanguages={bookLanguages}
-                currentStatus={statusForButtonState}
-                defaultReleaseSource={config?.default_release_source}
-                defaultAudiobookReleaseSource={config?.default_release_source_audiobook}
-                searchAllSources={config?.search_all_release_sources === true}
-                onSearchSeries={
-                  isBrowseFulfilMode || !canSearchSeriesForBook(activeReleaseBook)
-                    ? undefined
-                    : handleSearchSeries
-                }
-                defaultShowManualQuery={
-                  isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'
-                }
-                isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
-                showReleaseSourceLinks={config?.show_release_source_links !== false}
-                overlayZIndex={releaseLayerAboveDetails && selectedBook ? 1020 : 1000}
-                onDownloadSuccess={dismissDetailsBehindRelease}
-                onShowToast={showToast}
-                onOpenDetails={(book) => {
-                  activityDetailsOriginRef.current = false;
-                  setReleaseLayerAboveDetails(false);
-                  const requestSeq = similarBookRequestSeqRef.current + 1;
-                  similarBookRequestSeqRef.current = requestSeq;
-                  setDetailsStack([]);
-                  setDetailsDirection(null);
-                  void preloadBookDetailsCovers(book).then(() => {
-                    if (requestSeq === similarBookRequestSeqRef.current) {
-                      setSelectedBook(book);
+            <ReleaseModal
+              book={activeReleaseBook}
+              onClose={handleReleaseModalClose}
+              onDownload={isBrowseFulfilMode ? handleBrowseFulfilDownload : handleReleaseDownload}
+              onRequestRelease={isBrowseFulfilMode ? undefined : handleReleaseRequest}
+              onRequestBook={
+                canRequestBookFromReleaseModal({
+                  isBrowseFulfilMode,
+                  isAdmin: requestRoleIsAdmin,
+                  requestsEnabled: requestsPolicyEnabled,
+                  allowBookRequestWithDownload,
+                  bookRequestMode: getSourceMode('*', activeReleaseContentType),
+                })
+                  ? handleReleaseBookRequest
+                  : undefined
+              }
+              getPolicyModeForSource={
+                isBrowseFulfilMode ? () => 'download' : (source, ct) => getSourceMode(source, ct)
+              }
+              supportedFormats={supportedFormats}
+              supportedAudiobookFormats={config?.supported_audiobook_formats || []}
+              contentType={activeReleaseContentType}
+              defaultLanguages={defaultLanguageCodes}
+              bookLanguages={bookLanguages}
+              currentStatus={statusForButtonState}
+              defaultReleaseSource={config?.default_release_source}
+              defaultAudiobookReleaseSource={config?.default_release_source_audiobook}
+              searchAllSources={config?.search_all_release_sources === true}
+              onSearchSeries={
+                isBrowseFulfilMode || !canSearchSeriesForBook(activeReleaseBook)
+                  ? undefined
+                  : handleSearchSeries
+              }
+              defaultShowManualQuery={
+                isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'
+              }
+              isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
+              showReleaseSourceLinks={config?.show_release_source_links !== false}
+              overlayZIndex={releaseLayerAboveDetails && selectedBook ? 1020 : 1000}
+              onDownloadSuccess={dismissDetailsBehindRelease}
+              onShowToast={showToast}
+              onOpenDetails={(book) => {
+                activityDetailsOriginRef.current = false;
+                setReleaseLayerAboveDetails(false);
+                const requestSeq = similarBookRequestSeqRef.current + 1;
+                similarBookRequestSeqRef.current = requestSeq;
+                setDetailsStack([]);
+                setDetailsDirection(null);
+                void preloadBookDetailsCovers(book).then(() => {
+                  if (requestSeq === similarBookRequestSeqRef.current) {
+                    setSelectedBook(book);
+                  }
+                });
+              }}
+              suppressEscape={
+                Boolean(pendingRequestPayload) ||
+                (Boolean(selectedBook) && !releaseLayerAboveDetails)
+              }
+              combinedMode={
+                effectiveCombinedState
+                  ? {
+                      phase: effectiveCombinedState.phase,
+                      stepLabel: `Step ${combinedCurrentStep} of ${combinedSelectionPhases.length} — Select ${effectiveCombinedState.phase === 'ebook' ? 'book' : 'audiobook'}`,
+                      ebookMode: effectiveCombinedState.ebookMode,
+                      audiobookMode: effectiveCombinedState.audiobookMode,
+                      stagedEbookRelease: effectiveCombinedState.stagedEbook?.release ?? null,
+                      stagedAudiobookRelease: effectiveCombinedState.stagedAudiobook ?? null,
+                      onNext: !combinedIsFinalStep ? handleCombinedNext : undefined,
+                      onBack: combinedHasPreviousStep ? handleCombinedBack : undefined,
+                      onClearSelection: handleCombinedClearSelection,
+                      onDownload: combinedIsFinalStep
+                        ? (release) => {
+                            void handleCombinedDownload(release);
+                          }
+                        : undefined,
                     }
-                  });
-                }}
-                suppressEscape={
-                  Boolean(pendingRequestPayload) ||
-                  (Boolean(selectedBook) && !releaseLayerAboveDetails)
-                }
-                combinedMode={
-                  effectiveCombinedState
-                    ? {
-                        phase: effectiveCombinedState.phase,
-                        stepLabel: `Step ${combinedCurrentStep} of ${combinedSelectionPhases.length} — Select ${effectiveCombinedState.phase === 'ebook' ? 'book' : 'audiobook'}`,
-                        ebookMode: effectiveCombinedState.ebookMode,
-                        audiobookMode: effectiveCombinedState.audiobookMode,
-                        stagedEbookRelease: effectiveCombinedState.stagedEbook?.release ?? null,
-                        stagedAudiobookRelease: effectiveCombinedState.stagedAudiobook ?? null,
-                        onNext: !combinedIsFinalStep ? handleCombinedNext : undefined,
-                        onBack: combinedHasPreviousStep ? handleCombinedBack : undefined,
-                        onClearSelection: handleCombinedClearSelection,
-                        onDownload: combinedIsFinalStep
-                          ? (release) => {
-                              void handleCombinedDownload(release);
-                            }
-                          : undefined,
-                      }
-                    : null
-                }
-              />
-            </Suspense>
+                  : null
+              }
+            />
           )}
 
           {pendingRequestPayload && (
-            <Suspense fallback={null}>
-              <RequestConfirmationModal
-                payload={pendingRequestPayload}
-                extraPayloads={pendingRequestExtraPayloads}
-                allowNotes={allowRequestNotes}
-                onConfirm={handleConfirmRequest}
-                onClose={() => {
-                  setPendingRequestPayload(null);
-                  setPendingRequestExtraPayloads([]);
-                  setPendingRequestFromReleaseModal(false);
-                }}
-              />
-            </Suspense>
+            <RequestConfirmationModal
+              payload={pendingRequestPayload}
+              extraPayloads={pendingRequestExtraPayloads}
+              allowNotes={allowRequestNotes}
+              onConfirm={handleConfirmRequest}
+              onClose={() => {
+                setPendingRequestPayload(null);
+                setPendingRequestExtraPayloads([]);
+                setPendingRequestFromReleaseModal(false);
+              }}
+            />
           )}
 
           {effectivePendingOnBehalfDownload && (
-            <Suspense fallback={null}>
-              <OnBehalfConfirmationModal
-                isOpen={Boolean(effectivePendingOnBehalfDownload)}
-                actingAsName={pendingOnBehalfUserName}
-                itemTitle={pendingOnBehalfTitle}
-                onConfirm={handleConfirmOnBehalfDownload}
-                onClose={() => setPendingOnBehalfDownload(null)}
-              />
-            </Suspense>
+            <OnBehalfConfirmationModal
+              isOpen={Boolean(effectivePendingOnBehalfDownload)}
+              actingAsName={pendingOnBehalfUserName}
+              itemTitle={pendingOnBehalfTitle}
+              onConfirm={handleConfirmOnBehalfDownload}
+              onClose={() => setPendingOnBehalfDownload(null)}
+            />
           )}
         </main>
 
@@ -4304,88 +4224,78 @@ function App() {
         </div>
       </div>
 
-      {(activitySidebarMounted || downloadsSidebarOpen) && (
-        <Suspense fallback={null}>
-          <ActivitySidebar
-            isOpen={downloadsSidebarOpen}
-            onClose={() => setDownloadsSidebarOpen(false)}
-            status={activitySidebarStatus}
-            isAdmin={requestRoleIsAdmin}
-            onClearCompleted={handleClearCompleted}
-            onCancel={(id) => {
-              void handleCancel(id);
-            }}
-            onRetry={(id) => {
-              void handleRetry(id);
-            }}
-            onDownloadDismiss={handleDownloadDismiss}
-            onShowBookDetails={handleActivityBookDetails}
-            canOpenBookDetails={canOpenMetadataBookDetails}
-            showToast={showToast}
-            suppressEscape={Boolean(selectedBook)}
-            requestItems={requestItems}
-            dismissedItemKeys={dismissedActivityKeys}
-            historyItems={historyItems}
-            historyLoaded={activityHistoryLoaded}
-            historyHasMore={activityHistoryHasMore}
-            historyLoading={activityHistoryLoading}
-            onHistoryLoadMore={handleActivityHistoryLoadMore}
-            onClearHistory={handleClearHistory}
-            onActiveTabChange={handleActivityTabChange}
-            pendingRequestCount={pendingRequestCount}
-            showRequestsTab={showRequestsTab}
-            isRequestsLoading={isActivitySnapshotLoading}
-            onRequestCancel={handleRequestCancel}
-            onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
-            onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
-            onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
-            onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
-            onPinnedOpenChange={setSidebarPinnedOpen}
-            pinnedTopOffset={headerHeight}
-            onOpenSeriesGaps={
-              requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
-            }
-          />
-        </Suspense>
-      )}
+      <ActivitySidebar
+        isOpen={downloadsSidebarOpen}
+        onClose={() => setDownloadsSidebarOpen(false)}
+        status={activitySidebarStatus}
+        isAdmin={requestRoleIsAdmin}
+        onClearCompleted={handleClearCompleted}
+        onCancel={(id) => {
+          void handleCancel(id);
+        }}
+        onRetry={(id) => {
+          void handleRetry(id);
+        }}
+        onDownloadDismiss={handleDownloadDismiss}
+        onShowBookDetails={handleActivityBookDetails}
+        canOpenBookDetails={canOpenMetadataBookDetails}
+        showToast={showToast}
+        suppressEscape={Boolean(selectedBook)}
+        requestItems={requestItems}
+        dismissedItemKeys={dismissedActivityKeys}
+        historyItems={historyItems}
+        historyLoaded={activityHistoryLoaded}
+        historyHasMore={activityHistoryHasMore}
+        historyLoading={activityHistoryLoading}
+        onHistoryLoadMore={handleActivityHistoryLoadMore}
+        onClearHistory={handleClearHistory}
+        onActiveTabChange={handleActivityTabChange}
+        pendingRequestCount={pendingRequestCount}
+        showRequestsTab={showRequestsTab}
+        isRequestsLoading={isActivitySnapshotLoading}
+        onRequestCancel={handleRequestCancel}
+        onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
+        onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
+        onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
+        onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
+        onPinnedOpenChange={setSidebarPinnedOpen}
+        pinnedTopOffset={headerHeight}
+        onOpenSeriesGaps={
+          requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
+        }
+      />
 
       <ToastContainer toasts={toasts} />
 
       {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal
-            isOpen={settingsOpen}
-            authMode={authMode}
-            onClose={() => setSettingsOpen(false)}
-            onShowToast={showToast}
-            onSettingsSaved={handleSettingsSaved}
-            onRefreshAuth={refreshAuth}
-          />
-        </Suspense>
+        <SettingsModal
+          isOpen={settingsOpen}
+          authMode={authMode}
+          onClose={() => setSettingsOpen(false)}
+          onShowToast={showToast}
+          onSettingsSaved={handleSettingsSaved}
+          onRefreshAuth={refreshAuth}
+        />
       )}
 
       {selfSettingsOpen && (
-        <Suspense fallback={null}>
-          <SelfSettingsModal
-            isOpen={selfSettingsOpen}
-            onClose={() => setSelfSettingsOpen(false)}
-            onShowToast={showToast}
-            onSettingsSaved={handleSettingsSaved}
-          />
-        </Suspense>
+        <SelfSettingsModal
+          isOpen={selfSettingsOpen}
+          onClose={() => setSelfSettingsOpen(false)}
+          onShowToast={showToast}
+          onSettingsSaved={handleSettingsSaved}
+        />
       )}
 
       {seriesGapsOpen && (
-        <Suspense fallback={null}>
-          <SeriesGapModal
-            isOpen={seriesGapsOpen}
-            onClose={() => setSeriesGapsOpen(false)}
-            onShowToast={showToast}
-            onRequested={() => {
-              void refreshActivitySnapshot();
-            }}
-          />
-        </Suspense>
+        <SeriesGapModal
+          isOpen={seriesGapsOpen}
+          onClose={() => setSeriesGapsOpen(false)}
+          onShowToast={showToast}
+          onRequested={() => {
+            void refreshActivitySnapshot();
+          }}
+        />
       )}
 
       {/* Auto-show banner on startup for users without config */}
@@ -4409,16 +4319,14 @@ function App() {
 
       {/* Onboarding wizard shown on first run */}
       {onboardingOpen && (
-        <Suspense fallback={null}>
-          <OnboardingModal
-            isOpen={onboardingOpen}
-            onClose={() => setOnboardingOpen(false)}
-            onComplete={() => {
-              void loadConfig('settings-saved');
-            }}
-            onShowToast={showToast}
-          />
-        </Suspense>
+        <OnboardingModal
+          isOpen={onboardingOpen}
+          onClose={() => setOnboardingOpen(false)}
+          onComplete={() => {
+            void loadConfig('settings-saved');
+          }}
+          onShowToast={showToast}
+        />
       )}
     </SearchModeProvider>
   );
@@ -4597,19 +4505,17 @@ function App() {
             shouldRedirectFromLogin ? (
               <Navigate to={postLoginPath} replace />
             ) : (
-              <Suspense fallback={<div className="min-h-screen" />}>
-                <LoginPage
-                  onLogin={(credentials) => {
-                    void handleLogin(credentials);
-                  }}
-                  error={loginError}
-                  isLoading={isLoggingIn}
-                  authMode={authMode}
-                  oidcButtonLabel={oidcButtonLabel}
-                  hideLocalAuth={hideLocalAuth}
-                  oidcAutoRedirect={oidcAutoRedirect}
-                />
-              </Suspense>
+              <LoginPage
+                onLogin={(credentials) => {
+                  void handleLogin(credentials);
+                }}
+                error={loginError}
+                isLoading={isLoggingIn}
+                authMode={authMode}
+                oidcButtonLabel={oidcButtonLabel}
+                hideLocalAuth={hideLocalAuth}
+                oidcAutoRedirect={oidcAutoRedirect}
+              />
             )
           }
         />
