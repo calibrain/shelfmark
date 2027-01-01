@@ -8,7 +8,7 @@ interface ToggleSwitchProps {
 
 const colorClasses = {
   sky: { active: 'bg-sky-700', ring: 'focus-visible:ring-sky-500/50' },
-  emerald: { active: 'bg-emerald-700', ring: 'focus-visible:ring-emerald-500/50' },
+  emerald: { active: 'bg-emerald-600', ring: 'focus-visible:ring-emerald-500/50' },
 };
 
 export const ToggleSwitch = ({

@@ -104,7 +104,7 @@ export const BookGetButton = ({
       if (progressStyle) {
         return `relative overflow-hidden ${progressStyle.bg} ${progressStyle.text} press-opacity`;
       }
-      return 'relative overflow-hidden bg-sky-500/15 text-sky-700 dark:text-sky-300 press-opacity';
+      return 'relative overflow-hidden bg-sky-500/15 text-sky-700 dark:text-sky-400 press-opacity';
     }
     // Default state - icon variant has no background
     return isIconVariant

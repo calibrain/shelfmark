@@ -8,7 +8,7 @@
 
   var theme = pick(
     localStorage.getItem('preferred-theme') || 'auto',
-    ['auto', 'light', 'sepia', 'dark', 'oled', 'midnight'],
+    ['auto', 'light', 'sepia', 'dark', 'oled', 'midnight', 'dracula'],
     'auto',
   );
 
@@ -21,12 +21,18 @@
     dark: { bg: '#121212', fg: '#fff' },
     oled: { bg: '#000000', fg: '#f2f2f2' },
     midnight: { bg: '#070b1e', fg: '#eceffb' },
+    dracula: { bg: '#282a36', fg: '#f8f8f2' },
   };
   var colors = palettes[effective] || palettes.light;
 
   document.documentElement.setAttribute('data-theme', effective);
   document.documentElement.style.colorScheme =
-    effective === 'dark' || effective === 'oled' || effective === 'midnight' ? 'dark' : 'light';
+    effective === 'dark' ||
+    effective === 'oled' ||
+    effective === 'midnight' ||
+    effective === 'dracula'
+      ? 'dark'
+      : 'light';
 
   var metas = document.querySelectorAll
     ? document.querySelectorAll('meta[name="theme-color"]')

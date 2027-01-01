@@ -405,7 +405,7 @@ const ReviewInlinePanel = ({
   };
 
   return (
-    <div className="animate-fade-in -mx-4 mt-2 space-y-3 px-4 pb-2">
+    <div className="-mx-4 mt-2 space-y-3 px-4 pb-2">
       <div
         className={`grid grid-cols-1 ${showSourceField ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-x-3 gap-y-1`}
       >
@@ -431,12 +431,12 @@ const ReviewInlinePanel = ({
         <p className="text-xs opacity-70">{missingAttachedReleaseMessage}</p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-grid grid-cols-1 gap-2">
         <button
           type="button"
           onClick={() => void handleReviewApprove()}
           disabled={isSubmitting}
-          className="press-primary-green rounded-lg bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors disabled:opacity-60"
+          className="press-primary-green inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-green-600 px-3 py-2 text-center text-xs font-medium text-white transition-colors disabled:opacity-60 md:min-h-9"
         >
           {isSubmitting ? 'Working...' : approveLabel}
         </button>
@@ -445,7 +445,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewManualApproval()}
             disabled={isSubmitting}
-            className="press-hover-surface rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-(--border-muted) px-3 py-2 text-center text-xs transition-colors disabled:opacity-50 md:min-h-9"
           >
             {isSubmitting ? 'Working...' : 'Manually Mark as Approved'}
           </button>
@@ -455,7 +455,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewBrowseAlternatives()}
             disabled={isSubmitting}
-            className="press-hover-surface rounded-lg border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-(--border-muted) px-3 py-2 text-center text-xs transition-colors disabled:opacity-50 md:min-h-9"
           >
             Browse Alternatives
           </button>
@@ -496,7 +496,7 @@ const RejectInlinePanel = ({
   };
 
   return (
-    <div className="animate-fade-in -mx-4 mt-2 space-y-3 px-4 pb-2">
+    <div className="-mx-4 mt-2 space-y-3 px-4 pb-2">
       <p className="text-xs font-medium">
         Reject request for <span className="opacity-80">{itemTitle || 'Untitled request'}</span>
       </p>
@@ -507,19 +507,19 @@ const RejectInlinePanel = ({
         rows={3}
         maxLength={MAX_ADMIN_NOTE_LENGTH}
         placeholder="Optional note shown to the user"
-        className="min-h-[72px] w-full resize-y rounded-xl border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden md:text-xs"
+        className="min-h-[72px] w-full resize-y rounded-lg border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden md:text-xs"
         disabled={isSubmitting}
       />
       <div className="flex items-center justify-between">
         <span className="text-[11px] opacity-60">
           {rejectNote.length}/{MAX_ADMIN_NOTE_LENGTH}
         </span>
-        <div className="inline-flex items-center gap-2">
+        <div className="inline-grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={onRequestRejectClose}
             disabled={isSubmitting}
-            className="press-hover-surface rounded-lg px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 w-full items-center justify-center rounded-lg px-3 py-2 text-center text-xs transition-colors disabled:opacity-50 md:min-h-9"
           >
             Cancel
           </button>
@@ -527,7 +527,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={() => void handleInlineRejectConfirm()}
             disabled={isSubmitting}
-            className="press-primary-red rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors disabled:opacity-60"
+            className="press-primary-red inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-red-600 px-3 py-2 text-center text-xs font-medium text-white transition-colors disabled:opacity-60 md:min-h-9"
           >
             {isSubmitting ? 'Rejecting...' : 'Reject'}
           </button>
@@ -1051,7 +1051,7 @@ export const ActivityCard = ({
                   onClick={onRequestDetailsToggle}
                 >
                   <svg
-                    className={`h-4 w-4 transition-transform ${isDetailsExpanded ? 'rotate-180' : ''}`}
+                    className={`h-4 w-4 transition-transform duration-200 ease-out motion-reduce:transition-none ${isDetailsExpanded ? 'rotate-180' : ''}`}
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -1064,35 +1064,43 @@ export const ActivityCard = ({
               )}
             </div>
           </div>
-          {isRequestDetailsOpen && reviewRecord && reviewApproveHandler ? (
-            <ReviewInlinePanel
-              key={`review-${reviewRecord.id}-${reviewRecord.updated_at ?? 'unknown'}`}
-              reviewRecord={reviewRecord}
-              showSourceField={showSourceField}
-              requestedAt={requestedAt}
-              requestType={requestType}
-              sourceLabel={sourceLabel}
-              hasAttachedRelease={hasAttachedRelease}
-              missingAttachedReleaseMessage={missingAttachedReleaseMessage}
-              approveLabel={approveLabel}
-              canMarkAsApprovedWithoutRelease={canMarkAsApprovedWithoutRelease}
-              canBrowseAlternatives={canBrowseAlternatives}
-              fileTitle={fileTitle}
-              fileSize={fileSize}
-              fileFormat={fileFormat}
-              requiresBrowseBeforeApprove={requiresBrowseBeforeApprove}
-              reviewApproveHandler={reviewApproveHandler}
-            />
+          {reviewRecord && reviewApproveHandler ? (
+            <div className={`sheet-advanced-panel ${isRequestDetailsOpen ? 'is-open' : ''}`}>
+              <div className="sheet-advanced-panel-inner">
+                <ReviewInlinePanel
+                  key={`review-${reviewRecord.id}-${reviewRecord.updated_at ?? 'unknown'}`}
+                  reviewRecord={reviewRecord}
+                  showSourceField={showSourceField}
+                  requestedAt={requestedAt}
+                  requestType={requestType}
+                  sourceLabel={sourceLabel}
+                  hasAttachedRelease={hasAttachedRelease}
+                  missingAttachedReleaseMessage={missingAttachedReleaseMessage}
+                  approveLabel={approveLabel}
+                  canMarkAsApprovedWithoutRelease={canMarkAsApprovedWithoutRelease}
+                  canBrowseAlternatives={canBrowseAlternatives}
+                  fileTitle={fileTitle}
+                  fileSize={fileSize}
+                  fileFormat={fileFormat}
+                  requiresBrowseBeforeApprove={requiresBrowseBeforeApprove}
+                  reviewApproveHandler={reviewApproveHandler}
+                />
+              </div>
+            </div>
           ) : null}
 
-          {isRequestRejectOpen && typeof item.requestId === 'number' && rejectConfirmHandler ? (
-            <RejectInlinePanel
-              key={`reject-${item.requestId}-${reviewRecord?.id ?? 'none'}-${reviewRecord?.updated_at ?? 'unknown'}`}
-              requestId={item.requestId}
-              itemTitle={item.title}
-              onRequestRejectClose={onRequestRejectClose}
-              onRequestRejectConfirm={rejectConfirmHandler}
-            />
+          {typeof item.requestId === 'number' && rejectConfirmHandler ? (
+            <div className={`sheet-advanced-panel ${isRequestRejectOpen ? 'is-open' : ''}`}>
+              <div className="sheet-advanced-panel-inner">
+                <RejectInlinePanel
+                  key={`reject-${item.requestId}-${reviewRecord?.id ?? 'none'}-${reviewRecord?.updated_at ?? 'unknown'}`}
+                  requestId={item.requestId}
+                  itemTitle={item.title}
+                  onRequestRejectClose={onRequestRejectClose}
+                  onRequestRejectConfirm={rejectConfirmHandler}
+                />
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

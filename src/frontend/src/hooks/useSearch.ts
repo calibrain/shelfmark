@@ -57,6 +57,10 @@ export interface SearchPaginationState {
 interface UseSearchReturn {
   books: Book[];
   setBooks: React.Dispatch<React.SetStateAction<Book[]>>;
+  extras: Book[];
+  setExtras: React.Dispatch<React.SetStateAction<Book[]>>;
+  editions: Book[];
+  setEditions: React.Dispatch<React.SetStateAction<Book[]>>;
   isSearching: boolean;
   lastSearchQuery: string;
   searchInput: string;
@@ -72,7 +76,8 @@ interface UseSearchReturn {
     searchMode?: SearchMode;
     providerOverride?: string;
     sort?: string;
-  }) => Promise<void>;
+    silentFailure?: boolean;
+  }) => Promise<boolean>;
   handleResetSearch: (config: AppConfig | null) => void;
   resetSortFilter: () => void;
   reSortByDownloads: () => void;
@@ -95,6 +100,8 @@ interface UseSearchReturn {
   getPaginationState: () => SearchPaginationState;
   restoreResultsState: (snapshot: {
     books: Book[];
+    extras?: Book[];
+    editions?: Book[];
     hasMore: boolean;
     totalFound: number;
     directTotalResults: number | string | null;
@@ -115,6 +122,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
   const navigate = useNavigate();
 
   const [books, setBooks] = useState<Book[]>([]);
+  const [extras, setExtras] = useState<Book[]>([]);
+  const [editions, setEditions] = useState<Book[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [lastSearchQuery, setLastSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -234,6 +243,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       searchMode: searchModeOverride,
       providerOverride,
       sort,
+      silentFailure = false,
     }: {
       query: string;
       config: AppConfig | null;
@@ -242,6 +252,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       searchMode?: SearchMode;
       providerOverride?: string;
       sort?: string;
+      silentFailure?: boolean;
     }) => {
       const effectiveContentType = contentTypeOverride ?? contentType;
       const searchMode = (searchModeOverride ?? config?.search_mode) || 'universal';
@@ -263,6 +274,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
 
         if (!searchQuery && !hasFieldValues) {
           setBooks([]);
+          setExtras([]);
+          setEditions([]);
           setLastSearchQuery('');
           setHasMore(false);
           setTotalFound(0);
@@ -273,9 +286,10 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setIsSearching(false);
           setIsLoadingMore(false);
           lastSearchParamsRef.current = null;
-          return;
+          return true;
         }
 
+        let succeeded = false;
         setIsSearching(true);
         setLastSearchQuery(query);
         // Reset pagination for new search. directTotalResults belongs to direct mode
@@ -297,14 +311,16 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
             providerOverride,
           );
           if (requestSeq !== searchRequestSeqRef.current) {
-            return;
+            return true;
           }
           if (result.books.length > 0) {
             await preloadResultCovers(result.books);
             if (requestSeq !== searchRequestSeqRef.current) {
-              return;
+              return true;
             }
             setBooks(result.books);
+            setExtras(result.extras ?? []);
+            setEditions(result.editions ?? []);
             setHasMore(result.hasMore);
             setTotalFound(result.totalFound);
             setResultsSourceUrl(result.sourceUrl);
@@ -321,42 +337,56 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
               providerOverride,
               contentType: effectiveContentType,
             };
+            succeeded = true;
           } else {
             setBooks([]);
+            setExtras([]);
+            setEditions([]);
             setHasMore(false);
             setTotalFound(0);
             setResultsSourceUrl(undefined);
             setResultsSourceTitle(undefined);
-            showToast('No results found', 'error');
+            if (!silentFailure) {
+              showToast('No results found', 'error');
+            }
           }
         } catch (error) {
           if (requestSeq !== searchRequestSeqRef.current) {
-            return;
+            return true;
           }
-          handleSearchError(error, 'Search failed');
+          if (error instanceof AuthenticationError) {
+            handleSearchError(error, 'Search failed');
+          } else if (!silentFailure) {
+            handleSearchError(error, 'Search failed');
+          } else {
+            console.error('Search failed:', error);
+          }
         } finally {
           if (requestSeq === searchRequestSeqRef.current) {
             setIsSearching(false);
           }
         }
-        return;
+        return succeeded;
       }
 
       // Direct mode: require a query
       if (!query) {
         setBooks([]);
+        setExtras([]);
+        setEditions([]);
         setLastSearchQuery('');
         setIsSearching(false);
         setIsLoadingMore(false);
-        return;
+        return true;
       }
+      let succeeded = false;
       setIsSearching(true);
       setLastSearchQuery(query);
 
       try {
         const { books: results, totalResults } = await searchBooks(query);
         if (requestSeq !== searchRequestSeqRef.current) {
-          return;
+          return true;
         }
 
         if (results.length > 0) {
@@ -368,29 +398,37 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           const sorted = isDownloadsSort ? sortBooksByDownloads(results) : results;
           await preloadResultCovers(sorted);
           if (requestSeq !== searchRequestSeqRef.current) {
-            return;
+            return true;
           }
           setBooks(sorted);
+          setExtras([]);
+          setEditions([]);
           setDirectTotalResults(totalResults);
+          succeeded = true;
         } else {
-          showToast('No results found', 'error');
+          if (!silentFailure) {
+            showToast('No results found', 'error');
+          }
           setDirectTotalResults(null);
         }
       } catch (error) {
         if (requestSeq !== searchRequestSeqRef.current) {
-          return;
+          return true;
         }
         if (error instanceof AuthenticationError) {
           handleSearchError(error, 'Search failed');
         } else {
           console.error('Search failed:', error);
-          showToast(describeSearchFailure(error), 'error');
+          if (!silentFailure) {
+            showToast(describeSearchFailure(error), 'error');
+          }
         }
       } finally {
         if (requestSeq === searchRequestSeqRef.current) {
           setIsSearching(false);
         }
       }
+      return succeeded;
     },
     [
       showToast,
@@ -408,6 +446,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       setIsSearching(false);
       setIsLoadingMore(false);
       setBooks([]);
+      setExtras([]);
+      setEditions([]);
       setSearchInput('');
       setLastSearchQuery('');
       onSearchReset?.();
@@ -510,6 +550,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
   const restoreResultsState = useCallback(
     (snapshot: {
       books: Book[];
+      extras?: Book[];
+      editions?: Book[];
       hasMore: boolean;
       totalFound: number;
       directTotalResults: number | string | null;
@@ -521,6 +563,8 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       // so it cannot overwrite the restored results after the user navigates Back.
       searchRequestSeqRef.current += 1;
       setBooks(snapshot.books);
+      setExtras(snapshot.extras ?? []);
+      setEditions(snapshot.editions ?? []);
       setHasMore(snapshot.hasMore);
       setCurrentPage(snapshot.pagination?.page ?? 1);
       setTotalFound(snapshot.totalFound);
@@ -538,6 +582,10 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
   return {
     books,
     setBooks,
+    extras,
+    setExtras,
+    editions,
+    setEditions,
     isSearching,
     lastSearchQuery,
     searchInput,

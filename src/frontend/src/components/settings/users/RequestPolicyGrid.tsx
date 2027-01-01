@@ -151,7 +151,7 @@ export const RequestPolicyGrid = ({
             type="button"
             onClick={onClearOverrides}
             disabled={clearOverridesDisabled}
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold transition-none press-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold transition-none disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
           >
             Clear all overrides
           </button>
@@ -209,6 +209,7 @@ export const RequestPolicyGrid = ({
                       widthClassName="w-full"
                       detachedPanel
                       positionStrategy="fixed"
+                      selectionTone="sky"
                     />
                   </div>
                 )}
@@ -217,7 +218,7 @@ export const RequestPolicyGrid = ({
                     type="button"
                     onClick={() => onDefaultModeReset(contentType)}
                     disabled={isDisabled}
-                    className="shrink-0 text-xs text-sky-600 transition-colors press-sky-text disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400"
+                    className="press-sky-text shrink-0 text-xs text-sky-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400"
                   >
                     Reset
                   </button>
@@ -331,6 +332,7 @@ export const RequestPolicyGrid = ({
                           widthClassName="w-full"
                           positionStrategy="fixed"
                           detachedPanel
+                          selectionTone="sky"
                         />
                       )}
                     </div>
@@ -338,7 +340,7 @@ export const RequestPolicyGrid = ({
                       <button
                         type="button"
                         onClick={() => resetCellRule(sourceRow.source, contentType)}
-                        className="shrink-0 text-xs text-sky-600 transition-colors press-sky-text dark:text-sky-400"
+                        className="press-sky-text shrink-0 text-xs text-sky-600 transition-colors dark:text-sky-400"
                         aria-label={`Reset ${sourceRow.displayName} ${contentType} override`}
                       >
                         Reset

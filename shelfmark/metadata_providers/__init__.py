@@ -356,6 +356,8 @@ class SearchResult:
     has_more: bool = False  # True if more results available
     source_url: str | None = None  # External URL for the result set (e.g. Hardcover list page)
     source_title: str | None = None  # Display title for the result set (e.g. list name)
+    extras: list[BookMetadata] = field(default_factory=list)
+    editions: list[BookMetadata] = field(default_factory=list)
 
 
 class MetadataProvider(ABC):

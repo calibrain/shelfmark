@@ -284,6 +284,8 @@ export const CardView = ({
         className="hidden rounded-none sm:flex"
         fullWidth
         style={{
+          borderTopLeftRadius: 0,
+          borderTopRightRadius: 0,
           borderBottomLeftRadius: '.75rem',
           borderBottomRightRadius: '.75rem',
         }}

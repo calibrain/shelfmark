@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { useSearchMode } from '../contexts/SearchModeContext';
 import { SORT_OPTIONS } from '../data/filterOptions';
@@ -20,8 +20,84 @@ const GRID_CLASSES = {
   compact: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 items-start',
 } as const;
 
+const EMPTY_EXTRAS: Book[] = [];
+
+interface SeriesDisclosureSectionProps {
+  id: string;
+  title: string;
+  ariaLabel: string;
+  count: number;
+  expanded: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}
+
+function SeriesDisclosureSection({
+  id,
+  title,
+  ariaLabel,
+  count,
+  expanded,
+  onToggle,
+  children,
+}: SeriesDisclosureSectionProps) {
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const wasExpandedRef = useRef(expanded);
+
+  useLayoutEffect(() => {
+    if (expanded && !wasExpandedRef.current && sectionRef.current) {
+      const node = sectionRef.current;
+      const header = document.querySelector('header');
+      const headerHeight = header ? header.getBoundingClientRect().height : 0;
+      node.style.scrollMarginTop = `${Math.ceil(headerHeight + 12)}px`;
+      node.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    }
+    wasExpandedRef.current = expanded;
+  }, [expanded]);
+
+  return (
+    <div ref={sectionRef}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        aria-controls={id}
+        aria-label={ariaLabel}
+        className="press-hover-action inline-flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-left text-sm font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:min-h-9"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span>{title}</span>
+          <span className="rounded-full bg-(--hover-action) px-2 py-0.5 text-xs font-normal opacity-80">
+            {count}
+          </span>
+        </span>
+        <svg
+          className={`h-4 w-4 shrink-0 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      {expanded && (
+        <div id={id} className="dropdown-panel-enter mt-4">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface ResultsSectionProps {
   books: Book[];
+  extras?: Book[];
+  editions?: Book[];
   visible: boolean;
   onDetails: (id: string) => Promise<void>;
   onDownload: (book: Book) => Promise<void>;
@@ -53,6 +129,8 @@ interface ResultsSectionProps {
 
 export const ResultsSection = ({
   books,
+  extras = EMPTY_EXTRAS,
+  editions = EMPTY_EXTRAS,
   visible,
   onDetails,
   onDownload,
@@ -96,6 +174,14 @@ export const ResultsSection = ({
       return 'compact';
     }
   });
+  const extrasKey = extras.map((book) => book.id).join('|');
+  const [expandedExtrasKey, setExpandedExtrasKey] = useState('');
+  const extrasExpanded = expandedExtrasKey !== '' && expandedExtrasKey === extrasKey;
+  const editionsKey = editions.map((book) => book.id).join('|');
+  const [expandedEditionsKey, setExpandedEditionsKey] = useState('');
+  const editionsExpanded = expandedEditionsKey !== '' && expandedEditionsKey === editionsKey;
+  const extrasSectionId = useId();
+  const editionsSectionId = useId();
   const isDesktop = useMediaQuery('(min-width: 640px)');
   const sectionRef = useRef<HTMLElement>(null);
   const posterAnimationsRef = useRef<Animation[]>([]);
@@ -165,6 +251,61 @@ export const ResultsSection = ({
   };
 
   if (!visible) return null;
+
+  const renderBookItems = (items: Book[]) =>
+    items.map((book) => {
+      const shouldUseCardLayout = isDesktop && viewMode === 'card';
+      const buttonState =
+        searchMode === 'universal' ? getUniversalButtonState(book.id) : getButtonState(book.id);
+
+      return shouldUseCardLayout ? (
+        <CardView
+          key={book.id}
+          book={book}
+          onDetails={onDetails}
+          onDownload={onDownload}
+          onGetReleases={onGetReleases}
+          buttonState={buttonState}
+          showSeriesPosition={sortValue === 'series_order'}
+          onShowToast={onShowToast}
+          pendingRequests={pendingRequests}
+        />
+      ) : (
+        <CompactView
+          key={book.id}
+          book={book}
+          onDetails={onDetails}
+          showDetailsButton={!isDesktop}
+          onDownload={onDownload}
+          onGetReleases={onGetReleases}
+          buttonState={buttonState}
+          showSeriesPosition={sortValue === 'series_order'}
+          onShowToast={onShowToast}
+          pendingRequests={pendingRequests}
+        />
+      );
+    });
+
+  const renderSeriesItems = (items: Book[]) =>
+    viewMode === 'list' ? (
+      <ListView
+        books={items}
+        onDetails={onDetails}
+        onDownload={onDownload}
+        onGetReleases={onGetReleases}
+        getButtonState={getButtonState}
+        getUniversalButtonState={getUniversalButtonState}
+        showSeriesPosition
+        onShowToast={onShowToast}
+        pendingRequests={pendingRequests}
+      />
+    ) : (
+      <div
+        className={`grid gap-3 sm:gap-5 ${!isDesktop ? GRID_CLASSES.mobile : GRID_CLASSES[viewMode]}`}
+      >
+        {renderBookItems(items)}
+      </div>
+    );
 
   return (
     <section
@@ -316,44 +457,40 @@ export const ResultsSection = ({
           id="results-grid"
           className={`grid gap-3 sm:gap-5 ${!isDesktop ? GRID_CLASSES.mobile : GRID_CLASSES[viewMode]}`}
         >
-          {books.map((book) => {
-            const shouldUseCardLayout = isDesktop && viewMode === 'card';
-            // Use appropriate button state function based on search mode
-            const buttonState =
-              searchMode === 'universal'
-                ? getUniversalButtonState(book.id)
-                : getButtonState(book.id);
-
-            return shouldUseCardLayout ? (
-              <CardView
-                key={book.id}
-                book={book}
-                onDetails={onDetails}
-                onDownload={onDownload}
-                onGetReleases={onGetReleases}
-                buttonState={buttonState}
-                showSeriesPosition={sortValue === 'series_order'}
-                onShowToast={onShowToast}
-                pendingRequests={pendingRequests}
-              />
-            ) : (
-              <CompactView
-                key={book.id}
-                book={book}
-                onDetails={onDetails}
-                showDetailsButton={!isDesktop}
-                onDownload={onDownload}
-                onGetReleases={onGetReleases}
-                buttonState={buttonState}
-                showSeriesPosition={sortValue === 'series_order'}
-                onShowToast={onShowToast}
-                pendingRequests={pendingRequests}
-              />
-            );
-          })}
+          {renderBookItems(books)}
         </div>
       )}
       {books.length === 0 && <div className="mt-4 text-sm opacity-80">No results found.</div>}
+
+      {(extras.length > 0 || editions.length > 0) && (
+        <div className="mt-8 space-y-3">
+          {extras.length > 0 && (
+            <SeriesDisclosureSection
+              id={extrasSectionId}
+              title="Novellas & extras"
+              ariaLabel={`Novellas and extras (${extras.length})`}
+              count={extras.length}
+              expanded={extrasExpanded}
+              onToggle={() => setExpandedExtrasKey(extrasExpanded ? '' : extrasKey)}
+            >
+              {renderSeriesItems(extras)}
+            </SeriesDisclosureSection>
+          )}
+
+          {editions.length > 0 && (
+            <SeriesDisclosureSection
+              id={editionsSectionId}
+              title="Editions & split parts"
+              ariaLabel={`Editions and split parts (${editions.length})`}
+              count={editions.length}
+              expanded={editionsExpanded}
+              onToggle={() => setExpandedEditionsKey(editionsExpanded ? '' : editionsKey)}
+            >
+              {renderSeriesItems(editions)}
+            </SeriesDisclosureSection>
+          )}
+        </div>
+      )}
 
       {/* Load More button (universal mode pagination) */}
       {searchMode === 'universal' && hasMore && onLoadMore && (
@@ -427,17 +564,18 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
   }
   const selected = sortOptions.find((option) => option.value === value) ?? sortOptions[0];
   const isNonDefaultSort = selected.value !== sortOptions[0]?.value;
-  const activeModeColor =
-    searchMode === 'universal'
-      ? 'text-emerald-700 dark:text-emerald-300'
-      : 'text-sky-700 dark:text-sky-300';
-  const activeSortColor = isNonDefaultSort ? activeModeColor : 'text-gray-900 dark:text-gray-100';
+  let activeSortColor = 'text-gray-900 dark:text-gray-100';
+  if (isNonDefaultSort) {
+    activeSortColor =
+      searchMode === 'universal' ? 'text-(--accent-text)' : 'text-(--direct-accent-text)';
+  }
 
   return (
     <Dropdown
       align="left"
       widthClassName="w-auto"
       panelClassName="w-60 sm:w-72"
+      maxMenuHeight={420}
       renderTrigger={({ isOpen, toggle }) => (
         <button
           type="button"
@@ -473,18 +611,18 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
         <div role="listbox" aria-label="Sort results" className="p-1">
           {sortOptions.map((option) => {
             const isSelected = option.value === selected.value;
-            let selectedClassName = '';
+            let sortOptionClassName = 'hover-surface';
             if (isSelected) {
-              selectedClassName =
+              sortOptionClassName =
                 searchMode === 'universal'
-                  ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                  : 'font-medium text-sky-600 dark:text-sky-300';
+                  ? 'dropdown-option-selected'
+                  : 'dropdown-option-selected dropdown-option-selected-direct';
             }
             return (
               <button
                 type="button"
                 key={option.value || 'default'}
-                className={`hover-surface flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${selectedClassName}`}
+                className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${sortOptionClassName}`}
                 onClick={() => {
                   onChange(option.value);
                   close();
@@ -494,16 +632,22 @@ const SortControl = ({ value, onChange, metadataSortOptions }: SortControlProps)
               >
                 <span>{option.label}</span>
                 {isSelected && (
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    strokeWidth={1.5}
-                    stroke="currentColor"
-                    className="h-4 w-4"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
-                  </svg>
+                  <span className="dropdown-option-check" aria-hidden="true">
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth={3}
+                      stroke="currentColor"
+                      className="h-3 w-3"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="m4.5 12.75 6 6 9-13.5"
+                      />
+                    </svg>
+                  </span>
                 )}
               </button>
             );

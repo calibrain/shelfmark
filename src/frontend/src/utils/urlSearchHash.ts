@@ -8,9 +8,12 @@ export interface UrlSearchHashState {
    * round-trips back into whichever target `searchBy` names.
    */
   queryValue: string | number | boolean;
+  /** Human-readable label for the selected query value (e.g. a series name for `id:`). */
+  queryLabel?: string;
   searchBy: string;
   contentType: ContentType;
   combinedMode: boolean;
+  genreBrowse?: { value: string; label: string; provider?: string } | null;
   advancedFilters: Partial<AdvancedFilterState>;
   /**
    * Sort the app would apply on its own (the provider's default in Universal mode,
@@ -61,6 +64,9 @@ export const buildUrlSearchHash = (state: UrlSearchHashState): string => {
   if (queryValue) {
     params.set('q', queryValue);
   }
+  if (state.queryLabel && state.queryLabel !== queryValue) {
+    params.set('ql', state.queryLabel);
+  }
   if (state.searchBy && state.searchBy !== 'general') {
     params.set('search_by', state.searchBy);
   }
@@ -70,6 +76,15 @@ export const buildUrlSearchHash = (state: UrlSearchHashState): string => {
     // 'ebook' is the app's default content type - omit it like 'general' search_by,
     // so a plain default-state URL doesn't carry a hash at all.
     params.set('content_type', state.contentType);
+  }
+  if (state.genreBrowse?.value) {
+    params.set('genre', state.genreBrowse.value);
+    if (state.genreBrowse.label && state.genreBrowse.label !== state.genreBrowse.value) {
+      params.set('genre_label', state.genreBrowse.label);
+    }
+    if (state.genreBrowse.provider) {
+      params.set('genre_provider', state.genreBrowse.provider);
+    }
   }
 
   const { isbn, author, title, sort, content, lang, formats } = state.advancedFilters;

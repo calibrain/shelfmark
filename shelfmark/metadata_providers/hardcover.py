@@ -917,6 +917,10 @@ BOOK_TITLE_AUTHOR_WEIGHTS = "5,1,3,0,0"
 SERIES_SEARCH_FIELDS = "name,books,author_name"
 SERIES_SEARCH_WEIGHTS = "2,1,1"
 SERIES_SEARCH_SORT = "_text_match:desc,readers_count:desc"
+_SERIES_EDITION_VARIANT_RE = re.compile(
+    r"\s*(?:\([^)]*\b(?:edition|1-in-2|parts?)\b[^)]*\)|,\s*#\s*\d+)\s*$",
+    re.IGNORECASE,
+)
 AUTHOR_SUGGESTION_FIELDS = "name,name_personal,alternate_names"
 AUTHOR_SUGGESTION_WEIGHTS = "4,3,2"
 AUTHOR_SUGGESTION_SORT = "_text_match:desc,books_count:desc"
@@ -1116,12 +1120,36 @@ def _split_part_base_title(title: str) -> str | None:
     if not normalized_title:
         return None
 
-    match = re.match(r"^(?P<base>.+?),\s*Part\s+\d+$", normalized_title, re.IGNORECASE)
+    match = re.match(
+        r"^(?P<base>.+?)(?:,\s*|\s*[:\-–—]\s*|\s+)part[.,\s]*"
+        r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)(?:\b.*)?$",
+        normalized_title,
+        re.IGNORECASE,
+    )
     if not match:
         return None
 
     base_title = str(match.group("base") or "").strip()
     return base_title or None
+
+
+def _normalized_work_title(title: str) -> str:
+    """Normalize a title down to its work name for duplicate/edition detection."""
+    normalized = _normalize_search_text(title).casefold()
+    if not normalized:
+        return ""
+    base = normalized.split(":", 1)[0].strip()
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", base).strip()
+    return _fold_name(base)
+
+
+def _normalized_full_title(title: str) -> str:
+    """Normalize a title without collapsing subtitles after a colon."""
+    normalized = _normalize_search_text(title).casefold()
+    if not normalized:
+        return ""
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", normalized).strip()
+    return _fold_name(base)
 
 
 def _series_allows_split_parts(series_name: str) -> bool:
@@ -1134,6 +1162,8 @@ def _series_allows_split_parts(series_name: str) -> bool:
         "dramatized adaptation",
         "graphicaudio",
         "graphic audio",
+        "1-in-2",
+        "book edition",
         "(3 parts)",
         "(2 parts)",
         "(4 parts)",
@@ -2128,13 +2158,19 @@ class HardcoverProvider(MetadataProvider):
 
         return options
 
+    @staticmethod
+    def _series_option_author_name(item: dict[str, Any]) -> str:
+        author_name = item.get("author_name")
+        if author_name:
+            return str(author_name).strip()
+        author_data = item.get("author")
+        if isinstance(author_data, dict):
+            return str(author_data.get("name") or "").strip()
+        return ""
+
     def _format_series_option_description(self, item: dict[str, Any]) -> str | None:
         """Build a short description for a series suggestion option."""
-        author_name = item.get("author_name")
-        if not author_name:
-            author_data = item.get("author")
-            if isinstance(author_data, dict):
-                author_name = author_data.get("name")
+        author_name = self._series_option_author_name(item)
 
         parts: list[str] = []
         if author_name:
@@ -2153,7 +2189,7 @@ class HardcoverProvider(MetadataProvider):
 
         return " • ".join(parts) if parts else None
 
-    @cacheable(ttl=120, key_prefix="hardcover:series:options")
+    @cacheable(ttl=120, key_prefix="hardcover:series:options:v2")
     def _search_series_options(self, query: str) -> list[dict[str, str]]:
         """Return typeahead options for Hardcover series search."""
         from concurrent.futures import ThreadPoolExecutor
@@ -2172,12 +2208,15 @@ class HardcoverProvider(MetadataProvider):
 
         author_series = author_future.result()
         hits = series_future.result()
-        options: list[dict[str, str]] = []
-        seen_values: set[str] = set()
 
         series_items: list[dict[str, Any]] = []
         series_items.extend(author_series)
         series_items.extend(doc for hit in hits if (doc := _unwrap_hit_document(hit)) is not None)
+
+        options: list[dict[str, str]] = []
+        seen_values: set[str] = set()
+        option_indexes: dict[str, int] = {}
+        option_scores: dict[str, tuple[int, int]] = {}
 
         for item in series_items:
             series_id = item.get("id")
@@ -2197,6 +2236,22 @@ class HardcoverProvider(MetadataProvider):
             description = self._format_series_option_description(item)
             if description:
                 option["description"] = description
+
+            # Collapse edition/duplicate listings such as "(1-in-2)",
+            # "(12-Book Edition)" and ", #3" into the canonical series row.
+            base_name = _SERIES_EDITION_VARIANT_RE.sub("", name).strip() or name
+            is_variant = base_name != name
+            group_key = _fold_name(base_name)
+            primary_count = coerce_int(item.get("primary_books_count"), 0)
+            score = (0 if is_variant else 1, primary_count)
+            existing_index = option_indexes.get(group_key)
+            if existing_index is not None:
+                if score > option_scores.get(group_key, (-1, -1)):
+                    options[existing_index] = option
+                    option_scores[group_key] = score
+                continue
+            option_indexes[group_key] = len(options)
+            option_scores[group_key] = score
             options.append(option)
             if len(options) >= HARDCOVER_MAX_SERIES_OPTIONS:
                 break
@@ -2275,7 +2330,7 @@ class HardcoverProvider(MetadataProvider):
         return {"id": chosen["id"], "name": chosen["name"]}
 
     @cacheable(
-        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v4"
+        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v9"
     )
     def _fetch_series_ordered_rows(
         self,
@@ -2311,23 +2366,25 @@ class HardcoverProvider(MetadataProvider):
             series_data.get("book_series", []) if isinstance(series_data, dict) else []
         )
         rows_by_position: dict[float, dict[str, Any]] = {}
+        unpositioned_rows: list[dict[str, Any]] = []
+        edition_candidates: list[dict[str, Any]] = []
+        filtered_numbered_positions: set[float] = set()
         for row in book_series_rows:
             if not isinstance(row, dict):
                 continue
             book_data = row.get("book", {})
             if not isinstance(book_data, dict) or not book_data:
                 continue
-            if exclude_compilations and book_data.get("compilation"):
-                continue
-            if not allow_split_parts and _split_part_base_title(str(book_data.get("title") or "")):
-                continue
-
             position = _normalize_series_position(row.get("position"))
-            if position is None:
+            if exclude_compilations and book_data.get("compilation"):
+                if position is not None and position >= 1 and float(position).is_integer():
+                    filtered_numbered_positions.add(position)
                 continue
 
             release_date = _parse_release_date(book_data.get("release_date"))
             if exclude_unreleased and (release_date is None or release_date.date() > today):
+                if position is not None and position >= 1 and float(position).is_integer():
+                    filtered_numbered_positions.add(position)
                 continue
 
             sort_key = (
@@ -2338,18 +2395,141 @@ class HardcoverProvider(MetadataProvider):
                 coerce_int(book_data.get("editions_count"), 0),
                 -coerce_int(book_data.get("id"), 0),
             )
+            title = str(book_data.get("title") or "")
+            if not allow_split_parts:
+                is_split_part = _split_part_base_title(title) is not None
+                is_edition_position = False
+                if position is not None and position >= 1 and not float(position).is_integer():
+                    fraction = float(position) - int(float(position))
+                    is_edition_position = abs(fraction - 0.5) > 1e-6
+                if is_split_part or is_edition_position or position is None:
+                    edition_candidates.append(
+                        {"row": row, "position": position, "sort_key": sort_key}
+                    )
+                    continue
+
+            if position is None:
+                unpositioned_rows.append({"row": row, "position": None, "sort_key": sort_key})
+                continue
             existing_row = rows_by_position.get(position)
             if existing_row is None:
                 rows_by_position[position] = {"row": row, "sort_key": sort_key}
                 continue
             if sort_key > existing_row["sort_key"]:
                 rows_by_position[position] = {"row": row, "sort_key": sort_key}
+                loser = existing_row
+            else:
+                loser = {"row": row, "sort_key": sort_key}
+            edition_candidates.append(
+                {"row": loser["row"], "position": position, "sort_key": loser["sort_key"]}
+            )
 
-        ordered_rows = [
-            entry["row"]
-            for _position, entry in sorted(rows_by_position.items(), key=lambda item: item[0])
-        ]
-        return {"rows": ordered_rows, "series_name": series_name, "total": len(ordered_rows)}
+        ordered_entries = sorted(rows_by_position.items(), key=lambda item: item[0])
+        ordered_rows = [entry["row"] for _position, entry in ordered_entries]
+
+        primary_count = coerce_int(series_data.get("primary_books_count"), 0)
+        chosen_positions: set[float] = set()
+        if primary_count > 0:
+            # Hardcover lists editions, translations, split parts and companion works
+            # alongside the numbered books. Prefer the numbered entries up to
+            # primary_books_count; only fall back to fractional entries when the numbered
+            # rows do not fill the primary count (some series include a primary novella).
+            for position, _entry in ordered_entries:
+                if len(chosen_positions) >= primary_count:
+                    break
+                if position >= 1 and float(position).is_integer():
+                    chosen_positions.add(position)
+            if len(chosen_positions) < primary_count and not filtered_numbered_positions:
+                for position, _entry in ordered_entries:
+                    if len(chosen_positions) >= primary_count:
+                        break
+                    chosen_positions.add(position)
+            ordered_rows = [
+                entry["row"] for position, entry in ordered_entries if position in chosen_positions
+            ]
+        else:
+            # No usable primary count: preserve the legacy behavior of treating every
+            # positioned row as primary, without duplicating them into extras/editions.
+            chosen_positions = set(rows_by_position.keys())
+
+        primary_work_titles = {
+            _normalized_full_title(str((row.get("book") or {}).get("title") or ""))
+            for row in ordered_rows
+            if isinstance(row, dict)
+        }
+        primary_work_titles.discard("")
+        extra_candidates: list[dict[str, Any]] = []
+        for position, entry in ordered_entries:
+            if position in chosen_positions:
+                continue
+            extra_candidates.append(
+                {"row": entry["row"], "position": position, "sort_key": entry["sort_key"]}
+            )
+        if allow_split_parts:
+            extra_candidates.extend(unpositioned_rows)
+
+        extras_by_title: dict[str, dict[str, Any]] = {}
+        for candidate in extra_candidates:
+            row = candidate["row"]
+            book_data = row.get("book", {}) if isinstance(row, dict) else {}
+            title = str(book_data.get("title") or "")
+            full_title = _normalized_full_title(title)
+            is_primary_variant = bool(full_title) and any(
+                full_title == primary_title
+                or full_title.startswith((f"{primary_title}:", f"{primary_title} -"))
+                for primary_title in primary_work_titles
+            )
+            if is_primary_variant:
+                edition_candidates.append(candidate)
+                continue
+            if not allow_split_parts:
+                position = candidate["position"]
+                if position is not None:
+                    fraction = float(position) - int(float(position))
+                    if position >= 1 and abs(fraction - 0.5) > 1e-6:
+                        edition_candidates.append(candidate)
+                        continue
+            dedupe_key = full_title or f"id:{book_data.get('id')}"
+            existing_extra = extras_by_title.get(dedupe_key)
+            if existing_extra is None or candidate["sort_key"] > existing_extra["sort_key"]:
+                extras_by_title[dedupe_key] = candidate
+
+        extra_rows = sorted(
+            extras_by_title.values(),
+            key=lambda candidate: (
+                candidate["position"] is None,
+                candidate["position"] if candidate["position"] is not None else 0.0,
+                str(((candidate["row"] or {}).get("book") or {}).get("title") or "").casefold(),
+            ),
+        )
+        extras = [candidate["row"] for candidate in extra_rows]
+
+        editions_by_title: dict[tuple[str, float | None], dict[str, Any]] = {}
+        for candidate in edition_candidates:
+            row = candidate["row"]
+            book_data = row.get("book", {}) if isinstance(row, dict) else {}
+            title = str(book_data.get("title") or "")
+            dedupe_key = (_normalize_search_text(title).casefold(), candidate["position"])
+            existing_edition = editions_by_title.get(dedupe_key)
+            if existing_edition is None or candidate["sort_key"] > existing_edition["sort_key"]:
+                editions_by_title[dedupe_key] = candidate
+        edition_rows = sorted(
+            editions_by_title.values(),
+            key=lambda candidate: (
+                candidate["position"] is None,
+                candidate["position"] if candidate["position"] is not None else 0.0,
+                str(((candidate["row"] or {}).get("book") or {}).get("title") or "").casefold(),
+            ),
+        )
+        editions = [candidate["row"] for candidate in edition_rows]
+
+        return {
+            "rows": ordered_rows,
+            "extras": extras,
+            "editions": editions,
+            "series_name": series_name,
+            "total": len(ordered_rows),
+        }
 
     def _fetch_series_books_by_id(
         self,
@@ -2373,28 +2553,43 @@ class HardcoverProvider(MetadataProvider):
         offset = (page - 1) * limit
         page_rows = ordered_rows[offset : offset + limit]
 
-        books: list[BookMetadata] = []
-        for row in page_rows:
-            book_data = row.get("book", {})
-            if not isinstance(book_data, dict) or not book_data:
-                continue
-            try:
-                parsed_book = self._parse_book(book_data)
-                if not parsed_book:
+        def parse_series_rows(rows: list[dict[str, Any]]) -> list[BookMetadata]:
+            parsed: list[BookMetadata] = []
+            for row in rows:
+                book_data = row.get("book", {})
+                if not isinstance(book_data, dict) or not book_data:
                     continue
-                parsed_book.series_id = str(series_id)
-                if series_name:
-                    parsed_book.series_name = series_name
-                parsed_book.series_position = row.get("position")
-                parsed_book.series_count = total_found
-                books.append(parsed_book)
-            except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
-                logger.debug(
-                    "Failed to parse Hardcover series book for series_id=%s: %s", series_id, exc
-                )
+                try:
+                    parsed_book = self._parse_book(book_data)
+                    if not parsed_book:
+                        continue
+                    parsed_book.series_id = str(series_id)
+                    if series_name:
+                        parsed_book.series_name = series_name
+                    parsed_book.series_position = row.get("position")
+                    parsed_book.series_count = total_found
+                    parsed.append(parsed_book)
+                except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+                    logger.debug(
+                        "Failed to parse Hardcover series book for series_id=%s: %s",
+                        series_id,
+                        exc,
+                    )
+            return parsed
+
+        books = parse_series_rows(page_rows)
+        extras = parse_series_rows(cached.get("extras", [])) if page == 1 else []
+        editions = parse_series_rows(cached.get("editions", [])) if page == 1 else []
 
         has_more = offset + len(page_rows) < total_found
-        return SearchResult(books=books, page=page, total_found=total_found, has_more=has_more)
+        return SearchResult(
+            books=books,
+            extras=extras,
+            editions=editions,
+            page=page,
+            total_found=total_found,
+            has_more=has_more,
+        )
 
     @cacheable(
         ttl_key="METADATA_CACHE_SEARCH_TTL",

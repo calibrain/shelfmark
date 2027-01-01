@@ -451,7 +451,7 @@ const OnboardingModalSession = ({
           {/* Header */}
           <div className="flex items-center justify-between border-b border-(--border-muted) px-6 py-4">
             <div className="flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-500/20 text-sm font-medium text-sky-700 dark:text-sky-300">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-500/20 text-sm font-medium text-sky-700 dark:text-sky-400">
                 {clampedStepIndex + 1}
               </div>
               <div>

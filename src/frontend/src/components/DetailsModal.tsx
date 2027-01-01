@@ -1374,7 +1374,7 @@ export const DetailsModal = ({
       return 'bg-gray-500';
     }
     return isMetadata
-      ? 'release-primary-control bg-emerald-700'
+      ? 'release-primary-control bg-emerald-600'
       : 'release-sky-primary-control bg-sky-700';
   })();
   const bookProvider = book.provider;
@@ -2157,7 +2157,7 @@ export const DetailsModal = ({
                                     });
                                   }}
                                   aria-expanded={showAllSimilar}
-                                  className="release-link-control hover-surface flex min-h-11 w-full items-center justify-center rounded-b-xl px-2 text-xs font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:text-emerald-400"
+                                  className="release-link-control hover-surface flex min-h-11 w-full items-center justify-center rounded-b-xl px-2 text-xs font-medium text-emerald-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:min-h-9 dark:text-emerald-400"
                                 >
                                   {showAllSimilar
                                     ? 'Show less'

@@ -305,6 +305,8 @@ export const searchBooks = async (
 // Metadata search response type (internal)
 interface MetadataSearchResponse {
   books: MetadataBookData[];
+  extras?: MetadataBookData[];
+  editions?: MetadataBookData[];
   provider: string;
   query: string;
   page?: number;
@@ -317,6 +319,8 @@ interface MetadataSearchResponse {
 // Metadata search result with pagination info
 interface MetadataSearchResult {
   books: Book[];
+  extras?: Book[];
+  editions?: Book[];
   page: number;
   totalFound: number;
   hasMore: boolean;
@@ -387,6 +391,8 @@ export const searchMetadata = async (
 
   return {
     books: response.books.map(transformMetadataToBook),
+    extras: (response.extras ?? []).map(transformMetadataToBook),
+    editions: (response.editions ?? []).map(transformMetadataToBook),
     page: response.page || page,
     totalFound: response.total_found || 0,
     hasMore: response.has_more || false,

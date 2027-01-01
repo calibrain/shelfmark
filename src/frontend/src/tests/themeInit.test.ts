@@ -130,6 +130,15 @@ describe('theme-init pre-paint script', () => {
     expect(result.styleText).toContain('color:#eceffb');
   });
 
+  it('applies Dracula as a dark slate theme even when the system is light', () => {
+    const result = runThemeInit({ theme: 'dracula', prefersDark: false });
+    expect(result.attributes).toEqual({ 'data-theme': 'dracula' });
+    expect(result.colorScheme).toBe('dark');
+    expect(result.metaThemeColor).toBe('#282a36');
+    expect(result.styleText).toContain('background:#282a36');
+    expect(result.styleText).toContain('color:#f8f8f2');
+  });
+
   it('falls back to safe defaults for unknown stored values', () => {
     const result = runThemeInit({ theme: 'neon', prefersDark: true });
     expect(result.attributes).toEqual({ 'data-theme': 'dark' });

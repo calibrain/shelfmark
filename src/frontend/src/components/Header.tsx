@@ -717,37 +717,38 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                                 type="button"
                                 role="option"
                                 aria-selected={isSelected}
-                                className="hover-surface flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2"
+                                className={`flex min-h-10 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
+                                  isSelected
+                                    ? 'dropdown-option-selected dropdown-option-selected-sky'
+                                    : 'hover-surface'
+                                }`}
                                 onClick={() => {
                                   handleActingAsChange(option.value);
                                   setIsActingAsOpen(false);
                                 }}
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex flex-col">
-                                    <span>{option.label}</span>
-                                    {option.description && (
-                                      <span className="text-xs opacity-70">
-                                        {option.description}
-                                      </span>
-                                    )}
-                                  </div>
+                                  <span className="block truncate">{option.label}</span>
                                 </div>
                                 {isSelected && (
-                                  <svg
-                                    className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                    strokeWidth="2"
+                                  <span
+                                    className="dropdown-option-check ml-auto"
                                     aria-hidden="true"
                                   >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      d="m4.5 12.75 6 6 9-13.5"
-                                    />
-                                  </svg>
+                                    <svg
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      viewBox="0 0 24 24"
+                                      strokeWidth="3"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="m4.5 12.75 6 6 9-13.5"
+                                      />
+                                    </svg>
+                                  </span>
                                 )}
                               </button>
                             );

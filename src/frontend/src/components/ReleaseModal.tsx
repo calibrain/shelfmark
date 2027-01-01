@@ -285,7 +285,9 @@ const RadioIndicator = ({ selected }: { selected: boolean }) => (
   <div className="flex h-8 w-8 shrink-0 items-center justify-center">
     <div
       className={`flex h-5 w-5 items-center justify-center rounded-full border-2 transition-colors ${
-        selected ? 'border-emerald-500 bg-emerald-500' : 'border-zinc-300 dark:border-zinc-600'
+        selected
+          ? 'border-(--selection-bg) bg-(--selection-bg) text-(--selection-fg)'
+          : 'border-zinc-300 dark:border-zinc-600'
       }`}
     >
       {selected && (
@@ -317,8 +319,7 @@ const PhaseChip = ({
 }) => {
   let phaseChipClassName = 'bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500';
   if (release) {
-    phaseChipClassName =
-      'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300';
+    phaseChipClassName = 'bg-(--accent-soft) text-(--accent-text)';
   } else if (isActive) {
     phaseChipClassName = 'bg-zinc-100 text-(--text) dark:bg-zinc-800';
   }
@@ -458,7 +459,7 @@ const ReleaseRow = ({
     <div
       className={`hover-row animate-pop-up py-1.5 pr-3 pl-4 transition-colors duration-200 sm:py-2 sm:pr-4 sm:pl-5 ${
         selectionMode ? 'cursor-pointer' : ''
-      } ${isSelected ? 'bg-emerald-500/10 dark:bg-emerald-500/10' : ''}`}
+      } ${isSelected ? 'bg-(--accent-soft)' : ''}`}
       style={{
         animationDelay: `${index * 30}ms`,
         animationFillMode: 'both',
@@ -1037,6 +1038,8 @@ const ReleaseModalSession = ({
   // null means "Default" (best title match), undefined means "not set yet"
   const [sortBySource, setSortBySource] = useState<Record<string, SortState | null>>({});
   const [formatSortExpanded, setFormatSortExpanded] = useState(false);
+  const formatSortButtonRef = useRef<HTMLButtonElement>(null);
+  const formatSortScrollRafRef = useRef<number | null>(null);
 
   const activeBookId = book?.id;
   const [appliedCombinedSelection, setAppliedCombinedSelection] = useState<{
@@ -1930,7 +1933,7 @@ const ReleaseModalSession = ({
                   disabled={isRequestingBook}
                   aria-label={isRequestingBook ? 'Adding to requests' : 'Add to requests'}
                   title={isRequestingBook ? 'Adding to requests' : 'Add to requests'}
-                  className="release-primary-control relative inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:w-auto sm:px-3 sm:text-sm"
+                  className="release-primary-control relative inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:w-auto sm:px-3 sm:text-sm"
                 >
                   <svg
                     className="h-4 w-4 shrink-0"
@@ -2002,7 +2005,7 @@ const ReleaseModalSession = ({
                       {/* Sliding underline */}
                       <div
                         ref={indicatorRef}
-                        className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-emerald-600"
+                        className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-(--selection-bg)"
                         style={{
                           transform: `translate3d(${tabIndicatorStyle.left}px, 0, 0)`,
                           width: tabIndicatorStyle.width,
@@ -2081,7 +2084,7 @@ const ReleaseModalSession = ({
                         onClick={() => setMultiBook((prev) => !prev)}
                         className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                           multiBook
-                            ? 'border-transparent bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
                             : 'border-(--border-muted) text-(--text)'
                         }`}
                         data-active={multiBook}
@@ -2114,7 +2117,7 @@ const ReleaseModalSession = ({
                         onClick={() => setChooseFormats((prev) => !prev)}
                         className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                           chooseFormats
-                            ? 'border-transparent bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
                             : 'border-(--border-muted) text-(--text)'
                         }`}
                         data-active={chooseFormats}
@@ -2146,7 +2149,7 @@ const ReleaseModalSession = ({
                       onClick={toggleManualQuery}
                       className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                         showManualQuery
-                          ? 'border-transparent bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
                           : 'border-(--border-muted) text-(--text)'
                       }`}
                       data-active={showManualQuery}
@@ -2188,10 +2191,10 @@ const ReleaseModalSession = ({
                               aria-haspopup="menu"
                               aria-expanded={isOpen}
                               data-active={active}
-                              className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
+                              className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 flex-1 basis-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                                 active
-                                  ? 'border-(--border-muted) text-emerald-700 dark:text-emerald-300'
-                                  : 'text-(--text)'
+                                  ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
+                                  : 'border-(--border-muted) text-(--text)'
                               } ${isOpen ? 'bg-(--hover-surface)' : ''}`}
                             >
                               <svg
@@ -2212,7 +2215,7 @@ const ReleaseModalSession = ({
                               {active && (
                                 <span
                                   aria-hidden="true"
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-(--accent-text)"
                                 />
                               )}
                             </button>
@@ -2226,12 +2229,12 @@ const ReleaseModalSession = ({
                               role="menuitemcheckbox"
                               aria-checked={multiBook}
                               onClick={() => setMultiBook((prev) => !prev)}
-                              className="hover-surface flex min-h-10 w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-none md:min-h-0"
+                              className="hover-surface flex min-h-10 w-full items-start gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-none md:min-h-0"
                             >
                               <span
                                 className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                   multiBook
-                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    ? 'border-(--selection-bg) bg-(--selection-bg) text-(--selection-fg)'
                                     : 'border-(--border-muted)'
                                 }`}
                                 aria-hidden="true"
@@ -2264,12 +2267,12 @@ const ReleaseModalSession = ({
                               role="menuitemcheckbox"
                               aria-checked={chooseFormats}
                               onClick={() => setChooseFormats((prev) => !prev)}
-                              className="hover-surface flex min-h-10 w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-none md:min-h-0"
+                              className="hover-surface flex min-h-10 w-full items-start gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-none md:min-h-0"
                             >
                               <span
                                 className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                   chooseFormats
-                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    ? 'border-(--selection-bg) bg-(--selection-bg) text-(--selection-fg)'
                                     : 'border-(--border-muted)'
                                 }`}
                                 aria-hidden="true"
@@ -2308,15 +2311,20 @@ const ReleaseModalSession = ({
                       widthClassName="min-w-0 flex-1 basis-0 sm:w-auto sm:flex-none"
                       panelClassName="w-56"
                       detachedPanel
+                      positionStrategy="fixed"
+                      maxMenuHeight={640}
+                      onOpenChange={(open) => {
+                        if (!open) setFormatSortExpanded(false);
+                      }}
                       renderTrigger={({ isOpen, toggle }) => (
                         <button
                           type="button"
                           onClick={toggle}
                           disabled={sourceControlsLocked || !sortAvailable}
-                          className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-1 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
+                          className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                             currentSort
-                              ? 'border-(--border-muted) text-emerald-700 dark:text-emerald-300'
-                              : 'text-(--text)'
+                              ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
+                              : 'border-(--border-muted) text-(--text)'
                           } ${isOpen ? 'bg-(--hover-surface)' : ''}`}
                           data-active={Boolean(currentSort)}
                           aria-label="Sort releases"
@@ -2342,7 +2350,7 @@ const ReleaseModalSession = ({
                       )}
                     >
                       {({ close }) => (
-                        <div className="px-1.5 py-2">
+                        <div className="p-1.5">
                           {/* Default option - book-title best match */}
                           <button
                             type="button"
@@ -2351,27 +2359,29 @@ const ReleaseModalSession = ({
                               setFormatSortExpanded(false);
                               close();
                             }}
-                            className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
+                            className={`flex min-h-10 w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
                               !currentSort
-                                ? 'font-medium text-(--text)'
-                                : 'text-zinc-700 dark:text-zinc-300'
+                                ? 'dropdown-option-selected'
+                                : 'hover-surface text-(--text)'
                             }`}
                           >
                             <span>Best Match (Default)</span>
                             {!currentSort && (
-                              <svg
-                                className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                                strokeWidth={2}
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  d="m4.5 12.75 6 6 9-13.5"
-                                />
-                              </svg>
+                              <span className="dropdown-option-check" aria-hidden="true">
+                                <svg
+                                  className="h-3 w-3"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  viewBox="0 0 24 24"
+                                  strokeWidth={3}
+                                >
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    d="m4.5 12.75 6 6 9-13.5"
+                                  />
+                                </svg>
+                              </span>
                             )}
                           </button>
                           {allSortOptions.map((opt) => {
@@ -2387,16 +2397,16 @@ const ReleaseModalSession = ({
                                   // Don't close - allow toggling direction
                                   if (!isSelected) close();
                                 }}
-                                className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
+                                className={`flex min-h-10 w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
                                   isSelected
-                                    ? 'font-medium text-(--text)'
-                                    : 'text-zinc-700 dark:text-zinc-300'
+                                    ? 'dropdown-option-selected'
+                                    : 'hover-surface text-(--text)'
                                 }`}
                               >
                                 <span>{opt.label}</span>
                                 {isSelected && direction && (
                                   <svg
-                                    className="ml-auto h-4 w-4 shrink-0 text-sky-500"
+                                    className="ml-auto h-4 w-4 shrink-0 text-current"
                                     fill="none"
                                     stroke="currentColor"
                                     viewBox="0 0 24 24"
@@ -2426,12 +2436,39 @@ const ReleaseModalSession = ({
                             <>
                               {allSortOptions.length > 0 && <div className="h-1" />}
                               <button
+                                ref={formatSortButtonRef}
                                 type="button"
-                                onClick={() => setFormatSortExpanded((prev) => !prev)}
-                                className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 ${
+                                onClick={() => {
+                                  const willExpand = !formatSortExpanded;
+                                  setFormatSortExpanded(willExpand);
+                                  if (willExpand) {
+                                    if (formatSortScrollRafRef.current !== null) {
+                                      cancelAnimationFrame(formatSortScrollRafRef.current);
+                                    }
+                                    const startedAt = performance.now();
+                                    const followExpansion = () => {
+                                      const scrollContainer = document.querySelector<HTMLElement>(
+                                        '[data-focus-scope="floating"] .overflow-auto',
+                                      );
+                                      if (scrollContainer) {
+                                        scrollContainer.scrollTop = scrollContainer.scrollHeight;
+                                      }
+                                      if (performance.now() - startedAt < 280) {
+                                        formatSortScrollRafRef.current =
+                                          requestAnimationFrame(followExpansion);
+                                      } else {
+                                        formatSortScrollRafRef.current = null;
+                                      }
+                                    };
+                                    formatSortScrollRafRef.current =
+                                      requestAnimationFrame(followExpansion);
+                                  }
+                                }}
+                                aria-expanded={formatSortExpanded}
+                                className={`press-hover-action flex min-h-10 w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium transition-none md:min-h-0 ${
                                   currentSort?.key === FORMAT_SORT_KEY
-                                    ? 'font-medium text-(--text)'
-                                    : 'text-zinc-700 dark:text-zinc-300'
+                                    ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
+                                    : 'border-(--border-muted) bg-(--bg-soft) text-(--text)'
                                 }`}
                               >
                                 <span>
@@ -2441,66 +2478,75 @@ const ReleaseModalSession = ({
                                     : ''}
                                 </span>
                                 <svg
-                                  className={`h-4 w-4 transition-transform ${formatSortExpanded ? 'rotate-90' : ''}`}
+                                  className={`h-4 w-4 shrink-0 transition-transform ${formatSortExpanded ? 'rotate-180' : ''}`}
                                   fill="none"
                                   stroke="currentColor"
                                   viewBox="0 0 24 24"
-                                  strokeWidth={2}
+                                  strokeWidth={1.5}
+                                  aria-hidden="true"
                                 >
                                   <path
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
-                                    d="M8.25 4.5l7.5 7.5-7.5 7.5"
+                                    d="m19.5 8.25-7.5 7.5-7.5-7.5"
                                   />
                                 </svg>
                               </button>
-                              {formatSortExpanded &&
-                                availableFormats.map((fmt) => {
-                                  const isSelected =
-                                    currentSort?.key === FORMAT_SORT_KEY &&
-                                    currentSort.value === fmt;
-                                  const direction = isSelected ? currentSort?.direction : null;
-                                  return (
-                                    <button
-                                      key={fmt}
-                                      type="button"
-                                      onClick={() => {
-                                        handleSortChange(FORMAT_SORT_KEY, 'asc', fmt);
-                                        if (!isSelected) close();
-                                      }}
-                                      className={`hover-surface flex min-h-10 w-full items-center justify-between rounded-lg py-1.5 pr-3 pl-6 text-left text-sm transition-none md:min-h-0 ${
-                                        isSelected
-                                          ? 'font-medium text-(--text)'
-                                          : 'text-zinc-700 dark:text-zinc-300'
-                                      }`}
-                                    >
-                                      <span>{fmt.toUpperCase()}</span>
-                                      {isSelected && direction && (
-                                        <svg
-                                          className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                                          fill="none"
-                                          stroke="currentColor"
-                                          viewBox="0 0 24 24"
-                                          strokeWidth={2}
+                              <div
+                                className={`sheet-advanced-panel ${formatSortExpanded ? 'is-open' : ''}`}
+                              >
+                                <div className="sheet-advanced-panel-inner">
+                                  <div className="mt-1 rounded-lg border border-(--border-muted) bg-(--panel-bg) p-1">
+                                    {availableFormats.map((fmt) => {
+                                      const isSelected =
+                                        currentSort?.key === FORMAT_SORT_KEY &&
+                                        currentSort.value === fmt;
+                                      const direction = isSelected ? currentSort?.direction : null;
+                                      return (
+                                        <button
+                                          key={fmt}
+                                          type="button"
+                                          onClick={() => {
+                                            handleSortChange(FORMAT_SORT_KEY, 'asc', fmt);
+                                            if (!isSelected) close();
+                                          }}
+                                          className={`flex min-h-10 w-full items-center justify-between rounded px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
+                                            isSelected
+                                              ? 'dropdown-option-selected'
+                                              : 'hover-surface text-(--text)'
+                                          }`}
                                         >
-                                          {direction === 'asc' ? (
-                                            <path
-                                              strokeLinecap="round"
-                                              strokeLinejoin="round"
-                                              d="M4.5 15.75l7.5-7.5 7.5 7.5"
-                                            />
-                                          ) : (
-                                            <path
-                                              strokeLinecap="round"
-                                              strokeLinejoin="round"
-                                              d="M19.5 8.25l-7.5 7.5-7.5-7.5"
-                                            />
+                                          <span>{fmt.toUpperCase()}</span>
+                                          {isSelected && direction && (
+                                            <svg
+                                              className="ml-auto h-4 w-4 shrink-0 text-current"
+                                              fill="none"
+                                              stroke="currentColor"
+                                              viewBox="0 0 24 24"
+                                              strokeWidth={2}
+                                              aria-hidden="true"
+                                            >
+                                              {direction === 'asc' ? (
+                                                <path
+                                                  strokeLinecap="round"
+                                                  strokeLinejoin="round"
+                                                  d="M4.5 15.75l7.5-7.5 7.5 7.5"
+                                                />
+                                              ) : (
+                                                <path
+                                                  strokeLinecap="round"
+                                                  strokeLinejoin="round"
+                                                  d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                                                />
+                                              )}
+                                            </svg>
                                           )}
-                                        </svg>
-                                      )}
-                                    </button>
-                                  );
-                                })}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
                             </>
                           )}
                         </div>
@@ -2511,7 +2557,7 @@ const ReleaseModalSession = ({
                     <Dropdown
                       align="right"
                       widthClassName="min-w-0 flex-1 basis-0 sm:w-auto sm:flex-none"
-                      panelClassName="w-56"
+                      panelClassName="w-56 max-w-[calc(100vw-1.5rem)]"
                       detachedPanel
                       positionStrategy="fixed"
                       noScrollLimit
@@ -2544,10 +2590,10 @@ const ReleaseModalSession = ({
                             type="button"
                             onClick={toggle}
                             disabled={sourceControlsLocked || !filterAvailable}
-                            className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-1 rounded-lg border border-(--border-muted) px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
+                            className={`release-toolbar-control relative inline-flex h-9 w-full min-w-0 basis-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-xs font-medium transition-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5 sm:text-sm ${
                               hasActiveFilter
-                                ? 'border-(--border-muted) text-emerald-700 dark:text-emerald-300'
-                                : 'text-(--text)'
+                                ? 'border-(--accent-soft-border) bg-(--accent-soft) text-(--accent-text)'
+                                : 'border-(--border-muted) text-(--text)'
                             } ${isOpen ? 'bg-(--hover-surface)' : ''}`}
                             data-active={hasActiveFilter}
                             aria-label="Filter releases"
@@ -2599,7 +2645,8 @@ const ReleaseModalSession = ({
                                   }
                                   placeholder="All Formats"
                                   inline
-                                  maxMenuHeight={168}
+                                  panelRadius="0.5rem"
+                                  maxMenuHeight={200}
                                 />
                               )}
                             {columnConfig.supported_filters?.includes('language') && (
@@ -2610,7 +2657,8 @@ const ReleaseModalSession = ({
                                 onChange={setLanguageFilter}
                                 defaultLanguageCodes={defaultLanguages}
                                 inline
-                                maxMenuHeight={168}
+                                panelRadius="0.5rem"
+                                maxMenuHeight={200}
                               />
                             )}
                             {columnConfig.supported_filters?.includes('indexer') &&
@@ -2634,7 +2682,8 @@ const ReleaseModalSession = ({
                                   }}
                                   placeholder="All Indexers"
                                   inline
-                                  maxMenuHeight={168}
+                                  panelRadius="0.5rem"
+                                  maxMenuHeight={200}
                                 />
                               )}
                             {/* Apply button - re-fetch when the source supports server-side filters */}
@@ -2649,7 +2698,7 @@ const ReleaseModalSession = ({
                                   event.stopPropagation();
                                 }}
                                 onClick={handleFilterSearch}
-                                className="release-primary-control inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60"
+                                className="release-primary-control inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
                               >
                                 Search
                               </button>
@@ -2686,15 +2735,15 @@ const ReleaseModalSession = ({
                       }}
                       placeholder="Type a custom search query (overrides all sources)"
                       aria-label="Custom search query"
-                      className="w-full rounded-xl border border-(--border-muted) bg-(--panel-bg) px-3 py-2 text-base text-(--text) md:text-sm"
+                      className="h-11 w-full rounded-lg border border-(--border-muted) bg-(--panel-bg) px-3 text-base text-(--text) md:h-[38px] md:text-sm"
                     />
                     <button
                       type="submit"
                       disabled={currentTabLoading || !manualQuery.trim()}
-                      className={`release-primary-control min-h-11 rounded-lg px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      className={`release-primary-control inline-flex h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 md:h-[38px] ${
                         currentTabLoading || !manualQuery.trim()
                           ? 'cursor-not-allowed bg-emerald-600/60'
-                          : 'bg-emerald-700'
+                          : 'bg-emerald-600'
                       }`}
                     >
                       {currentTabLoading ? 'Searching…' : 'Search'}
@@ -2774,7 +2823,7 @@ const ReleaseModalSession = ({
                         type="button"
                         onClick={searchActiveTab}
                         disabled={sourceControlsLocked}
-                        className="release-primary-control mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="release-primary-control mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
                       >
                         Search {tabLabel}
                       </button>
@@ -2803,7 +2852,7 @@ const ReleaseModalSession = ({
                             onClick={() => {
                               void expandSearch();
                             }}
-                            className="release-link-control inline-flex min-h-11 items-center justify-center rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-zinc-400"
+                            className="release-link-control inline-flex min-h-11 items-center justify-center rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 dark:text-zinc-400"
                           >
                             {columnConfig.action_button?.label ?? 'Expand search'}
                           </button>
@@ -2866,7 +2915,7 @@ const ReleaseModalSession = ({
                             onClick={() => {
                               void expandSearch();
                             }}
-                            className="release-link-control inline-flex min-h-11 items-center justify-center rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-zinc-400"
+                            className="release-link-control inline-flex min-h-11 items-center justify-center rounded-full px-3 py-1.5 text-sm text-zinc-500 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 dark:text-zinc-400"
                           >
                             {columnConfig.action_button?.label ?? 'Expand search'}
                           </button>
@@ -2943,7 +2992,7 @@ const ReleaseModalSession = ({
                           onCombinedNext(null);
                         }
                       }}
-                      className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-1.5 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+                      className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
                     >
                       {selectedRelease
                         ? `Select ${nextCombinedPhaseLabel} →`
@@ -2962,7 +3011,7 @@ const ReleaseModalSession = ({
                         }
                       }}
                       disabled={!canCompleteCombinedAction}
-                      className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-1.5 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+                      className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
                     >
                       {getCombinedDownloadLabel(
                         combinedFooterEbookMode,

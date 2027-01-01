@@ -20,6 +20,10 @@ interface LanguageMultiSelectProps {
   maxMenuHeight?: number;
   buttonClassName?: string;
   optionClassName?: string;
+  panelClassName?: string;
+  panelRadius?: string;
+  triggerRadius?: string;
+  selectionTone?: 'default' | 'sky';
 }
 
 export const LanguageMultiSelect = ({
@@ -35,6 +39,10 @@ export const LanguageMultiSelect = ({
   maxMenuHeight,
   buttonClassName,
   optionClassName,
+  panelClassName,
+  panelRadius,
+  triggerRadius,
+  selectionTone,
 }: LanguageMultiSelectProps) => {
   const defaultCodeSet = new Set(defaultLanguageCodes);
 
@@ -138,6 +146,10 @@ export const LanguageMultiSelect = ({
       inline={inline}
       detachedPanel={detachedPanel}
       maxMenuHeight={maxMenuHeight}
+      selectionTone={selectionTone}
+      panelClassName={panelClassName}
+      panelRadius={panelRadius}
+      triggerRadius={triggerRadius}
       buttonClassName={buttonClassName}
       optionClassName={optionClassName}
     />

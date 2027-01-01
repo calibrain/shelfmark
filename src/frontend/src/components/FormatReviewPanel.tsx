@@ -104,7 +104,7 @@ export const FormatReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(ignoredForFormats(groups, selected))}
           disabled={!canConfirm}
-          className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
+          className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
         >
           {isSubmitting
             ? 'Queuing…'

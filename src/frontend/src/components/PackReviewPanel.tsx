@@ -23,7 +23,7 @@ interface PackReviewPanelProps {
 }
 
 const inputClassName =
-  'w-full rounded-xl border border-(--border-muted) bg-(--bg) px-2 py-1 text-base text-(--text) md:text-sm focus:border-emerald-500 focus:outline-none';
+  'w-full rounded-lg border border-(--border-muted) bg-(--bg) px-2 py-1 text-base text-(--text) md:text-sm focus:border-emerald-500 focus:outline-none';
 
 const AutoGrowTitleTextarea = ({
   value,
@@ -329,7 +329,7 @@ export const PackReviewPanel = ({
           type="button"
           onClick={() => void onConfirm(singleBook ? null : payloadBooks, [...userIgnored])}
           disabled={!canConfirm}
-          className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
+          className="release-primary-control inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
         >
           {isSubmitting ? 'Queuing…' : confirmLabel}
         </button>

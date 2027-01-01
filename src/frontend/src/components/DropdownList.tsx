@@ -24,6 +24,9 @@ interface DropdownListProps {
   buttonClassName?: string;
   optionClassName?: string;
   panelClassName?: string;
+  panelRadius?: string;
+  triggerRadius?: string;
+  selectionTone?: 'default' | 'sky';
   summaryFormatter?: (selected: DropdownListOption[], placeholder: string) => ReactNode;
   keepOpenOnSelect?: boolean;
   triggerChrome?: 'default' | 'minimal';
@@ -49,6 +52,9 @@ export const DropdownList = ({
   buttonClassName,
   optionClassName = '',
   panelClassName,
+  panelRadius,
+  triggerRadius,
+  selectionTone = 'default',
   summaryFormatter,
   keepOpenOnSelect,
   triggerChrome = 'default',
@@ -124,6 +130,8 @@ export const DropdownList = ({
       widthClassName={widthClassName}
       buttonClassName={buttonClassName}
       panelClassName={panelClassName}
+      panelRadius={panelRadius}
+      triggerRadius={triggerRadius}
       triggerChrome={triggerChrome}
       positionStrategy={positionStrategy}
       inline={inline}
@@ -140,6 +148,17 @@ export const DropdownList = ({
             {options.map((option) => {
               const showGroupHeader = option.group != null && option.group !== lastGroup;
               if (option.group != null) lastGroup = option.group;
+              const optionSelected = selectedValues.includes(option.value);
+              const selectedRowClass =
+                selectionTone === 'sky'
+                  ? 'dropdown-option-selected dropdown-option-selected-sky'
+                  : 'dropdown-option-selected';
+              const optionStateClass =
+                optionSelected && !multiple ? selectedRowClass : 'hover-surface';
+              const checkboxSelectedClass =
+                selectionTone === 'sky'
+                  ? 'border-(--sky-selection-bg) bg-(--sky-selection-bg) text-(--sky-selection-fg)'
+                  : 'border-(--selection-bg) bg-(--selection-bg) text-(--selection-fg)';
               return (
                 <div key={option.value}>
                   {showGroupHeader && (
@@ -149,9 +168,7 @@ export const DropdownList = ({
                   )}
                   <button
                     type="button"
-                    className={`hover-surface flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
-                      option.disabled ? 'cursor-not-allowed opacity-50' : ''
-                    } ${optionClassName}`}
+                    className={`flex min-h-10 w-full items-center gap-2 ${panelRadius === '0.5rem' ? 'rounded' : 'rounded-lg'} px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${optionStateClass} ${option.disabled ? 'cursor-not-allowed opacity-50' : ''} ${optionClassName}`}
                     onClick={() => handleOptionClick(option, close)}
                     disabled={option.disabled}
                     role="option"
@@ -162,7 +179,7 @@ export const DropdownList = ({
                         aria-hidden="true"
                         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${
                           selectedValues.includes(option.value)
-                            ? 'border-sky-700 bg-sky-700 text-white'
+                            ? checkboxSelectedClass
                             : 'border-(--border-muted)'
                         }`}
                       >
@@ -193,20 +210,21 @@ export const DropdownList = ({
                       </div>
                     </div>
                     {!multiple && selectedValues.includes(option.value) && (
-                      <svg
-                        className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        strokeWidth="2"
-                        aria-hidden="true"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="m4.5 12.75 6 6 9-13.5"
-                        />
-                      </svg>
+                      <span className="dropdown-option-check ml-auto" aria-hidden="true">
+                        <svg
+                          className="h-3 w-3"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          strokeWidth="3"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="m4.5 12.75 6 6 9-13.5"
+                          />
+                        </svg>
+                      </span>
                     )}
                   </button>
                 </div>

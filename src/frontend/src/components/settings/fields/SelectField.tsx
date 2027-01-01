@@ -42,6 +42,7 @@ export const SelectField = ({
 
   // Use field's default value as fallback when value is empty
   const effectiveValue = value || field.default || '';
+  const isThemeField = field.key === '_THEME';
 
   // Convert options to DropdownList format
   const dropdownOptions = filteredOptions.map((opt) => ({
@@ -74,6 +75,8 @@ export const SelectField = ({
       placeholder="Select..."
       widthClassName="w-full"
       detachedPanel
+      selectionTone="sky"
+      maxMenuHeight={isThemeField ? 400 : undefined}
     />
   );
 };

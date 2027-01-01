@@ -342,7 +342,7 @@ function RequestConfirmationModalSession({
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="release-secondary-control min-h-11 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-10"
+            className="release-secondary-control min-h-11 rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium text-(--text) transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
           >
             Cancel
           </button>
@@ -352,7 +352,7 @@ function RequestConfirmationModalSession({
               void submit();
             }}
             disabled={confirmDisabled}
-            className="release-sky-primary-control inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-10"
+            className="release-sky-primary-control inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-700 px-5 py-2 text-sm font-medium text-white transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9"
           >
             {isSubmitting ? (
               <>

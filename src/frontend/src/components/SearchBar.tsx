@@ -552,7 +552,8 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       field: textSearchField,
       value,
       valueLabel,
-      preserveQueryOnSelection: textSearchField?.key === 'series',
+      preserveQueryOnSelection:
+        textSearchField?.key === 'series' || textSearchField?.key === 'author',
     });
     const dynamicOptions =
       dynamicEndpoint && dynamicOptionsState?.endpoint === dynamicEndpoint
@@ -561,20 +562,24 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
     const isDynamicLoading =
       dynamicEndpoint !== null && dynamicOptionsState?.endpoint !== dynamicEndpoint;
     const isSeriesField = activeQueryField?.key === 'series';
+    const isAuthorField = activeQueryField?.key === 'author';
+    const isAutocompleteMatchField = isSeriesField || isAuthorField;
     const hasSelectedSuggestion = Boolean(valueLabel);
     const preservedSeriesQuery =
-      isSeriesField && hasSelectedSuggestion && typedQuery.trim() !== '' ? typedQuery : '';
+      isAutocompleteMatchField && hasSelectedSuggestion && typedQuery.trim() !== ''
+        ? typedQuery
+        : '';
     let textInputValue = autocompleteTextInputValue;
     if (preservedSeriesQuery) {
-      // Keep the user's original search (e.g. `red rising`) visible after a series pick so
-      // they can switch series without retyping.
+      // Keep the user's original search (e.g. `red rising`) visible after a series or
+      // author pick so they can switch matches without retyping.
       textInputValue = preservedSeriesQuery;
     } else if (!autocompleteEndpoint) {
       textInputValue = typeof value === 'string' ? value : String(value ?? '');
     }
     const normalizedAutocompleteQuery =
       preservedSeriesQuery.trim() ||
-      (isSeriesField && hasSelectedSuggestion && autocompleteQueryValue.trim()
+      (isAutocompleteMatchField && hasSelectedSuggestion && autocompleteQueryValue.trim()
         ? autocompleteQueryValue.trim()
         : textInputValue.trim());
     const autocompleteRequestKey =
@@ -663,7 +668,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
           e.preventDefault();
           return;
         }
-        if (canShowSeriesMatches && !hasSelectedSuggestion) {
+        if (canShowMatches && !hasSelectedSuggestion) {
           e.preventDefault();
           setIsAutocompleteOpen(true);
           return;
@@ -741,22 +746,22 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
       };
       // oxlint-disable-next-line react/exhaustive-effect-dependencies
     }, [autocompleteDropdownOpen, autocompleteRequestState, isAutocompleteLoading]);
-    const canShowSeriesMatches = Boolean(
-      isSeriesField &&
+    const canShowMatches = Boolean(
+      isAutocompleteMatchField &&
       autocompleteEndpoint &&
       normalizedAutocompleteQuery.length >= autocompleteMinQueryLength,
     );
     const submitSearch = useLatestCallback(() => {
-      // A raw series name is ambiguous: open the collapsible matches panel instead of
-      // searching it by name. Selecting a suggestion (which carries its series id) or
-      // using "Search by name anyway" submits normally.
-      if (canShowSeriesMatches && !hasSelectedSuggestion) {
+      // A raw series/author name is ambiguous: open the collapsible matches panel instead
+      // of searching it by name. Selecting a suggestion (which carries its id) or using
+      // "Search by name anyway" submits normally.
+      if (canShowMatches && !hasSelectedSuggestion) {
         setIsAutocompleteOpen(true);
         return;
       }
       onSubmit();
     });
-    const submitSeriesByName = useLatestCallback(() => {
+    const submitMatchesByName = useLatestCallback(() => {
       setIsAutocompleteOpen(false);
       window.setTimeout(() => submitLatest(), 0);
     });
@@ -935,7 +940,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                 checked={Boolean(value)}
                 onChange={(e) => onChange(e.target.checked)}
                 aria-label={activeQueryField.label}
-                className="h-4 w-4 rounded-sm border-(--border-muted) text-emerald-500 focus:ring-emerald-500/50"
+                className="h-4 w-4 rounded-sm border-(--border-muted) text-(--selection-bg) focus:ring-(--accent-soft-border)"
               />
               <span className="truncate text-sm" style={{ color: 'var(--text)' }}>
                 {activeQueryField.label}
@@ -960,8 +965,12 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
 
     const activeOptionClasses =
       searchMode === 'direct'
-        ? 'border-sky-700/70 bg-sky-700 text-white'
-        : 'border-emerald-700/70 bg-emerald-700 text-white';
+        ? 'border-(--sky-selection-bg) bg-(--sky-selection-bg) text-(--sky-selection-fg)'
+        : 'border-(--selection-bg) bg-(--selection-bg) text-(--selection-fg)';
+    const selectedOptionClass =
+      searchMode === 'direct'
+        ? 'dropdown-option-selected dropdown-option-selected-sky'
+        : 'dropdown-option-selected';
     const optionClasses = (isActive: boolean) =>
       `flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-none ${
         isActive ? activeOptionClasses : 'hover-surface border-(--border-muted) text-(--text)'
@@ -1077,7 +1086,7 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
         type="button"
         onClick={() => setIsSearchSettingsExpanded((prev) => !prev)}
         aria-expanded={isSearchSettingsExpanded}
-        className="hover-surface flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-xl px-2 text-left text-sm font-medium"
+        className="hover-surface flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-left text-sm font-medium sm:min-h-9"
         style={{ color: 'var(--text)' }}
       >
         <AdvancedSettingsIcon />
@@ -1343,12 +1352,12 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
           <div className="min-w-0 flex-1">{renderActiveInput()}</div>
 
           <div className={controlsClasses}>
-            {isSeriesField && autocompleteEndpoint && (
+            {isAutocompleteMatchField && autocompleteEndpoint && (
               <button
                 ref={seriesToggleRef}
                 type="button"
                 onClick={() => {
-                  if (!canShowSeriesMatches) {
+                  if (!canShowMatches) {
                     return;
                   }
                   if (isAutocompleteOpen) {
@@ -1363,13 +1372,21 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                   }
                   setIsAutocompleteOpen(true);
                 }}
-                disabled={disabled || !canShowSeriesMatches}
+                disabled={disabled || !canShowMatches}
                 className="hover-action flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-none disabled:cursor-not-allowed disabled:opacity-40"
                 style={{ color: 'var(--text)' }}
-                aria-label={isAutocompleteOpen ? 'Hide series matches' : 'Show series matches'}
+                aria-label={
+                  isAutocompleteOpen
+                    ? `Hide ${isAuthorField ? 'author' : 'series'} matches`
+                    : `Show ${isAuthorField ? 'author' : 'series'} matches`
+                }
                 aria-haspopup="listbox"
                 aria-expanded={isAutocompleteOpen}
-                title={canShowSeriesMatches ? 'Toggle series matches' : 'Type to search series'}
+                title={
+                  canShowMatches
+                    ? `Toggle ${isAuthorField ? 'author' : 'series'} matches`
+                    : `Type to search ${isAuthorField ? 'authors' : 'series'}`
+                }
               >
                 <svg
                   className={`h-4 w-4 transition-transform duration-200 ${isAutocompleteOpen ? 'rotate-180' : ''}`}
@@ -1476,29 +1493,29 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                           setIsSelectOpen(false);
                           setTimeout(() => submitLatest(), 0);
                         }}
-                        className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-none md:min-h-0 md:py-2 ${
-                          isSelected ? '' : 'hover-surface'
+                        className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
+                          isSelected ? selectedOptionClass : 'hover-surface text-(--text)'
                         }`}
-                        style={{ color: 'var(--text)' }}
                       >
                         <span className={`flex-1 truncate ${isSelected ? 'font-medium' : ''}`}>
                           {option.label}
                         </span>
                         {isSelected && (
-                          <svg
-                            className="h-4 w-4 shrink-0 text-sky-500"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            strokeWidth="2.5"
-                            stroke="currentColor"
-                            aria-hidden="true"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="m4.5 12.75 6 6 9-13.5"
-                            />
-                          </svg>
+                          <span className="dropdown-option-check" aria-hidden="true">
+                            <svg
+                              className="h-3 w-3"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                              strokeWidth="3"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="m4.5 12.75 6 6 9-13.5"
+                              />
+                            </svg>
+                          </span>
                         )}
                       </button>
                     </div>
@@ -1520,9 +1537,9 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                 ref={autocompleteContentRef}
                 className="max-h-80 overflow-y-auto p-1 sm:max-h-[min(75dvh,40rem)]"
               >
-                {activeQueryField?.key === 'series' && (
+                {isAutocompleteMatchField && (
                   <div className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wider uppercase opacity-70 select-none">
-                    Matching series
+                    {isAuthorField ? 'Matching authors' : 'Matching series'}
                   </div>
                 )}
                 {isAutocompleteLoading && (
@@ -1540,7 +1557,9 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                 {!isAutocompleteLoading &&
                   autocompleteOptions.map((option) => {
                     const currentValue = typeof value === 'string' ? value : String(value ?? '');
-                    const isSelected = option.value === currentValue;
+                    const isSelected =
+                      option.value === currentValue ||
+                      (Boolean(valueLabel) && option.label === valueLabel);
 
                     return (
                       <button
@@ -1554,27 +1573,45 @@ export const SearchBar = forwardRef<SearchBarHandle, SearchBarProps>(
                           setIsAutocompleteOpen(false);
                           setTimeout(() => submitLatest(), 0);
                         }}
-                        className={`min-h-11 w-full rounded-lg px-3 py-2.5 text-left text-sm transition-none md:min-h-0 md:py-2 ${
-                          isSelected ? '' : 'hover-surface'
+                        className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
+                          isSelected ? selectedOptionClass : 'hover-surface text-(--text)'
                         }`}
-                        style={{ color: 'var(--text)' }}
                       >
-                        <div className="truncate font-medium">{option.label}</div>
-                        {option.description && (
-                          <div className="mt-0.5 truncate text-xs opacity-70">
-                            {option.description}
-                          </div>
+                        <span className="min-w-0 flex-1">
+                          <div className="truncate font-medium">{option.label}</div>
+                          {option.description && (
+                            <div className="mt-0.5 truncate text-xs opacity-70">
+                              {option.description}
+                            </div>
+                          )}
+                        </span>
+                        {isSelected && (
+                          <span className="dropdown-option-check" aria-hidden="true">
+                            <svg
+                              className="h-3 w-3"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                              strokeWidth="3"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="m4.5 12.75 6 6 9-13.5"
+                              />
+                            </svg>
+                          </span>
                         )}
                       </button>
                     );
                   })}
-                {isSeriesField &&
+                {isAutocompleteMatchField &&
                   !isAutocompleteLoading &&
                   !hasSelectedSuggestion &&
                   normalizedAutocompleteQuery.length >= autocompleteMinQueryLength && (
                     <button
                       type="button"
-                      onClick={submitSeriesByName}
+                      onClick={submitMatchesByName}
                       className="hover-surface mt-1 flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-xs opacity-80 transition-none"
                       style={{ color: 'var(--text)' }}
                     >

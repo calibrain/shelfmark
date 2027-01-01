@@ -2,12 +2,20 @@ import type { SelectFieldConfig } from '../types/settings';
 
 export const THEME_PREFERENCE_KEY = 'preferred-theme';
 
-export type ThemePreference = 'auto' | 'light' | 'sepia' | 'dark' | 'oled' | 'midnight';
-export type EffectiveTheme = 'light' | 'sepia' | 'dark' | 'oled' | 'midnight';
+export type ThemePreference = 'auto' | 'light' | 'sepia' | 'dark' | 'oled' | 'midnight' | 'dracula';
+export type EffectiveTheme = 'light' | 'sepia' | 'dark' | 'oled' | 'midnight' | 'dracula';
 
 export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'auto';
 
-export const THEME_PREFERENCES = ['auto', 'light', 'sepia', 'dark', 'oled', 'midnight'] as const;
+export const THEME_PREFERENCES = [
+  'auto',
+  'light',
+  'sepia',
+  'dark',
+  'oled',
+  'midnight',
+  'dracula',
+] as const;
 
 const THEME_BACKGROUNDS: Record<EffectiveTheme, string> = {
   light: '#f8f8f8',
@@ -15,6 +23,7 @@ const THEME_BACKGROUNDS: Record<EffectiveTheme, string> = {
   dark: '#121212',
   oled: '#000000',
   midnight: '#070b1e',
+  dracula: '#282a36',
 };
 
 export const THEME_FIELD: SelectFieldConfig = {
@@ -22,7 +31,7 @@ export const THEME_FIELD: SelectFieldConfig = {
   key: '_THEME',
   label: 'Theme',
   description:
-    'Choose your color scheme. Sepia is a warm paper-toned light theme; True Black uses a pure-black background for minimalism; Midnight is a layered ink-navy theme that shares the Shelfmark logo accent palette.',
+    'Choose your color scheme. Sepia is a warm paper-toned light theme; True Black uses a pure-black background for minimalism; Midnight is a layered ink-navy theme that shares the Shelfmark logo accent palette; Dracula is the classic dark theme with green and purple accents.',
   value: DEFAULT_THEME_PREFERENCE,
   options: [
     { value: 'light', label: 'Light' },
@@ -30,6 +39,7 @@ export const THEME_FIELD: SelectFieldConfig = {
     { value: 'dark', label: 'Dark' },
     { value: 'oled', label: 'True Black' },
     { value: 'midnight', label: 'Midnight' },
+    { value: 'dracula', label: 'Dracula' },
     { value: 'auto', label: 'Auto (System)' },
   ],
 };
@@ -56,9 +66,11 @@ export function getThemeBackground(theme: EffectiveTheme): string {
   return THEME_BACKGROUNDS[theme];
 }
 
-/** `color-scheme` only accepts light/dark; Dark, OLED and Midnight are dark color schemes. */
+/** `color-scheme` only accepts light/dark; Dark, OLED, Midnight and Dracula are dark color schemes. */
 export function getThemeColorScheme(theme: EffectiveTheme): 'light' | 'dark' {
-  return theme === 'dark' || theme === 'oled' || theme === 'midnight' ? 'dark' : 'light';
+  return theme === 'dark' || theme === 'oled' || theme === 'midnight' || theme === 'dracula'
+    ? 'dark'
+    : 'light';
 }
 
 function prefersDarkScheme(): boolean {

@@ -48,7 +48,7 @@
 @source '../index.html';
 @source './**/*.{ts,tsx}';
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="oled"], [data-theme="oled"] *, [data-theme="midnight"], [data-theme="midnight"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="oled"], [data-theme="oled"] *, [data-theme="midnight"], [data-theme="midnight"] *, [data-theme="dracula"], [data-theme="dracula"] *));
 
 /* Tailwind `hover:` utilities: real hover on pointer devices, plus the short-lived
    `.is-pressed` class that pressFeedback.ts adds on a stationary touch press — so
@@ -143,7 +143,7 @@
 
   :root {
     color-scheme: light;
-    accent-color: var(--color-emerald-500);
+    accent-color: var(--selection-bg);
 
     /* Light theme variables */
     --primary-color: oklch(44.3% 0.11 240.79);
@@ -197,6 +197,25 @@
     --color-sky-800: #144257;
     --color-sky-900: #0f3243;
     --color-sky-950: #081921;
+
+    /* Shared selection/active accent layer. Selection follows the brand emerald
+       (or each theme's accent ramp) so menu rows, checkboxes and active triggers
+       speak one language. Solid fill mirrors macOS menu selection. */
+    --selection-bg: var(--color-emerald-600);
+    --selection-bg-hover: var(--color-emerald-700);
+    --selection-fg: #ffffff;
+    --selection-check: var(--selection-fg);
+    --selection-soft: color-mix(in srgb, var(--selection-bg) 15%, transparent);
+    --selection-soft-hover: color-mix(in srgb, var(--selection-bg) 22%, transparent);
+    --accent-text: var(--color-emerald-700);
+    --accent-soft: color-mix(in srgb, var(--selection-bg) 15%, transparent);
+    --accent-soft-border: color-mix(in srgb, var(--selection-bg) 35%, transparent);
+    --direct-accent-text: var(--color-sky-800);
+    --sky-selection-bg: var(--color-sky-700);
+    --sky-selection-bg-hover: var(--color-sky-800);
+    --sky-selection-fg: #ffffff;
+    --direct-accent-soft: color-mix(in srgb, var(--color-sky-500) 15%, transparent);
+    --direct-accent-soft-border: color-mix(in srgb, var(--color-sky-500) 35%, transparent);
   }
 
   [data-theme='dark'] {
@@ -227,7 +246,7 @@
     --text-color: #f2f2f2;
     --heading-color: #ffffff;
     --card-background: #0a0a0a;
-    --pinned-panel-bg: #000000;
+    --pinned-panel-bg: var(--bg-soft);
     --border-color: #262626;
     --input-background: #0f0f0f;
     --skeleton-base: #1a1a1a;
@@ -242,14 +261,15 @@
 
   /* Midnight theme: professional dark ink-navy with layered slate surfaces. Inspired by
      Linear/Raycast dark systems: nearly-neutral canvas, calm surface steps, translucent
-     hairline borders and restrained contrast. Accent ramps inherit the Shelfmark logo
-     palette from :root. */
+     hairline borders and restrained contrast. Universal accents use a luminous cool
+     teal ramp and Direct/Settings accents a soft periwinkle ramp so the two families
+     stay distinct against the navy canvas. */
   [data-theme='midnight'] {
     color-scheme: dark;
 
     --background-color: #070b1e;
     --panel-bg: var(--bg);
-    --pinned-panel-bg: var(--bg);
+    --pinned-panel-bg: var(--bg-soft);
     --text-color: #eceffb;
     --heading-color: #ffffff;
     --card-background: #121832;
@@ -263,9 +283,87 @@
     --hover-row: rgba(255, 255, 255, 0.065);
     --scrollbar-thumb: rgba(255, 255, 255, 0.16);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+
+    /* Midnight teal ramp for emerald (Universal actions/selection). */
+    --color-emerald-50: #e8fffb;
+    --color-emerald-100: #ccfbf3;
+    --color-emerald-200: #9cf2e7;
+    --color-emerald-300: #6ee7d8;
+    --color-emerald-400: #32d6c8;
+    --color-emerald-500: #16b3a6;
+    --color-emerald-600: #0b7a71;
+    --color-emerald-700: #09645d;
+    --color-emerald-800: #0a514b;
+    --color-emerald-900: #0a403c;
+    --color-emerald-950: #052422;
+
+    /* Midnight periwinkle ramp for sky (Direct mode, links, settings). */
+    --color-sky-50: #eef2ff;
+    --color-sky-100: #dbe3ff;
+    --color-sky-200: #bcc9ff;
+    --color-sky-300: #9aabff;
+    --color-sky-400: #7d8ff5;
+    --color-sky-500: #6474e8;
+    --color-sky-600: #505dc9;
+    --color-sky-700: #414ba8;
+    --color-sky-800: #343c86;
+    --color-sky-900: #2a3169;
+    --color-sky-950: #171b3b;
   }
 
-  /* Sepia theme: warm aged-paper palette — clearly darker than the white Light theme. */
+  /* Dracula theme: the classic dark palette — slate canvas, violet borders, green
+     Universal accents and purple Direct accents. Keeps the two accent families
+     distinct so Shelfmark's mode colours remain legible. */
+  [data-theme='dracula'] {
+    color-scheme: dark;
+
+    --background-color: #282a36;
+    --panel-bg: var(--bg);
+    --pinned-panel-bg: var(--bg-soft);
+    --text-color: #f8f8f2;
+    --heading-color: #ffffff;
+    --card-background: #343746;
+    --border-color: #44475a;
+    --input-background: #21222c;
+    --skeleton-base: #44475a;
+    --skeleton-highlight: #6272a4;
+    --loading-overlay: rgba(40, 42, 54, 0.86);
+    --hover-surface: rgba(248, 248, 242, 0.055);
+    --hover-action: rgba(248, 248, 242, 0.1);
+    --hover-row: rgba(248, 248, 242, 0.07);
+    --scrollbar-thumb: rgba(248, 248, 242, 0.2);
+    --scrollbar-thumb-hover: rgba(248, 248, 242, 0.34);
+
+    /* Dracula green ramp for emerald (Universal actions/selection). */
+    --color-emerald-50: #effff4;
+    --color-emerald-100: #d4ffe1;
+    --color-emerald-200: #a8ffc2;
+    --color-emerald-300: #74fa9f;
+    --color-emerald-400: #50fa7b;
+    --color-emerald-500: #2fd862;
+    --color-emerald-600: #1c8a43;
+    --color-emerald-700: #166e37;
+    --color-emerald-800: #13592f;
+    --color-emerald-900: #0c3e21;
+    --color-emerald-950: #052412;
+
+    /* Dracula purple ramp for sky (Direct mode, links, settings). */
+    --color-sky-50: #f8f3ff;
+    --color-sky-100: #eee2ff;
+    --color-sky-200: #dfc6ff;
+    --color-sky-300: #cfa6ff;
+    --color-sky-400: #bd93f9;
+    --color-sky-500: #a678ea;
+    --color-sky-600: #8657d2;
+    --color-sky-700: #6e45b3;
+    --color-sky-800: #5a3894;
+    --color-sky-900: #432a6e;
+    --color-sky-950: #24163d;
+  }
+
+  /* Sepia theme: warm aged-paper palette — clearly darker than the white Light theme.
+     Accent ramps are tuned for paper: a copper/amber Universal ramp and a muted
+     slate-blue Direct/Settings ramp. */
   [data-theme='sepia'] {
     color-scheme: light;
 
@@ -283,6 +381,71 @@
     --hover-row: rgba(65, 50, 30, 0.11);
     --scrollbar-thumb: rgba(65, 50, 30, 0.25);
     --scrollbar-thumb-hover: rgba(65, 50, 30, 0.4);
+
+    /* Sepia muted bronze/copper ramp for emerald (Universal actions/selection). */
+    --color-emerald-50: #fbf5f0;
+    --color-emerald-100: #f5e7dd;
+    --color-emerald-200: #ead0bf;
+    --color-emerald-300: #dcb39b;
+    --color-emerald-400: #cb9678;
+    --color-emerald-500: #b47c60;
+    --color-emerald-600: #966b4f;
+    --color-emerald-700: #7d5a43;
+    --color-emerald-800: #684b39;
+    --color-emerald-900: #553d2f;
+    --color-emerald-950: #2e2119;
+
+    /* Sepia slate-blue ramp for sky (Direct mode, links, settings). */
+    --color-sky-50: #edf3f6;
+    --color-sky-100: #d9e7ee;
+    --color-sky-200: #b7d1de;
+    --color-sky-300: #8db5c9;
+    --color-sky-400: #6797b1;
+    --color-sky-500: #4c7e99;
+    --color-sky-600: #3d6982;
+    --color-sky-700: #33586e;
+    --color-sky-800: #2b485b;
+    --color-sky-900: #233b4b;
+    --color-sky-950: #13222c;
+  }
+
+  [data-theme='dark'],
+  [data-theme='oled'],
+  [data-theme='midnight'] {
+    --selection-bg: var(--color-emerald-600);
+    --selection-bg-hover: var(--color-emerald-700);
+    --selection-fg: #ffffff;
+    --selection-check: var(--selection-fg);
+    --selection-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --selection-soft-hover: color-mix(in srgb, var(--selection-bg) 28%, transparent);
+    --accent-text: var(--color-emerald-300);
+    --accent-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --accent-soft-border: color-mix(in srgb, var(--selection-bg) 42%, transparent);
+    --direct-accent-text: var(--color-sky-400);
+    --sky-selection-bg: var(--color-sky-700);
+    --sky-selection-bg-hover: var(--color-sky-800);
+    --sky-selection-fg: #ffffff;
+    --direct-accent-soft: color-mix(in srgb, var(--color-sky-500) 15%, transparent);
+    --direct-accent-soft-border: color-mix(in srgb, var(--color-sky-500) 42%, transparent);
+  }
+
+  /* Dracula uses its theme accent ramps for solid selection as well. */
+  [data-theme='dracula'] {
+    --selection-bg: var(--color-emerald-600);
+    --selection-bg-hover: var(--color-emerald-700);
+    --selection-fg: #ffffff;
+    --selection-check: var(--selection-fg);
+    --selection-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --selection-soft-hover: color-mix(in srgb, var(--selection-bg) 28%, transparent);
+    --accent-text: var(--color-emerald-400);
+    --accent-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --accent-soft-border: color-mix(in srgb, var(--selection-bg) 42%, transparent);
+    --direct-accent-text: var(--color-sky-300);
+    --sky-selection-bg: var(--color-sky-700);
+    --sky-selection-bg-hover: var(--color-sky-800);
+    --sky-selection-fg: #ffffff;
+    --direct-accent-soft: color-mix(in srgb, var(--color-sky-500) 20%, transparent);
+    --direct-accent-soft-border: color-mix(in srgb, var(--color-sky-500) 42%, transparent);
   }
 
   /* Series Gaps selection checkboxes follow the active theme surface instead of
@@ -316,8 +479,8 @@
   }
 
   .series-gap-checkbox:checked {
-    border-color: var(--color-sky-600);
-    background-color: var(--color-sky-600);
+    border-color: var(--selection-bg);
+    background-color: var(--selection-bg);
   }
 
   .series-gap-checkbox:checked::before {
@@ -325,7 +488,7 @@
   }
 
   .series-gap-checkbox:focus-visible {
-    outline: 2px solid var(--color-sky-500);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
   }
 
@@ -1159,6 +1322,62 @@
     }
   }
 
+  /* App-wide single-select dropdown feedback: soft accent tint plus a matching check. */
+  .dropdown-option-selected {
+    background-color: var(--selection-soft);
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+
+  @media (hover: hover) {
+    .dropdown-option-selected:hover {
+      background-color: var(--selection-soft-hover);
+    }
+  }
+
+  .dropdown-option-selected:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px;
+  }
+
+  .dropdown-option-selected-direct,
+  .dropdown-option-selected-sky {
+    background-color: var(--direct-accent-soft);
+    color: var(--direct-accent-text);
+  }
+
+  @media (hover: hover) {
+    .dropdown-option-selected-direct:hover,
+    .dropdown-option-selected-sky:hover {
+      background-color: color-mix(in srgb, var(--color-sky-500) 22%, transparent);
+    }
+  }
+
+  .dropdown-option-selected-direct:focus-visible,
+  .dropdown-option-selected-sky:focus-visible {
+    outline-color: var(--direct-accent-text);
+  }
+
+  .dropdown-option-check {
+    display: inline-flex;
+    height: 1.25rem;
+    width: 1.25rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-text);
+  }
+
+  .dropdown-option-selected-direct .dropdown-option-check,
+  .dropdown-option-selected-sky .dropdown-option-check {
+    color: var(--direct-accent-text);
+  }
+
+  .dropdown-option-check svg {
+    height: 1rem;
+    width: 1rem;
+  }
+
   /* Smooth, non-bouncy disclosure used by Details sections */
   .details-reveal {
     display: grid;
@@ -1503,16 +1722,10 @@
   box-shadow: var(--tw-shadow);
 }
 
-/* Settings sidebar desktop hover accent must stay unlayered so it beats the
-   `text-(--text)` utility on the same row (unlayered rules outrank layer utilities). */
+/* Settings sidebar desktop hover uses the normal surface hover instead of recoloring text. */
 @media (hover: hover) {
   .settings-nav-accent:hover {
-    color: var(--color-sky-800);
-  }
-
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
-    .settings-nav-accent:hover {
-    color: var(--color-sky-400);
+    background-color: var(--hover-surface);
   }
 }
 
@@ -1528,7 +1741,7 @@
   }
 
   .release-primary-control:not(:disabled):hover {
-    background-color: var(--color-emerald-800);
+    background-color: var(--color-emerald-700);
   }
 
   .release-secondary-control:not(:disabled):hover {
@@ -1553,7 +1766,7 @@
     color: var(--color-zinc-900);
   }
 
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
     .release-tab-control:hover {
     color: var(--color-zinc-100);
   }
@@ -1639,32 +1852,36 @@
   .release-link-control.group:hover .group-press-opacity {
     opacity: 1;
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
     .press-danger-soft:hover {
     background-color: color-mix(in srgb, var(--color-red-900) 30%, transparent);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-sky-soft:hover {
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-sky-soft:hover {
     background-color: color-mix(in srgb, var(--color-sky-900) 30%, transparent);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
     .press-green-soft:hover {
     background-color: color-mix(in srgb, var(--color-green-900) 30%, transparent);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
     .press-neutral-soft:hover {
     background-color: var(--color-gray-700);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-sky-text:hover {
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-sky-text:hover {
     color: var(--color-sky-300);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-gray-text:hover {
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-gray-text:hover {
     color: var(--color-gray-100);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'])
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
     .press-gray-soft-text:hover {
     color: var(--color-gray-200);
   }
-  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight']) .press-sky-link:hover {
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-sky-link:hover {
     color: var(--color-sky-300);
   }
 }

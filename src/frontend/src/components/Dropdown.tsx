@@ -43,6 +43,8 @@ interface DropdownProps {
   panelClassName?: string;
   /** Override the outer panel corner radius (CSS length). */
   panelRadius?: string;
+  /** Override the trigger corner radius (CSS length). */
+  triggerRadius?: string;
   disabled?: boolean;
   renderTrigger?: (props: { isOpen: boolean; toggle: () => void }) => ReactNode;
   /** Render the panel in normal flow beneath the trigger instead of overlaying content. */
@@ -68,6 +70,7 @@ export const Dropdown = ({
   buttonClassName = '',
   panelClassName = '',
   panelRadius,
+  triggerRadius,
   disabled = false,
   renderTrigger,
   inline = false,
@@ -94,7 +97,7 @@ export const Dropdown = ({
     align === 'right' ? 'right' : 'left',
   );
 
-  let triggerBorderRadius = '0.75rem';
+  let triggerBorderRadius = triggerRadius ?? (inline ? (panelRadius ?? '0.75rem') : '0.75rem');
   if (triggerChrome === 'minimal') {
     triggerBorderRadius = '0';
   } else if (isOpen && !detachedPanel && !inline) {

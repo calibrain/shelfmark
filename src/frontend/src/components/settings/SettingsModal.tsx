@@ -363,11 +363,7 @@ const SettingsModalSession = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (
-      element?.closest(
-        '[data-no-swipe], [data-focus-scope="floating"], input, textarea, select, [contenteditable="true"]',
-      )
-    ) {
+    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
       detailSwipeRef.current = null;
       return;
     }
@@ -489,11 +485,7 @@ const SettingsModalSession = ({
     }
     const target = event.target;
     const element = target instanceof Element ? target : null;
-    if (
-      element?.closest(
-        '[data-no-swipe], [data-focus-scope="floating"], input, textarea, select, [contenteditable="true"]',
-      )
-    ) {
+    if (element?.closest('[data-no-swipe], [data-focus-scope="floating"]')) {
       rootSwipeRef.current = null;
       return;
     }

@@ -59,7 +59,7 @@ const SWIPE_OFFSET_SPRING_CONFIG = {
 
 function activityHeaderIconClass(active: boolean, open = false): string {
   if (active) {
-    return `${activityHeaderIconBase} bg-sky-500/15 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300`;
+    return `${activityHeaderIconBase} bg-(--direct-accent-soft) text-(--direct-accent-text)`;
   }
   if (open) {
     return `${activityHeaderIconBase} bg-(--hover-surface) text-zinc-900 dark:text-zinc-100`;
@@ -1459,7 +1459,9 @@ export const ActivitySidebar = ({
                         <button
                           type="button"
                           key={value}
-                          className="hover-surface flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2"
+                          className={`flex min-h-10 w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
+                            isSelected ? 'dropdown-option-selected' : 'hover-surface'
+                          }`}
                           onClick={() => {
                             setSelectedUser(value);
                             close();
@@ -1467,20 +1469,21 @@ export const ActivitySidebar = ({
                         >
                           <span>{label}</span>
                           {isSelected && (
-                            <svg
-                              className="ml-auto h-4 w-4 shrink-0 text-sky-500"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              aria-hidden="true"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="m5 13 4 4L19 7"
-                              />
-                            </svg>
+                            <span className="dropdown-option-check" aria-hidden="true">
+                              <svg
+                                className="h-3 w-3"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="3"
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  d="m5 13 4 4L19 7"
+                                />
+                              </svg>
+                            </span>
                           )}
                         </button>
                       );
@@ -1586,7 +1589,7 @@ export const ActivitySidebar = ({
                 onClick={() => handleTabChange('all')}
                 className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                   effectiveActiveTab === 'all'
-                    ? 'text-sky-700 dark:text-sky-300'
+                    ? 'text-(--direct-accent-text)'
                     : 'press-gray-text text-gray-600 dark:text-gray-400'
                 }`}
                 aria-current={effectiveActiveTab === 'all' ? 'page' : undefined}
@@ -1601,20 +1604,14 @@ export const ActivitySidebar = ({
                 onClick={() => handleTabChange('downloads')}
                 className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                   effectiveActiveTab === 'downloads'
-                    ? 'text-sky-700 dark:text-sky-300'
+                    ? 'text-(--direct-accent-text)'
                     : 'press-gray-text text-gray-600 dark:text-gray-400'
                 }`}
                 aria-current={effectiveActiveTab === 'downloads' ? 'page' : undefined}
               >
                 <span>Downloads</span>
                 {mergedDownloadItems.length > 0 && (
-                  <span
-                    className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold ${
-                      effectiveActiveTab === 'downloads'
-                        ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
-                        : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                    }`}
-                  >
+                  <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-(--direct-accent-soft) px-1 text-[11px] leading-none font-semibold text-(--direct-accent-text)">
                     {mergedDownloadItems.length}
                   </span>
                 )}
@@ -1628,7 +1625,7 @@ export const ActivitySidebar = ({
                   onClick={() => handleTabChange('requests')}
                   className={`relative z-10 inline-flex min-h-11 items-center gap-1.5 rounded-t-xl border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap transition-none ${
                     effectiveActiveTab === 'requests'
-                      ? 'text-sky-700 dark:text-sky-300'
+                      ? 'text-(--direct-accent-text)'
                       : 'press-gray-text text-gray-600 dark:text-gray-400'
                   }`}
                   aria-current={effectiveActiveTab === 'requests' ? 'page' : undefined}
@@ -1650,7 +1647,7 @@ export const ActivitySidebar = ({
               <span
                 ref={indicatorRef}
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-sky-500"
+                className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-(--sky-selection-bg)"
               />
             </div>
           </div>
@@ -1710,7 +1707,7 @@ export const ActivitySidebar = ({
                       type="button"
                       onClick={() => onHistoryLoadMore?.()}
                       disabled={historyLoading}
-                      className="press-link inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-sky-600 disabled:opacity-60 dark:text-sky-400"
+                      className="press-link inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-(--direct-accent-text) disabled:opacity-60 sm:min-h-9"
                     >
                       {historyLoading ? 'Loading...' : 'Load more'}
                     </button>
@@ -1871,7 +1868,7 @@ export const ActivitySidebar = ({
             <button
               type="button"
               onClick={() => onClearCompleted(clearCompletedTargets)}
-              className="hover-surface press-gray-soft-text inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none dark:text-gray-400"
+              className="hover-surface press-gray-soft-text inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none sm:min-h-9 dark:text-gray-400"
             >
               Clear Completed
             </button>
@@ -1889,7 +1886,7 @@ export const ActivitySidebar = ({
           <button
             type="button"
             onClick={onClearHistory}
-            className="hover-surface press-gray-soft-text inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none dark:text-gray-400"
+            className="hover-surface press-gray-soft-text inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-medium text-gray-500 transition-none sm:min-h-9 dark:text-gray-400"
           >
             Clear History
           </button>

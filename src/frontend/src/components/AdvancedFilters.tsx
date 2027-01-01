@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { useSearchMode } from '../contexts/SearchModeContext';
 import { CONTENT_OPTIONS } from '../data/filterOptions';
 import type { AdvancedFilterState, Language } from '../types';
 import { normalizeLanguageSelection } from '../utils/languageFilters';
@@ -41,6 +42,8 @@ export const AdvancedFilters = ({
   renderWrapper,
   positionStrategy = 'absolute',
 }: AdvancedFiltersProps) => {
+  const { searchMode } = useSearchMode();
+  const selectionTone = searchMode === 'direct' ? 'sky' : 'default';
   const { lang, content, formats } = filters;
 
   const handleLangChange = (next: string[]) => {
@@ -87,7 +90,10 @@ export const AdvancedFilters = ({
             label="Language"
             positionStrategy={positionStrategy}
             detachedPanel
-            maxMenuHeight={192}
+            selectionTone={selectionTone}
+            panelRadius="0.5rem"
+            triggerRadius="0.5rem"
+            maxMenuHeight={200}
           />
           <DropdownList
             label="Content"
@@ -97,7 +103,10 @@ export const AdvancedFilters = ({
             placeholder="All"
             positionStrategy={positionStrategy}
             detachedPanel
-            maxMenuHeight={192}
+            selectionTone={selectionTone}
+            panelRadius="0.5rem"
+            triggerRadius="0.5rem"
+            maxMenuHeight={200}
           />
           <DropdownList
             label="Formats"
@@ -110,7 +119,10 @@ export const AdvancedFilters = ({
             keepOpenOnSelect
             positionStrategy={positionStrategy}
             detachedPanel
-            maxMenuHeight={192}
+            selectionTone={selectionTone}
+            panelRadius="0.5rem"
+            triggerRadius="0.5rem"
+            maxMenuHeight={200}
           />
         </form>
       </div>
