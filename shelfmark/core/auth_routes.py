@@ -14,7 +14,11 @@ from flask import jsonify, request, session
 
 from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
-from shelfmark.core.cwa_user_sync import connect_cwa_db, upsert_cwa_user
+from shelfmark.core.cwa_user_sync import (
+    connect_cwa_db,
+    disconnect_changed_users,
+    upsert_cwa_user,
+)
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.session_auth import stamp_session_nonce
 
@@ -25,6 +29,7 @@ if TYPE_CHECKING:
     from flask import Flask
     from werkzeug.wrappers import Response
 
+    from shelfmark.api.websocket import WebSocketManager
     from shelfmark.core.user_db import UserDB
 
 logger = setup_logger(__name__)
@@ -163,6 +168,7 @@ def register_auth_routes(
     check_password: Callable[[str, str], bool],
     get_auth_check_admin_status: Callable[..., bool],
     operational_errors: tuple[type[BaseException], ...],
+    ws_manager: WebSocketManager | None = None,
 ) -> None:
     """Register the three auth routes.
 
@@ -312,13 +318,14 @@ def register_auth_routes(
                     user_db = get_user_db()
                     if user_db is not None:
                         role = "admin" if is_admin else "user"
-                        db_user, _ = upsert_cwa_user(
-                            user_db,
-                            cwa_username=username,
-                            cwa_email=cwa_email,
-                            role=role,
-                            context="cwa_login",
-                        )
+                        with disconnect_changed_users(user_db, ws_manager):
+                            db_user, _ = upsert_cwa_user(
+                                user_db,
+                                cwa_username=username,
+                                cwa_email=cwa_email,
+                                role=role,
+                                context="cwa_login",
+                            )
 
                     # Successful authentication - create session and clear failed attempts
                     session["user_id"] = username

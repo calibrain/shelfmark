@@ -616,6 +616,7 @@ register_auth_routes(
         auth_mode, headers, sess
     ),
     operational_errors=_OPERATIONAL_ERRORS,
+    ws_manager=ws_manager,
 )
 # The views as plain module attributes, for tests/e2e/test_auth_endpoints.py, which calls them directly.
 api_login = app.view_functions["api_login"]
