@@ -6,18 +6,23 @@ interface AutocompleteTextState {
   draftValue: string;
   fieldKey: string | null;
   syncedValue: string;
+  lastQuery: string;
 }
 
 interface UseSearchBarAutocompleteOptions {
   field: TextSearchField | null;
   value: string | number | boolean;
   valueLabel?: string;
+  /** Keep the typed query in the input after picking a suggestion (series picker). */
+  preserveQueryOnSelection?: boolean;
 }
 
 interface UseSearchBarAutocompleteReturn {
   autocompleteEndpoint: string | null;
   autocompleteMinQueryLength: number;
   textInputValue: string;
+  /** The last text the user typed (or initial query), retained when picking a suggestion. */
+  autocompleteQueryValue: string;
   autocompleteEmptyMessage: string;
   setAutocompleteDraftValue: (nextValue: string) => void;
   setAutocompleteSelection: (value: string, label: string) => void;
@@ -52,6 +57,7 @@ export const useSearchBarAutocomplete = ({
   field,
   value,
   valueLabel,
+  preserveQueryOnSelection = false,
 }: UseSearchBarAutocompleteOptions): UseSearchBarAutocompleteReturn => {
   const autocompleteEndpoint = field?.suggestions_endpoint ?? null;
   const autocompleteMinQueryLength = field?.suggestions_min_query_length ?? 2;
@@ -64,6 +70,7 @@ export const useSearchBarAutocomplete = ({
     draftValue: externalAutocompleteValue,
     fieldKey: autocompleteFieldKey,
     syncedValue: externalAutocompleteValue,
+    lastQuery: externalAutocompleteValue,
   }));
 
   if (
@@ -75,6 +82,7 @@ export const useSearchBarAutocomplete = ({
       draftValue: externalAutocompleteValue,
       fieldKey: autocompleteFieldKey,
       syncedValue: externalAutocompleteValue,
+      lastQuery: externalAutocompleteValue,
     });
   }
 
@@ -88,18 +96,22 @@ export const useSearchBarAutocomplete = ({
       ...current,
       draftValue: nextValue,
       syncedValue: nextValue,
+      lastQuery: nextValue,
     }));
   }, []);
 
   const setAutocompleteSelection = useCallback(
-    (nextValue: string, label: string) => {
-      setAutocompleteTextState({
-        draftValue: label,
+    (_nextValue: string, label: string) => {
+      setAutocompleteTextState((current) => ({
+        draftValue: preserveQueryOnSelection ? current.draftValue : label,
         fieldKey: autocompleteFieldKey,
-        syncedValue: nextValue,
-      });
+        // External display value is the label, so keep syncedValue in step with it while
+        // retaining the user's typed query for subsequent suggestion lookups.
+        syncedValue: label,
+        lastQuery: current.lastQuery || label,
+      }));
     },
-    [autocompleteFieldKey],
+    [autocompleteFieldKey, preserveQueryOnSelection],
   );
 
   const resetAutocomplete = useCallback(() => {
@@ -108,6 +120,7 @@ export const useSearchBarAutocomplete = ({
       draftValue: '',
       syncedValue: '',
       fieldKey: autocompleteFieldKey,
+      lastQuery: '',
     }));
   }, [autocompleteFieldKey]);
 
@@ -115,6 +128,7 @@ export const useSearchBarAutocomplete = ({
     autocompleteEndpoint,
     autocompleteMinQueryLength,
     textInputValue: autocompleteTextState.draftValue,
+    autocompleteQueryValue: autocompleteTextState.lastQuery,
     autocompleteEmptyMessage,
     setAutocompleteDraftValue,
     setAutocompleteSelection,

@@ -2,12 +2,14 @@ import type { CSSProperties } from 'react';
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
+import logoDataUrl from './assets/logo-256.webp?inline';
 import { ActivitySidebar, SeriesGapModal } from './components/activity';
 import { AdvancedFilters } from './components/AdvancedFilters';
 import { ConfigSetupBanner } from './components/ConfigSetupBanner';
 import { DetailsModal } from './components/DetailsModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
+import { MetadataConfigPrefetch } from './components/MetadataConfigPrefetch';
 import { MetadataConfigSession } from './components/MetadataConfigSession';
 import { OnBehalfConfirmationModal } from './components/OnBehalfConfirmationModal';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -31,22 +33,27 @@ import {
 } from './hooks/requestPolicyCore';
 import { useActivity } from './hooks/useActivity';
 import { useAuth } from './hooks/useAuth';
+import {
+  consumeOverlayBackSentinelForNavigation,
+  useBackButtonHandler,
+} from './hooks/useBackButton';
 import { useDownloadTracking } from './hooks/useDownloadTracking';
+import { useIosStandaloneViewport } from './hooks/useIosStandaloneViewport';
 import { useLatestCallback } from './hooks/useLatestCallback';
 import { useMediaQuery } from './hooks/useMediaQuery';
-import { useMountEffect } from './hooks/useMountEffect';
+import { useDependencyEffect, useMountEffect } from './hooks/useMountEffect';
 import { useRealtimeStatus } from './hooks/useRealtimeStatus';
 import { useRequestPolicy } from './hooks/useRequestPolicy';
 import { useRequests } from './hooks/useRequests';
-import { useSearch } from './hooks/useSearch';
+import { useSearch, type SearchPaginationState } from './hooks/useSearch';
 import { primeSettingsCache } from './hooks/useSettings';
 import { useToast } from './hooks/useToast';
 import { useExternalHashChange, useSyncUrlSearchHash, useUrlSearch } from './hooks/useUrlSearch';
 import { primeUsersCache } from './hooks/useUsersFetch';
 import { LoginPage } from './pages/LoginPage';
 import {
-  getSourceRecordInfo,
   getMetadataBookInfo,
+  getSourceRecordInfo,
   downloadRelease,
   cancelDownload,
   retryDownload,
@@ -58,7 +65,11 @@ import {
   createRequests,
   isApiResponseError,
   updateSelfUser,
+  updateAdminUser,
+  checkAuth,
   setBookTargetState,
+  fetchFieldOptions,
+  type DynamicFieldOption,
 } from './services/api';
 import type {
   Book,
@@ -75,6 +86,7 @@ import type {
   MetadataProviderSummary,
   MetadataSearchConfig,
   MetadataSearchField,
+  AdvancedFilterState,
   QueuedDownloadResult,
   QueryTargetOption,
   SearchMode,
@@ -82,21 +94,28 @@ import type {
 import { isMetadataBook } from './types';
 import { formatActingAsUserName } from './utils/actingAsUser';
 import { buildLoginRedirectPath, getReturnToFromSearch } from './utils/authRedirect';
-import { withBasePath } from './utils/basePath';
 import { emitBookTargetChange } from './utils/bookTargetEvents';
 import { bookSupportsTargets } from './utils/bookTargetLoader';
-import { mergeSeriesFields } from './utils/bookTransformers';
+import { mergeMetadataBookFields } from './utils/bookTransformers';
 import { buildSearchQuery } from './utils/buildSearchQuery';
+import { isCoverLoaded, preloadCover, preloadDetailsCovers } from './utils/coverCache';
 import { wasDownloadQueuedAfterResponseError } from './utils/downloadRecovery';
 import { getDynamicOptionGroup } from './utils/dynamicFieldOptions';
 import { retryRequestId } from './utils/failedDownloadButton';
 import { resolveDefaultLanguageCodes } from './utils/languageFilters';
-import { getConfiguredMetadataProviderForContentType } from './utils/metadataProviders';
+import {
+  getConfiguredMetadataProviderForContentType,
+  sameMetadataSearchFields,
+} from './utils/metadataProviders';
 import { getEffectiveMetadataSort } from './utils/metadataSort';
 import { isRecord } from './utils/objectHelpers';
 import { shouldAutoOpenOnboarding } from './utils/onboarding';
 import { policyTrace } from './utils/policyTrace';
-import { buildQueryTargets, findQueryTarget, getDefaultQueryTargetKey } from './utils/queryTargets';
+import {
+  buildQueryTargets,
+  findQueryTarget,
+  resolveRememberedQueryTarget,
+} from './utils/queryTargets';
 import { buildReleaseDownloadPayload, type ReleaseDownloadOptions } from './utils/releasePayload';
 import { applyRequestNoteToPayload } from './utils/requestConfirmation';
 import { buildPendingRequestKeys } from './utils/requestedBooks';
@@ -116,8 +135,40 @@ import {
   canRequestBookFromReleaseModal,
   shouldShowRequestsTab,
 } from './utils/requestPolicyUi';
-import { getSearchByPreference, setSearchByPreference } from './utils/searchByPreference';
+import {
+  clearSearchByScopes,
+  getSearchByPreference,
+  getSearchByScopes,
+  migrateLegacySearchByScope,
+  resolveSearchByScope,
+  setSearchByPreference,
+  setSearchByScopePreference,
+} from './utils/searchByPreference';
 import { buildUrlSearchHash } from './utils/urlSearchHash';
+
+interface InfoSearchReturn {
+  activeTarget: string;
+  queryTargetOverride: string | null;
+  searchInput: string;
+  advancedFilters: AdvancedFilterState;
+  activeResultsSort: string;
+  genreBrowse: { value: string; label: string; provider?: string } | null;
+  searchFieldValues: Record<string, string | number | boolean>;
+  searchFieldLabels: Record<string, string>;
+  seriesBrowseActive: boolean;
+  seriesBrowseFieldKey: string | null;
+  results: {
+    books: Book[];
+    extras?: Book[];
+    editions?: Book[];
+    hasMore: boolean;
+    totalFound: number;
+    directTotalResults: number | string | null;
+    resultsSourceUrl: string | undefined;
+    resultsSourceTitle: string | undefined;
+  };
+  pagination: SearchPaginationState;
+}
 
 // eslint-disable-next-line import/no-unassigned-import -- global app stylesheet is loaded for side effects
 import './styles.css';
@@ -270,11 +321,20 @@ const AdminSettingsWarmupMount = () => {
   return null;
 };
 
+const EMPTY_SEARCH_FIELDS: MetadataSearchField[] = [];
+
+const preloadBookDetailsCovers = (book: Book) =>
+  preloadDetailsCovers(
+    book.preview,
+    (book.similar_books ?? []).map((similar) => similar.cover_url),
+  );
+
 /** The application shell: search, results, the release modal, activity and settings. */
 function App() {
   const location = useLocation();
   const { toasts, showToast, removeToast } = useToast();
   const { socket } = useSocket();
+  useIosStandaloneViewport();
 
   // Realtime status with WebSocket and polling fallback
   // Socket connection is managed by SocketProvider in main.tsx
@@ -320,9 +380,8 @@ function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
 
   // Content type state (ebook vs audiobook) - defined before useSearch since it's passed to it
-  const { contentType, setContentType, combinedMode, setCombinedMode } = useContentTypePreferences(
-    config?.default_content_type,
-  );
+  const { contentType, setContentType, combinedMode, setCombinedMode, restoreCombinedMode } =
+    useContentTypePreferences(config?.default_content_type);
 
   const {
     policy: requestPolicy,
@@ -496,11 +555,13 @@ function App() {
   const {
     books,
     setBooks,
+    extras,
+    setExtras,
+    editions,
+    setEditions,
     isSearching,
     searchInput,
     setSearchInput,
-    showAdvanced,
-    setShowAdvanced,
     advancedFilters,
     setAdvancedFilters,
     updateAdvancedFilters,
@@ -510,6 +571,7 @@ function App() {
     searchFieldValues,
     updateSearchFieldValue,
     searchFieldLabels,
+    restoreSearchFields,
     // Pagination (universal mode)
     hasMore,
     isLoadingMore,
@@ -517,6 +579,9 @@ function App() {
     totalFound,
     directTotalResults,
     resultsSourceUrl,
+    resultsSourceTitle,
+    getPaginationState,
+    restoreResultsState,
   } = useSearch({
     showToast,
     setIsAuthenticated,
@@ -537,6 +602,7 @@ function App() {
   const [pendingRequestExtraPayloads, setPendingRequestExtraPayloads] = useState<
     CreateRequestPayload[]
   >([]);
+  const [pendingRequestFromReleaseModal, setPendingRequestFromReleaseModal] = useState(false);
   const [actingAsUser, setActingAsUser] = useState<ActingAsUserSelection | null>(null);
   const [adminUsers, setAdminUsers] = useState<ActingAsUserSelection[]>([]);
   const [isAdminUsersLoading, setIsAdminUsersLoading] = useState(false);
@@ -550,16 +616,57 @@ function App() {
     contentType: ContentType;
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
+  const pendingResultsScrollTopRef = useRef(false);
+  const similarBookRequestSeqRef = useRef(0);
+  const infoSearchTokenRef = useRef(0);
+  const activityDetailsOriginRef = useRef(false);
+  const [detailsStack, setDetailsStack] = useState<Book[]>([]);
+  const [detailsDirection, setDetailsDirection] = useState<'forward' | 'back' | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
+  const [releaseLayerAboveDetails, setReleaseLayerAboveDetails] = useState(false);
   const [activeResultsSort, setActiveResultsSort] = useState('');
+  const [genreBrowse, setGenreBrowse] = useState<{
+    value: string;
+    label: string;
+    provider?: string;
+  } | null>(null);
+  const genreBrowseResetMountRef = useRef(true);
+  const genreBrowseGuardRef = useRef<{
+    provider?: string;
+    contentType?: ContentType;
+  } | null>(null);
+  const [genreOptions, setGenreOptions] = useState<DynamicFieldOption[]>([]);
+  const [infoSearchPending, setInfoSearchPending] = useState(false);
+  const [detailsCloseRequest, setDetailsCloseRequest] = useState(0);
+  const [infoSearchReturn, setInfoSearchReturn] = useState<InfoSearchReturn | null>(null);
+  const seriesPickReturnRef = useRef<InfoSearchReturn | null>(null);
 
   const resetSearchResultsState = useCallback(() => {
     setBooks([]);
+    setExtras([]);
+    setEditions([]);
+    setDetailsStack([]);
+    setDetailsDirection(null);
     setSelectedBook(null);
     setReleaseBook(null);
+    setReleaseLayerAboveDetails(false);
     setActiveResultsSort('');
+    setGenreBrowse(null);
     clearTracking();
-  }, [clearTracking, setBooks]);
+  }, [clearTracking, setBooks, setExtras, setEditions]);
+
+  // After a download starts, Info was only kept behind Releases to avoid a load flash;
+  // dismiss it too so the next surface is Activity/results rather than stale Info.
+  const dismissDetailsBehindRelease = useCallback(() => {
+    if (!releaseLayerAboveDetails) {
+      return;
+    }
+    similarBookRequestSeqRef.current += 1;
+    setDetailsStack([]);
+    setDetailsDirection(null);
+    setSelectedBook(null);
+    setReleaseLayerAboveDetails(false);
+  }, [releaseLayerAboveDetails]);
 
   const loadAdminUsers = useCallback(async () => {
     if (!isAuthenticated || !authIsAdmin || !requestRoleIsAdmin) {
@@ -651,20 +758,80 @@ function App() {
   // Falls back to the stored "Search By" default from the user's last-used mode;
   // an invalid/stale value is harmless since effectiveActiveQueryTarget below re-validates
   // it against the current queryTargets once config/search fields are known.
-  const [activeQueryTarget, setActiveQueryTarget] = useState(
-    () => getSearchByPreference() || 'general',
+  const [, setActiveQueryTarget] = useState(() => getSearchByPreference() || 'general');
+  // The pre-scope legacy preference; migrated into the first scope whose fields resolve.
+  const [legacyQueryTarget, setLegacyQueryTarget] = useState(() => getSearchByPreference());
+  const legacyQueryTargetMigratedRef = useRef(false);
+  // Per-provider Search By memory (scope -> target). Each provider (and Direct mode)
+  // keeps its own target so a provider switch never inherits an unsupported target.
+  const [scopedQueryTargets, setScopedQueryTargets] = useState<Record<string, string>>(() =>
+    getSearchByScopes(),
   );
-  const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(false);
-  const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(() =>
-    getInitialPinnedPreference(),
-  );
+  // Transient target for programmatic picks (deep links, View Series) that must win over
+  // the remembered scope choice for this session without rewriting the user's memory.
+  const [queryTargetOverride, setQueryTargetOverride] = useState<string | null>(null);
+  // Auto-exit for a View Series browse: series browsing is temporary, so the
+  // remembered Search By target (and a fresh query) must be ready again once the
+  // user moves on. Tracked in refs so download callbacks defined earlier can reset it.
+  const seriesBrowseActiveRef = useRef(false);
+  const seriesBrowseFieldKeyRef = useRef<string | null>(null);
+  const resetSeriesBrowse = useCallback((): boolean => {
+    const wasActive = seriesBrowseActiveRef.current;
+    if (wasActive) {
+      const fieldKey = seriesBrowseFieldKeyRef.current;
+      if (fieldKey) {
+        updateSearchFieldValue(fieldKey, '', '');
+      }
+    }
+    seriesBrowseActiveRef.current = false;
+    seriesBrowseFieldKeyRef.current = null;
+    return wasActive;
+  }, [updateSearchFieldValue]);
+  const initialPinnedPreference = getInitialPinnedPreference();
+  const initialPinnedOpen =
+    initialPinnedPreference &&
+    typeof window !== 'undefined' &&
+    window.matchMedia('(min-width: 1024px)').matches;
+  const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(initialPinnedOpen);
+  const [activitySidebarMounted, setActivitySidebarMounted] = useState(initialPinnedOpen);
+  useDependencyEffect(() => {
+    if (downloadsSidebarOpen) {
+      setActivitySidebarMounted(true);
+    }
+  }, [downloadsSidebarOpen]);
+  const [sidebarPinnedOpen, setSidebarPinnedOpen] = useState<boolean>(initialPinnedPreference);
+  useMountEffect(() => {
+    if (initialPinnedOpen) {
+      prefetchActivityHistory();
+    }
+  });
   const [headerHeight, setHeaderHeight] = useState(0);
   const headerObserverRef = useRef<ResizeObserver | null>(null);
   const isDesktopViewport = useMediaQuery('(min-width: 1024px)');
+  const pinnedSidebarHasRoom = useMediaQuery('(min-width: 2048px)');
   const openDownloadsSidebar = useCallback(() => {
+    dismissDetailsBehindRelease();
     setDownloadsSidebarOpen(true);
     prefetchActivityHistory();
-  }, [prefetchActivityHistory]);
+  }, [dismissDetailsBehindRelease, prefetchActivityHistory]);
+  // Capture the signed-in account when a self-settings write is authorized so queued
+  // writes can never be dispatched under a successor session in the same SPA tab.
+  const getAuthIdentity = useLatestCallback(() =>
+    isAuthenticated ? (username ?? 'authenticated') : null,
+  );
+  const verifyAuthIdentity = useLatestCallback(
+    async (expected: string): Promise<'match' | 'mismatch' | 'error'> => {
+      try {
+        const response = await checkAuth();
+        if (!response.authenticated) {
+          return 'mismatch';
+        }
+        return (response.username ?? 'authenticated') === expected ? 'match' : 'mismatch';
+      } catch {
+        return 'error';
+      }
+    },
+  );
   const toggleDownloadsSidebar = useCallback(() => {
     if (downloadsSidebarOpen) {
       setDownloadsSidebarOpen(false);
@@ -693,11 +860,20 @@ function App() {
 
   // Wire up logout callback to clear search state
   const handleLogoutWithCleanup = useCallback(async () => {
-    await handleLogout();
+    const loggedOut = await handleLogout();
+    if (!loggedOut) {
+      return;
+    }
     resetSearchResultsState();
+    resetSeriesBrowse();
     setActiveQueryTarget('general');
+    setLegacyQueryTarget(null);
+    setScopedQueryTargets({});
+    setQueryTargetOverride(null);
+    clearSearchByScopes();
     setPendingRequestPayload(null);
     setPendingRequestExtraPayloads([]);
+    setPendingRequestFromReleaseModal(false);
     setActingAsUser(null);
     setAdminUsers([]);
     setAdminUsersError(null);
@@ -708,7 +884,7 @@ function App() {
     setSettingsOpen(false);
     setSelfSettingsOpen(false);
     setSeriesGapsOpen(false);
-  }, [handleLogout, resetActivity, resetSearchResultsState]);
+  }, [handleLogout, resetActivity, resetSearchResultsState, resetSeriesBrowse]);
 
   const handleSettingsClick = useCallback(() => {
     if (config?.settings_enabled) {
@@ -749,6 +925,56 @@ function App() {
   });
 
   const prevSearchModeRef = useRef<string | undefined>(undefined);
+  // Apply only the newest config load: an older in-flight reload must never overwrite
+  // newer state (e.g. rapid Search mode toggles flashing the UI back).
+  const configLoadSeqRef = useRef(0);
+  // Serialize rapid Search mode toggles: only the last click writes and reloads, so a
+  // stale save can neither land after a newer one nor flash the UI back before settling.
+  const searchModeSeqRef = useRef(0);
+  const authSessionGenerationRef = useRef(0);
+  const settingsSaveVersionRef = useRef(0);
+  const latestSearchModeRef = useRef<SearchMode | null>(null);
+  const confirmedSearchModeRef = useRef<SearchMode>('direct');
+  const confirmedProviderByKeyRef = useRef<Record<string, string | null>>({});
+  const pendingProviderByKeyRef = useRef<Record<string, string>>({});
+  const adminSelfUserIdRef = useRef<number | null>(null);
+  const searchModeSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  // Serialize rapid Metadata provider clicks the same way: only the last click writes
+  // and reloads, so cycling chips can't produce stale reload flashes or out-of-order saves.
+  const providerSaveSeqRef = useRef<Record<string, number>>({});
+  const providerSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  // Retire optimistic self-settings work when the signed-in account changes so a queued
+  // write or pending override from the previous user can never leak into the next session.
+  const authIdentityKey = isAuthenticated ? (username ?? 'authenticated') : null;
+  const previousAuthIdentityKeyRef = useRef<string | null>(authIdentityKey);
+  useDependencyEffect(() => {
+    const previousIdentity = previousAuthIdentityKeyRef.current;
+    previousAuthIdentityKeyRef.current = authIdentityKey;
+    // Initial auth resolution (null -> signed in) has no prior-session work to retire.
+    if (previousIdentity === null && authIdentityKey !== null) {
+      return undefined;
+    }
+    if (previousIdentity === authIdentityKey) {
+      return undefined;
+    }
+    authSessionGenerationRef.current += 1;
+    if (authIdentityKey === null) {
+      // Only logout needs to invalidate in-flight config loads here; an A→B switch
+      // remounts the bootstrap and its fresh load supersedes older loads via loadSeq.
+      settingsSaveVersionRef.current += 1;
+    }
+    searchModeSeqRef.current += 1;
+    latestSearchModeRef.current = null;
+    confirmedSearchModeRef.current = 'direct';
+    confirmedProviderByKeyRef.current = {};
+    pendingProviderByKeyRef.current = {};
+    adminSelfUserIdRef.current = null;
+    providerSaveSeqRef.current = {};
+    // Keep the existing chains so a newly queued write waits for any already-dispatched
+    // request from the previous session; generation checks make retired callbacks no-ops.
+    return undefined;
+  }, [authIdentityKey]);
 
   // Calculate status counts for header badges (memoized)
   const statusCounts = useMemo(() => {
@@ -810,12 +1036,31 @@ function App() {
 
   // Load config function
   const loadConfig = useCallback(
-    async (mode: 'initial' | 'settings-saved' = 'initial') => {
+    async (
+      mode: 'initial' | 'settings-saved' = 'initial',
+      options?: { modeRequestSeq?: number },
+    ) => {
+      const loadSeq = ++configLoadSeqRef.current;
+      const snapshotSaveVersion = settingsSaveVersionRef.current;
       try {
         const [cfg, metadataProviderState] = await Promise.all([
           getConfig(),
           getMetadataProviders(),
         ]);
+        if (loadSeq !== configLoadSeqRef.current) {
+          return;
+        }
+        if (snapshotSaveVersion !== settingsSaveVersionRef.current) {
+          return;
+        }
+        // A search-mode reload belongs to one click; drop it if a newer click superseded it
+        // so its stale payload cannot flash the UI back to the previous mode.
+        if (
+          options?.modeRequestSeq !== undefined &&
+          options.modeRequestSeq !== searchModeSeqRef.current
+        ) {
+          return;
+        }
         const nextCombinedModeAllowed =
           cfg.search_mode === 'universal' &&
           (cfg.show_combined_selector ?? true) &&
@@ -823,14 +1068,22 @@ function App() {
           getDefaultMode('audiobook') !== 'blocked';
         const nextEffectiveCombinedMode =
           nextCombinedModeAllowed && (combinedMode || cfg.force_combined_search);
+        const pendingProviderByKey = pendingProviderByKeyRef.current;
+        let configuredProvider =
+          pendingProviderByKey.METADATA_PROVIDER ?? metadataProviderState.configured_provider;
+        let configuredAudiobookProvider =
+          pendingProviderByKey.METADATA_PROVIDER_AUDIOBOOK ??
+          metadataProviderState.configured_provider_audiobook;
+        let configuredCombinedProvider =
+          pendingProviderByKey.METADATA_PROVIDER_COMBINED ??
+          metadataProviderState.configured_provider_combined;
         const activeConfiguredProvider =
-          nextEffectiveCombinedMode && metadataProviderState.configured_provider_combined
-            ? metadataProviderState.configured_provider_combined
+          nextEffectiveCombinedMode && configuredCombinedProvider
+            ? configuredCombinedProvider
             : getConfiguredMetadataProviderForContentType({
                 contentType: effectiveContentType,
-                configuredMetadataProvider: metadataProviderState.configured_provider,
-                configuredAudiobookMetadataProvider:
-                  metadataProviderState.configured_provider_audiobook,
+                configuredMetadataProvider: configuredProvider,
+                configuredAudiobookMetadataProvider: configuredAudiobookProvider,
               });
         let nextMetadataConfig: MetadataSearchConfig | null = null;
 
@@ -846,6 +1099,48 @@ function App() {
               metadataConfigError,
             );
           }
+          if (loadSeq !== configLoadSeqRef.current) {
+            return;
+          }
+          if (
+            options?.modeRequestSeq !== undefined &&
+            options.modeRequestSeq !== searchModeSeqRef.current
+          ) {
+            return;
+          }
+          // A provider selection can arrive while the metadata config is loading;
+          // use the latest pending values so this older reload cannot revert it.
+          const latestPendingProviderByKey = pendingProviderByKeyRef.current;
+          configuredProvider =
+            latestPendingProviderByKey.METADATA_PROVIDER ??
+            metadataProviderState.configured_provider;
+          configuredAudiobookProvider =
+            latestPendingProviderByKey.METADATA_PROVIDER_AUDIOBOOK ??
+            metadataProviderState.configured_provider_audiobook;
+          configuredCombinedProvider =
+            latestPendingProviderByKey.METADATA_PROVIDER_COMBINED ??
+            metadataProviderState.configured_provider_combined;
+        }
+
+        // The server value is the last confirmed mode; optimistic UI state below must not
+        // overwrite it, or a failed save would roll back to a superseded optimistic click.
+        // A newer save may have been confirmed while metadata config was loading; do not
+        // let this older reload replace its provider values.
+        if (snapshotSaveVersion !== settingsSaveVersionRef.current) {
+          return;
+        }
+        confirmedSearchModeRef.current = cfg.search_mode;
+        confirmedProviderByKeyRef.current = {
+          METADATA_PROVIDER: metadataProviderState.configured_provider ?? null,
+          METADATA_PROVIDER_AUDIOBOOK: metadataProviderState.configured_provider_audiobook ?? null,
+          METADATA_PROVIDER_COMBINED: metadataProviderState.configured_provider_combined ?? null,
+        };
+
+        // While a mode save is still in flight its optimistic choice wins over the fetched
+        // value, so any concurrent config reload cannot revert the toggle for a moment.
+        const pendingSearchMode = latestSearchModeRef.current;
+        if (pendingSearchMode) {
+          cfg.search_mode = pendingSearchMode;
         }
 
         const resolvedMetadataDefaultSort = getEffectiveMetadataSort({
@@ -868,9 +1163,9 @@ function App() {
           metadata_sort_options: nextMetadataConfig?.sort_options ?? cfg.metadata_sort_options,
         });
         setMetadataProviders(metadataProviderState.providers);
-        setConfiguredMetadataProvider(metadataProviderState.configured_provider);
-        setConfiguredAudiobookMetadataProvider(metadataProviderState.configured_provider_audiobook);
-        setConfiguredCombinedMetadataProvider(metadataProviderState.configured_provider_combined);
+        setConfiguredMetadataProvider(configuredProvider);
+        setConfiguredAudiobookMetadataProvider(configuredAudiobookProvider);
+        setConfiguredCombinedMetadataProvider(configuredCombinedProvider);
 
         // Show onboarding modal on first run, to an admin (settings enabled but not completed yet)
         if (mode === 'initial' && shouldAutoOpenOnboarding(cfg, authIsAdmin)) {
@@ -941,6 +1236,14 @@ function App() {
         });
   const effectiveMetadataProvider =
     effectiveSearchMode === 'universal' ? defaultMetadataProviderForContentType || null : null;
+  // Search By memory key: each metadata provider per content type (or combined mode),
+  // plus Direct mode.
+  const searchByScope = resolveSearchByScope({
+    searchMode: effectiveSearchMode,
+    contentType: effectiveContentType,
+    combinedMode: effectiveCombinedMode,
+    metadataProvider: effectiveMetadataProvider,
+  });
   const metadataConfigSessionKey =
     isAuthenticated && effectiveSearchMode === 'universal'
       ? `${effectiveContentType}:${effectiveMetadataProvider ?? ''}`
@@ -953,6 +1256,47 @@ function App() {
     metadataConfigSessionKey && activeMetadataConfigState?.sessionKey === metadataConfigSessionKey
       ? activeMetadataConfigState.config
       : null;
+
+  useDependencyEffect(() => {
+    if (genreBrowseResetMountRef.current) {
+      genreBrowseResetMountRef.current = false;
+      return;
+    }
+    const guard = genreBrowseGuardRef.current;
+    if (
+      effectiveSearchMode === 'universal' &&
+      guard &&
+      guard.provider === effectiveMetadataProvider &&
+      guard.contentType === effectiveContentType
+    ) {
+      return;
+    }
+    genreBrowseGuardRef.current = null;
+    setGenreBrowse(null);
+  }, [effectiveMetadataProvider, effectiveSearchMode, effectiveContentType]);
+
+  useDependencyEffect(() => {
+    if (effectiveSearchMode !== 'universal' || !effectiveMetadataProvider) {
+      setGenreOptions([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const endpoint = `/api/metadata/field-options?provider=${encodeURIComponent(effectiveMetadataProvider)}&field=genre&content_type=${encodeURIComponent(effectiveContentType)}`;
+    void fetchFieldOptions(endpoint)
+      .then((options) => {
+        if (!cancelled) {
+          setGenreOptions(options);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGenreOptions([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveMetadataProvider, effectiveSearchMode, effectiveContentType]);
   const resolvedMetadataSortOptions = useMemo(
     () => activeMetadataConfig?.sort_options ?? config?.metadata_sort_options ?? [],
     [activeMetadataConfig?.sort_options, config?.metadata_sort_options],
@@ -972,10 +1316,6 @@ function App() {
     ],
   );
 
-  // Non-admins in universal mode have nothing in the advanced panel
-  const hasAdvancedContent = requestRoleIsAdmin || effectiveSearchMode === 'direct';
-  const effectiveShowAdvanced = hasAdvancedContent ? showAdvanced : false;
-
   const runSearchWithPolicyRefresh = useCallback(
     (opts: {
       query: string;
@@ -984,7 +1324,15 @@ function App() {
       searchModeOverride?: SearchMode;
       providerOverride?: string;
       sort?: string;
+      infoSearch?: boolean;
+      silentFailure?: boolean;
+      onSettled?: (succeeded: boolean) => void;
     }) => {
+      const requestToken = infoSearchTokenRef.current + 1;
+      infoSearchTokenRef.current = requestToken;
+      if (!opts.infoSearch) {
+        setInfoSearchPending(false);
+      }
       void refreshRequestPolicy();
       void handleSearch({
         query: opts.query,
@@ -994,6 +1342,12 @@ function App() {
         searchMode: opts.searchModeOverride,
         providerOverride: opts.providerOverride,
         sort: opts.sort,
+        silentFailure: opts.silentFailure,
+      }).then((succeeded) => {
+        if (opts.infoSearch && infoSearchTokenRef.current !== requestToken) {
+          return;
+        }
+        opts.onSettled?.(succeeded);
       });
     },
     [refreshRequestPolicy, handleSearch, config],
@@ -1005,18 +1359,36 @@ function App() {
 
   // Show book details
   const handleShowDetails = async (id: string): Promise<void> => {
-    const book = books.find((entry) => entry.id === id);
+    activityDetailsOriginRef.current = false;
+    const requestSeq = similarBookRequestSeqRef.current + 1;
+    similarBookRequestSeqRef.current = requestSeq;
+    setDetailsStack([]);
+    setDetailsDirection(null);
+    const book =
+      books.find((entry) => entry.id === id) ??
+      extras.find((entry) => entry.id === id) ??
+      editions.find((entry) => entry.id === id);
     const metadataBook = book && isMetadataBook(book) ? book : null;
 
     if (metadataBook) {
       try {
         const fullBook = await getMetadataBookInfo(metadataBook.provider, metadataBook.provider_id);
-        setSelectedBook({
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        const mergedBook = {
           ...metadataBook,
-          description: fullBook.description || metadataBook.description,
-          ...mergeSeriesFields(metadataBook, fullBook),
-        });
+          ...mergeMetadataBookFields(metadataBook, fullBook),
+        };
+        await preloadBookDetailsCovers(mergedBook);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        setSelectedBook(mergedBook);
       } catch (error) {
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
         console.error('Failed to load book description, using search data:', error);
         setSelectedBook(metadataBook);
       }
@@ -1026,17 +1398,145 @@ function App() {
           throw new Error('Book is missing source context');
         }
         const fullBook = await getSourceRecordInfo(book.source, id);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
         setSelectedBook(fullBook);
       } catch (error) {
-        console.error('Failed to load book details, using search data:', error);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        console.error('Failed to load book info, using search data:', error);
         if (book) {
           setSelectedBook(book);
         } else {
-          showToast('Failed to load book details', 'error');
+          showToast('Failed to load book info', 'error');
         }
       }
     }
   };
+
+  const handleOpenSimilarBook = useCallback(
+    async (providerId: string): Promise<void> => {
+      const requestSeq = similarBookRequestSeqRef.current + 1;
+      similarBookRequestSeqRef.current = requestSeq;
+      try {
+        const similarBook = await getMetadataBookInfo(
+          selectedBook?.provider || 'hardcover',
+          providerId,
+        );
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        await preloadBookDetailsCovers(similarBook);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        if (selectedBook) {
+          setDetailsStack((prev) => [...prev, selectedBook]);
+        }
+        setDetailsDirection('forward');
+        setSelectedBook(similarBook);
+      } catch (error) {
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        console.error('Failed to load similar book details:', error);
+        showToast('Failed to load book info', 'error');
+      }
+    },
+    [selectedBook, showToast],
+  );
+
+  const handleDetailsBack = useCallback(() => {
+    const requestSeq = similarBookRequestSeqRef.current + 1;
+    similarBookRequestSeqRef.current = requestSeq;
+    if (detailsStack.length === 0) {
+      return;
+    }
+    const previousBook = detailsStack[detailsStack.length - 1];
+    setDetailsStack(detailsStack.slice(0, -1));
+    setDetailsDirection('back');
+    if (isCoverLoaded(previousBook.preview)) {
+      setSelectedBook(previousBook);
+      return;
+    }
+    void preloadCover(previousBook.preview).then(() => {
+      if (requestSeq !== similarBookRequestSeqRef.current) {
+        return;
+      }
+      setSelectedBook(previousBook);
+    });
+  }, [detailsStack]);
+
+  const handleDetailsClose = useCallback(() => {
+    activityDetailsOriginRef.current = false;
+    similarBookRequestSeqRef.current += 1;
+    setDetailsStack([]);
+    setDetailsDirection(null);
+    setSelectedBook(null);
+  }, []);
+
+  const resetResultsScrollPosition = useCallback(() => {
+    // Wait two frames so the modal's body-scroll lock has released and the new
+    // result list is laid out before returning the page to its top.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        document
+          .querySelector<HTMLElement>('[data-app-scroll-container]')
+          ?.scrollTo({ top: 0, behavior: 'auto' });
+      });
+    });
+  }, []);
+
+  useDependencyEffect(() => {
+    if (!selectedBook && pendingResultsScrollTopRef.current) {
+      pendingResultsScrollTopRef.current = false;
+      resetResultsScrollPosition();
+    }
+  }, [resetResultsScrollPosition, selectedBook]);
+
+  const canOpenMetadataBookDetails = useCallback(
+    (provider: string): boolean =>
+      metadataProviders.some(
+        (entry) => entry.name === provider && entry.enabled && entry.available,
+      ),
+    [metadataProviders],
+  );
+
+  const handleActivityBookDetails = useCallback(
+    async (provider: string, providerId: string): Promise<void> => {
+      if (!canOpenMetadataBookDetails(provider)) {
+        showToast('Book info is unavailable for this activity item', 'error');
+        return;
+      }
+      activityDetailsOriginRef.current = false;
+      const requestSeq = similarBookRequestSeqRef.current + 1;
+      similarBookRequestSeqRef.current = requestSeq;
+      setDetailsStack([]);
+      setDetailsDirection(null);
+      try {
+        const fullBook = await getMetadataBookInfo(provider, providerId);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        await preloadBookDetailsCovers(fullBook);
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        activityDetailsOriginRef.current = true;
+        setSelectedBook(fullBook);
+      } catch (error) {
+        if (requestSeq !== similarBookRequestSeqRef.current) {
+          return;
+        }
+        console.error('Failed to load activity book details:', error);
+        showToast('Failed to load book info', 'error');
+      }
+    },
+    [canOpenMetadataBookDetails, showToast],
+  );
 
   const submitRequests = useCallback(
     async (payloads: CreateRequestPayload[], successMessage: string): Promise<boolean> => {
@@ -1102,9 +1602,20 @@ function App() {
 
       setPendingRequestPayload(null);
       setPendingRequestExtraPayloads([]);
+      if (pendingRequestFromReleaseModal) {
+        setCombinedState(null);
+        setReleaseBook(null);
+        setFulfillingRequest(null);
+        setPendingRequestFromReleaseModal(false);
+      }
       return true;
     },
-    [allowRequestNotes, pendingRequestExtraPayloads, submitRequests],
+    [
+      allowRequestNotes,
+      pendingRequestExtraPayloads,
+      pendingRequestFromReleaseModal,
+      submitRequests,
+    ],
   );
 
   const getDirectPolicyMode = useCallback(
@@ -1182,6 +1693,9 @@ function App() {
         await downloadRelease(payload, onBehalfOfUserId);
         await fetchStatus();
         removeBookFromActiveList(book);
+        if (resetSeriesBrowse()) {
+          setQueryTargetOverride(null);
+        }
       } catch (error) {
         console.error('Download failed:', error);
         if (isPolicyGuardError(error)) {
@@ -1209,6 +1723,9 @@ function App() {
           ) {
             await fetchStatus();
             removeBookFromActiveList(book);
+            if (resetSeriesBrowse()) {
+              setQueryTargetOverride(null);
+            }
             showToast(CONFIRMED_DOWNLOAD_INTERRUPTED_MESSAGE, 'info');
             return;
           }
@@ -1224,6 +1741,7 @@ function App() {
       openRequestConfirmation,
       refreshRequestPolicy,
       removeBookFromActiveList,
+      resetSeriesBrowse,
       showToast,
     ],
   );
@@ -1280,6 +1798,9 @@ function App() {
         }
         await fetchStatus();
         removeBookFromActiveList(book);
+        if (resetSeriesBrowse()) {
+          setQueryTargetOverride(null);
+        }
       } catch (error) {
         console.error('Release download failed:', error);
         if (isPolicyGuardError(error)) {
@@ -1343,6 +1864,9 @@ function App() {
           ) {
             await fetchStatus();
             removeBookFromActiveList(book);
+            if (resetSeriesBrowse()) {
+              setQueryTargetOverride(null);
+            }
             showToast(CONFIRMED_DOWNLOAD_INTERRUPTED_MESSAGE, 'info');
             return;
           }
@@ -1362,6 +1886,7 @@ function App() {
       openRequestConfirmation,
       refreshRequestPolicy,
       removeBookFromActiveList,
+      resetSeriesBrowse,
       showToast,
       trackRelease,
     ],
@@ -1570,7 +2095,14 @@ function App() {
   };
 
   // Universal-mode "Get" action (open releases, request-book, or block by policy).
-  const handleGetReleases = async (book: Book) => {
+  const handleGetReleases = async (book: Book, options?: { fromInfo?: boolean }) => {
+    const fromInfo = options?.fromInfo === true;
+    const openReleaseBook = (nextBook: Book) => {
+      // When opened from Book Info, keep Info mounted underneath so closing Releases
+      // returns to it and the search page never flashes through during the fetch.
+      setReleaseLayerAboveDetails(fromInfo);
+      setReleaseBook(nextBook);
+    };
     let mode = getUniversalDefaultPolicyMode();
     const normalizedContentType = toContentType(effectiveContentType);
     policyTrace('universal.get:start', {
@@ -1666,11 +2198,12 @@ function App() {
           contentType: normalizedContentType,
         });
         const fullBook = await getMetadataBookInfo(book.provider, book.provider_id);
-        setReleaseBook({
+        const mergedBook = {
           ...book,
-          description: fullBook.description || book.description,
-          ...mergeSeriesFields(book, fullBook),
-        });
+          ...mergeMetadataBookFields(book, fullBook),
+        };
+        void preloadBookDetailsCovers(mergedBook);
+        openReleaseBook(mergedBook);
       } catch (error) {
         console.error('Failed to load book description, using search data:', error);
         policyTrace('universal.get:open_release_modal_fallback', {
@@ -1678,14 +2211,14 @@ function App() {
           contentType: normalizedContentType,
           message: error instanceof Error ? error.message : String(error),
         });
-        setReleaseBook(book);
+        openReleaseBook(book);
       }
     } else {
       policyTrace('universal.get:open_release_modal_no_provider', {
         bookId: book.id,
         contentType: normalizedContentType,
       });
-      setReleaseBook(book);
+      openReleaseBook(book);
     }
   };
 
@@ -1722,6 +2255,7 @@ function App() {
     async (book: Book, release: Release, releaseContentType: ContentType): Promise<void> => {
       void refreshRequestPolicy();
       const normalizedContentType = toContentType(releaseContentType);
+      setPendingRequestFromReleaseModal(true);
       openRequestConfirmation({
         book_data: buildMetadataBookRequestData(book, normalizedContentType),
         release_data: buildReleaseDataFromMetadataRelease(book, release, normalizedContentType),
@@ -1739,6 +2273,7 @@ function App() {
     async (book: Book, modalContentType: ContentType): Promise<void> => {
       void refreshRequestPolicy();
       const normalizedContentType = toContentType(modalContentType);
+      setPendingRequestFromReleaseModal(true);
       openRequestConfirmation({
         book_data: buildMetadataBookRequestData(book, normalizedContentType),
         release_data: null,
@@ -1810,14 +2345,22 @@ function App() {
         });
         setCombinedState(null);
         setReleaseBook(null);
+        dismissDetailsBehindRelease();
         return;
       }
 
       await executeCombinedAction(releaseBook, nextCombinedState);
       setCombinedState(null);
       setReleaseBook(null);
+      dismissDetailsBehindRelease();
     },
-    [combinedState, effectiveActingAsUser, executeCombinedAction, releaseBook],
+    [
+      combinedState,
+      dismissDetailsBehindRelease,
+      effectiveActingAsUser,
+      executeCombinedAction,
+      releaseBook,
+    ],
   );
 
   const handleRequestCancel = useCallback(
@@ -2012,7 +2555,7 @@ function App() {
     [config?.default_language, bookLanguages],
   );
 
-  const logoUrl = withBasePath('/logo.png');
+  const logoUrl = logoDataUrl;
 
   // Manual search is only allowed when the default policy permits browsing releases
   const universalDefaultMode = getUniversalDefaultPolicyMode();
@@ -2020,43 +2563,160 @@ function App() {
     effectiveSearchMode === 'universal' &&
     (universalDefaultMode === 'download' || universalDefaultMode === 'request_release');
 
-  // Keep the last known search fields so queryTargets doesn't collapse to
-  // [general] while the metadata config briefly reloads on content type switch.
-  // Held in state rather than a ref written during render: a ref read back in the same
-  // pass is what `react/refs` forbids, and this is the adjust-state-during-render shape
-  // React documents for exactly this - carry the previous value until a new one arrives.
-  const [stableSearchFields, setStableSearchFields] = useState<MetadataSearchField[]>(
-    () => activeMetadataConfig?.search_fields ?? [],
+  // Cache search fields per provider scope (contentType:provider). Switching to another
+  // provider must never show the previous provider's targets while the new provider's
+  // config loads; a scope seen before renders immediately from this cache instead.
+  const [searchFieldsByScope, setSearchFieldsByScope] = useState<
+    Record<string, MetadataSearchField[]>
+  >({});
+  const [lastResolvedSearchFields, setLastResolvedSearchFields] = useState<MetadataSearchField[]>(
+    [],
   );
   const incomingSearchFields = activeMetadataConfig?.search_fields;
-  if (incomingSearchFields && incomingSearchFields !== stableSearchFields) {
-    setStableSearchFields(incomingSearchFields);
+  const cachedScopeFields = metadataConfigSessionKey
+    ? searchFieldsByScope[metadataConfigSessionKey]
+    : undefined;
+  const incomingMatchesCached = useMemo(
+    () =>
+      Boolean(
+        cachedScopeFields &&
+        incomingSearchFields &&
+        sameMetadataSearchFields(cachedScopeFields, incomingSearchFields),
+      ),
+    [cachedScopeFields, incomingSearchFields],
+  );
+  if (
+    metadataConfigSessionKey &&
+    incomingSearchFields &&
+    cachedScopeFields !== incomingSearchFields &&
+    !incomingMatchesCached
+  ) {
+    setSearchFieldsByScope((prev) => ({
+      ...prev,
+      [metadataConfigSessionKey]: incomingSearchFields,
+    }));
+  }
+  const scopeConfigResolved =
+    !metadataConfigSessionKey ||
+    Boolean(cachedScopeFields) ||
+    Boolean(incomingSearchFields) ||
+    activeMetadataConfigState?.sessionKey === metadataConfigSessionKey;
+  const resolvedSearchFields =
+    cachedScopeFields ??
+    (metadataConfigSessionKey ? incomingSearchFields : undefined) ??
+    EMPTY_SEARCH_FIELDS;
+  const activeSearchFields =
+    !scopeConfigResolved && resolvedSearchFields.length === 0
+      ? lastResolvedSearchFields
+      : resolvedSearchFields;
+  if (resolvedSearchFields.length > 0 && resolvedSearchFields !== lastResolvedSearchFields) {
+    // Remember the latest resolved fields so a brief scope load keeps the Search by
+    // options on screen instead of collapsing and popping back in.
+    setLastResolvedSearchFields(resolvedSearchFields);
   }
 
   const queryTargets = useMemo<QueryTargetOption[]>(
     () =>
       buildQueryTargets({
         searchMode: effectiveSearchMode,
-        metadataSearchFields: stableSearchFields,
+        metadataSearchFields: activeSearchFields,
         manualSearchAllowed,
       }),
-    [effectiveSearchMode, stableSearchFields, manualSearchAllowed],
+    [effectiveSearchMode, activeSearchFields, manualSearchAllowed],
   );
-  const effectiveActiveQueryTarget = useMemo(() => {
-    if (queryTargets.some((target) => target.key === activeQueryTarget)) {
-      return activeQueryTarget;
+
+  useDependencyEffect(() => {
+    if (
+      legacyQueryTargetMigratedRef.current ||
+      config === null ||
+      !searchByScope ||
+      !scopeConfigResolved
+    ) {
+      return;
     }
-    return getDefaultQueryTargetKey(queryTargets);
-  }, [queryTargets, activeQueryTarget]);
+    if (!legacyQueryTarget || Object.keys(scopedQueryTargets).length > 0) {
+      legacyQueryTargetMigratedRef.current = true;
+      return;
+    }
+    const migratedScopes = migrateLegacySearchByScope({
+      scopes: scopedQueryTargets,
+      scope: searchByScope,
+      legacyTarget: legacyQueryTarget,
+      availableTargets: queryTargets.map((target) => target.key),
+      configLoaded: config !== null,
+      scopeConfigResolved,
+    });
+    if (!migratedScopes) {
+      // Keep waiting: the scope's fields may not have arrived yet. Only record the
+      // migration once it actually applies so a later field load can still seed it.
+      return;
+    }
+    legacyQueryTargetMigratedRef.current = true;
+    // Seed the first resolved scope with the legacy pre-scope choice so selecting a
+    // target in another provider later cannot erase this provider's remembered target.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setScopedQueryTargets(migratedScopes);
+    setSearchByScopePreference(searchByScope, legacyQueryTarget);
+  }, [
+    config,
+    legacyQueryTarget,
+    queryTargets,
+    scopeConfigResolved,
+    scopedQueryTargets,
+    searchByScope,
+  ]);
+
+  // Remember a Search By choice for the current provider scope (in memory + localStorage)
+  // so each provider keeps its own target across switches and reloads.
+  const rememberQueryTargetForScope = useCallback(
+    (nextTarget: string) => {
+      setScopedQueryTargets((prev) =>
+        prev[searchByScope] === nextTarget ? prev : { ...prev, [searchByScope]: nextTarget },
+      );
+      setSearchByScopePreference(searchByScope, nextTarget);
+    },
+    [searchByScope],
+  );
+
+  // The target the user would be on without any transient programmatic override
+  // (deep link / View Series). Used to restore the Search By context when a temporary
+  // series browse ends.
+  const fallbackQueryTarget = useMemo(
+    () =>
+      resolveRememberedQueryTarget({
+        targets: queryTargets,
+        scopedTargets: scopedQueryTargets,
+        scope: searchByScope,
+        legacyTarget: legacyQueryTarget,
+      }),
+    [queryTargets, legacyQueryTarget, scopedQueryTargets, searchByScope],
+  );
+
+  const effectiveActiveQueryTarget = useMemo(() => {
+    const isAvailable = (key: string | undefined | null): key is string =>
+      Boolean(key) && queryTargets.some((target) => target.key === key);
+    if (isAvailable(queryTargetOverride)) {
+      return queryTargetOverride;
+    }
+    return fallbackQueryTarget;
+  }, [queryTargets, queryTargetOverride, fallbackQueryTarget]);
 
   // Persist only what the user explicitly picked in the selector. Persisting the derived
   // `effectiveActiveQueryTarget` instead would overwrite the stored default with `general`
   // every time it collapses for reasons the user didn't choose: a cold load before the
   // metadata search fields resolve, the logo reset, logout, or a `view_series` browse.
-  const handleQueryTargetChange = useCallback((nextTarget: string) => {
-    setActiveQueryTarget(nextTarget);
-    setSearchByPreference(nextTarget);
-  }, []);
+  const handleQueryTargetChange = useCallback(
+    (nextTarget: string) => {
+      resetSeriesBrowse();
+      setGenreBrowse(null);
+      setInfoSearchReturn(null);
+      setActiveQueryTarget(nextTarget);
+      setQueryTargetOverride(null);
+      setSearchByPreference(nextTarget);
+      rememberQueryTargetForScope(nextTarget);
+    },
+    [rememberQueryTargetForScope, resetSeriesBrowse],
+  );
 
   const activeQueryOption = useMemo(
     () =>
@@ -2082,6 +2742,7 @@ function App() {
     // inside the ternary, so that object is the dependency the compiler infers.
     [queryTargets, seriesBrowseCapability],
   );
+  const seriesBrowseFieldKey = seriesBrowseTarget?.field?.key ?? null;
 
   const activeQueryValue = useMemo(() => {
     if (
@@ -2098,6 +2759,12 @@ function App() {
     }
 
     if (activeQueryOption.field.type === 'TextSearchField') {
+      // A picked suggestion shows its human label while its value (e.g. `id:` for a
+      // series) is what gets searched. Only fall back to the shared typed input when
+      // no suggestion is selected.
+      if (searchFieldLabels[activeQueryOption.field.key]) {
+        return searchFieldValues[activeQueryOption.field.key] ?? searchInput;
+      }
       return searchInput;
     }
 
@@ -2108,7 +2775,7 @@ function App() {
     }
 
     return searchFieldValues[activeQueryOption.field.key] ?? '';
-  }, [activeQueryOption, searchInput, searchFieldValues]);
+  }, [activeQueryOption, searchInput, searchFieldLabels, searchFieldValues]);
 
   // The sort the app applies with no user choice, mirroring what loadConfig seeds
   // advancedFilters.sort with - a sort equal to it is a default, not a shared intent.
@@ -2125,18 +2792,25 @@ function App() {
     () =>
       buildUrlSearchHash({
         queryValue: activeQueryValue,
+        queryLabel: activeQueryOption?.field
+          ? searchFieldLabels[activeQueryOption.field.key]
+          : undefined,
         searchBy: effectiveActiveQueryTarget,
         contentType,
         combinedMode,
+        genreBrowse,
         advancedFilters,
         defaultSort: urlHashDefaultSort,
         defaultFormats: supportedFormats,
       }),
     [
       activeQueryValue,
+      activeQueryOption,
+      searchFieldLabels,
       effectiveActiveQueryTarget,
       contentType,
       combinedMode,
+      genreBrowse,
       advancedFilters,
       urlHashDefaultSort,
       supportedFormats,
@@ -2187,6 +2861,41 @@ function App() {
 
   const handleActiveQueryValueChange = useCallback(
     (value: string | number | boolean, label?: string) => {
+      setGenreBrowse(null);
+      // View Series is a temporary browse: the first edit starts a fresh search, so exit
+      // the transient Series target and route the typed value to the user's normal target.
+      if (
+        seriesBrowseActiveRef.current &&
+        seriesBrowseFieldKey &&
+        activeQueryOption?.source === 'provider-field' &&
+        activeQueryOption.field?.key === seriesBrowseFieldKey &&
+        label === undefined
+      ) {
+        const fallbackOption =
+          queryTargets.find((target) => target.key === fallbackQueryTarget) ?? queryTargets[0];
+        resetSeriesBrowse();
+        setQueryTargetOverride(null);
+        const nextValue = typeof value === 'string' ? value : String(value ?? '');
+        if (
+          !fallbackOption ||
+          fallbackOption.source === 'general' ||
+          fallbackOption.source === 'manual' ||
+          fallbackOption.source === 'direct-field'
+        ) {
+          setSearchInput(nextValue);
+          return;
+        }
+        if (fallbackOption.field?.type === 'TextSearchField') {
+          setSearchInput(nextValue);
+          updateSearchFieldValue(fallbackOption.field.key, '');
+          return;
+        }
+        if (fallbackOption.field) {
+          updateSearchFieldValue(fallbackOption.field.key, value, label);
+        }
+        return;
+      }
+
       if (
         !activeQueryOption ||
         activeQueryOption.source === 'general' ||
@@ -2199,13 +2908,45 @@ function App() {
 
       if (activeQueryOption.field) {
         if (activeQueryOption.field.type === 'TextSearchField') {
-          setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
           if (label !== undefined) {
+            // A failed series pick must not strand the search bar on a series that never
+            // loaded: keep the full previous view so the search dispatch can roll back.
+            if (
+              activeQueryOption.field.key === 'series' ||
+              activeQueryOption.field.key === seriesBrowseFieldKey
+            ) {
+              seriesPickReturnRef.current = {
+                activeTarget: effectiveActiveQueryTarget,
+                queryTargetOverride,
+                searchInput,
+                advancedFilters: { ...advancedFilters },
+                activeResultsSort,
+                genreBrowse: genreBrowse ? { ...genreBrowse } : null,
+                searchFieldValues: { ...searchFieldValues },
+                searchFieldLabels: { ...searchFieldLabels },
+                seriesBrowseActive: seriesBrowseActiveRef.current,
+                seriesBrowseFieldKey: seriesBrowseFieldKeyRef.current,
+                results: {
+                  books,
+                  extras,
+                  editions,
+                  hasMore,
+                  totalFound,
+                  directTotalResults,
+                  resultsSourceUrl,
+                  resultsSourceTitle,
+                },
+                pagination: getPaginationState(),
+              };
+            }
+            // A suggestion pick: store the canonical value + label without overwriting the
+            // shared typed query, so switching Search By starts from the user's own text.
             updateSearchFieldValue(activeQueryOption.field.key, value, label);
           } else {
             // Typing replaces a picked suggestion, so clear the pick. The typed text lives in
             // searchInput; a stale label would be shown over it on every keystroke, and a stale
             // value would be sent by searches that fall back to the stored field values.
+            setSearchInput(typeof value === 'string' ? value : String(value ?? ''));
             updateSearchFieldValue(activeQueryOption.field.key, '');
           }
           return;
@@ -2213,47 +2954,346 @@ function App() {
         updateSearchFieldValue(activeQueryOption.field.key, value, label);
       }
     },
-    [activeQueryOption, setSearchInput, updateSearchFieldValue],
+    [
+      activeQueryOption,
+      activeResultsSort,
+      advancedFilters,
+      books,
+      directTotalResults,
+      effectiveActiveQueryTarget,
+      extras,
+      editions,
+      fallbackQueryTarget,
+      genreBrowse,
+      getPaginationState,
+      hasMore,
+      queryTargets,
+      queryTargetOverride,
+      resetSeriesBrowse,
+      resultsSourceTitle,
+      resultsSourceUrl,
+      searchFieldLabels,
+      searchFieldValues,
+      searchInput,
+      seriesBrowseFieldKey,
+      setSearchInput,
+      totalFound,
+      updateSearchFieldValue,
+    ],
+  );
+
+  const handleContentTypeChange = useCallback(
+    (nextContentType: ContentType) => {
+      resetSeriesBrowse();
+      setQueryTargetOverride(null);
+      setContentType(nextContentType);
+    },
+    [resetSeriesBrowse, setContentType],
+  );
+
+  const handleCombinedModeChange = useCallback(
+    (nextCombinedMode: boolean) => {
+      resetSeriesBrowse();
+      setQueryTargetOverride(null);
+      setCombinedMode(nextCombinedMode);
+    },
+    [resetSeriesBrowse, setCombinedMode],
+  );
+
+  const saveSelfSettings = useCallback(
+    async (settings: Record<string, unknown>) => {
+      const authGeneration = authSessionGenerationRef.current;
+      const authIdentity = getAuthIdentity();
+      const isSameSession = () =>
+        authGeneration === authSessionGenerationRef.current && getAuthIdentity() === authIdentity;
+      if (authIsAdmin && isAuthenticated && username) {
+        let adminUserId = adminSelfUserIdRef.current;
+        let performedAdminLookup = false;
+        if (adminUserId === null) {
+          performedAdminLookup = true;
+          try {
+            const users = await getAdminUsers();
+            if (!isSameSession()) {
+              return;
+            }
+            const selfUser = users.find((user) => user.username === username);
+            if (selfUser) {
+              adminUserId = selfUser.id;
+              adminSelfUserIdRef.current = selfUser.id;
+            }
+          } catch (error) {
+            if (!isSameSession()) {
+              return;
+            }
+            console.error('Admin user lookup failed:', error);
+          }
+        }
+        if (adminUserId !== null) {
+          if (!isSameSession()) {
+            return;
+          }
+          if (performedAdminLookup) {
+            // Binding the write to the session that authorized it: another tab can replace the
+            // browser session while the admin lookup is in flight.
+            if (authIdentity === null) {
+              return;
+            }
+            const authCheck = await verifyAuthIdentity(authIdentity);
+            if (!isSameSession()) {
+              return;
+            }
+            if (authCheck === 'mismatch') {
+              void refreshAuth();
+              throw new Error('Could not verify the current session');
+            }
+            if (authCheck !== 'match') {
+              throw new Error('Could not verify the current session');
+            }
+          }
+          await updateAdminUser(adminUserId, { settings });
+          return;
+        }
+      }
+      if (!isSameSession()) {
+        return;
+      }
+      await updateSelfUser({ settings });
+    },
+    [authIsAdmin, isAuthenticated, username, getAuthIdentity, verifyAuthIdentity, refreshAuth],
   );
 
   const handleSearchModeChange = useCallback(
     (nextMode: SearchMode) => {
+      // Re-selecting the active mode (or one already queued) must not clear the results.
+      if (nextMode === (latestSearchModeRef.current ?? effectiveSearchMode)) {
+        return;
+      }
+      const previousCombinedMode = combinedMode;
+      const previousContentType = contentType;
+      const requestSeq = ++searchModeSeqRef.current;
+      const authIdentity = getAuthIdentity();
+      if (authIdentity === null) {
+        return;
+      }
+      const authGeneration = authSessionGenerationRef.current;
+      latestSearchModeRef.current = nextMode;
+      resetSeriesBrowse();
+      setQueryTargetOverride(null);
       resetSearchResultsState();
       setConfig((prev) => (prev ? { ...prev, search_mode: nextMode } : prev));
       if (nextMode !== 'universal') {
         setCombinedMode(false);
       }
-      updateSelfUser({ settings: { SEARCH_MODE: nextMode } })
-        .then(() => loadConfig('settings-saved'))
-        .catch((err) => console.error('Failed to save search mode:', err));
+      if (!authRequired) {
+        // Auth-disabled deployments have no user profile to write to; keep the
+        // optimistic choice usable for this session without calling /users/me.
+        // There is no in-flight save, so do not let loadConfig treat this as pending.
+        latestSearchModeRef.current = null;
+        return;
+      }
+      // Queue behind any in-flight save so the server ends on the last click, and skip the
+      // config reload for superseded clicks so the UI cannot flash back to an older mode.
+      searchModeSaveChainRef.current = searchModeSaveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (requestSeq !== searchModeSeqRef.current) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          const authCheck = await verifyAuthIdentity(authIdentity);
+          if (authCheck === 'mismatch') {
+            void refreshAuth().then(() => {
+              if (authGeneration !== authSessionGenerationRef.current) return;
+              if (requestSeq !== searchModeSeqRef.current) return;
+              latestSearchModeRef.current = null;
+              void loadConfig('settings-saved');
+            });
+            return;
+          }
+          if (authCheck !== 'match') {
+            throw new Error('Could not verify the current session');
+          }
+          if (requestSeq !== searchModeSeqRef.current) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          await saveSelfSettings({ SEARCH_MODE: nextMode });
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          // The server has accepted this mode even if the follow-up config reload fails.
+          confirmedSearchModeRef.current = nextMode;
+          settingsSaveVersionRef.current += 1;
+          if (requestSeq !== searchModeSeqRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          latestSearchModeRef.current = null;
+          // Do not make a newer queued click wait for this config reload.
+          void loadConfig('settings-saved', { modeRequestSeq: requestSeq });
+        })
+        .catch((err) => {
+          console.error('Failed to save search mode:', err);
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          if (requestSeq === searchModeSeqRef.current) {
+            latestSearchModeRef.current = null;
+            // Revert the optimistic choice right away (works offline too), then resync from
+            // the server so a failed save can never leave the toggle stuck on an unsaved mode.
+            setConfig((prev) =>
+              prev ? { ...prev, search_mode: confirmedSearchModeRef.current } : prev,
+            );
+            if (nextMode !== 'universal') {
+              restoreCombinedMode(previousContentType, previousCombinedMode);
+            }
+            showToast('Failed to save search mode', 'error');
+            void loadConfig('settings-saved');
+          }
+        });
     },
-    [loadConfig, resetSearchResultsState, setCombinedMode],
+    [
+      loadConfig,
+      resetSearchResultsState,
+      resetSeriesBrowse,
+      setCombinedMode,
+      restoreCombinedMode,
+      saveSelfSettings,
+      combinedMode,
+      contentType,
+      showToast,
+      getAuthIdentity,
+      verifyAuthIdentity,
+      refreshAuth,
+      authRequired,
+      effectiveSearchMode,
+    ],
   );
 
   const handleMetadataProviderChange = useCallback(
     (provider: string) => {
-      if (effectiveCombinedMode) {
-        setConfiguredCombinedMetadataProvider(provider);
-      } else if (effectiveContentType === 'audiobook') {
-        setConfiguredAudiobookMetadataProvider(provider);
-      } else {
-        setConfiguredMetadataProvider(provider);
+      const authIdentity = getAuthIdentity();
+      if (authIdentity === null) {
+        return;
       }
+      const applyConfiguredProviderKey = (key: string, value: string | null) => {
+        if (key === 'METADATA_PROVIDER_COMBINED') {
+          setConfiguredCombinedMetadataProvider(value);
+        } else if (key === 'METADATA_PROVIDER_AUDIOBOOK') {
+          setConfiguredAudiobookMetadataProvider(value);
+        } else {
+          setConfiguredMetadataProvider(value);
+        }
+      };
       let key = 'METADATA_PROVIDER';
       if (effectiveCombinedMode) {
         key = 'METADATA_PROVIDER_COMBINED';
       } else if (effectiveContentType === 'audiobook') {
         key = 'METADATA_PROVIDER_AUDIOBOOK';
       }
-      updateSelfUser({ settings: { [key]: provider } })
-        .then(() => loadConfig('settings-saved'))
-        .catch((err) => console.error('Failed to save metadata provider:', err));
+      const pendingProvider = pendingProviderByKeyRef.current[key];
+      if (provider === (pendingProvider ?? effectiveMetadataProvider)) {
+        return;
+      }
+      const authGeneration = authSessionGenerationRef.current;
+      resetSeriesBrowse();
+      setQueryTargetOverride(null);
+      applyConfiguredProviderKey(key, provider);
+      if (!authRequired) {
+        // Auth-disabled deployments have no user profile to write to; keep the
+        // optimistic choice usable for this session without calling /users/me.
+        return;
+      }
+      // Sequence per settings key: rapid clicks on one provider list coalesce to the last
+      // click, while a save for a different content type/combined key is never cancelled.
+      const requestSeq = (providerSaveSeqRef.current[key] ?? 0) + 1;
+      providerSaveSeqRef.current[key] = requestSeq;
+      const isLatest = () => (providerSaveSeqRef.current[key] ?? 0) === requestSeq;
+      pendingProviderByKeyRef.current[key] = provider;
+      const clearPendingProvider = () => {
+        if (authGeneration === authSessionGenerationRef.current && isLatest()) {
+          delete pendingProviderByKeyRef.current[key];
+        }
+      };
+      providerSaveChainRef.current = providerSaveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (!isLatest()) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) {
+            clearPendingProvider();
+            return;
+          }
+          const authCheck = await verifyAuthIdentity(authIdentity);
+          if (authCheck === 'mismatch') {
+            clearPendingProvider();
+            void refreshAuth().then(() => {
+              if (authGeneration !== authSessionGenerationRef.current) return;
+              if (!isLatest()) return;
+              void loadConfig('settings-saved');
+            });
+            return;
+          }
+          if (authCheck !== 'match') {
+            throw new Error('Could not verify the current session');
+          }
+          if (!isLatest()) return;
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) {
+            clearPendingProvider();
+            return;
+          }
+          await saveSelfSettings({ [key]: provider });
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          confirmedProviderByKeyRef.current[key] = provider;
+          settingsSaveVersionRef.current += 1;
+          if (!isLatest()) return;
+          if (getAuthIdentity() !== authIdentity) {
+            clearPendingProvider();
+            return;
+          }
+          clearPendingProvider();
+          void loadConfig('settings-saved');
+        })
+        .catch((err) => {
+          console.error('Failed to save metadata provider:', err);
+          if (authGeneration !== authSessionGenerationRef.current) return;
+          if (getAuthIdentity() !== authIdentity) return;
+          if (isLatest()) {
+            clearPendingProvider();
+            // Roll back the optimistic choice to the last confirmed provider for this key,
+            // tell the user, and reconcile with the server.
+            applyConfiguredProviderKey(key, confirmedProviderByKeyRef.current[key] ?? null);
+            showToast('Failed to save metadata provider', 'error');
+            void loadConfig('settings-saved');
+          }
+        });
     },
-    [effectiveCombinedMode, effectiveContentType, loadConfig],
+    [
+      effectiveCombinedMode,
+      effectiveContentType,
+      effectiveMetadataProvider,
+      loadConfig,
+      saveSelfSettings,
+      showToast,
+      getAuthIdentity,
+      verifyAuthIdentity,
+      refreshAuth,
+      authRequired,
+      resetSeriesBrowse,
+    ],
   );
 
   const buildCurrentSearchRequest = useCallback(
     (sortOverride?: string) => {
+      if (genreBrowse) {
+        const appliedSort = sortOverride ?? (activeResultsSort || 'popularity');
+        const query = buildSearchQuery({
+          searchInput: '',
+          advancedFilters: { ...advancedFilters, sort: appliedSort },
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+        return {
+          query,
+          fieldValues: { genre: genreBrowse.value },
+          providerOverride: genreBrowse.provider ?? effectiveMetadataProvider ?? undefined,
+          appliedSort,
+        };
+      }
       const appliedSort =
         effectiveSearchMode === 'universal'
           ? getAppliedUniversalSort(sortOverride)
@@ -2287,7 +3327,6 @@ function App() {
 
         const query = buildSearchQuery({
           searchInput: activeQueryOption?.source === 'general' ? searchInput : '',
-          showAdvanced: true,
           advancedFilters: directFilters,
           bookLanguages,
           defaultLanguage: defaultLanguageCodes,
@@ -2315,7 +3354,6 @@ function App() {
           activeQueryOption?.source === 'general' || activeQueryOption?.source === 'manual'
             ? searchInput
             : '',
-        showAdvanced: true,
         advancedFilters: nextFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
@@ -2332,15 +3370,91 @@ function App() {
     [
       activeQueryOption,
       activeQueryValue,
+      activeResultsSort,
       advancedFilters,
       bookLanguages,
       defaultLanguageCodes,
       effectiveMetadataProvider,
       effectiveSearchMode,
+      genreBrowse,
       getAppliedUniversalSort,
       searchInput,
     ],
   );
+
+  const buildInfoSearchReturn = useCallback(
+    (): InfoSearchReturn => ({
+      activeTarget: effectiveActiveQueryTarget,
+      queryTargetOverride,
+      searchInput,
+      advancedFilters: { ...advancedFilters },
+      activeResultsSort,
+      genreBrowse: genreBrowse ? { ...genreBrowse } : null,
+      searchFieldValues: { ...searchFieldValues },
+      searchFieldLabels: { ...searchFieldLabels },
+      seriesBrowseActive: seriesBrowseActiveRef.current,
+      seriesBrowseFieldKey: seriesBrowseFieldKeyRef.current,
+      results: {
+        books,
+        extras,
+        editions,
+        hasMore,
+        totalFound,
+        directTotalResults,
+        resultsSourceUrl,
+        resultsSourceTitle,
+      },
+      pagination: getPaginationState(),
+    }),
+    [
+      activeResultsSort,
+      advancedFilters,
+      books,
+      directTotalResults,
+      effectiveActiveQueryTarget,
+      extras,
+      editions,
+      genreBrowse,
+      getPaginationState,
+      hasMore,
+      queryTargetOverride,
+      resultsSourceTitle,
+      resultsSourceUrl,
+      searchFieldLabels,
+      searchFieldValues,
+      searchInput,
+      totalFound,
+    ],
+  );
+
+  const restoreInfoSearchState = useCallback(
+    (snapshot: InfoSearchReturn) => {
+      resetSeriesBrowse();
+      if (snapshot.seriesBrowseActive && snapshot.seriesBrowseFieldKey) {
+        seriesBrowseActiveRef.current = true;
+        seriesBrowseFieldKeyRef.current = snapshot.seriesBrowseFieldKey;
+      }
+      setGenreBrowse(snapshot.genreBrowse ? { ...snapshot.genreBrowse } : null);
+      setActiveQueryTarget(snapshot.activeTarget);
+      setQueryTargetOverride(snapshot.queryTargetOverride);
+      setSearchInput(snapshot.searchInput);
+      setAdvancedFilters({ ...snapshot.advancedFilters });
+      restoreSearchFields({ ...snapshot.searchFieldValues }, { ...snapshot.searchFieldLabels });
+      setActiveResultsSort(snapshot.activeResultsSort);
+      restoreResultsState({ ...snapshot.results, pagination: snapshot.pagination });
+    },
+    [
+      resetSeriesBrowse,
+      restoreResultsState,
+      restoreSearchFields,
+      setAdvancedFilters,
+      setSearchInput,
+    ],
+  );
+
+  const captureInfoSearchReturn = useCallback(() => {
+    setInfoSearchReturn(buildInfoSearchReturn());
+  }, [buildInfoSearchReturn]);
 
   // Handle "View Series" - trigger search with series field and series order sort
   const handleSearchSeries = useCallback(
@@ -2348,36 +3462,59 @@ function App() {
       const seriesTarget = seriesBrowseTarget;
       const seriesFieldKey = seriesTarget?.field?.key;
       const seriesSort = seriesBrowseCapability?.sort;
-      if (!seriesTarget || !seriesFieldKey || !seriesSort) {
+      if (!seriesTarget || !seriesFieldKey || !seriesSort || infoSearchPending || isSearching) {
         return;
       }
 
-      // Clear UI state
-      setSearchInput('');
-      setSelectedBook(null);
-      setReleaseBook(null);
-      clearTracking();
+      setGenreBrowse(null);
+      captureInfoSearchReturn();
+      pendingResultsScrollTopRef.current = true;
 
+      if (activityDetailsOriginRef.current) {
+        activityDetailsOriginRef.current = false;
+        setDownloadsSidebarOpen(false);
+      }
+
+      // Close Info immediately so the tap feels instant; the results page shows its
+      // loading state while the search + cover preload run in the background.
       const seriesFilters = { ...advancedFilters, sort: seriesSort };
       setActiveResultsSort(seriesSort);
 
       setActiveQueryTarget(seriesTarget.key);
+      setQueryTargetOverride(seriesTarget.key);
+      seriesBrowseActiveRef.current = true;
+      seriesBrowseFieldKeyRef.current = seriesFieldKey;
+      // Anchor the search bar to the series name so picking a different series later keeps
+      // the original visible query instead of replacing it with the new series label.
+      setSearchInput(seriesName);
       updateSearchFieldValue(seriesFieldKey, seriesId ? `id:${seriesId}` : seriesName, seriesName);
 
       const query = buildSearchQuery({
         searchInput: '',
-        showAdvanced: true,
         advancedFilters: seriesFilters,
         bookLanguages,
         defaultLanguage: defaultLanguageCodes,
         searchMode: effectiveSearchMode,
       });
 
+      setInfoSearchPending(true);
+      if (selectedBook) {
+        setDetailsCloseRequest((request) => request + 1);
+      } else {
+        pendingResultsScrollTopRef.current = false;
+        resetResultsScrollPosition();
+      }
       runSearchWithPolicyRefresh({
         query,
         fieldValues: { [seriesFieldKey]: seriesId ? `id:${seriesId}` : seriesName },
         searchModeOverride: effectiveSearchMode,
         providerOverride: effectiveMetadataProvider ?? undefined,
+        infoSearch: true,
+        onSettled: () => {
+          setReleaseBook(null);
+          clearTracking();
+          setInfoSearchPending(false);
+        },
       });
     },
     [
@@ -2387,11 +3524,181 @@ function App() {
       defaultLanguageCodes,
       effectiveMetadataProvider,
       effectiveSearchMode,
+      captureInfoSearchReturn,
+      infoSearchPending,
+      isSearching,
+      resetResultsScrollPosition,
       runSearchWithPolicyRefresh,
-      setSearchInput,
+      selectedBook,
       seriesBrowseCapability?.sort,
       seriesBrowseTarget,
+      setSearchInput,
       updateSearchFieldValue,
+    ],
+  );
+
+  // Handle author links from Book Info: run a temporary author search (or General fallback).
+  const handleSearchAuthor = useCallback(
+    (authorName: string) => {
+      const trimmedAuthor = authorName.trim();
+      if (!trimmedAuthor) {
+        return;
+      }
+
+      const authorTarget =
+        queryTargets.find((target) => target.field?.key === 'author') ??
+        queryTargets.find((target) => target.key === 'author');
+      const fallbackTarget =
+        queryTargets.find((target) => target.key === 'general') ?? queryTargets[0];
+      const searchTarget = authorTarget ?? fallbackTarget;
+      if (!searchTarget || infoSearchPending || isSearching) {
+        return;
+      }
+
+      setGenreBrowse(null);
+      captureInfoSearchReturn();
+      pendingResultsScrollTopRef.current = true;
+
+      if (activityDetailsOriginRef.current) {
+        activityDetailsOriginRef.current = false;
+        setDownloadsSidebarOpen(false);
+      }
+
+      resetSeriesBrowse();
+      setActiveResultsSort('');
+      setActiveQueryTarget(searchTarget.key);
+      setQueryTargetOverride(searchTarget.key);
+      setSearchInput(trimmedAuthor);
+
+      const authorFieldKey =
+        searchTarget.source === 'provider-field' ? searchTarget.field?.key : undefined;
+      const usesAuthorField = Boolean(authorFieldKey);
+      if (usesAuthorField && authorFieldKey) {
+        updateSearchFieldValue(authorFieldKey, trimmedAuthor, trimmedAuthor);
+      }
+
+      let query: string;
+      let fieldValues: Record<string, string> = {};
+      if (effectiveSearchMode === 'direct') {
+        const isDirectAuthor =
+          searchTarget.source === 'direct-field' && searchTarget.key === 'author';
+        query = buildSearchQuery({
+          searchInput: isDirectAuthor ? '' : trimmedAuthor,
+          advancedFilters: {
+            ...advancedFilters,
+            isbn: '',
+            author: isDirectAuthor ? trimmedAuthor : '',
+            title: '',
+          },
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+      } else if (usesAuthorField && authorFieldKey) {
+        query = buildSearchQuery({
+          searchInput: '',
+          advancedFilters,
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+        fieldValues = { [authorFieldKey]: trimmedAuthor };
+      } else {
+        query = buildSearchQuery({
+          searchInput: trimmedAuthor,
+          advancedFilters,
+          bookLanguages,
+          defaultLanguage: defaultLanguageCodes,
+          searchMode: effectiveSearchMode,
+        });
+      }
+
+      setInfoSearchPending(true);
+      if (selectedBook) {
+        setDetailsCloseRequest((request) => request + 1);
+      } else {
+        pendingResultsScrollTopRef.current = false;
+        resetResultsScrollPosition();
+      }
+      runSearchWithPolicyRefresh({
+        query,
+        fieldValues,
+        searchModeOverride: effectiveSearchMode,
+        providerOverride: effectiveMetadataProvider ?? undefined,
+        infoSearch: true,
+        onSettled: () => {
+          setReleaseBook(null);
+          clearTracking();
+          setInfoSearchPending(false);
+        },
+      });
+    },
+    [
+      advancedFilters,
+      bookLanguages,
+      clearTracking,
+      defaultLanguageCodes,
+      effectiveMetadataProvider,
+      effectiveSearchMode,
+      captureInfoSearchReturn,
+      infoSearchPending,
+      isSearching,
+      queryTargets,
+      resetResultsScrollPosition,
+      resetSeriesBrowse,
+      runSearchWithPolicyRefresh,
+      selectedBook,
+      setSearchInput,
+      updateSearchFieldValue,
+    ],
+  );
+
+  const handleGenreSelect = useCallback(
+    (value: string, label: string) => {
+      if (effectiveSearchMode !== 'universal' || !value) {
+        return;
+      }
+      setInfoSearchReturn(null);
+      const provider = effectiveMetadataProvider ?? undefined;
+      genreBrowseGuardRef.current = { provider, contentType: effectiveContentType };
+      setGenreBrowse({ value, label, provider });
+      resetSeriesBrowse();
+      setDetailsStack([]);
+      setDetailsDirection(null);
+      setSelectedBook(null);
+      setReleaseBook(null);
+      clearTracking();
+      setActiveResultsSort('popularity');
+      setAdvancedFilters((prev) => ({ ...prev, sort: 'popularity' }));
+      setSearchInput('');
+      setActiveQueryTarget('general');
+      setQueryTargetOverride('general');
+      const query = buildSearchQuery({
+        searchInput: '',
+        advancedFilters: { ...advancedFilters, sort: 'popularity' },
+        bookLanguages,
+        defaultLanguage: defaultLanguageCodes,
+        searchMode: effectiveSearchMode,
+      });
+      runSearchWithPolicyRefresh({
+        query,
+        fieldValues: { genre: value },
+        searchModeOverride: effectiveSearchMode,
+        providerOverride: provider,
+      });
+    },
+    [
+      advancedFilters,
+      bookLanguages,
+      clearTracking,
+      defaultLanguageCodes,
+      effectiveMetadataProvider,
+      effectiveContentType,
+      effectiveSearchMode,
+      resetSeriesBrowse,
+      runSearchWithPolicyRefresh,
+      setAdvancedFilters,
+      setSearchInput,
     ],
   );
 
@@ -2437,6 +3744,7 @@ function App() {
       handleManualSearch();
       return;
     }
+    setInfoSearchReturn(null);
     const request = buildCurrentSearchRequest();
     const shouldPersistAppliedSort = !(
       effectiveSearchMode === 'universal' &&
@@ -2448,12 +3756,21 @@ function App() {
       updateAdvancedFilters({ sort: request.appliedSort });
     }
     setActiveResultsSort(request.appliedSort);
+    const rollbackSnapshot = seriesPickReturnRef.current;
+    seriesPickReturnRef.current = null;
     runSearchWithPolicyRefresh({
       query: request.query,
       fieldValues: request.fieldValues,
       searchModeOverride: effectiveSearchMode,
       providerOverride: request.providerOverride,
       sort: advancedFilters.sort,
+      silentFailure: rollbackSnapshot !== null,
+      onSettled: (succeeded) => {
+        if (!succeeded && rollbackSnapshot) {
+          restoreInfoSearchState(rollbackSnapshot);
+          showToast("Couldn't load that series", 'error');
+        }
+      },
     });
   }, [
     activeQueryOption,
@@ -2462,8 +3779,10 @@ function App() {
     buildCurrentSearchRequest,
     effectiveSearchMode,
     handleManualSearch,
+    restoreInfoSearchState,
     runSearchWithPolicyRefresh,
     seriesBrowseCapability?.sort,
+    showToast,
     updateAdvancedFilters,
   ]);
 
@@ -2486,7 +3805,45 @@ function App() {
   const usePinnedMainScrollContainer =
     downloadsSidebarOpen && isDesktopViewport && sidebarPinnedOpen;
 
+  useDependencyEffect(() => {
+    infoSearchTokenRef.current += 1;
+    setInfoSearchPending(false);
+    setInfoSearchReturn(null);
+  }, [effectiveContentType, effectiveSearchMode, effectiveMetadataProvider]);
+
+  const handleInfoSearchBack = useCallback(() => {
+    const snapshot = infoSearchReturn;
+    if (!snapshot) {
+      return;
+    }
+    infoSearchTokenRef.current += 1;
+    setInfoSearchPending(false);
+    setInfoSearchReturn(null);
+    restoreInfoSearchState(snapshot);
+  }, [infoSearchReturn, restoreInfoSearchState]);
+
+  const handleGoHome = useCallback(() => {
+    infoSearchTokenRef.current += 1;
+    setInfoSearchPending(false);
+    consumeOverlayBackSentinelForNavigation();
+    setInfoSearchReturn(null);
+    setGenreBrowse(null);
+    handleResetSearch(config);
+    resetSeriesBrowse();
+    setActiveQueryTarget('general');
+    setQueryTargetOverride('general');
+    setActiveResultsSort('');
+  }, [config, handleResetSearch, resetSeriesBrowse]);
+
+  // Results are a deeper view than home: browser/Android Back returns to the initial
+  // search screen, while any open overlay keeps higher priority and closes first.
+  useBackButtonHandler(hasResults, 10, handleGoHome);
+  // An Author / View series search opened from Info returns to the previous results
+  // instead of the home screen when Back is pressed.
+  useBackButtonHandler(infoSearchReturn !== null, 20, handleInfoSearchBack);
+
   const handleReleaseModalClose = useCallback(() => {
+    setReleaseLayerAboveDetails(false);
     if (isBrowseFulfilMode) {
       setFulfillingRequest(null);
       return;
@@ -2513,6 +3870,20 @@ function App() {
     ? formatActingAsUserName(effectivePendingOnBehalfDownload.actingAsUser)
     : '';
 
+  // Direct-mode filters, rendered inside the search options menu (direct mode only).
+  const searchFiltersContent = (
+    <AdvancedFilters
+      visible
+      bookLanguages={bookLanguages}
+      defaultLanguage={defaultLanguageCodes}
+      filters={advancedFilters}
+      onFiltersChange={updateAdvancedFilters}
+      formClassName="grid grid-cols-1 gap-3 @sm:grid-cols-3"
+      renderWrapper={(form) => form}
+      positionStrategy="fixed"
+    />
+  );
+
   const mainAppContent = (
     <SearchModeProvider searchMode={effectiveSearchMode}>
       <div ref={headerRef} className="fixed top-0 right-0 left-0 z-40">
@@ -2524,6 +3895,7 @@ function App() {
           showSearch={!isInitialState}
           searchInput={activeQueryValue}
           searchInputLabel={activeQueryValueLabel}
+          typedQuery={searchInput}
           onSearchChange={handleActiveQueryValueChange}
           onDownloadsClick={toggleDownloadsSidebar}
           onSettingsClick={handleSettingsClick}
@@ -2540,30 +3912,27 @@ function App() {
           hasLoadedAdminUsers={hasLoadedAdminUsers}
           onLoadAdminUsers={loadAdminUsers}
           statusCounts={statusCounts}
-          onLogoClick={() => {
-            handleResetSearch(config);
-            setActiveQueryTarget('general');
-            setActiveResultsSort('');
-          }}
+          onLogoClick={handleGoHome}
           authRequired={authRequired}
           isAuthenticated={isAuthenticated}
           onLogout={() => {
             void handleLogoutWithCleanup();
           }}
           onSearch={handleSearchDispatch}
-          onAdvancedToggle={
-            hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-          }
-          isAdvancedActive={effectiveShowAdvanced}
+          onSearchModeChange={handleSearchModeChange}
+          metadataProviders={metadataProviders}
+          activeMetadataProvider={effectiveMetadataProvider}
+          onMetadataProviderChange={handleMetadataProviderChange}
+          searchFiltersContent={searchFiltersContent}
           isLoading={isSearching}
           onShowToast={showToast}
           onRemoveToast={removeToast}
           contentType={effectiveContentType}
-          onContentTypeChange={setContentType}
+          onContentTypeChange={handleContentTypeChange}
           allowedContentTypes={allowedContentTypes}
           combinedMode={effectiveCombinedMode}
           combinedModeLocked={combinedModeLocked}
-          onCombinedModeChange={combinedModeAllowed ? setCombinedMode : undefined}
+          onCombinedModeChange={combinedModeAllowed ? handleCombinedModeChange : undefined}
           queryTargets={queryTargets}
           activeQueryTarget={effectiveActiveQueryTarget}
           onQueryTargetChange={handleQueryTargetChange}
@@ -2572,6 +3941,7 @@ function App() {
       </div>
 
       <div
+        data-app-scroll-container
         className={`flex flex-col${
           usePinnedMainScrollContainer ? ' min-h-0 overflow-y-auto overscroll-y-contain' : ' flex-1'
         }`}
@@ -2582,29 +3952,12 @@ function App() {
                 top: `${headerHeight}px`,
                 bottom: 0,
                 left: 0,
-                right: '25rem',
+                right: usePinnedMainScrollContainer && !pinnedSidebarHasRoom ? '25rem' : 0,
                 zIndex: 20,
               }
             : { paddingTop: `${headerHeight}px` }
         }
       >
-        <AdvancedFilters
-          visible={effectiveShowAdvanced && !isInitialState}
-          bookLanguages={bookLanguages}
-          defaultLanguage={defaultLanguageCodes}
-          filters={advancedFilters}
-          onFiltersChange={updateAdvancedFilters}
-          searchMode={effectiveSearchMode}
-          onSearchModeChange={handleSearchModeChange}
-          metadataProviders={metadataProviders}
-          activeMetadataProvider={effectiveMetadataProvider}
-          onMetadataProviderChange={handleMetadataProviderChange}
-          contentType={effectiveContentType}
-          combinedMode={effectiveCombinedMode}
-          isAdmin={requestRoleIsAdmin}
-          onClose={() => setShowAdvanced(false)}
-        />
-
         {!isInitialState && effectiveActiveQueryTarget === 'manual' && (
           <p className="px-4 pt-2 text-xs opacity-50 sm:px-6 lg:ml-16 lg:px-8">
             Manual search queries release sources directly. Some sources may return limited
@@ -2613,7 +3966,7 @@ function App() {
         )}
 
         <main
-          className="relative mx-auto w-full max-w-7xl px-4 py-3 sm:px-6 sm:py-6 lg:px-8"
+          className="relative mx-auto w-full max-w-7xl px-4 pt-2 pb-3 sm:px-6 sm:pt-3 sm:pb-6 lg:px-8"
           style={
             usePinnedMainScrollContainer
               ? { display: 'block', flex: '0 0 auto', minHeight: 0 }
@@ -2625,44 +3978,64 @@ function App() {
             isLoading={isSearching}
             isInitialState={isInitialState}
             searchPageTitle={config?.search_page_title || 'Shelfmark'}
-            bookLanguages={bookLanguages}
-            defaultLanguage={defaultLanguageCodes}
             logoUrl={logoUrl}
             queryValue={activeQueryValue}
             queryValueLabel={activeQueryValueLabel}
+            typedQuery={searchInput}
             onQueryValueChange={handleActiveQueryValueChange}
             queryTargets={queryTargets}
             activeQueryTarget={effectiveActiveQueryTarget}
             onQueryTargetChange={handleQueryTargetChange}
-            showAdvanced={effectiveShowAdvanced}
-            onAdvancedToggle={
-              hasAdvancedContent ? () => setShowAdvanced(!effectiveShowAdvanced) : undefined
-            }
-            advancedFilters={advancedFilters}
-            onAdvancedFiltersChange={updateAdvancedFilters}
-            contentType={effectiveContentType}
-            onContentTypeChange={setContentType}
-            allowedContentTypes={allowedContentTypes}
-            combinedMode={effectiveCombinedMode}
-            combinedModeLocked={combinedModeLocked}
-            onCombinedModeChange={combinedModeAllowed ? setCombinedMode : undefined}
-            activeQueryField={activeQueryField}
-            searchMode={effectiveSearchMode}
             onSearchModeChange={handleSearchModeChange}
+            genreOptions={effectiveSearchMode === 'universal' ? genreOptions : []}
+            onGenreSelect={handleGenreSelect}
             metadataProviders={metadataProviders}
             activeMetadataProvider={effectiveMetadataProvider}
             onMetadataProviderChange={handleMetadataProviderChange}
+            filtersContent={searchFiltersContent}
+            contentType={effectiveContentType}
+            onContentTypeChange={handleContentTypeChange}
+            allowedContentTypes={allowedContentTypes}
+            combinedMode={effectiveCombinedMode}
+            combinedModeLocked={combinedModeLocked}
+            onCombinedModeChange={combinedModeAllowed ? handleCombinedModeChange : undefined}
+            activeQueryField={activeQueryField}
             isAdmin={requestRoleIsAdmin}
           />
 
           <ResultsSection
             books={books}
+            extras={extras}
+            editions={editions}
             visible={hasResults}
             onDetails={handleShowDetails}
             onDownload={handleDownload}
             onGetReleases={handleGetReleases}
             getButtonState={getDirectActionButtonState}
             getUniversalButtonState={getUniversalActionButtonState}
+            toolbarStart={
+              genreBrowse ? (
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  aria-label={`Clear genre ${genreBrowse.label}`}
+                  className="press-hover-action animate-pop-up inline-flex h-9 max-w-full min-w-0 items-center gap-1.5 rounded-full border border-(--border-muted) bg-(--bg-soft) px-2.5 text-xs font-medium text-emerald-700 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500/50 sm:text-sm dark:text-emerald-300"
+                >
+                  <span className="min-w-0 truncate">{genreBrowse.label}</span>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    strokeWidth={1.5}
+                    stroke="currentColor"
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              ) : undefined
+            }
             sortValue={visibleResultsSort}
             showSortControl={
               !activeQueryUsesSeriesBrowse && !activeQueryUsesListBrowse && !resultsSourceUrl
@@ -2704,20 +4077,36 @@ function App() {
             onShowToast={showToast}
             resultsSourceUrl={resultsSourceUrl}
             pendingRequests={pendingRequests}
+            entryAnimation={genreBrowse ? 'genre' : undefined}
+            isLoading={isSearching}
           />
 
           {selectedBook && (
             <DetailsModal
               book={selectedBook}
               pendingRequests={pendingRequests}
-              onClose={() => setSelectedBook(null)}
+              onClose={handleDetailsClose}
+              closeRequest={detailsCloseRequest}
+              onBack={detailsStack.length > 0 ? handleDetailsBack : undefined}
+              transitionDirection={detailsDirection}
+              suppressEscape={Boolean(releaseBook) && releaseLayerAboveDetails}
               onDownload={handleDownload}
               onShowToast={showToast}
               onFindDownloads={(book) => {
-                setSelectedBook(null);
-                void handleGetReleases(book);
+                similarBookRequestSeqRef.current += 1;
+                setDetailsStack([]);
+                setDetailsDirection(null);
+                if (releaseBook?.id === book.id) {
+                  // Info was opened from Releases; close Info to reveal the existing panel.
+                  setSelectedBook(null);
+                  setReleaseLayerAboveDetails(false);
+                  return;
+                }
+                void handleGetReleases(book, { fromInfo: true });
               }}
               onSearchSeries={canSearchSeriesForBook(selectedBook) ? handleSearchSeries : undefined}
+              onSearchAuthor={handleSearchAuthor}
+              onOpenSimilarBook={handleOpenSimilarBook}
               buttonState={
                 isMetadataBook(selectedBook)
                   ? getUniversalActionButtonState(selectedBook.id)
@@ -2766,7 +4155,26 @@ function App() {
               }
               isRequestMode={isBrowseFulfilMode || activeReleaseBook?.provider === 'manual'}
               showReleaseSourceLinks={config?.show_release_source_links !== false}
+              overlayZIndex={releaseLayerAboveDetails && selectedBook ? 1020 : 1000}
+              onDownloadSuccess={dismissDetailsBehindRelease}
               onShowToast={showToast}
+              onOpenDetails={(book) => {
+                activityDetailsOriginRef.current = false;
+                setReleaseLayerAboveDetails(false);
+                const requestSeq = similarBookRequestSeqRef.current + 1;
+                similarBookRequestSeqRef.current = requestSeq;
+                setDetailsStack([]);
+                setDetailsDirection(null);
+                void preloadBookDetailsCovers(book).then(() => {
+                  if (requestSeq === similarBookRequestSeqRef.current) {
+                    setSelectedBook(book);
+                  }
+                });
+              }}
+              suppressEscape={
+                Boolean(pendingRequestPayload) ||
+                (Boolean(selectedBook) && !releaseLayerAboveDetails)
+              }
               combinedMode={
                 effectiveCombinedState
                   ? {
@@ -2799,6 +4207,7 @@ function App() {
               onClose={() => {
                 setPendingRequestPayload(null);
                 setPendingRequestExtraPayloads([]);
+                setPendingRequestFromReleaseModal(false);
               }}
             />
           )}
@@ -2823,69 +4232,81 @@ function App() {
         </div>
       </div>
 
-      <ActivitySidebar
-        isOpen={downloadsSidebarOpen}
-        onClose={() => setDownloadsSidebarOpen(false)}
-        status={activitySidebarStatus}
-        isAdmin={requestRoleIsAdmin}
-        onClearCompleted={handleClearCompleted}
-        onCancel={(id) => {
-          void handleCancel(id);
-        }}
-        onRetry={(id) => {
-          void handleRetry(id);
-        }}
-        onDownloadDismiss={handleDownloadDismiss}
-        requestItems={requestItems}
-        dismissedItemKeys={dismissedActivityKeys}
-        historyItems={historyItems}
-        historyLoaded={activityHistoryLoaded}
-        historyHasMore={activityHistoryHasMore}
-        historyLoading={activityHistoryLoading}
-        onHistoryLoadMore={handleActivityHistoryLoadMore}
-        onClearHistory={handleClearHistory}
-        onActiveTabChange={handleActivityTabChange}
-        pendingRequestCount={pendingRequestCount}
-        showRequestsTab={showRequestsTab}
-        isRequestsLoading={isActivitySnapshotLoading}
-        onRequestCancel={handleRequestCancel}
-        onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
-        onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
-        onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
-        onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
-        onPinnedOpenChange={setSidebarPinnedOpen}
-        pinnedTopOffset={headerHeight}
-        onOpenSeriesGaps={
-          requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
-        }
-      />
+      {(activitySidebarMounted || downloadsSidebarOpen) && (
+        <ActivitySidebar
+          isOpen={downloadsSidebarOpen}
+          onClose={() => setDownloadsSidebarOpen(false)}
+          status={activitySidebarStatus}
+          isAdmin={requestRoleIsAdmin}
+          onClearCompleted={handleClearCompleted}
+          onCancel={(id) => {
+            void handleCancel(id);
+          }}
+          onRetry={(id) => {
+            void handleRetry(id);
+          }}
+          onDownloadDismiss={handleDownloadDismiss}
+          onShowBookDetails={handleActivityBookDetails}
+          canOpenBookDetails={canOpenMetadataBookDetails}
+          showToast={showToast}
+          suppressEscape={Boolean(selectedBook)}
+          requestItems={requestItems}
+          dismissedItemKeys={dismissedActivityKeys}
+          historyItems={historyItems}
+          historyLoaded={activityHistoryLoaded}
+          historyHasMore={activityHistoryHasMore}
+          historyLoading={activityHistoryLoading}
+          onHistoryLoadMore={handleActivityHistoryLoadMore}
+          onClearHistory={handleClearHistory}
+          onActiveTabChange={handleActivityTabChange}
+          pendingRequestCount={pendingRequestCount}
+          showRequestsTab={showRequestsTab}
+          isRequestsLoading={isActivitySnapshotLoading}
+          onRequestCancel={handleRequestCancel}
+          onRequestApprove={requestRoleIsAdmin ? handleRequestApprove : undefined}
+          onRequestReject={requestRoleIsAdmin ? handleRequestReject : undefined}
+          onRequestReopen={requestRoleIsAdmin ? handleRequestReopen : undefined}
+          onRequestDismiss={showRequestsTab ? handleRequestDismiss : undefined}
+          onPinnedOpenChange={setSidebarPinnedOpen}
+          pinnedTopOffset={headerHeight}
+          onOpenSeriesGaps={
+            requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
+          }
+        />
+      )}
 
       <ToastContainer toasts={toasts} />
 
-      <SettingsModal
-        isOpen={settingsOpen}
-        authMode={authMode}
-        onClose={() => setSettingsOpen(false)}
-        onShowToast={showToast}
-        onSettingsSaved={handleSettingsSaved}
-        onRefreshAuth={refreshAuth}
-      />
+      {settingsOpen && (
+        <SettingsModal
+          isOpen={settingsOpen}
+          authMode={authMode}
+          onClose={() => setSettingsOpen(false)}
+          onShowToast={showToast}
+          onSettingsSaved={handleSettingsSaved}
+          onRefreshAuth={refreshAuth}
+        />
+      )}
 
-      <SelfSettingsModal
-        isOpen={selfSettingsOpen}
-        onClose={() => setSelfSettingsOpen(false)}
-        onShowToast={showToast}
-        onSettingsSaved={handleSettingsSaved}
-      />
+      {selfSettingsOpen && (
+        <SelfSettingsModal
+          isOpen={selfSettingsOpen}
+          onClose={() => setSelfSettingsOpen(false)}
+          onShowToast={showToast}
+          onSettingsSaved={handleSettingsSaved}
+        />
+      )}
 
-      <SeriesGapModal
-        isOpen={seriesGapsOpen}
-        onClose={() => setSeriesGapsOpen(false)}
-        onShowToast={showToast}
-        onRequested={() => {
-          void refreshActivitySnapshot();
-        }}
-      />
+      {seriesGapsOpen && (
+        <SeriesGapModal
+          isOpen={seriesGapsOpen}
+          onClose={() => setSeriesGapsOpen(false)}
+          onShowToast={showToast}
+          onRequested={() => {
+            void refreshActivitySnapshot();
+          }}
+        />
+      )}
 
       {/* Auto-show banner on startup for users without config */}
       {config && <ConfigSetupBanner settingsEnabled={config.settings_enabled} />}
@@ -2907,14 +4328,16 @@ function App() {
       />
 
       {/* Onboarding wizard shown on first run */}
-      <OnboardingModal
-        isOpen={onboardingOpen}
-        onClose={() => setOnboardingOpen(false)}
-        onComplete={() => {
-          void loadConfig('settings-saved');
-        }}
-        onShowToast={showToast}
-      />
+      {onboardingOpen && (
+        <OnboardingModal
+          isOpen={onboardingOpen}
+          onClose={() => setOnboardingOpen(false)}
+          onComplete={() => {
+            void loadConfig('settings-saved');
+          }}
+          onShowToast={showToast}
+        />
+      )}
     </SearchModeProvider>
   );
 
@@ -2979,8 +4402,20 @@ function App() {
         setCombinedMode={setCombinedMode}
         setSearchInput={setSearchInput}
         setAdvancedFilters={setAdvancedFilters}
-        setShowAdvanced={setShowAdvanced}
-        setActiveQueryTarget={setActiveQueryTarget}
+        setActiveQueryTarget={(value) => {
+          // Deep links set a transient override, never the user's remembered provider target.
+          setActiveQueryTarget(value);
+          setQueryTargetOverride(value);
+        }}
+        setGenreBrowse={(value) => {
+          setGenreBrowse(value);
+          genreBrowseGuardRef.current = value
+            ? {
+                provider: value.provider ?? effectiveMetadataProvider ?? undefined,
+                contentType: value.contentType ?? contentType,
+              }
+            : null;
+        }}
         setSearchFieldValue={updateSearchFieldValue}
         runSearchWithPolicyRefresh={runSearchWithPolicyRefresh}
         onComplete={() => {
@@ -3002,6 +4437,32 @@ function App() {
       }}
     />
   ) : null;
+  // Prefetch every enabled provider's search fields for this content type so switching
+  // providers in the menu never collapses/pops the Search by targets while config loads.
+  const precacheSearchFields = useCallback((scope: string, fields: MetadataSearchField[]) => {
+    setSearchFieldsByScope((prev) => {
+      const existing = prev[scope];
+      if (existing && sameMetadataSearchFields(existing, fields)) {
+        return prev;
+      }
+      return { ...prev, [scope]: fields };
+    });
+  }, []);
+  const prefetchProviders =
+    isAuthenticated && effectiveSearchMode === 'universal'
+      ? metadataProviders.filter((provider) => provider.enabled).map((provider) => provider.name)
+      : [];
+  const metadataConfigPrefetch =
+    prefetchProviders.length > 0 ? (
+      <MetadataConfigPrefetch
+        key={prefetchProviders.join(',')}
+        contentType={effectiveContentType}
+        metadataProviders={prefetchProviders}
+        skipProvider={effectiveMetadataProvider}
+        cachedScopes={searchFieldsByScope}
+        onResolved={precacheSearchFields}
+      />
+    ) : null;
 
   if (!authChecked) {
     return (
@@ -3009,6 +4470,7 @@ function App() {
         {authenticatedBootstrap}
         {adminSettingsWarmup}
         {metadataConfigSession}
+        {metadataConfigPrefetch}
         {urlSearchBootstrapMount}
         <div aria-live="polite" style={visuallyHiddenStyle}>
           Checking authentication…
@@ -3024,6 +4486,7 @@ function App() {
         {authenticatedBootstrap}
         {adminSettingsWarmup}
         {metadataConfigSession}
+        {metadataConfigPrefetch}
         {urlSearchBootstrapMount}
         <div aria-live="polite" style={visuallyHiddenStyle}>
           Loading configuration…
@@ -3043,6 +4506,7 @@ function App() {
       {authenticatedBootstrap}
       {adminSettingsWarmup}
       {metadataConfigSession}
+      {metadataConfigPrefetch}
       {urlSearchBootstrapMount}
       <Routes>
         <Route

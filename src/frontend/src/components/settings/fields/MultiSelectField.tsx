@@ -182,7 +182,7 @@ const MultiSelectDropdownField = ({
 
   if (isDisabled) {
     return (
-      <div className="w-full cursor-not-allowed rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60">
+      <div className="w-full cursor-not-allowed rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60">
         {summaryFormatter()}
       </div>
     );
@@ -198,6 +198,8 @@ const MultiSelectDropdownField = ({
       keepOpenOnSelect
       placeholder={field.placeholder || 'Select categories...'}
       widthClassName="w-full"
+      detachedPanel
+      selectionTone="sky"
       summaryFormatter={summaryFormatter}
     />
   );
@@ -301,10 +303,10 @@ const MultiSelectPillsField = ({
                 onClick={() => toggleOption(opt.value)}
                 aria-pressed={isSelected}
                 disabled={isDisabled}
-                className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-none disabled:cursor-not-allowed disabled:opacity-60 ${
                   isSelected
-                    ? 'border-sky-600 bg-sky-600 text-white'
-                    : 'border-(--border-muted) bg-transparent hover:bg-(--hover-surface)'
+                    ? 'border-sky-700 bg-sky-700 text-white'
+                    : 'press-hover-surface border-(--border-muted) bg-transparent'
                 }`}
               >
                 {opt.label}
@@ -329,7 +331,7 @@ const MultiSelectPillsField = ({
         <button
           type="button"
           onClick={() => setIsExpanded(!isExpanded)}
-          className="mt-2 flex items-center gap-1 text-sm text-sky-500 transition-colors hover:text-sky-400"
+          className="press-sky-text mt-2 flex items-center gap-1 text-sm text-sky-600 transition-colors dark:text-sky-400"
         >
           {isExpanded ? (
             <>

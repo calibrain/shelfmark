@@ -15,8 +15,6 @@ import { getEffectiveMetadataSort } from '@/utils/metadataSort';
 import type { ParsedUrlSearch } from '@/utils/parseUrlSearchParams';
 import { findQueryTarget } from '@/utils/queryTargets';
 
-const ADVANCED_FILTER_VISIBILITY_KEYS = ['content', 'lang', 'formats'] as const;
-
 interface UrlSearchBootstrapMountProps {
   parsedParams: ParsedUrlSearch;
   config: AppConfig;
@@ -31,14 +29,17 @@ interface UrlSearchBootstrapMountProps {
   setCombinedMode: (value: boolean) => void;
   setSearchInput: (value: string) => void;
   setAdvancedFilters: Dispatch<SetStateAction<AdvancedFilterState>>;
-  setShowAdvanced: (value: boolean) => void;
   setActiveQueryTarget: (value: string) => void;
+  setGenreBrowse: (
+    value: { value: string; label: string; provider?: string; contentType?: ContentType } | null,
+  ) => void;
   setSearchFieldValue: (key: string, value: string | number | boolean, label?: string) => void;
   runSearchWithPolicyRefresh: (opts: {
     query: string;
     contentTypeOverride?: ContentType;
     searchModeOverride?: SearchMode;
     fieldValues?: Record<string, string | number | boolean>;
+    providerOverride?: string;
     sort?: string;
   }) => void;
   onComplete: () => void;
@@ -58,8 +59,8 @@ export const UrlSearchBootstrapMount = ({
   setCombinedMode,
   setSearchInput,
   setAdvancedFilters,
-  setShowAdvanced,
   setActiveQueryTarget,
+  setGenreBrowse,
   setSearchFieldValue,
   runSearchWithPolicyRefresh,
   onComplete,
@@ -102,6 +103,46 @@ export const UrlSearchBootstrapMount = ({
       bookLanguages,
     );
 
+    if (parsedParams.genre?.value) {
+      const genre = parsedParams.genre;
+      setActiveQueryTarget('general');
+      setGenreBrowse({
+        value: genre.value,
+        label: genre.label,
+        provider: genre.provider,
+        contentType: urlContentTypeOverride ?? contentType,
+      });
+      setSearchInput('');
+      const genreSort = parsedParams.advancedFilters.sort || 'popularity';
+      const genreFilters: AdvancedFilterState = {
+        ...advancedFilters,
+        ...parsedParams.advancedFilters,
+        sort: genreSort,
+      };
+      setAdvancedFilters((prev) => ({
+        ...prev,
+        ...parsedParams.advancedFilters,
+        sort: genreSort,
+      }));
+      const query = buildSearchQuery({
+        searchInput: '',
+        advancedFilters: genreFilters,
+        bookLanguages,
+        defaultLanguage: defaultLanguageCodes,
+        searchMode: parsedSearchMode,
+      });
+      runSearchWithPolicyRefresh({
+        query,
+        contentTypeOverride: urlContentTypeOverride,
+        searchModeOverride: parsedSearchMode,
+        fieldValues: { genre: genre.value },
+        providerOverride: genre.provider,
+        sort: genreSort,
+      });
+      return;
+    }
+
+    setGenreBrowse(null);
     let nextQueryTarget = urlSearchByOverride || 'general';
     if (parsedSearchMode === 'direct' && !urlSearchByOverride) {
       if (parsedParams.advancedFilters.isbn) {
@@ -124,22 +165,25 @@ export const UrlSearchBootstrapMount = ({
         ? parsedParams.advancedFilters[targetKey]
         : undefined;
     const targetQueryValue = parsedParams.searchInput || legacyDirectValue || '';
+    const displayQueryValue = parsedParams.queryLabel || targetQueryValue;
+    const providerField =
+      urlSearchByTarget?.source === 'provider-field' ? urlSearchByTarget.field : undefined;
 
-    const usesProviderFieldValue =
-      urlSearchByTarget?.source === 'provider-field' &&
-      urlSearchByTarget.field !== undefined &&
-      urlSearchByTarget.field.type !== 'TextSearchField';
-
-    if (usesProviderFieldValue && urlSearchByTarget?.field && targetQueryValue) {
-      setSearchFieldValue(urlSearchByTarget.field.key, targetQueryValue);
+    if (providerField && targetQueryValue) {
+      setSearchFieldValue(
+        providerField.key,
+        targetQueryValue,
+        providerField.type === 'TextSearchField' ? parsedParams.queryLabel : undefined,
+      );
+      if (providerField.type === 'TextSearchField') {
+        setSearchInput(displayQueryValue);
+      }
     } else if (targetQueryValue) {
-      setSearchInput(targetQueryValue);
+      setSearchInput(displayQueryValue);
     }
 
     const urlFieldValues =
-      urlSearchByTarget?.source === 'provider-field' && urlSearchByTarget.field && targetQueryValue
-        ? { [urlSearchByTarget.field.key]: targetQueryValue }
-        : undefined;
+      providerField && targetQueryValue ? { [providerField.key]: targetQueryValue } : undefined;
 
     // Manual mode opens the release browser off an explicit submit - it has no results
     // list to bootstrap, so a deep link fills the input and stops there.
@@ -167,14 +211,6 @@ export const UrlSearchBootstrapMount = ({
           ? { sort: resolvedUrlMetadataSort }
           : {}),
       }));
-
-      const hasAdvancedValues = ADVANCED_FILTER_VISIBILITY_KEYS.some((key) => {
-        const value = parsedParams.advancedFilters[key];
-        return Array.isArray(value) ? value.length > 0 : Boolean(value);
-      });
-      if (hasAdvancedValues) {
-        setShowAdvanced(true);
-      }
     }
 
     const mergedFilters: AdvancedFilterState = {
@@ -187,7 +223,6 @@ export const UrlSearchBootstrapMount = ({
 
     const query = buildSearchQuery({
       searchInput: nextQueryTarget === 'general' ? targetQueryValue : '',
-      showAdvanced: true,
       advancedFilters: {
         ...mergedFilters,
         isbn: nextQueryTarget === 'isbn' ? targetQueryValue : '',

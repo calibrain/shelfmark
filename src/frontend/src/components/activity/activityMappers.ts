@@ -73,7 +73,7 @@ const getDownloadProgress = (
   bookProgress: unknown,
 ): number | undefined => {
   if (status === 'queued') return 5;
-  if (status === 'resolving') return 15;
+  if (status === 'resolving') return 20;
   if (status === 'locating') return 90;
   if (status === 'downloading') {
     const progress =
@@ -118,6 +118,28 @@ const buildFormatPill = (
   return { label, kind };
 };
 
+const coverIdentityFromPreview = (
+  preview: string | undefined,
+): { provider: string; providerId: string } | undefined => {
+  if (!preview) {
+    return undefined;
+  }
+  const marker = '/api/covers/';
+  const markerIndex = preview.indexOf(marker);
+  if (markerIndex === -1) {
+    return undefined;
+  }
+  const cacheId = preview.slice(markerIndex + marker.length).split('?', 1)[0];
+  const separator = cacheId.indexOf('_');
+  if (separator <= 0 || separator === cacheId.length - 1) {
+    return undefined;
+  }
+  return {
+    provider: cacheId.slice(0, separator),
+    providerId: cacheId.slice(separator + 1),
+  };
+};
+
 /** A download from the status payload as a card item, with its format pill and timing text. */
 export const downloadToActivityItem = (book: Book, statusKey: DownloadStatusKey): ActivityItem => {
   const visualStatus = statusKeyToVisualStatus(statusKey);
@@ -152,6 +174,12 @@ export const downloadToActivityItem = (book: Book, statusKey: DownloadStatusKey)
   const progress = getDownloadProgress(visualStatus, book.progress);
   const statusDetail = toOptionalText(book.status_message);
   const downloadRetryAvailable = book.retry_available === true;
+  const explicitProvider = toOptionalText(book.provider);
+  const explicitProviderId = toOptionalText(book.provider_id);
+  const detailsIdentity =
+    explicitProvider && explicitProviderId
+      ? { provider: explicitProvider, providerId: explicitProviderId }
+      : coverIdentityFromPreview(toOptionalText(book.preview));
 
   return {
     id: book.id,
@@ -170,6 +198,8 @@ export const downloadToActivityItem = (book: Book, statusKey: DownloadStatusKey)
     timestamp: toEpochMillis(book.added_time),
     username: toOptionalText(book.username),
     downloadBookId: book.id,
+    detailsProvider: detailsIdentity?.provider,
+    detailsProviderId: detailsIdentity?.providerId,
     downloadRetryAvailable,
     downloadPath: toOptionalText(book.download_path),
     sizeRaw: toOptionalText(book.size),
@@ -247,6 +277,9 @@ export const requestToActivityItem = (
     timestamp,
     username: toOptionalText(record.username),
     requestId: record.id,
+    detailsProvider: toOptionalText(bookData.provider) || toOptionalText(releaseData.provider),
+    detailsProviderId:
+      toOptionalText(bookData.provider_id) || toOptionalText(releaseData.provider_id),
     requestLevel: record.request_level,
     requestNote: toOptionalText(record.note),
     requestRecord: record,

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { useBackButtonHandler } from '../../hooks/useBackButton';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
@@ -131,7 +132,7 @@ const StatusCell = ({ series, volume, format, selection, onToggle }: StatusCellP
       >
         <input
           type="checkbox"
-          className="h-4 w-4 accent-sky-600"
+          className="series-gap-checkbox"
           checked={selectionKey(item) in selection}
           onChange={() => onToggle(item)}
           aria-label={`Request the ${FORMAT_LABELS[format].toLowerCase()} of ${volume.title}`}
@@ -178,7 +179,7 @@ const SeriesSection = ({
         {missing.length > 0 && (
           <button
             type="button"
-            className="text-xs text-sky-600 hover:underline dark:text-sky-400"
+            className="press-link text-xs text-sky-600 dark:text-sky-400"
             onClick={() => onSelectAll(series, !allSelected)}
           >
             {allSelected ? 'Clear selection' : `Select all missing (${missing.length})`}
@@ -193,7 +194,7 @@ const SeriesSection = ({
               <button
                 key={format}
                 type="button"
-                className="text-xs text-sky-600 hover:underline dark:text-sky-400"
+                className="press-link text-xs text-sky-600 dark:text-sky-400"
                 onClick={() => onSelectFormat(series, format, !formatSelected)}
               >
                 {formatSelected
@@ -266,7 +267,7 @@ export const SeriesGapModal = ({
       onClose();
       setIsClosing(false);
       setSessionVersion((current) => current + 1);
-    }, 150);
+    }, 220);
   }, [onClose]);
 
   useBodyScrollLock(isOpen);
@@ -354,6 +355,7 @@ const SeriesGapModalSession = ({
   }, [isSubmitting, onRequestClose]);
 
   useEscapeKey(isOpen, handleClose);
+  useBackButtonHandler(isOpen, 50, handleClose);
   const dialogFocus = useDialogFocus();
 
   const selectedItems = useMemo(() => Object.values(selection), [selection]);
@@ -410,7 +412,7 @@ const SeriesGapModalSession = ({
               onClick={() => {
                 void load(false);
               }}
-              className="rounded-lg border border-(--border-muted) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+              className="press-hover-surface rounded-xl border border-(--border-muted) px-4 py-2 text-sm font-medium transition-colors"
             >
               Try again
             </button>
@@ -465,7 +467,7 @@ const SeriesGapModalSession = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[220ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close series gaps"
@@ -473,8 +475,8 @@ const SeriesGapModalSession = ({
 
       <div
         {...dialogFocus}
-        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
-        style={{ background: 'var(--bg)' }}
+        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={TITLE_ID}
@@ -494,7 +496,7 @@ const SeriesGapModalSession = ({
             <label className="flex cursor-pointer items-center gap-1.5 text-xs">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-sky-600"
+                className="series-gap-checkbox"
                 checked={onlyGaps}
                 onChange={(event) => setOnlyGaps(event.target.checked)}
               />
@@ -506,7 +508,7 @@ const SeriesGapModalSession = ({
                 void load(true);
               }}
               disabled={isLoading || isSubmitting}
-              className="rounded-lg border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-50"
+              className="press-hover-surface rounded-xl border border-(--border-muted) px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               title="Forget the cached Hardcover answers and ask again"
             >
               {isLoading ? 'Loading...' : 'Refresh'}
@@ -514,7 +516,7 @@ const SeriesGapModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="hover-action rounded-full p-2 text-gray-500 transition-colors hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-100"
+              className="hover-action press-gray-text rounded-full p-2 text-gray-500 transition-colors disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
               aria-label="Close series gaps"
               disabled={isSubmitting}
             >
@@ -545,7 +547,7 @@ const SeriesGapModalSession = ({
               void handleRequestSelected();
             }}
             disabled={selectedItems.length === 0 || isSubmitting}
-            className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="press-primary-sky rounded-xl bg-sky-700 px-4 py-2 text-sm font-medium text-white transition-none disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? 'Requesting...' : requestLabel}
           </button>

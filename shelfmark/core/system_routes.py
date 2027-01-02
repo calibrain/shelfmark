@@ -100,18 +100,26 @@ def register_system_routes(
             with index_path.open(encoding="utf-8") as handle:
                 html = handle.read()
         except OSError:
-            return send_from_directory(frontend_dist, "index.html")
+            response = send_from_directory(frontend_dist, "index.html")
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            return response
 
         if get_base_path() and _BASE_TAG in html:
             html = html.replace(_BASE_TAG, f'<base href="{_base_href()}" data-shelfmark-base />', 1)
 
-        return Response(html, mimetype="text/html")
+        response = Response(html, mimetype="text/html")
+        # The asset names are content-hashed and immutable; the HTML entry point must
+        # always be revalidated so browsers do not keep loading an old bundle after a deploy.
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
 
     # Serve frontend static files
     @app.route("/assets/<path:filename>")
     def serve_frontend_assets(filename: str) -> Response:
-        """Serve static assets from the built frontend."""
-        return send_from_directory(get_frontend_dist() / "assets", filename)
+        """Serve static assets from the built frontend (content-hashed, immutable)."""
+        response = send_from_directory(get_frontend_dist() / "assets", filename)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
     @app.route("/")
     def index() -> Response:

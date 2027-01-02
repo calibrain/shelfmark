@@ -231,7 +231,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
           type="button"
           onClick={addRow}
           disabled={isDisabled}
-          className="hover-action rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+          className="press-hover-action rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
         >
           {field.addLabel || 'Add'}
         </button>
@@ -277,7 +277,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                         onChange={(e) => updateCell(rowIndex, col.key, e.target.checked)}
                         disabled={isDisabled}
                         aria-label={`${col.label || col.key} row ${rowIndex + 1}`}
-                        className="h-4 w-4 rounded border-gray-300 text-sky-600 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="h-4 w-4 rounded border-(--border-muted) text-sky-600 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:text-sky-400"
                       />
                     </div>
                   </div>
@@ -295,7 +295,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                   <div key={col.key} className="flex min-w-0 flex-col gap-1">
                     {mobileLabel}
                     {isDisabled ? (
-                      <div className="w-full cursor-not-allowed rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60 shadow-sm">
+                      <div className="w-full cursor-not-allowed rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60 shadow-sm">
                         {options.find((o) => o.value === toPrimitiveString(cellValue))?.label ||
                           'Select...'}
                       </div>
@@ -308,6 +308,8 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                         }
                         placeholder={col.placeholder || 'Select...'}
                         widthClassName="w-full"
+                        detachedPanel
+                        selectionTone="sky"
                       />
                     )}
                   </div>
@@ -371,13 +373,13 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                     placeholder={isPendingRemoval ? 'Removed on save' : col.placeholder}
                     aria-label={`${col.label || col.key} row ${rowIndex + 1}`}
                     disabled={isDisabled}
-                    className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
+                    className="w-full rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-base transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60 md:text-sm"
                   />
                   {canRemove && (
                     <button
                       type="button"
                       onClick={() => updateCell(rowIndex, col.key, isPendingRemoval ? '' : null)}
-                      className="self-start text-xs underline opacity-70 transition-opacity hover:opacity-100"
+                      className="press-opacity inline-flex min-h-11 items-center self-start text-xs underline opacity-70 transition-opacity"
                     >
                       {isPendingRemoval ? 'Keep the saved value' : 'Remove saved value'}
                     </button>
@@ -391,7 +393,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                 type="button"
                 onClick={() => removeRow(rowIndex)}
                 disabled={isDisabled}
-                className="hover-action rounded-full p-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+                className="press-hover-action rounded-full p-1.5 disabled:cursor-not-allowed disabled:opacity-60"
                 aria-label="Remove row"
               >
                 <svg
@@ -416,7 +418,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
         type="button"
         onClick={addRow}
         disabled={isDisabled}
-        className="hover-action rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+        className="press-hover-action rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
       >
         {field.addLabel || 'Add'}
       </button>

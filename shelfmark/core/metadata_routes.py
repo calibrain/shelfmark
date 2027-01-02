@@ -386,6 +386,13 @@ def register_metadata_routes(
                         else:
                             fields[search_field.key] = value
 
+            for field_key in getattr(provider, "hidden_search_fields", frozenset()):
+                value = request.args.get(field_key)
+                if value is not None:
+                    value = value.strip()
+                    if value != "":
+                        fields[field_key] = value
+
             # Require either a query or at least one field value
             if not query and not fields:
                 return jsonify({"error": "Either 'query' or search field values are required"}), 400
@@ -407,17 +414,23 @@ def register_metadata_routes(
             search_result = provider.search_paginated(options)
 
             # Convert BookMetadata objects to dicts
-            books_data = [asdict(book) for book in search_result.books]
-
-            # Transform cover_url to local proxy URLs when caching is enabled
             from shelfmark.core.utils import transform_cover_url
 
-            for book_dict in books_data:
-                if book_dict.get("cover_url"):
-                    cache_id = f"{book_dict['provider']}_{book_dict['provider_id']}"
-                    book_dict["cover_url"] = transform_cover_url(book_dict["cover_url"], cache_id)
-            for book, book_dict in zip(search_result.books, books_data, strict=True):
-                attach_library_ownership(book, book_dict)
+            def serialize_books(books: list[Any]) -> list[dict[str, Any]]:
+                serialized = [asdict(book) for book in books]
+                for book_dict in serialized:
+                    if book_dict.get("cover_url"):
+                        cache_id = f"{book_dict['provider']}_{book_dict['provider_id']}"
+                        book_dict["cover_url"] = transform_cover_url(
+                            book_dict["cover_url"], cache_id
+                        )
+                for book, book_dict in zip(books, serialized, strict=True):
+                    attach_library_ownership(book, book_dict)
+                return serialized
+
+            books_data = serialize_books(search_result.books)
+            extras_data = serialize_books(search_result.extras)
+            editions_data = serialize_books(search_result.editions)
 
             response_data = {
                 "books": books_data,
@@ -427,6 +440,10 @@ def register_metadata_routes(
                 "total_found": search_result.total_found,
                 "has_more": search_result.has_more,
             }
+            if extras_data:
+                response_data["extras"] = extras_data
+            if editions_data:
+                response_data["editions"] = editions_data
             if search_result.source_url:
                 response_data["source_url"] = search_result.source_url
             if search_result.source_title:
@@ -513,6 +530,18 @@ def register_metadata_routes(
             if book_dict.get("cover_url"):
                 cache_id = f"{provider}_{book_id}"
                 book_dict["cover_url"] = transform_cover_url(book_dict["cover_url"], cache_id)
+
+            similar_books = book_dict.get("similar_books")
+            if isinstance(similar_books, list):
+                for similar in similar_books:
+                    if not isinstance(similar, dict) or not similar.get("cover_url"):
+                        continue
+                    similar_id = str(similar.get("provider_id") or "").strip()
+                    if not similar_id:
+                        continue
+                    similar["cover_url"] = transform_cover_url(
+                        similar["cover_url"], f"{provider}_{similar_id}"
+                    )
 
             return jsonify(book_dict)
         except ValueError as e:

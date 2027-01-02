@@ -111,7 +111,7 @@ export const ReleaseCell = ({
                 return (
                   <span
                     key={String(fmt)}
-                    className={`${fmtColor.bg} ${fmtColor.text} rounded-lg px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
+                    className={`${fmtColor.bg} ${fmtColor.text} rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
                   >
                     {String(fmt).toUpperCase()}
                   </span>
@@ -124,7 +124,7 @@ export const ReleaseCell = ({
 
       const badge = (
         <span
-          className={`${colorStyle.bg} ${colorStyle.text} rounded-lg px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
+          className={`${colorStyle.bg} ${colorStyle.text} rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
         >
           {displayValue}
         </span>
@@ -198,7 +198,7 @@ export const ReleaseCell = ({
             return (
               <span
                 key={tagKey}
-                className={`${colorStyle.bg} ${colorStyle.text} rounded-lg px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap sm:px-2 sm:text-[11px]`}
+                className={`${colorStyle.bg} ${colorStyle.text} rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap sm:px-2 sm:text-[11px]`}
               >
                 {displayTag}
               </span>
@@ -348,7 +348,7 @@ export const ReleaseCell = ({
       return (
         <div className={`flex items-center ${alignClass}`}>
           <span
-            className={`${badgeColors} rounded-lg px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
+            className={`${badgeColors} rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
           >
             {peersValue}
           </span>
@@ -410,7 +410,7 @@ export const ReleaseCell = ({
       return (
         <div className={`flex items-center ${alignClass}`}>
           <span
-            className={`${flagColor.bg} ${flagColor.text} rounded-lg px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap sm:px-2 sm:text-[11px]`}
+            className={`${flagColor.bg} ${flagColor.text} rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap sm:px-2 sm:text-[11px]`}
           >
             {cellValue}
           </span>
@@ -448,7 +448,7 @@ export const ReleaseCell = ({
         return (
           <div className="flex items-center justify-start" title={unsupportedTitle}>
             <span className="inline-flex items-center gap-1">
-              <span className="w-13 rounded-lg bg-amber-500/20 py-0.5 text-center text-[10px] font-semibold tracking-wide whitespace-nowrap text-amber-700 sm:text-[11px] dark:text-amber-400">
+              <span className="w-13 rounded-md bg-amber-500/20 py-0.5 text-center text-[10px] font-semibold tracking-wide whitespace-nowrap text-amber-700 sm:text-[11px] dark:text-amber-400">
                 {unrecognizedFormats[0].toUpperCase()}
               </span>
               <span className="text-[10px] font-medium whitespace-nowrap text-amber-700 sm:text-[11px] dark:text-amber-400">
@@ -475,7 +475,7 @@ export const ReleaseCell = ({
               return (
                 <span
                   key={fmt}
-                  className={`${fmtColor.bg} ${fmtColor.text} rounded-lg px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
+                  className={`${fmtColor.bg} ${fmtColor.text} rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide sm:px-2 sm:text-[11px]`}
                 >
                   {fmt.toUpperCase()}
                 </span>
@@ -550,7 +550,7 @@ export const ReleaseCell = ({
             title={isAudiobook ? 'Audiobook' : 'Book'}
           >
             <span
-              className={`${colorStyle.bg} ${colorStyle.text} inline-flex w-13 items-center justify-center rounded-lg py-0.5 text-[10px] font-semibold sm:text-[11px]`}
+              className={`${colorStyle.bg} ${colorStyle.text} inline-flex w-13 items-center justify-center rounded-md py-0.5 text-[10px] font-semibold sm:text-[11px]`}
             >
               {icon}
             </span>
@@ -562,12 +562,12 @@ export const ReleaseCell = ({
       const formatBadge = (
         <span className="inline-flex items-center gap-1">
           <span
-            className={`${colorStyle.bg} ${colorStyle.text} w-13 rounded-lg py-0.5 text-center text-[10px] font-semibold tracking-wide whitespace-nowrap sm:text-[11px]`}
+            className={`${colorStyle.bg} ${colorStyle.text} w-13 rounded-md py-0.5 text-center text-[10px] font-semibold tracking-wide whitespace-nowrap sm:text-[11px]`}
           >
             {column.uppercase ? primaryFormat.toUpperCase() : primaryFormat}
           </span>
           {additionalFormats.length > 0 && (
-            <span className="rounded-lg bg-gray-500/20 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-gray-700 sm:px-2 sm:text-[11px] dark:text-gray-300">
+            <span className="rounded-md bg-gray-500/20 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-gray-700 sm:px-2 sm:text-[11px] dark:text-gray-300">
               +{additionalFormats.length}
             </span>
           )}

@@ -1,7 +1,12 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 
 import type { AppConfig, StatusData } from '../../types';
-import { withBasePath } from '../../utils/basePath';
+import {
+  buildLocalDownloadUrl,
+  shareDownloadedFile,
+  shouldShareIosDownloads,
+  triggerBrowserDownload,
+} from '../../utils/iosStandaloneDownloads';
 
 interface UseStatusChangeNotificationsOptions {
   currentStatus: StatusData;
@@ -65,12 +70,26 @@ export const useStatusChangeNotifications = ({
           showToast(`${book.title || 'Book'} completed`, 'success');
 
           if (book.download_path && canAutoDownloadContentType(book.content_type)) {
-            const link = document.createElement('a');
-            link.href = withBasePath(`/api/localdownload?id=${encodeURIComponent(bookId)}`);
-            link.download = '';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const downloadUrl = buildLocalDownloadUrl(bookId);
+            if (shouldShareIosDownloads()) {
+              void shareDownloadedFile(downloadUrl, book.title || 'download')
+                .then((result) => {
+                  if (result === 'unsupported') {
+                    triggerBrowserDownload(downloadUrl);
+                  }
+                })
+                .catch((error: unknown) => {
+                  if (error instanceof DOMException && error.name === 'AbortError') {
+                    return;
+                  }
+                  showToast(
+                    `Failed to download ${book.title || 'Book'}. Retry from Activity.`,
+                    'error',
+                  );
+                });
+            } else {
+              triggerBrowserDownload(downloadUrl);
+            }
           }
 
           Object.entries(bookToReleaseMap).forEach(([metadataBookId, releaseIds]) => {

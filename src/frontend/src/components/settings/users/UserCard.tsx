@@ -16,7 +16,7 @@ import type { CreateUserFormState } from './types';
 import { UserAuthSourceBadge } from './UserAuthSourceBadge';
 
 const UserCardShell = ({ title, children }: { title: string; children: ReactNode }) => (
-  <div className="space-y-5 rounded-lg border border-(--border-muted) bg-(--bg) p-4">
+  <div className="space-y-5 rounded-xl border border-(--border-muted) bg-(--bg) p-4">
     <h3 className="text-sm font-medium">{title}</h3>
     {children}
   </div>
@@ -152,25 +152,32 @@ export const UserRoleControl = ({
           const nextRole = Array.isArray(value) ? (value[0] ?? '') : value;
           onUserChange({ ...user, role: nextRole });
         }}
-        widthClassName="w-28"
-        buttonClassName={`py-1! px-2.5! text-xs! font-medium! ${
-          user.role === 'admin'
-            ? 'bg-sky-500/15! text-sky-600! dark:text-sky-400! border-sky-500/30!'
-            : 'bg-zinc-500/10! opacity-70!'
-        }`}
+        widthClassName="w-32"
+        buttonClassName="rounded-xl bg-(--bg-soft)"
+        detachedPanel
+        selectionTone="sky"
       />
     );
   }
 
   if (onUserChange && !user.edit_capabilities.canEditRole) {
     return (
-      <Tooltip content={roleDisabledReason || 'Role cannot be changed'} position={tooltipPosition}>
-        <span className={getRoleBadgeClassName(user.role, true)}>{roleLabel}</span>
-      </Tooltip>
+      <div className="flex min-h-11 items-center md:min-h-[38px]">
+        <Tooltip
+          content={roleDisabledReason || 'Role cannot be changed'}
+          position={tooltipPosition}
+        >
+          <span className={getRoleBadgeClassName(user.role, true)}>{roleLabel}</span>
+        </Tooltip>
+      </div>
     );
   }
 
-  return <span className={getRoleBadgeClassName(user.role)}>{roleLabel}</span>;
+  return (
+    <div className="flex min-h-11 items-center md:min-h-[38px]">
+      <span className={getRoleBadgeClassName(user.role)}>{roleLabel}</span>
+    </div>
+  );
 };
 
 interface UserIdentityHeaderProps {
@@ -241,12 +248,12 @@ export const UserEditActions = ({
 }: UserEditActionsProps) => {
   if (variant === 'modalFooter') {
     return (
-      <div className="flex items-center justify-end gap-3">
+      <div className="flex flex-row items-center justify-end gap-2 sm:gap-3">
         <button
           type="button"
           onClick={onCancel}
           disabled={cancelDisabled}
-          className="hover-action rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+          className="press-hover-action inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 text-sm font-semibold shadow-sm transition-none disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:w-auto sm:flex-none sm:px-4"
         >
           Cancel
         </button>
@@ -254,7 +261,7 @@ export const UserEditActions = ({
           type="button"
           onClick={onSave}
           disabled={saveDisabled}
-          className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="press-primary-sky inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-sky-700 px-3 text-sm font-semibold text-white transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 sm:w-auto sm:flex-none sm:px-4"
         >
           {saving ? (
             <>
@@ -277,7 +284,7 @@ export const UserEditActions = ({
               Saving...
             </>
           ) : (
-            'Save Changes'
+            'Save'
           )}
         </button>
       </div>
@@ -286,50 +293,40 @@ export const UserEditActions = ({
 
   return (
     <div className="flex flex-col gap-2 border-t border-(--border-muted) pt-3 sm:flex-row sm:items-center">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <button
           type="button"
           onClick={onSave}
           disabled={saveDisabled}
-          className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="press-primary-sky inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 sm:w-auto"
         >
           {saving ? 'Saving...' : 'Save Changes'}
         </button>
         <button
           type="button"
-          onClick={onCancel}
-          disabled={cancelDisabled}
-          className="rounded-lg border border-(--border-muted) bg-(--bg) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-60"
+          onClick={isDeletePending && onCancelDelete ? onCancelDelete : onCancel}
+          disabled={cancelDisabled || (isDeletePending && deleting)}
+          className="press-hover-action inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold text-(--text) transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 sm:w-auto"
         >
           Cancel
         </button>
       </div>
       {onDelete && (
-        <div className="flex flex-wrap gap-2 sm:ml-auto">
+        <div className="flex flex-col gap-2 sm:ml-auto sm:flex-row sm:flex-wrap">
           {isDeletePending ? (
-            <>
-              <button
-                type="button"
-                onClick={onConfirmDelete}
-                disabled={deleting}
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {deleting ? 'Deleting...' : 'Confirm Delete'}
-              </button>
-              <button
-                type="button"
-                onClick={onCancelDelete}
-                disabled={deleting}
-                className="rounded-lg border border-(--border-muted) bg-(--bg) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface) disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Cancel
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onConfirmDelete}
+              disabled={deleting}
+              className="press-primary-red inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 sm:w-auto"
+            >
+              {deleting ? 'Deleting...' : 'Confirm Delete'}
+            </button>
           ) : (
             <button
               type="button"
               onClick={onDelete}
-              className="rounded-lg border border-red-500/40 px-4 py-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-500/10"
+              className="press-danger-ghost inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-red-500/40 px-4 text-sm font-semibold text-red-600 transition-none sm:min-h-9 sm:w-auto"
             >
               Delete User
             </button>
@@ -420,14 +417,14 @@ export const UserCreateCard = ({
           type="button"
           onClick={onSubmit}
           disabled={creating}
-          className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="press-primary-sky inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:w-auto"
         >
           {creating ? 'Creating...' : 'Create Local User'}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-(--border-muted) bg-(--bg) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+          className="press-hover-action inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-(--border-muted) bg-(--bg) px-4 text-sm font-semibold text-(--text) transition-none sm:min-h-9 sm:w-auto"
         >
           Cancel
         </button>
@@ -607,7 +604,7 @@ const renderPreferencesPanel = (panel: UserPreferencesPanelProps) => (
           <button
             type="button"
             onClick={panel.onAction}
-            className="mt-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700"
+            className="press-primary-sky mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none sm:min-h-9 sm:w-auto"
           >
             {panel.actionLabel || 'Open User Preferences'}
           </button>

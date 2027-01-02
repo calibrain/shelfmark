@@ -309,6 +309,18 @@ def queue_release(
         author = release_data.get("author") or extra.get("author")
         year = release_data.get("year") or extra.get("year")
         preview = release_data.get("preview") or extra.get("preview")
+        raw_provider = release_data.get("provider") or extra.get("provider")
+        raw_provider_id = release_data.get("provider_id") or extra.get("provider_id")
+        provider = (
+            str(raw_provider).strip()
+            if isinstance(raw_provider, str) and raw_provider.strip()
+            else None
+        )
+        provider_id = (
+            str(raw_provider_id).strip()
+            if raw_provider_id is not None and str(raw_provider_id).strip()
+            else None
+        )
         content_type = release_data.get("content_type") or extra.get("content_type")
         source_url_raw = (
             release_data.get("download_url")
@@ -366,6 +378,8 @@ def queue_release(
             size=release_data.get("size"),
             downloads=release_data.get("downloads") or extra.get("downloads"),
             preview=preview,
+            provider=provider,
+            provider_id=provider_id,
             content_type=content_type,
             source_url=source_url,
             series_name=series_name,
@@ -603,6 +617,8 @@ def serialize_task_for_retry(task: DownloadTask) -> dict[str, Any]:
         "format": getattr(task, "format", None),
         "size": getattr(task, "size", None),
         "preview": getattr(task, "preview", None),
+        "provider": getattr(task, "provider", None),
+        "provider_id": getattr(task, "provider_id", None),
         "content_type": getattr(task, "content_type", None),
         "source_url": getattr(task, "source_url", None),
         "series_name": getattr(task, "series_name", None),
@@ -668,6 +684,8 @@ def _restore_task_from_retry_payload(payload: object) -> DownloadTask | None:
         size=normalize_optional_text(payload.get("size")),
         downloads=int(payload["downloads"]) if payload.get("downloads") is not None else None,
         preview=normalize_optional_text(payload.get("preview")),
+        provider=normalize_optional_text(payload.get("provider")),
+        provider_id=normalize_optional_text(payload.get("provider_id")),
         content_type=normalize_optional_text(payload.get("content_type")),
         source_url=normalize_optional_text(payload.get("source_url")),
         series_name=normalize_optional_text(payload.get("series_name")),
@@ -781,6 +799,8 @@ def _task_to_dict(
         "size": task.size,
         "downloads": task.downloads,
         "preview": preview,
+        "provider": task.provider,
+        "provider_id": task.provider_id,
         "content_type": task.content_type,
         "source": task.source,
         "source_display_name": get_source_display_name(task.source),

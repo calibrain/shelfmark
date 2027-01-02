@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import { useBackButtonHandler } from '../hooks/useBackButton';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 
@@ -54,10 +55,11 @@ export const ConfigSetupBanner = ({
         }
         setDismissed(true);
       }
-    }, 150);
+    }, 220);
   }, [isControlledMode, onClose, setDismissed]);
 
   useEscapeKey(isVisible, handleClose);
+  useBackButtonHandler(isVisible, 50, handleClose);
   const dialogFocus = useDialogFocus();
 
   const handleContinue = useCallback(() => {
@@ -65,7 +67,7 @@ export const ConfigSetupBanner = ({
     setTimeout(() => {
       setIsClosing(false);
       onContinue?.();
-    }, 150);
+    }, 220);
   }, [onContinue]);
 
   if (!isVisible && !isClosing) return null;
@@ -78,7 +80,7 @@ export const ConfigSetupBanner = ({
       {/* Backdrop */}
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[220ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close settings setup dialog"
@@ -86,9 +88,9 @@ export const ConfigSetupBanner = ({
 
       {/* Modal */}
       <div
-        className={`relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-label="Settings Setup Information"
@@ -101,7 +103,7 @@ export const ConfigSetupBanner = ({
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-lg p-1.5 transition-colors hover:bg-(--hover-surface)"
+            className="press-hover-surface rounded-xl p-1.5 transition-colors"
             aria-label="Close"
           >
             <svg
@@ -126,7 +128,7 @@ export const ConfigSetupBanner = ({
           </p>
 
           {/* Code snippet */}
-          <div className="overflow-hidden rounded-lg border border-(--border-muted)">
+          <div className="overflow-hidden rounded-xl border border-(--border-muted)">
             <div
               className="border-b border-(--border-muted) px-3 py-1.5 text-xs font-medium opacity-60"
               style={{ background: 'var(--bg-soft)' }}
@@ -163,14 +165,14 @@ export const ConfigSetupBanner = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
               >
                 Close
               </button>
               <button
                 type="button"
                 onClick={handleContinue}
-                className="rounded-lg bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
+                className="press-primary-current rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors"
               >
                 Continue to Settings
               </button>
@@ -179,7 +181,7 @@ export const ConfigSetupBanner = ({
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-lg bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-(--primary-dark)"
+              className="press-primary-current rounded-xl bg-(--primary-color) px-4 py-2 text-sm font-medium text-white transition-colors"
             >
               Got it
             </button>

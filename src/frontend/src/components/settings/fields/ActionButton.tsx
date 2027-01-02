@@ -45,21 +45,22 @@ export const ActionButton = ({ field, onAction, disabled }: ActionButtonProps) =
   };
 
   const styleClasses = {
-    default: 'bg-(--bg-soft) border border-(--border-muted) hover:bg-(--hover-surface)',
-    primary: 'bg-sky-600 text-white hover:bg-sky-700',
-    danger: 'bg-red-600 text-white hover:bg-red-700',
+    default:
+      'bg-(--bg-soft) border border-(--border-muted) text-(--text) press-hover-action press-hover-border',
+    primary: 'bg-sky-700 text-white press-primary-sky',
+    danger: 'bg-red-700 text-white press-primary-red-deep',
   };
 
   return (
     <div className={`space-y-2 ${field.disabled ? 'opacity-60' : ''}`}>
-      <div className="flex items-start gap-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
         <button
           type="button"
           onClick={() => {
             void handleClick();
           }}
           disabled={isDisabled}
-          className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${styleClasses[field.style]}`}
+          className={`min-h-11 rounded-xl px-4 py-2 text-sm font-semibold whitespace-nowrap transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 ${styleClasses[field.style]}`}
         >
           {isLoading ? (
             <span className="flex items-center gap-2">
@@ -85,12 +86,12 @@ export const ActionButton = ({ field, onAction, disabled }: ActionButtonProps) =
             field.label
           )}
         </button>
-        {field.description && <span className="pt-2 text-xs opacity-60">{field.description}</span>}
+        {field.description && <span className="text-xs opacity-60">{field.description}</span>}
       </div>
 
       {result && (
         <div
-          className={`rounded-lg px-3 py-2 text-sm ${
+          className={`rounded-xl px-3 py-2 text-sm ${
             result.success
               ? 'bg-green-500/20 text-green-700 dark:text-green-300'
               : 'bg-red-500/20 text-red-700 dark:text-red-300'

@@ -4,6 +4,7 @@ import {
   buildQueryTargets,
   findQueryTarget,
   getDefaultQueryTargetKey,
+  resolveRememberedQueryTarget,
 } from '../utils/queryTargets';
 
 describe('queryTargets', () => {
@@ -76,5 +77,61 @@ describe('findQueryTarget', () => {
 
     expect(findQueryTarget(providerTargets, 'hardcoverlist')?.key).toBe('hardcoverList');
     expect(findQueryTarget(providerTargets, 'hardcoverList')?.key).toBe('hardcoverList');
+  });
+});
+
+describe('resolveRememberedQueryTarget', () => {
+  const targets = buildQueryTargets({ searchMode: 'direct' });
+
+  it('returns the remembered target for the active scope', () => {
+    expect(
+      resolveRememberedQueryTarget({
+        targets,
+        scopedTargets: { 'ebook:hardcover': 'author', 'audiobook:hardcover': 'title' },
+        scope: 'ebook:hardcover',
+        legacyTarget: 'general',
+      }),
+    ).toBe('author');
+  });
+
+  it('returns general when a series browse override is cleared from general', () => {
+    expect(
+      resolveRememberedQueryTarget({
+        targets,
+        scopedTargets: { 'ebook:hardcover': 'general' },
+        scope: 'ebook:hardcover',
+        legacyTarget: 'series',
+      }),
+    ).toBe('general');
+  });
+
+  it('falls back to the default when the remembered target is unavailable', () => {
+    expect(
+      resolveRememberedQueryTarget({
+        targets,
+        scopedTargets: { 'ebook:hardcover': 'removed_target' },
+        scope: 'ebook:hardcover',
+        legacyTarget: 'author',
+      }),
+    ).toBe('general');
+  });
+
+  it('uses the legacy target only when no scoped choice exists', () => {
+    expect(
+      resolveRememberedQueryTarget({
+        targets,
+        scopedTargets: {},
+        scope: 'ebook:hardcover',
+        legacyTarget: 'title',
+      }),
+    ).toBe('title');
+    expect(
+      resolveRememberedQueryTarget({
+        targets,
+        scopedTargets: { 'audiobook:hardcover': 'author' },
+        scope: 'ebook:hardcover',
+        legacyTarget: 'title',
+      }),
+    ).toBe('general');
   });
 });

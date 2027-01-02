@@ -108,7 +108,7 @@ export const UserListView = ({
               <button
                 type="button"
                 onClick={onRetryLoadUsers}
-                className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
               >
                 Retry
               </button>
@@ -144,13 +144,8 @@ export const UserListView = ({
                 onEdit(user);
               };
               return (
-                <div
-                  key={user.id}
-                  className={`rounded-lg border border-(--border-muted) bg-(--bg-soft) transition-colors ${active ? '' : 'opacity-60'}`}
-                >
-                  <div
-                    className={`hover-surface relative flex cursor-pointer flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between ${isEditingRow ? 'rounded-t-lg border-b border-(--border-muted)' : 'rounded-lg'}`}
-                  >
+                <div key={user.id} className={active ? '' : 'opacity-60'}>
+                  <div className="relative flex cursor-pointer flex-col gap-3 rounded-xl border border-(--border-muted) bg-(--bg-soft) p-3 sm:flex-row sm:items-center sm:justify-between">
                     <button
                       type="button"
                       onClick={toggleUserEditor}
@@ -159,7 +154,7 @@ export const UserListView = ({
                       aria-label={
                         isEditingRow ? 'Collapse user editor' : `Expand ${user.username} editor`
                       }
-                      className={`absolute inset-0 appearance-none border-0 bg-transparent p-0 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden ${isEditingRow ? 'rounded-t-lg' : 'rounded-lg'}`}
+                      className={`hover-surface absolute inset-0 appearance-none rounded-xl border-0 bg-transparent p-0 focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden`}
                     />
 
                     <div className="pointer-events-none relative z-10 min-w-0 flex-1">
@@ -203,7 +198,10 @@ export const UserListView = ({
                   </div>
 
                   {isEditingRow && (
-                    <div id={editorPanelId} className="space-y-5 rounded-b-lg bg-(--bg) p-4">
+                    <div
+                      id={editorPanelId}
+                      className="mt-1 space-y-5 rounded-xl border border-(--border-muted) bg-(--bg) p-4 shadow-lg"
+                    >
                       {hasLoadedEditUser && editingUser ? (
                         <UserAccountCardContent
                           user={editingUser}
@@ -256,7 +254,7 @@ export const UserListView = ({
             <button
               type="button"
               onClick={onCreate}
-              className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700"
+              className="press-primary-sky inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none sm:min-h-9 sm:w-auto"
             >
               Create Local User
             </button>
@@ -272,7 +270,7 @@ export const UserListView = ({
               void onSyncCwa();
             }}
             disabled={syncingCwa}
-            className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="press-primary-sky inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white transition-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 sm:w-auto"
           >
             {syncingCwa ? 'Syncing with CWA...' : 'Sync with CWA'}
           </button>

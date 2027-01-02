@@ -28,7 +28,7 @@ export const OidcAdminHint = ({ field }: CustomSettingsFieldRendererProps) => {
   if (!visible) return null;
 
   return (
-    <div className="rounded-lg bg-amber-500/15 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+    <div className="rounded-xl bg-amber-500/15 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
       {field.label}
     </div>
   );

@@ -43,6 +43,8 @@ export interface ActivityItem {
   username?: string;
 
   downloadBookId?: string;
+  detailsProvider?: string;
+  detailsProviderId?: string;
   downloadRetryAvailable?: boolean;
   downloadPath?: string;
   requestId?: number;

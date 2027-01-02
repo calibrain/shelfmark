@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import type { Book, ButtonStateInfo, DisplayField } from '../../types';
 import { getDownloadsCount } from '../../types';
 import { bookSupportsTargets } from '../../utils/bookTargetLoader';
 import { getFormatColor, getLanguageColor } from '../../utils/colorMaps';
+import { isCoverLoaded, markCoverLoaded } from '../../utils/coverCache';
 import type { PendingRequestKeys } from '../../utils/requestedBooks';
 import { NO_PENDING_REQUESTS } from '../../utils/requestedBooks';
 import { BookActionButton } from '../BookActionButton';
@@ -38,6 +39,14 @@ const getKeyedDisplayFields = (fields: DisplayField[]) => {
   });
 };
 
+const mobileFieldPriority = (icon?: string) => {
+  if (icon === 'star') return 0;
+  if (icon === 'clock' || icon === 'book') return 1;
+  if (icon === 'microphone') return 2;
+  if (icon === 'users') return 3;
+  return 4;
+};
+
 const ListViewThumbnail = ({
   preview,
   title,
@@ -47,8 +56,9 @@ const ListViewThumbnail = ({
   title?: string;
   coverAspect?: string;
 }) => {
-  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(() => isCoverLoaded(preview));
   const [imageError, setImageError] = useState(false);
+  const coverLoaded = imageLoaded || isCoverLoaded(preview);
   const isSquare = coverAspect === 'square';
   const sizeClass = isSquare ? 'w-10 h-10 sm:w-14 sm:h-14' : 'w-7 h-10 sm:w-10 sm:h-14';
 
@@ -67,17 +77,18 @@ const ListViewThumbnail = ({
     <div
       className={`relative ${sizeClass} overflow-hidden rounded-sm border border-white/40 bg-gray-100 dark:border-gray-700/70 dark:bg-gray-800`}
     >
-      {!imageLoaded && (
-        <div className="absolute inset-0 animate-pulse bg-linear-to-r from-gray-200 via-gray-100 to-gray-200 dark:from-gray-700 dark:via-gray-600 dark:to-gray-700" />
-      )}
+      {!coverLoaded && <div className="skeleton-shimmer absolute inset-0 animate-pulse" />}
       <img
         src={preview}
         alt={title || 'Book cover'}
         className={`h-full w-full object-cover ${isSquare ? 'object-center' : 'object-top'}`}
-        loading="lazy"
-        onLoad={() => setImageLoaded(true)}
+        loading="eager"
+        onLoad={() => {
+          markCoverLoaded(preview);
+          setImageLoaded(true);
+        }}
         onError={() => setImageError(true)}
-        style={{ opacity: imageLoaded ? 1 : 0, transition: 'opacity 0.2s ease-in-out' }}
+        style={{ opacity: coverLoaded ? 1 : 0, transition: 'opacity 0.2s ease-in-out' }}
       />
     </div>
   );
@@ -121,9 +132,54 @@ export const ListView = ({
     }
   };
 
+  const isUniversal = searchMode === 'universal';
+  const hasYearColumn = books.some((book) => Boolean(book.year));
+  const hasRatingColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'star'));
+  const hasReadersColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'users'));
+  const hasPagesColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'book'));
+  const hasAudioColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'clock'));
+  const hasNarratorColumn =
+    isUniversal && books.some((book) => book.display_fields?.some((f) => f.icon === 'microphone'));
+  const hasLanguageColumn = !isUniversal && books.some((book) => Boolean(book.language));
+  const hasFormatColumn = !isUniversal && books.some((book) => Boolean(book.format));
+  const hasSizeColumn = !isUniversal && books.some((book) => Boolean(book.size));
+  const hasDownloadsColumn =
+    !isUniversal &&
+    books.some((book) => {
+      const d = getDownloadsCount(book);
+      return d != null && d > 0;
+    });
+  const desktopColumns = [
+    'auto',
+    'minmax(0,2fr)',
+    ...(hasYearColumn ? ['minmax(50px,0.25fr)'] : []),
+    ...(isUniversal
+      ? [
+          ...(hasRatingColumn ? ['minmax(72px,0.5fr)'] : []),
+          ...(hasReadersColumn ? ['minmax(56px,0.4fr)'] : []),
+          ...(hasPagesColumn ? ['minmax(56px,0.4fr)'] : []),
+          ...(hasAudioColumn ? ['minmax(64px,0.45fr)'] : []),
+          ...(hasNarratorColumn ? ['minmax(92px,0.7fr)'] : []),
+        ]
+      : [
+          ...(hasLanguageColumn ? ['minmax(60px,0.3fr)'] : []),
+          ...(hasFormatColumn ? ['minmax(60px,0.3fr)'] : []),
+          ...(hasSizeColumn ? ['minmax(60px,0.3fr)'] : []),
+          ...(hasDownloadsColumn ? ['minmax(70px,0.35fr)'] : []),
+        ]),
+    'auto',
+  ].join(' ');
+  const listGridStyle: CSSProperties & { '--list-cols': string } = {
+    '--list-cols': desktopColumns,
+  };
+
   return (
     <article
-      className="w-full rounded-lg sm:rounded-2xl"
+      className="w-full overflow-hidden rounded-2xl"
       style={{
         background: 'var(--bg-soft)',
         boxShadow: '0 10px 30px rgba(15, 23, 42, 0.08)',
@@ -131,23 +187,29 @@ export const ListView = ({
       role="region"
       aria-label="List view of books"
     >
-      <div className="w-full divide-y divide-gray-200/60 dark:divide-gray-800/60">
-        {books.map((book, index) => {
+      <div className="w-full divide-y divide-[color-mix(in_srgb,var(--border-muted)_60%,transparent)]">
+        {books.map((book) => {
           // Use appropriate button state function based on search mode
           const buttonState =
             searchMode === 'universal' ? getUniversalButtonState(book.id) : getButtonState(book.id);
           const isLoadingDetails = detailsLoadingId === book.id;
           const ratingField = book.display_fields?.find((field) => field.icon === 'star');
-          const lengthField = book.display_fields?.find(
-            (field) => field.icon === 'clock' || field.icon === 'book',
-          );
+          const readersField = book.display_fields?.find((field) => field.icon === 'users');
+          const pagesField = book.display_fields?.find((field) => field.icon === 'book');
+          const audioField = book.display_fields?.find((field) => field.icon === 'clock');
           const narratorField = book.display_fields?.find((field) => field.icon === 'microphone');
           const targetProvider = book.provider;
           const targetBookId = book.provider_id;
           const mobileDisplayFields =
             searchMode === 'universal' && book.display_fields
               ? getKeyedDisplayFields(
-                  book.display_fields.filter((field) => field.icon !== 'editions').slice(0, 2),
+                  book.display_fields
+                    .filter((field) => field.icon !== 'editions')
+                    .toSorted(
+                      (left, right) =>
+                        mobileFieldPriority(left.icon) - mobileFieldPriority(right.icon),
+                    )
+                    .slice(0, 3),
                 )
               : [];
 
@@ -158,22 +220,15 @@ export const ListView = ({
           return (
             <div
               key={book.id}
-              className="hover-row animate-pop-up relative w-full px-1.5 py-1.5 transition-colors duration-200 sm:px-2 sm:py-2"
-              style={{
-                zIndex: openDropdownBookId === book.id ? 30 : undefined,
-                animationDelay: `${index * 50}ms`,
-                animationFillMode: 'both',
-              }}
+              className="hover-row relative w-full px-1.5 py-1.5 transition-colors duration-200 sm:px-2 sm:py-2"
+              style={{ zIndex: openDropdownBookId === book.id ? 30 : undefined }}
               role="article"
             >
               {/* Mobile and Desktop: Single row layout */}
               {/* Universal mode uses separate columns for each display field, direct mode uses language/format/size */}
               <div
-                className={`grid w-full items-center gap-2 sm:gap-x-0.5 sm:gap-y-1 ${
-                  searchMode === 'universal'
-                    ? 'grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_minmax(0,2fr)_minmax(50px,0.25fr)_minmax(90px,0.5fr)_minmax(90px,0.5fr)_minmax(120px,0.7fr)_auto]'
-                    : 'grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_minmax(0,2fr)_minmax(50px,0.25fr)_minmax(60px,0.3fr)_minmax(60px,0.3fr)_minmax(60px,0.3fr)_minmax(70px,0.35fr)_auto]'
-                }`}
+                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 sm:grid-cols-[var(--list-cols)] sm:gap-x-0.5 sm:gap-y-1"
+                style={listGridStyle}
               >
                 {/* Thumbnail */}
                 <div className="flex items-center pl-1 sm:pl-3">
@@ -224,80 +279,111 @@ export const ListView = ({
                     ))
                   ) : (
                     <>
-                      <span>{book.format || '-'}</span>
+                      {book.format && <span>{book.format}</span>}
                       {book.size && <span>{book.size}</span>}
                     </>
                   )}
                 </div>
 
-                {/* Year - Desktop only */}
-                <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
-                  {book.year || '-'}
-                </div>
+                {/* Year - Desktop only, omitted when no row has a year */}
+                {hasYearColumn && (
+                  <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
+                    {book.year || (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
 
                 {/* Universal mode: Display fields as separate columns - Desktop only */}
-                {searchMode === 'universal' && (
-                  <>
-                    {/* Rating column */}
-                    <div className="hidden justify-start sm:flex">
-                      {ratingField ? (
-                        <DisplayFieldBadge field={ratingField} />
-                      ) : (
-                        <span className="text-xs text-gray-500">-</span>
-                      )}
-                    </div>
-                    {/* Length column */}
-                    <div className="hidden justify-start sm:flex">
-                      {lengthField ? (
-                        <DisplayFieldBadge field={lengthField} />
-                      ) : (
-                        <span className="text-xs text-gray-500">-</span>
-                      )}
-                    </div>
-                    {/* Narrator column */}
-                    <div className="hidden justify-start sm:flex">
-                      {narratorField ? (
-                        <DisplayFieldBadge field={narratorField} />
-                      ) : (
-                        <span className="text-xs text-gray-500">-</span>
-                      )}
-                    </div>
-                  </>
+                {isUniversal && hasRatingColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {ratingField ? (
+                      <DisplayFieldBadge field={ratingField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
+                {isUniversal && hasReadersColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {readersField ? (
+                      <DisplayFieldBadge field={readersField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
+                {isUniversal && hasPagesColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {pagesField ? (
+                      <DisplayFieldBadge field={pagesField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
+                {isUniversal && hasAudioColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {audioField ? (
+                      <DisplayFieldBadge field={audioField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
+                )}
+                {isUniversal && hasNarratorColumn && (
+                  <div className="hidden justify-start sm:flex">
+                    {narratorField ? (
+                      <DisplayFieldBadge field={narratorField} />
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
+                  </div>
                 )}
 
                 {/* Direct mode: Language Badge - Desktop only */}
-                {searchMode !== 'universal' && (
+                {hasLanguageColumn && (
                   <div className="hidden justify-center sm:flex">
-                    <span
-                      className={`${languageColor.bg} ${languageColor.text} rounded-lg px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase`}
-                      title={book.language || 'Unknown'}
-                    >
-                      {book.language || '-'}
-                    </span>
+                    {book.language ? (
+                      <span
+                        className={`${languageColor.bg} ${languageColor.text} rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase`}
+                        title={book.language}
+                      >
+                        {book.language}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
 
                 {/* Direct mode: Format Badge - Desktop only */}
-                {searchMode !== 'universal' && (
+                {hasFormatColumn && (
                   <div className="hidden justify-center sm:flex">
-                    <span
-                      className={`${formatColor.bg} ${formatColor.text} rounded-lg px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase`}
-                      title={book.format || 'Unknown'}
-                    >
-                      {book.format || '-'}
-                    </span>
+                    {book.format ? (
+                      <span
+                        className={`${formatColor.bg} ${formatColor.text} rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase`}
+                        title={book.format}
+                      >
+                        {book.format}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
 
                 {/* Direct mode: Size - Desktop only */}
-                {searchMode !== 'universal' && (
+                {hasSizeColumn && (
                   <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
-                    {book.size || '-'}
+                    {book.size || (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">-</span>
+                    )}
                   </div>
                 )}
 
                 {/* Direct mode: Downloads - Desktop only */}
-                {searchMode !== 'universal' && (
+                {hasDownloadsColumn && (
                   <div className="hidden justify-center text-xs text-gray-700 sm:flex dark:text-gray-200">
                     {(() => {
                       const d = getDownloadsCount(book);
@@ -324,7 +410,7 @@ export const ListView = ({
                       void handleDetails(book.id);
                     }}
                     disabled={isLoadingDetails}
-                    aria-label={`View details for ${book.title || 'this book'}`}
+                    aria-label={`View info for ${book.title || 'this book'}`}
                   >
                     {isLoadingDetails ? (
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent sm:h-5 sm:w-5" />

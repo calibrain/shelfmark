@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
 import type { Book, ButtonStateInfo } from '../types';
+import { isActiveDownloadStatus } from './activity/activityStyles';
 import { CircularProgress } from './shared';
 
 type ButtonSize = 'sm' | 'md';
@@ -63,6 +64,11 @@ export const BookGetButton = ({
   const showCircularProgress =
     buttonState?.state === 'downloading' && buttonState.progress !== undefined;
   const showSpinner = (isInProgress && !showCircularProgress) || isLoading;
+  const progressStatus =
+    isInProgress && buttonState && !isLoading && isActiveDownloadStatus(buttonState.state)
+      ? buttonState.state
+      : null;
+  const showSolidStatus = Boolean(progressStatus) && !isIconVariant;
 
   // Disable button while loading metadata
   const isDisabled = isLoading || isBlocked;
@@ -70,28 +76,38 @@ export const BookGetButton = ({
   // Determine button styling based on state
   const getButtonClasses = () => {
     if (isCompleted) {
-      return isIconVariant ? 'bg-green-600 text-white' : 'bg-green-600 hover:bg-green-700';
+      return isIconVariant
+        ? 'bg-green-600 text-white'
+        : 'bg-green-600 text-white press-primary-green';
     }
     if (hasError) {
-      return isIconVariant ? 'bg-red-600 text-white opacity-75' : 'bg-red-600 hover:bg-red-700';
+      return isIconVariant
+        ? 'bg-red-600 text-white opacity-75'
+        : 'bg-red-600 text-white press-primary-red';
     }
     if (isBlocked) {
       return isIconVariant
         ? 'text-gray-400 dark:text-gray-500 cursor-not-allowed opacity-70'
-        : 'bg-gray-500 opacity-75 cursor-not-allowed';
+        : 'bg-gray-500 text-white opacity-75 cursor-not-allowed';
     }
     if (isLoading) {
       // Show loading state (fetching metadata)
-      return isIconVariant ? 'text-gray-400 dark:text-gray-500' : 'bg-emerald-600/70';
+      return isIconVariant ? 'text-gray-400 dark:text-gray-500' : 'bg-emerald-600/70 text-white';
     }
     if (isInProgress) {
-      // Show progress state but keep it clickable
-      return isIconVariant ? 'bg-sky-600 text-white' : 'bg-sky-600 hover:bg-sky-700';
+      if (isIconVariant) {
+        return 'bg-sky-700 text-white';
+      }
+      // Match the Details primary button: solid emerald with the live status text.
+      if (progressStatus) {
+        return 'bg-emerald-600 text-white press-primary-emerald';
+      }
+      return 'relative overflow-hidden bg-sky-500/15 text-sky-700 dark:text-sky-400 press-opacity';
     }
     // Default state - icon variant has no background
     return isIconVariant
       ? 'text-gray-600 dark:text-gray-200 hover-action'
-      : 'bg-emerald-600 hover:bg-emerald-700';
+      : 'bg-emerald-600 text-white press-primary-emerald';
   };
 
   const handleClick = () => {
@@ -105,10 +121,10 @@ export const BookGetButton = ({
     if (isCompleted) return 'Downloaded';
     if (hasError) return 'Failed';
     if (isLoading) return 'Loading';
-    if (buttonState?.state === 'downloading') return 'Downloading';
-    if (buttonState?.state === 'locating') return 'Locating files';
-    if (buttonState?.state === 'resolving') return 'Resolving';
-    if (buttonState?.state === 'queued') return 'Queued';
+    if (buttonState?.state === 'downloading') return buttonState.text || 'Downloading';
+    if (buttonState?.state === 'locating') return buttonState.text || 'Locating files';
+    if (buttonState?.state === 'resolving') return buttonState.text || 'Preparing';
+    if (buttonState?.state === 'queued') return buttonState.text || 'Queued';
     if (buttonState?.state === 'download' && buttonState.text) return buttonState.text;
     return 'Get';
   };
@@ -181,6 +197,12 @@ export const BookGetButton = ({
     );
   };
 
+  // Screen-reader label; active states show a status message, not a release action.
+  const getAriaLabel = () =>
+    isInProgress
+      ? `${getDisplayText()} for ${book.title}`
+      : `${getDisplayText()} releases for ${book.title}`;
+
   // Icon variant renders as a circular button without text
   if (isIconVariant) {
     return (
@@ -190,7 +212,7 @@ export const BookGetButton = ({
         onClick={handleClick}
         disabled={isDisabled}
         style={style}
-        aria-label={`${getDisplayText()} releases for ${book.title}`}
+        aria-label={getAriaLabel()}
       >
         {renderIcon()}
       </button>
@@ -200,14 +222,16 @@ export const BookGetButton = ({
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center gap-1.5 rounded-sm text-white transition-all duration-200 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-hidden ${sizeClass} ${widthClasses} ${getButtonClasses()} ${className}`.trim()}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-sm transition-all duration-200 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-hidden ${sizeClass} ${widthClasses} ${getButtonClasses()} ${className}`.trim()}
       onClick={handleClick}
       disabled={isDisabled}
       style={style}
-      aria-label={`${getDisplayText()} releases for ${book.title}`}
+      aria-label={getAriaLabel()}
     >
-      {renderIcon()}
-      <span>{getDisplayText()}</span>
+      <span className="relative inline-flex max-w-full min-w-0 items-center justify-center gap-1.5">
+        {!showSolidStatus && renderIcon()}
+        <span className="truncate">{getDisplayText()}</span>
+      </span>
     </button>
   );
 };

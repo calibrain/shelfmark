@@ -93,6 +93,8 @@ const parseHistoryBook = (value: unknown): Book | null => {
     ...(typeof value.source_display_name === 'string'
       ? { source_display_name: value.source_display_name }
       : {}),
+    ...(typeof value.provider === 'string' ? { provider: value.provider } : {}),
+    ...(typeof value.provider_id === 'string' ? { provider_id: value.provider_id } : {}),
     ...(typeof value.username === 'string' ? { username: value.username } : {}),
     ...(typeof value.progress === 'number' && Number.isFinite(value.progress)
       ? { progress: value.progress }
@@ -199,6 +201,16 @@ const mapHistoryRowToActivityItem = (
       const requestPayload = payload.request;
       const requestRecord = parseHistoryRequestRecord(requestPayload);
       if (requestRecord) {
+        const requestItem = requestToActivityItem(requestRecord, viewerRole);
+        let detailsProvider: string | undefined;
+        let detailsProviderId: string | undefined;
+        if (requestItem.detailsProvider && requestItem.detailsProviderId) {
+          detailsProvider = requestItem.detailsProvider;
+          detailsProviderId = requestItem.detailsProviderId;
+        } else if (downloadItem.detailsProvider && downloadItem.detailsProviderId) {
+          detailsProvider = downloadItem.detailsProvider;
+          detailsProviderId = downloadItem.detailsProviderId;
+        }
         return {
           ...downloadItem,
           id: `history-${row.id}`,
@@ -209,6 +221,8 @@ const mapHistoryRowToActivityItem = (
           requestRecord,
           adminNote: requestRecord.admin_note || undefined,
           username: requestRecord.username || downloadItem.username,
+          detailsProvider,
+          detailsProviderId,
         };
       }
 

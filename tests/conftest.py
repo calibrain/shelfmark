@@ -107,6 +107,16 @@ def _clear_torrent_fetch_cache():
 
 
 @pytest.fixture(autouse=True)
+def _clear_metadata_cache():
+    """Keep cached metadata provider results from leaking between tests."""
+    from shelfmark.core.cache import get_metadata_cache
+
+    get_metadata_cache().clear()
+    yield
+    get_metadata_cache().clear()
+
+
+@pytest.fixture(autouse=True)
 def _public_destination_dns(monkeypatch):
     """Resolve every host to a public address for the destination guard.
 

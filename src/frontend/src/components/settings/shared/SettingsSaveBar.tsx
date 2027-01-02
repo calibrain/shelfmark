@@ -1,3 +1,6 @@
+export const SETTINGS_PRIMARY_BUTTON_CLASS =
+  'h-12 w-full rounded-xl bg-sky-700 text-[15px] font-semibold text-white transition-none press-primary-sky disabled:cursor-not-allowed disabled:opacity-50';
+
 interface SettingsSaveBarProps {
   onSave: () => void | Promise<void>;
   isSaving: boolean;
@@ -5,7 +8,7 @@ interface SettingsSaveBarProps {
 
 export const SettingsSaveBar = ({ onSave, isSaving }: SettingsSaveBarProps) => (
   <div
-    className="animate-slide-up shrink-0 border-t border-(--border-muted) bg-(--bg) px-6 py-4"
+    className="shrink-0 border-t border-(--border-muted) bg-(--panel-bg) px-5 pt-4 md:px-6"
     style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
   >
     <button
@@ -14,7 +17,7 @@ export const SettingsSaveBar = ({ onSave, isSaving }: SettingsSaveBarProps) => (
         void onSave();
       }}
       disabled={isSaving}
-      className="w-full rounded-lg bg-sky-600 px-4 py-2.5 font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+      className={SETTINGS_PRIMARY_BUTTON_CLASS}
     >
       {isSaving ? (
         <span className="flex items-center justify-center gap-2">

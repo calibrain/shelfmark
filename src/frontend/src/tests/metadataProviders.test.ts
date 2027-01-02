@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 
-import { getConfiguredMetadataProviderForContentType } from '../utils/metadataProviders';
+import {
+  getConfiguredMetadataProviderForContentType,
+  sameMetadataSearchFields,
+} from '../utils/metadataProviders';
 
 describe('metadataProviders', () => {
   it('uses the audiobook-specific provider when one is configured', () => {
@@ -31,5 +34,29 @@ describe('metadataProviders', () => {
         configuredAudiobookMetadataProvider: 'openlibrary',
       }),
     ).toBe('hardcover');
+  });
+});
+
+describe('sameMetadataSearchFields', () => {
+  it('treats identical field lists with different array identities as equal', () => {
+    const a = [{ key: 'author', label: 'Author' }];
+    const b = [{ key: 'author', label: 'Author' }];
+    expect(sameMetadataSearchFields(a, b)).toBe(true);
+  });
+
+  it('returns true for the same array reference', () => {
+    const fields = [{ key: 'title', label: 'Title' }];
+    expect(sameMetadataSearchFields(fields, fields)).toBe(true);
+  });
+
+  it('detects added, removed or changed fields', () => {
+    expect(sameMetadataSearchFields([{ key: 'a' }], [])).toBe(false);
+    expect(sameMetadataSearchFields([{ key: 'a' }], [{ key: 'b' }])).toBe(false);
+    expect(
+      sameMetadataSearchFields(
+        [{ key: 'series', label: 'Series' }],
+        [{ key: 'series', label: 'Series name' }],
+      ),
+    ).toBe(false);
   });
 });

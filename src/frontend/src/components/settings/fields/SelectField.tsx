@@ -42,6 +42,7 @@ export const SelectField = ({
 
   // Use field's default value as fallback when value is empty
   const effectiveValue = value || field.default || '';
+  const isThemeField = field.key === '_THEME';
 
   // Convert options to DropdownList format
   const dropdownOptions = filteredOptions.map((opt) => ({
@@ -60,7 +61,7 @@ export const SelectField = ({
     // When disabled, show a static display instead of the dropdown
     const selectedOption = filteredOptions.find((opt) => opt.value === effectiveValue);
     return (
-      <div className="w-full cursor-not-allowed rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60">
+      <div className="flex min-h-11 w-full cursor-not-allowed items-center rounded-xl border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60">
         {selectedOption?.label || 'Select...'}
       </div>
     );
@@ -73,6 +74,9 @@ export const SelectField = ({
       onChange={handleChange}
       placeholder="Select..."
       widthClassName="w-full"
+      detachedPanel
+      selectionTone="sky"
+      maxMenuHeight={isThemeField ? 400 : undefined}
     />
   );
 };

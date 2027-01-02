@@ -187,7 +187,7 @@ export function Tooltip({
               ...(unstyled
                 ? {}
                 : {
-                    background: 'var(--bg)',
+                    background: 'var(--panel-bg)',
                     color: 'var(--text)',
                     border: isPlainTextContent ? 'none' : '1px solid var(--border-muted)',
                     boxShadow: isPlainTextContent

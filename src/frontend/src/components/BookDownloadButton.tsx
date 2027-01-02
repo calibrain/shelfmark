@@ -2,6 +2,8 @@ import type { CSSProperties } from 'react';
 import { useState } from 'react';
 
 import type { ButtonStateInfo } from '../types';
+import { ActivityProgressFill } from './activity/ActivityProgressFill';
+import { STATUS_BADGE_STYLES, isActiveDownloadStatus } from './activity/activityStyles';
 import { CircularProgress } from './shared';
 
 type ButtonSize = 'sm' | 'md';
@@ -25,8 +27,8 @@ const sizeClasses: Record<ButtonSize, string> = {
 };
 
 const iconVariantSizeClasses: Record<ButtonSize, string> = {
-  sm: 'p-2 sm:p-1.5 aspect-square',
-  md: 'p-2.5 sm:p-2 aspect-square',
+  sm: 'min-h-11 min-w-11 p-2 aspect-square sm:min-h-0 sm:min-w-0 sm:p-1.5',
+  md: 'min-h-11 min-w-11 p-2.5 aspect-square sm:min-h-0 sm:min-w-0 sm:p-2',
 };
 
 const primaryIconSizes: Record<ButtonSize, string> = {
@@ -64,6 +66,9 @@ export const BookDownloadButton = ({
   const isInProgress = ['queued', 'resolving', 'locating', 'downloading'].includes(
     buttonState.state,
   );
+  const progressStatus = isActiveDownloadStatus(buttonState.state) ? buttonState.state : null;
+  const showProgressBar = Boolean(progressStatus) && variant === 'primary';
+  const progressStyle = progressStatus ? STATUS_BADGE_STYLES[progressStatus] : null;
   const isDisabled =
     buttonState.state !== 'download' || isQueuingVisible || isCompleted || isBlocked;
   const displayText = isQueuingVisible ? 'Queuing...' : buttonState.text;
@@ -77,18 +82,21 @@ export const BookDownloadButton = ({
   const primaryActionIconPath = isRequestAction
     ? 'M12 4.5v15m7.5-7.5h-15'
     : 'M12 4v12m0 0l-4-4m4 4 4-4M6 20h12';
-  let primaryStateClasses = 'bg-sky-700 hover:bg-sky-800';
+  let primaryStateClasses = 'release-sky-primary-control bg-sky-700 text-white';
   if (isCompleted) {
-    primaryStateClasses = 'bg-green-600 cursor-not-allowed';
+    primaryStateClasses = 'bg-green-600 text-white cursor-not-allowed';
   } else if (hasError) {
-    primaryStateClasses = 'bg-red-600 cursor-not-allowed opacity-75';
+    primaryStateClasses = 'bg-red-600 text-white cursor-not-allowed opacity-75';
   } else if (isBlocked) {
-    primaryStateClasses = 'bg-gray-500 cursor-not-allowed opacity-70';
+    primaryStateClasses = 'bg-gray-500 text-white cursor-not-allowed opacity-70';
   } else if (isInProgress) {
-    primaryStateClasses = 'bg-gray-500 cursor-not-allowed opacity-75';
+    primaryStateClasses =
+      progressStyle && showProgressBar
+        ? `relative overflow-hidden ${progressStyle.bg} ${progressStyle.text} cursor-not-allowed`
+        : 'bg-gray-500 text-white cursor-not-allowed opacity-75';
   }
 
-  let iconStateClasses = 'text-gray-600 dark:text-gray-200 hover-action';
+  let iconStateClasses = 'release-icon-control text-gray-600 dark:text-gray-200';
   if (isCompleted) {
     iconStateClasses = 'bg-green-600 text-white cursor-not-allowed';
   } else if (hasError) {
@@ -104,8 +112,8 @@ export const BookDownloadButton = ({
 
   const baseClasses =
     variant === 'icon'
-      ? 'flex items-center justify-center rounded-full transition-all duration-200 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500'
-      : 'inline-flex items-center justify-center gap-1.5 rounded-sm text-white transition-all duration-200 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500';
+      ? 'flex min-h-11 min-w-11 items-center justify-center rounded-full transition-all duration-200 sm:min-h-0 sm:min-w-0 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500'
+      : 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-sm transition-all duration-200 sm:min-h-0 disabled:opacity-80 disabled:cursor-not-allowed focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500';
 
   const sizeClass = variant === 'icon' ? iconVariantSizeClasses[size] : sizeClasses[size];
   const iconSizes = variant === 'icon' ? iconVariantIconSizes[size] : undefined;
@@ -338,8 +346,13 @@ export const BookDownloadButton = ({
       style={style}
       aria-label={ariaLabel ?? displayText}
     >
+      {showProgressBar && progressStatus && (
+        <ActivityProgressFill status={progressStatus} progress={buttonState.progress} />
+      )}
+
       {variant === 'primary' &&
         showIcon &&
+        !showProgressBar &&
         !isCompleted &&
         !hasError &&
         !showCircularProgress &&
@@ -359,10 +372,12 @@ export const BookDownloadButton = ({
           </svg>
         )}
 
-      {variant === 'primary' && <span className="download-button-text">{displayText}</span>}
+      {variant === 'primary' && (
+        <span className="download-button-text relative max-w-full truncate">{displayText}</span>
+      )}
       {variant === 'icon' && <span className="sr-only">{ariaLabel ?? displayText}</span>}
 
-      {renderStatusIcon()}
+      {!showProgressBar && renderStatusIcon()}
     </button>
   );
 };

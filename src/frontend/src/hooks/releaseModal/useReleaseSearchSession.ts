@@ -57,14 +57,18 @@ interface UseReleaseSearchSessionReturn {
   languageFilter: string[];
   setLanguageFilter: Dispatch<SetStateAction<string[]>>;
   indexerFilter: string[];
+  indexerFilterBySource: Record<string, string[]>;
+  indexerFilterDefaults: Record<string, string[]>;
   setIndexerFilter: (indexers: string[]) => void;
   manualQuery: string;
   setManualQuery: Dispatch<SetStateAction<string>>;
+  resetSubmittedManualQuery: () => void;
   showManualQuery: boolean;
   toggleManualQuery: () => void;
   applyCurrentFilters: () => void;
   runManualSearch: () => void;
   expandSearch: () => Promise<void>;
+  searchActiveTab: () => void;
   isIndexerFilterInitialized: (tabName: string) => boolean;
 }
 
@@ -160,6 +164,7 @@ export function useReleaseSearchSession(
   const [languageFilter, setLanguageFilter] = useState([LANGUAGE_OPTION_DEFAULT]);
   // Each source has its own indexers, so each tab keeps its own selection.
   const [indexerFilterBySource, setIndexerFilterBySource] = useState<Record<string, string[]>>({});
+  const [indexerFilterDefaults, setIndexerFilterDefaults] = useState<Record<string, string[]>>({});
   const indexerFilter = indexerFilterBySource[activeTab] ?? NO_INDEXERS;
   const setIndexerFilter = useCallback(
     (indexers: string[]) =>
@@ -167,6 +172,12 @@ export function useReleaseSearchSession(
     [activeTab],
   );
   const [manualQuery, setManualQuery] = useState(defaultShowManualQuery ? defaultManualQuery : '');
+  const [submittedManualQuery, setSubmittedManualQuery] = useState(
+    defaultShowManualQuery ? defaultManualQuery.trim() : '',
+  );
+  const resetSubmittedManualQuery = useCallback(() => {
+    setSubmittedManualQuery('');
+  }, []);
   const [showManualQuery, setShowManualQuery] = useState(defaultShowManualQuery);
 
   const indexerFilterInitializedRef = useRef(new Set<string>());
@@ -219,8 +230,9 @@ export function useReleaseSearchSession(
         return;
       }
 
-      const defaultIndexers = response.column_config.default_indexers;
-      if (defaultIndexers && defaultIndexers.length > 0) {
+      const defaultIndexers = response.column_config.default_indexers ?? [];
+      setIndexerFilterDefaults((prev) => ({ ...prev, [tabName]: defaultIndexers }));
+      if (defaultIndexers.length > 0) {
         setIndexerFilterBySource((prev) => ({ ...prev, [tabName]: defaultIndexers }));
       }
       indexerFilterInitializedRef.current.add(tabName);
@@ -277,7 +289,7 @@ export function useReleaseSearchSession(
 
       const provider = book.provider;
       const bookId = book.provider_id;
-      const currentManualQuery = (manualQueryOverride ?? manualQuery).trim() || undefined;
+      const currentManualQuery = (manualQueryOverride ?? submittedManualQuery).trim() || undefined;
       const languagesParam = useFilters
         ? getReleaseSearchLanguageParams(languageFilter, bookLanguages, defaultLanguages)
         : undefined;
@@ -352,7 +364,7 @@ export function useReleaseSearchSession(
           const isTypedSearch =
             Boolean(currentManualQuery) &&
             !(defaultShowManualQuery && currentManualQuery === defaultManualQuery.trim());
-          if (!background || !isTypedSearch || activeTabRef.current === tabName) {
+          if (!isTypedSearch) {
             setCachedReleases(cacheBook, tabName, contentType, response);
           }
           setReleasesBySource((prev) => ({ ...prev, [tabName]: response }));
@@ -391,9 +403,9 @@ export function useReleaseSearchSession(
       initializeIndexerFilterForTab,
       languageFilter,
       loadingBySource,
-      manualQuery,
       defaultManualQuery,
       defaultShowManualQuery,
+      submittedManualQuery,
       releasesBySource,
     ],
   );
@@ -485,11 +497,14 @@ export function useReleaseSearchSession(
     setFormatFilter('');
     setLanguageFilter([LANGUAGE_OPTION_DEFAULT]);
     setIndexerFilterBySource({});
+    setIndexerFilterDefaults({});
+    const resetManualQuery = defaultShowManualQuery ? defaultManualQuery.trim() : '';
     setManualQuery(defaultShowManualQuery ? defaultManualQuery : '');
+    setSubmittedManualQuery(resetManualQuery);
     setShowManualQuery(defaultShowManualQuery);
 
     if (nextActiveTab) {
-      searchTabs(tabs, nextActiveTab);
+      searchTabs(tabs, nextActiveTab, resetManualQuery);
     }
 
     return undefined;
@@ -551,25 +566,19 @@ export function useReleaseSearchSession(
     };
   });
 
-  const setActiveTab = useCallback(
-    (tabName: string) => {
-      activeTabRef.current = tabName;
-      setActiveTabState(tabName);
+  const setActiveTab = useCallback((tabName: string) => {
+    activeTabRef.current = tabName;
+    setActiveTabState(tabName);
+  }, []);
 
-      if (!tabName) {
-        return;
-      }
-
-      if (
-        releasesBySource[tabName] === undefined &&
-        !loadingBySource[tabName] &&
-        !errorBySource[tabName]
-      ) {
-        void fetchReleaseResults(tabName, { force: false });
-      }
-    },
-    [errorBySource, fetchReleaseResults, loadingBySource, releasesBySource],
-  );
+  // Fetch an unloaded tab only on explicit request (a Search button / manual search),
+  // never just because the user swiped or tapped through the provider tabs.
+  const searchActiveTab = useCallback(() => {
+    if (!activeTab) {
+      return;
+    }
+    void fetchReleaseResults(activeTab, { force: false });
+  }, [activeTab, fetchReleaseResults]);
 
   const toggleManualQuery = useCallback(() => {
     setShowManualQuery((prev) => {
@@ -631,6 +640,7 @@ export function useReleaseSearchSession(
       return;
     }
 
+    setSubmittedManualQuery(manualSearchQuery);
     for (const tab of allTabs) {
       invalidateCachedReleases(cacheBook, tab.name, contentType);
     }
@@ -681,14 +691,18 @@ export function useReleaseSearchSession(
     languageFilter,
     setLanguageFilter,
     indexerFilter,
+    indexerFilterBySource,
+    indexerFilterDefaults,
     setIndexerFilter,
     manualQuery,
     setManualQuery,
+    resetSubmittedManualQuery,
     showManualQuery,
     toggleManualQuery,
     applyCurrentFilters,
     runManualSearch,
     expandSearch,
+    searchActiveTab,
     isIndexerFilterInitialized,
   };
 }

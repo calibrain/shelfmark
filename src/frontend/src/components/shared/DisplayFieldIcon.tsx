@@ -93,6 +93,7 @@ export function DisplayFieldIcon({ icon, className = 'w-3 h-3' }: DisplayFieldIc
 interface DisplayFieldBadgeProps {
   field: DisplayField;
   className?: string;
+  sizeClassName?: string;
 }
 
 const getKeyedDisplayFields = (fields: DisplayField[]) => {
@@ -110,14 +111,20 @@ const getKeyedDisplayFields = (fields: DisplayField[]) => {
   });
 };
 
-export function DisplayFieldBadge({ field, className = '' }: DisplayFieldBadgeProps) {
+export function DisplayFieldBadge({
+  field,
+  className = '',
+  sizeClassName = 'text-xs',
+}: DisplayFieldBadgeProps) {
   return (
     <span
-      className={`flex items-center gap-0.5 text-xs text-gray-700 dark:text-gray-200 ${className}`}
+      className={`flex min-w-0 items-center gap-1.5 ${sizeClassName} text-gray-700 dark:text-gray-200 ${className}`}
       title={field.label}
     >
-      <DisplayFieldIcon icon={field.icon} />
-      <span>{field.value}</span>
+      <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+        <DisplayFieldIcon icon={field.icon} className="h-3 w-3" />
+      </span>
+      <span className="min-w-0 truncate">{field.value}</span>
     </span>
   );
 }
@@ -125,12 +132,77 @@ export function DisplayFieldBadge({ field, className = '' }: DisplayFieldBadgePr
 interface DisplayFieldBadgesProps {
   fields?: DisplayField[];
   className?: string;
+  pairLayout?: boolean;
 }
 
-export function DisplayFieldBadges({ fields, className = '' }: DisplayFieldBadgesProps) {
+export function DisplayFieldBadges({
+  fields,
+  className = '',
+  pairLayout = false,
+}: DisplayFieldBadgesProps) {
   if (!fields || fields.length === 0) return null;
 
   const keyedFields = getKeyedDisplayFields(fields);
+
+  if (pairLayout) {
+    const priority: Record<string, number> = { star: 0, users: 1, book: 2, clock: 3 };
+    const byIcon = (icon: string) => keyedFields.filter(({ field }) => field.icon === icon);
+    const usedKeys = new Set<string>();
+    const take = (icon: string) => {
+      const match = byIcon(icon).find(({ key }) => !usedKeys.has(key));
+      if (match) {
+        usedKeys.add(match.key);
+      }
+      return match ?? null;
+    };
+    const rows: Array<Array<{ field: DisplayField; key: string } | null>> = [];
+    const rating = take('star');
+    const readers = take('users');
+    if (rating || readers) {
+      rows.push([rating, readers]);
+    }
+    const pages = take('book');
+    const audio = take('clock');
+    if (pages || audio) {
+      rows.push([pages, audio]);
+    }
+    const remaining = keyedFields
+      .filter(({ key }) => !usedKeys.has(key))
+      .toSorted(
+        (left, right) =>
+          (priority[left.field.icon ?? ''] ?? 5) - (priority[right.field.icon ?? ''] ?? 5),
+      );
+    for (let index = 0; index < remaining.length; index += 2) {
+      rows.push([remaining[index] ?? null, remaining[index + 1] ?? null]);
+    }
+    return (
+      <div className={`flex w-full min-w-0 flex-col gap-1 ${className}`}>
+        {rows.map((row, rowIndex) => {
+          const entries = row.filter((entry): entry is { field: DisplayField; key: string } =>
+            Boolean(entry),
+          );
+          if (entries.length === 0) {
+            return null;
+          }
+          const rowKey = entries.map((entry) => entry.key).join('|');
+          return (
+            <div
+              key={rowKey}
+              className={`flex min-w-0 items-center gap-x-3 ${rowIndex >= 2 ? 'max-sm:hidden' : ''}`}
+            >
+              {entries.map((entry) => (
+                <DisplayFieldBadge
+                  key={entry.key}
+                  field={entry.field}
+                  sizeClassName="text-[10px] sm:text-xs"
+                />
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className={`flex flex-wrap gap-1.5 ${className}`}>

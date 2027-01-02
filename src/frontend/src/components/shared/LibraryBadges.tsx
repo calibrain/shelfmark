@@ -12,7 +12,7 @@ const COLLECTION_LABELS: Record<OwnedFormat, string> = {
   audiobook: 'Audiobook in your library, inside a collection',
 };
 
-const SHORT: Record<OwnedFormat, string> = { ebook: 'Ebook', audiobook: 'Audiobook' };
+const SHORT: Record<OwnedFormat, string> = { ebook: 'Ebook', audiobook: 'Audio' };
 
 /** Formats the library check reports as owned, in display order. */
 export function ownedFormats(library?: LibraryOwnership | null): OwnedFormat[] {
@@ -67,9 +67,14 @@ export function LibraryBadges({ library, overlay = false, className = '' }: Libr
   const owned = ownedFormats(library);
   if (owned.length === 0) return null;
 
-  const pill = overlay
-    ? 'rounded-md border border-sky-700 bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white'
-    : 'rounded-md bg-sky-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300';
+  const pill: Record<OwnedFormat, string> = {
+    ebook: overlay
+      ? 'rounded-md border border-orange-700 bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold text-white'
+      : 'rounded-md bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800 dark:bg-orange-900/50 dark:text-orange-200',
+    audiobook: overlay
+      ? 'rounded-md border border-violet-700 bg-violet-600 px-1.5 py-0.5 text-[10px] font-bold text-white'
+      : 'rounded-md bg-violet-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300',
+  };
   const style = overlay
     ? { boxShadow: '0 2px 8px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3)' }
     : undefined;
@@ -79,7 +84,7 @@ export function LibraryBadges({ library, overlay = false, className = '' }: Libr
       {owned.map((format) => (
         <span
           key={format}
-          className={`flex items-center gap-0.5 ${pill}`}
+          className={`flex items-center gap-0.5 ${pill[format]}`}
           style={style}
           title={isCollectionHolding(library, format) ? COLLECTION_LABELS[format] : LABELS[format]}
           aria-label={

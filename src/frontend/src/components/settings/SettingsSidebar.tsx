@@ -341,14 +341,14 @@ export const SettingsSidebar = ({
     // Mobile: Clean list style with inset dividers
     return (
       <div
-        className="flex-1 overflow-y-auto"
+        className="flex flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3 pt-2"
         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
       >
-        {sidebarItems.map((item, itemIndex) => {
+        {sidebarItems.map((item) => {
           if (item.type === 'section') {
             return (
-              <div key={item.label} className="px-5 pt-6 pb-2">
-                <span className="text-xs font-semibold tracking-wider uppercase opacity-50">
+              <div key={item.label} className="border-t border-(--border-muted) px-2 pt-3 pb-1.5">
+                <span className="text-xs font-semibold tracking-wider uppercase opacity-70">
                   {item.label}
                 </span>
               </div>
@@ -361,14 +361,11 @@ export const SettingsSidebar = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab(item.tab.name)}
-                  className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors active:bg-(--hover-surface)"
+                  className="settings-nav-accent flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none"
                 >
-                  <span className="opacity-50">{getIcon(item.tab.icon)}</span>
+                  <span className="opacity-60">{getIcon(item.tab.icon)}</span>
                   <span className="flex-1">{item.tab.displayName}</span>
                 </button>
-                {itemIndex < sidebarItems.length - 1 && (
-                  <div className="mr-5 ml-14 border-b border-(--border-muted)" />
-                )}
               </div>
             );
           }
@@ -380,35 +377,32 @@ export const SettingsSidebar = ({
               <button
                 type="button"
                 onClick={() => toggleGroup(item.group.name)}
-                className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors active:bg-(--hover-surface)"
+                aria-expanded={isExpanded}
+                className={`settings-nav-accent flex min-h-11 w-full items-center gap-4 rounded-xl px-2 py-2 text-left text-(--text) transition-none ${
+                  isExpanded ? 'font-medium' : ''
+                }`}
               >
-                <span className="opacity-50">{getIcon(item.group.icon)}</span>
+                <span className="opacity-60">{getIcon(item.group.icon)}</span>
                 <span className="flex-1">{item.group.displayName}</span>
                 <ChevronIcon expanded={isExpanded} />
               </button>
 
-              {isExpanded && (
-                <div className="bg-(--bg-soft)/50">
-                  {item.tabs.map((tab, index) => (
-                    <div key={tab.name}>
+              <div className={`sheet-advanced-panel ${isExpanded ? 'is-open' : ''}`}>
+                <div className="sheet-advanced-panel-inner">
+                  <div className="mt-0.5 mb-1 ml-3 flex flex-col gap-0.5 border-l border-(--border-muted) pl-2">
+                    {item.tabs.map((tab) => (
                       <button
+                        key={tab.name}
                         type="button"
                         onClick={() => onSelectTab(tab.name)}
-                        className="flex w-full items-center gap-4 py-3.5 pr-5 pl-14 text-left transition-colors active:bg-(--hover-surface)"
+                        className="settings-nav-accent flex min-h-11 w-full items-center rounded-lg px-2 py-2 text-left text-sm text-(--text) transition-none"
                       >
-                        <span className="flex-1 text-[15px]">{tab.displayName}</span>
+                        <span>{tab.displayName}</span>
                       </button>
-                      {index < item.tabs.length - 1 && (
-                        <div className="mr-5 ml-14 border-b border-(--border-muted)" />
-                      )}
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              )}
-
-              {itemIndex < sidebarItems.length - 1 && (
-                <div className="mr-5 ml-14 border-b border-(--border-muted)" />
-              )}
+              </div>
             </div>
           );
         })}
@@ -418,12 +412,12 @@ export const SettingsSidebar = ({
 
   // Desktop: Sidebar navigation
   return (
-    <nav className="w-60 shrink-0 overflow-y-auto border-r border-(--border-muted) py-2">
+    <nav className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-(--border-muted) px-1.5 py-1.5">
       {sidebarItems.map((item) => {
         if (item.type === 'section') {
           return (
-            <div key={item.label} className="px-4 pt-5 pb-2">
-              <span className="text-[11px] font-semibold tracking-wider uppercase opacity-40">
+            <div key={item.label} className="border-t border-(--border-muted) px-2 pt-3 pb-1.5">
+              <span className="text-xs font-semibold tracking-wider uppercase opacity-70">
                 {item.label}
               </span>
             </div>
@@ -436,10 +430,11 @@ export const SettingsSidebar = ({
               key={item.tab.name}
               type="button"
               onClick={() => onSelectTab(item.tab.name)}
-              className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
+              aria-current={selectedTab === item.tab.name ? 'page' : undefined}
+              className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm transition-none ${
                 selectedTab === item.tab.name
-                  ? 'bg-(--hover-action) font-medium'
-                  : 'hover:bg-(--hover-surface)'
+                  ? 'bg-sky-500/15 font-medium text-sky-800 dark:text-sky-400'
+                  : 'settings-nav-accent text-(--text)'
               }`}
             >
               <span className="opacity-60">{getIcon(item.tab.icon)}</span>
@@ -453,11 +448,15 @@ export const SettingsSidebar = ({
         const hasSelectedTab = item.tabs.some((tab) => tab.name === selectedTab);
 
         return (
-          <div key={item.group.name}>
+          <div key={item.group.name} className="flex flex-col gap-0.5">
             <button
               type="button"
               onClick={() => toggleGroup(item.group.name)}
-              className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-(--hover-surface) ${hasSelectedTab && !isExpanded ? 'bg-(--hover-action)/50' : ''}`}
+              className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-sm transition-none ${
+                hasSelectedTab && !isExpanded
+                  ? 'bg-sky-500/10 font-medium text-sky-800 dark:text-sky-400'
+                  : 'settings-nav-accent text-(--text)'
+              }`}
             >
               <span className="opacity-60">{getIcon(item.group.icon)}</span>
               <span className="flex-1">{item.group.displayName}</span>
@@ -465,16 +464,17 @@ export const SettingsSidebar = ({
             </button>
 
             {isExpanded && (
-              <div className="ml-[22px] flex flex-col gap-0.5 border-l border-(--border-muted) pl-3">
+              <div className="ml-3 flex flex-col gap-0.5 border-l border-(--border-muted) pl-2">
                 {item.tabs.map((tab) => (
                   <button
                     key={tab.name}
                     type="button"
                     onClick={() => onSelectTab(tab.name)}
-                    className={`flex w-full items-center py-2 pr-4 pl-3 text-left text-sm transition-colors ${
+                    aria-current={selectedTab === tab.name ? 'page' : undefined}
+                    className={`flex min-h-10 w-full items-center rounded-lg py-2 pr-2 pl-2 text-left text-sm transition-none ${
                       selectedTab === tab.name
-                        ? 'bg-(--hover-action) font-medium'
-                        : 'hover:bg-(--hover-surface)'
+                        ? 'bg-sky-500/15 font-medium text-sky-800 dark:text-sky-400'
+                        : 'settings-nav-accent text-(--text)'
                     }`}
                   >
                     <span>{tab.displayName}</span>

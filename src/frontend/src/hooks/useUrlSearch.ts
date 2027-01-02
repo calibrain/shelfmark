@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import type { ParsedUrlSearch } from '../utils/parseUrlSearchParams';
 import { parseUrlSearchParams } from '../utils/parseUrlSearchParams';
+import { recordOverlayBackUrl } from './useBackButton';
 import { useLatestCallback } from './useLatestCallback';
 import { useDependencyEffect, useMountEffect } from './useMountEffect';
 
@@ -140,6 +141,7 @@ export function useSyncUrlSearchHash({ enabled, hash }: UseSyncUrlSearchHashOpti
           lastWrittenHash = hash;
           try {
             window.history.replaceState(window.history.state, '', url);
+            recordOverlayBackUrl(url);
           } catch {
             // Rate-limited (Safari) or a sandboxed frame - the UI state is still correct,
             // only the shareable URL lags behind.

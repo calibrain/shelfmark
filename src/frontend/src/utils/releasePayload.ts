@@ -58,6 +58,8 @@ export function buildReleaseDownloadPayload(
     seeders: release.seeders,
     extra: release.extra,
     preview: isManual ? releasePreview || undefined : book.preview,
+    provider: book.provider,
+    provider_id: book.provider_id,
     content_type: releaseContentType,
     series_name: book.series_name,
     series_position: book.series_position,

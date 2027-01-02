@@ -128,6 +128,8 @@ class DownloadTask:
     size: str | None = None
     downloads: int | None = None  # Download count from source
     preview: str | None = None
+    provider: str | None = None
+    provider_id: str | None = None
     content_type: str | None = None  # "book (fiction)", "audiobook", "magazine", etc.
     source_url: str | None = None  # Original release URL used by source-specific handlers
     retry_download_url: str | None = None  # Resolved download URL for restart-safe retries

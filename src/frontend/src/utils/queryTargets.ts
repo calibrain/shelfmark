@@ -87,6 +87,37 @@ export const getDefaultQueryTargetKey = (targets: QueryTargetOption[]): string =
 };
 
 /**
+ * The "Search By" target the user is actually remembered on, ignoring transient
+ * programmatic overrides such as a View Series browse or a deep link. Used to restore
+ * the search context when a temporary series browse ends.
+ */
+export const resolveRememberedQueryTarget = ({
+  targets,
+  scopedTargets,
+  scope,
+  legacyTarget,
+}: {
+  targets: QueryTargetOption[];
+  scopedTargets: Record<string, string>;
+  scope: string | null;
+  legacyTarget: string | null;
+}): string => {
+  const isAvailable = (key: string | null | undefined): key is string =>
+    Boolean(key) && targets.some((target) => target.key === key);
+  const scopedTarget = scope ? scopedTargets[scope] : undefined;
+  if (scopedTarget !== undefined) {
+    // Each provider scope remembers its own explicit choice; if that target disappeared
+    // from the provider's fields, fall back to the default rather than revive an old one.
+    return isAvailable(scopedTarget) ? scopedTarget : getDefaultQueryTargetKey(targets);
+  }
+  // Legacy single-value preference only applies when no per-scope choice exists yet.
+  if (Object.keys(scopedTargets).length === 0 && isAvailable(legacyTarget)) {
+    return legacyTarget;
+  }
+  return getDefaultQueryTargetKey(targets);
+};
+
+/**
  * Resolve a "Search By" key (e.g. from a URL hash) against the live targets.
  *
  * Exact match first, then case-insensitive: built-in keys are lowercase, but a

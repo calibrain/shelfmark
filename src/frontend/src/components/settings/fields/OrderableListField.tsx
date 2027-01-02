@@ -225,7 +225,7 @@ export const OrderableListField = ({
         if (isDisabled) {
           hoverStateClassName = 'opacity-60';
         } else if (!isPinned) {
-          hoverStateClassName = 'hover:bg-(--hover-surface)';
+          hoverStateClassName = 'press-hover-surface';
         }
 
         return (
@@ -242,7 +242,7 @@ export const OrderableListField = ({
               onDragOver={(e) => handleDragOver(e, index)}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              className={`flex items-center gap-3 rounded-lg border border-(--border-muted) p-3 transition-all duration-150 ${dragStateClassName} ${hoverStateClassName}`}
+              className={`flex items-center gap-3 rounded-xl border border-(--border-muted) p-3 transition-all duration-150 ${dragStateClassName} ${hoverStateClassName}`}
             >
               {/* Reorder Controls - hidden for pinned items */}
               {!isPinned ? (
@@ -257,7 +257,7 @@ export const OrderableListField = ({
                     className={`rounded p-1.5 transition-colors sm:p-0.5 ${
                       !canMoveUp(index)
                         ? 'cursor-not-allowed text-gray-300 dark:text-gray-600'
-                        : 'text-gray-400 hover:text-gray-600 sm:hover:bg-gray-100 dark:hover:text-gray-300 sm:dark:hover:bg-gray-700'
+                        : 'text-gray-400 press-gray-soft-text press-neutral-soft'
                     } `}
                     aria-label="Move up"
                   >
@@ -281,7 +281,7 @@ export const OrderableListField = ({
                     className={`rounded p-1.5 transition-colors sm:p-0.5 ${
                       !canMoveDown(index)
                         ? 'cursor-not-allowed text-gray-300 dark:text-gray-600'
-                        : 'text-gray-400 hover:text-gray-600 sm:hover:bg-gray-100 dark:hover:text-gray-300 sm:dark:hover:bg-gray-700'
+                        : 'text-gray-400 press-gray-soft-text press-neutral-soft'
                     } `}
                     aria-label="Move down"
                   >

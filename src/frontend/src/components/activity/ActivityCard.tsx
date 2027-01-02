@@ -1,13 +1,18 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useCoverPreview } from '../../hooks/useCoverPreview';
 import type { RequestRecord } from '../../types';
-import { withBasePath } from '../../utils/basePath';
+import {
+  buildLocalDownloadUrl,
+  shareDownloadedFile,
+  shouldShareIosDownloads,
+} from '../../utils/iosStandaloneDownloads';
 import { Tooltip } from '../shared/Tooltip';
 import type { ActivityCardAction } from './activityCardModel';
 import { buildActivityCardModel } from './activityCardModel';
-import { STATUS_BADGE_STYLES, STATUS_TOOLTIP_CLASSES, getProgressConfig } from './activityStyles';
+import { ActivityProgressFill } from './ActivityProgressFill';
+import { STATUS_BADGE_STYLES, STATUS_TOOLTIP_CLASSES } from './activityStyles';
 import type { ActivityItem } from './activityTypes';
 
 interface RequestApproveOptions {
@@ -42,10 +47,13 @@ interface ActivityCardProps {
   isRequestRejectOpen?: boolean;
   onRequestRejectClose?: () => void;
   isSelected?: boolean;
+  onShowBookDetails?: (provider: string, providerId: string) => Promise<void> | void;
+  canOpenBookDetails?: (provider: string) => boolean;
+  showToast?: (message: string, type: 'info' | 'success' | 'error') => void;
 }
 
 const BookFallback = () => (
-  <div className="flex h-18 w-12 items-center justify-center rounded-sm bg-gray-200 text-[8px] font-medium text-gray-500 dark:bg-gray-700 dark:text-gray-400">
+  <div className="flex h-18 w-12 items-center justify-center rounded-md bg-gray-200 text-[8px] font-medium text-gray-500 dark:bg-gray-700 dark:text-gray-400">
     No Cover
   </div>
 );
@@ -65,7 +73,7 @@ const IconButton = ({
     type="button"
     onClick={onClick}
     aria-label={title}
-    className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${className}`}
+    className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-none sm:h-10 sm:w-10 ${className}`}
   >
     {children}
   </button>
@@ -112,74 +120,73 @@ const actionUiConfig = (
     case 'download-remove':
       return {
         title: 'Remove from queue',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'cross',
       };
     case 'download-stop':
       return {
         title: 'Stop download',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'stop',
       };
     case 'download-dismiss':
       return {
         title: 'Clear',
-        className: 'text-gray-500 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-gray-500 press-red-text press-danger-soft',
         icon: 'cross',
       };
     case 'download-retry':
       return {
         title: 'Retry',
-        className: 'text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/30',
+        className: 'text-sky-600 dark:text-sky-400 press-sky-soft',
         icon: 'retry',
       };
     case 'request-approve':
       return {
         title: 'Approve',
-        className:
-          'text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/30',
+        className: 'text-green-600 dark:text-green-400 press-green-soft',
         icon: 'check',
       };
     case 'request-reject':
       return {
         title: 'Reject',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'cross',
       };
     case 'request-reopen':
       return {
         title: 'Reopen request',
-        className: 'text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/30',
+        className: 'text-sky-600 dark:text-sky-400 press-sky-soft',
         icon: 'retry',
       };
     case 'request-hide':
       return {
         title: 'Hide from Rejected',
-        className: 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700',
+        className: 'text-gray-500 press-neutral-soft',
         icon: 'eye-off',
       };
     case 'request-unhide':
       return {
         title: 'Show in Rejected again',
-        className: 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700',
+        className: 'text-gray-500 press-neutral-soft',
         icon: 'eye',
       };
     case 'request-cancel':
       return {
         title: 'Cancel request',
-        className: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-red-600 dark:text-red-400 press-danger-soft',
         icon: 'cross',
       };
     case 'request-dismiss':
       return {
         title: 'Clear',
-        className: 'text-gray-500 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30',
+        className: 'text-gray-500 press-red-text press-danger-soft',
         icon: 'cross',
       };
     default:
       return {
         title: 'Action',
-        className: 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700',
+        className: 'text-gray-500 press-neutral-soft',
         icon: 'cross',
       };
   }
@@ -311,7 +318,7 @@ const hasAttachedReleaseData = (record: RequestRecord): boolean => {
 
 const DetailField = ({ label, value }: { label: string; value: string }) => (
   <div className="py-1">
-    <p className="text-[10px] tracking-wide uppercase opacity-60">{label}</p>
+    <p className="text-[10px] tracking-wide uppercase opacity-70">{label}</p>
     <p className="mt-0.5 text-xs font-medium wrap-break-word">{value}</p>
   </div>
 );
@@ -398,7 +405,7 @@ const ReviewInlinePanel = ({
   };
 
   return (
-    <div className="animate-fade-in -mx-4 mt-2 space-y-3 px-4 pb-2">
+    <div className="-mx-4 mt-2 space-y-3 px-4 pb-2">
       <div
         className={`grid grid-cols-1 ${showSourceField ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-x-3 gap-y-1`}
       >
@@ -424,12 +431,12 @@ const ReviewInlinePanel = ({
         <p className="text-xs opacity-70">{missingAttachedReleaseMessage}</p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-grid grid-cols-1 gap-2">
         <button
           type="button"
           onClick={() => void handleReviewApprove()}
           disabled={isSubmitting}
-          className="rounded-md bg-green-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-green-700 disabled:opacity-60"
+          className="press-primary-green inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-green-600 px-3 py-2 text-center text-xs font-medium text-white transition-colors disabled:opacity-60 md:min-h-9"
         >
           {isSubmitting ? 'Working...' : approveLabel}
         </button>
@@ -438,7 +445,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewManualApproval()}
             disabled={isSubmitting}
-            className="rounded-md border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-(--border-muted) px-3 py-2 text-center text-xs transition-colors disabled:opacity-50 md:min-h-9"
           >
             {isSubmitting ? 'Working...' : 'Manually Mark as Approved'}
           </button>
@@ -448,7 +455,7 @@ const ReviewInlinePanel = ({
             type="button"
             onClick={() => void handleReviewBrowseAlternatives()}
             disabled={isSubmitting}
-            className="rounded-md border border-(--border-muted) px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-(--border-muted) px-3 py-2 text-center text-xs transition-colors disabled:opacity-50 md:min-h-9"
           >
             Browse Alternatives
           </button>
@@ -489,7 +496,7 @@ const RejectInlinePanel = ({
   };
 
   return (
-    <div className="animate-fade-in -mx-4 mt-2 space-y-3 px-4 pb-2">
+    <div className="-mx-4 mt-2 space-y-3 px-4 pb-2">
       <p className="text-xs font-medium">
         Reject request for <span className="opacity-80">{itemTitle || 'Untitled request'}</span>
       </p>
@@ -500,19 +507,19 @@ const RejectInlinePanel = ({
         rows={3}
         maxLength={MAX_ADMIN_NOTE_LENGTH}
         placeholder="Optional note shown to the user"
-        className="min-h-[72px] w-full resize-y rounded-md border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-xs focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden"
+        className="min-h-[72px] w-full resize-y rounded-lg border border-(--border-muted) bg-(--bg) px-2.5 py-2 text-base focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-hidden md:text-xs"
         disabled={isSubmitting}
       />
       <div className="flex items-center justify-between">
         <span className="text-[11px] opacity-60">
           {rejectNote.length}/{MAX_ADMIN_NOTE_LENGTH}
         </span>
-        <div className="inline-flex items-center gap-2">
+        <div className="inline-grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={onRequestRejectClose}
             disabled={isSubmitting}
-            className="rounded-md px-2.5 py-1.5 text-xs transition-colors hover:bg-(--hover-surface) disabled:opacity-50"
+            className="press-hover-surface inline-flex min-h-11 w-full items-center justify-center rounded-lg px-3 py-2 text-center text-xs transition-colors disabled:opacity-50 md:min-h-9"
           >
             Cancel
           </button>
@@ -520,7 +527,7 @@ const RejectInlinePanel = ({
             type="button"
             onClick={() => void handleInlineRejectConfirm()}
             disabled={isSubmitting}
-            className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-60"
+            className="press-primary-red inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-red-600 px-3 py-2 text-center text-xs font-medium text-white transition-colors disabled:opacity-60 md:min-h-9"
           >
             {isSubmitting ? 'Rejecting...' : 'Reject'}
           </button>
@@ -553,6 +560,9 @@ export const ActivityCard = ({
   isRequestRejectOpen = false,
   onRequestRejectClose,
   isSelected = false,
+  onShowBookDetails,
+  canOpenBookDetails,
+  showToast,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
   const { coverPreview, onCoverError } = useCoverPreview(item.preview);
@@ -562,6 +572,8 @@ export const ActivityCard = ({
   const titleLineRef = useRef<HTMLParagraphElement | null>(null);
   const [badgeOverflow, setBadgeOverflow] = useState<Record<string, boolean>>({});
   const [titleOverflow, setTitleOverflow] = useState(false);
+  const [isOpeningDetails, setIsOpeningDetails] = useState(false);
+  const [isPreparingDownload, setIsPreparingDownload] = useState(false);
 
   useLayoutEffect(() => {
     const measureBadgeOverflow = () => {
@@ -767,12 +779,72 @@ export const ActivityCard = ({
     Boolean(item.downloadBookId) &&
     Boolean(item.downloadPath);
 
+  const detailsProvider = item.detailsProvider;
+  const detailsProviderId = item.detailsProviderId;
+  const canOpenDetails = Boolean(
+    onShowBookDetails &&
+    detailsProvider &&
+    detailsProviderId &&
+    (!canOpenBookDetails || canOpenBookDetails(detailsProvider)),
+  );
+  const handleOpenDetails = async () => {
+    if (!onShowBookDetails || !detailsProvider || !detailsProviderId || isOpeningDetails) {
+      return;
+    }
+    setIsOpeningDetails(true);
+    try {
+      await onShowBookDetails(detailsProvider, detailsProviderId);
+    } finally {
+      setIsOpeningDetails(false);
+    }
+  };
+  const posterContent = coverPreview ? (
+    <img
+      src={coverPreview}
+      alt={`${item.title} cover`}
+      className="h-full w-full object-cover object-top"
+      onError={onCoverError}
+    />
+  ) : (
+    <BookFallback />
+  );
+
+  const downloadHref =
+    canShowDownloadLink && item.downloadBookId ? buildLocalDownloadUrl(item.downloadBookId) : '';
+  const handleDownloadClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (!shouldShareIosDownloads()) {
+      return;
+    }
+    event.preventDefault();
+    if (isPreparingDownload) {
+      return;
+    }
+    const href = event.currentTarget.href;
+    setIsPreparingDownload(true);
+    void shareDownloadedFile(href, item.title)
+      .then((result) => {
+        if (result === 'unsupported') {
+          window.location.assign(href);
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return;
+        }
+        showToast?.(`Failed to prepare ${item.title}. Try again from Activity.`, 'error');
+      })
+      .finally(() => {
+        setIsPreparingDownload(false);
+      });
+  };
   const titleNode =
     canShowDownloadLink && item.downloadBookId ? (
       <Tooltip content="Download file" position="top" delay={0}>
         <a
-          href={withBasePath(`/api/localdownload?id=${encodeURIComponent(item.downloadBookId)}`)}
-          className="text-sky-600 hover:underline"
+          href={downloadHref}
+          onClick={handleDownloadClick}
+          aria-busy={isPreparingDownload ? true : undefined}
+          className={`press-link text-sky-600 dark:text-sky-400${isPreparingDownload ? ' opacity-60' : ''}`}
         >
           {item.title}
         </a>
@@ -782,31 +854,75 @@ export const ActivityCard = ({
     );
 
   return (
-    <div className={`-mx-4 cursor-default px-4 py-2 ${isSelected ? 'relative' : 'hover-row'}`}>
+    <div
+      data-activity-row
+      className={`-mx-4 cursor-default px-4 py-2 ${isSelected ? 'relative bg-(--bg-soft)/50' : 'hover-row'}`}
+    >
       {isSelected && (
         <span
           aria-hidden="true"
-          className="absolute top-2 bottom-2 left-0 w-1 bg-gray-400/80 dark:bg-gray-500/80"
+          className="absolute top-1.5 bottom-1.5 left-0 w-1 rounded-full bg-gray-400/80 dark:bg-gray-500/80"
         />
       )}
       <div className="flex items-start gap-3">
         {/* Artwork */}
-        <div className="h-18 w-12 shrink-0 overflow-hidden rounded-sm bg-gray-200 dark:bg-gray-700">
-          {coverPreview ? (
-            <img
-              src={coverPreview}
-              alt={`${item.title} cover`}
-              className="h-full w-full object-cover object-top"
-              onError={onCoverError}
-            />
-          ) : (
-            <BookFallback />
-          )}
-        </div>
+        {canOpenDetails ? (
+          <button
+            type="button"
+            onClick={() => {
+              void handleOpenDetails();
+            }}
+            disabled={isOpeningDetails}
+            aria-busy={isOpeningDetails}
+            aria-label={
+              isOpeningDetails
+                ? `Loading book info for ${item.title}`
+                : `Book info for ${item.title}`
+            }
+            title={isOpeningDetails ? 'Loading book info…' : 'Book info'}
+            className="release-secondary-control relative h-18 w-12 shrink-0 overflow-hidden rounded-md border-0 bg-gray-200 p-0 transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-500/50 disabled:cursor-wait dark:bg-gray-700"
+          >
+            {posterContent}
+            {!isOpeningDetails && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/35 ring-1 ring-white/15">
+                  <svg
+                    className="h-5 w-5 text-white/95"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v5" />
+                    <path d="M12 7.5h.01" />
+                  </svg>
+                </span>
+              </span>
+            )}
+            {isOpeningDetails && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 flex items-center justify-center bg-gray-900/35"
+              >
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              </span>
+            )}
+          </button>
+        ) : (
+          <div className="h-18 w-12 shrink-0 overflow-hidden rounded-md bg-gray-200 dark:bg-gray-700">
+            {posterContent}
+          </div>
+        )}
 
         {/* Content */}
         <div className="min-w-0 flex-1 py-0.5">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <Tooltip
                 content={!isDetailsExpanded && titleOverflow ? titleAuthorLine : undefined}
@@ -820,8 +936,91 @@ export const ActivityCard = ({
                   {item.author && <span className="text-xs opacity-60"> — {item.author}</span>}
                 </p>
               </Tooltip>
+
+              {formatPill ? (
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
+                  <span
+                    className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${FORMAT_PILL_CLASSES[formatPill.kind]}`}
+                  >
+                    {formatPill.label}
+                  </span>
+                  {item.reattached && (
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
+                      title="Picked up where it left off instead of starting again"
+                    >
+                      Reattached
+                    </span>
+                  )}
+                  {item.metaLine && (
+                    <span className="truncate opacity-60" title={item.metaLine}>
+                      {item.metaLine}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
+                  {item.reattached && (
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-px text-[10px] font-medium ${REATTACHED_PILL_CLASSES}`}
+                      title="Picked up where it left off instead of starting again"
+                    >
+                      Reattached
+                    </span>
+                  )}
+                  <p className="truncate opacity-60" title={item.metaLine}>
+                    {item.metaLine}
+                  </p>
+                </div>
+              )}
+
+              {noteLine && (
+                <p className="mt-0.5 truncate text-[11px] italic opacity-60" title={noteLine}>
+                  {noteLine}
+                </p>
+              )}
+
+              <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                {model.badges.map((badge, index) => {
+                  const badgeId = `${badge.key}-${index}`;
+                  const badgeStyle = STATUS_BADGE_STYLES[badge.visualStatus];
+
+                  const isError = badge.visualStatus === 'error';
+
+                  return (
+                    <Tooltip
+                      key={badgeId}
+                      content={badgeOverflow[badgeId] ? badge.text : undefined}
+                      delay={0}
+                      position="bottom"
+                      unstyled
+                      interactive={isError}
+                      className={STATUS_TOOLTIP_CLASSES[badge.visualStatus]}
+                    >
+                      <span
+                        ref={(element) => {
+                          if (element) {
+                            badgeRefs.current[badgeId] = element;
+                          } else {
+                            delete badgeRefs.current[badgeId];
+                          }
+                        }}
+                        className={`relative truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
+                      >
+                        {badge.isActiveDownload && (
+                          <ActivityProgressFill
+                            status={badge.visualStatus}
+                            progress={badge.progress}
+                          />
+                        )}
+                        <span className="relative">{badge.text}</span>
+                      </span>
+                    </Tooltip>
+                  );
+                })}
+              </div>
             </div>
-            <div className="-my-1 inline-flex shrink-0 items-center gap-1">
+            <div className="-my-1 inline-flex shrink-0 items-start gap-1">
               {actions.map((action) => {
                 const config = actionUiConfig(action);
                 const icon =
@@ -852,7 +1051,7 @@ export const ActivityCard = ({
                   onClick={onRequestDetailsToggle}
                 >
                   <svg
-                    className={`h-4 w-4 transition-transform ${isDetailsExpanded ? 'rotate-180' : ''}`}
+                    className={`h-4 w-4 transition-transform duration-200 ease-out motion-reduce:transition-none ${isDetailsExpanded ? 'rotate-180' : ''}`}
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -865,135 +1064,43 @@ export const ActivityCard = ({
               )}
             </div>
           </div>
-
-          {formatPill ? (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
-              <span
-                className={`shrink-0 rounded px-1.5 py-px font-medium ${FORMAT_PILL_CLASSES[formatPill.kind]}`}
-              >
-                {formatPill.label}
-              </span>
-              {item.reattached && (
-                <span
-                  className={`shrink-0 rounded px-1.5 py-px font-medium ${REATTACHED_PILL_CLASSES}`}
-                  title="Picked up where it left off instead of starting again"
-                >
-                  Reattached
-                </span>
-              )}
-              {item.metaLine && (
-                <span className="truncate opacity-60" title={item.metaLine}>
-                  {item.metaLine}
-                </span>
-              )}
+          {reviewRecord && reviewApproveHandler ? (
+            <div className={`sheet-advanced-panel ${isRequestDetailsOpen ? 'is-open' : ''}`}>
+              <div className="sheet-advanced-panel-inner">
+                <ReviewInlinePanel
+                  key={`review-${reviewRecord.id}-${reviewRecord.updated_at ?? 'unknown'}`}
+                  reviewRecord={reviewRecord}
+                  showSourceField={showSourceField}
+                  requestedAt={requestedAt}
+                  requestType={requestType}
+                  sourceLabel={sourceLabel}
+                  hasAttachedRelease={hasAttachedRelease}
+                  missingAttachedReleaseMessage={missingAttachedReleaseMessage}
+                  approveLabel={approveLabel}
+                  canMarkAsApprovedWithoutRelease={canMarkAsApprovedWithoutRelease}
+                  canBrowseAlternatives={canBrowseAlternatives}
+                  fileTitle={fileTitle}
+                  fileSize={fileSize}
+                  fileFormat={fileFormat}
+                  requiresBrowseBeforeApprove={requiresBrowseBeforeApprove}
+                  reviewApproveHandler={reviewApproveHandler}
+                />
+              </div>
             </div>
-          ) : (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
-              {item.reattached && (
-                <span
-                  className={`shrink-0 rounded px-1.5 py-px font-medium ${REATTACHED_PILL_CLASSES}`}
-                  title="Picked up where it left off instead of starting again"
-                >
-                  Reattached
-                </span>
-              )}
-              <p className="truncate opacity-60" title={item.metaLine}>
-                {item.metaLine}
-              </p>
-            </div>
-          )}
-
-          {noteLine && (
-            <p className="mt-0.5 truncate text-[11px] italic opacity-60" title={noteLine}>
-              {noteLine}
-            </p>
-          )}
-
-          <div className="mt-1.5 flex min-w-0 items-center gap-2">
-            {model.badges.map((badge, index) => {
-              const badgeId = `${badge.key}-${index}`;
-              const badgeStyle = STATUS_BADGE_STYLES[badge.visualStatus];
-              const progressConfig = badge.isActiveDownload
-                ? getProgressConfig(badge.visualStatus, badge.progress)
-                : null;
-
-              const isError = badge.visualStatus === 'error';
-
-              return (
-                <Tooltip
-                  key={badgeId}
-                  content={badgeOverflow[badgeId] ? badge.text : undefined}
-                  delay={0}
-                  position="bottom"
-                  unstyled
-                  interactive={isError}
-                  className={STATUS_TOOLTIP_CLASSES[badge.visualStatus]}
-                >
-                  <span
-                    ref={(element) => {
-                      if (element) {
-                        badgeRefs.current[badgeId] = element;
-                      } else {
-                        delete badgeRefs.current[badgeId];
-                      }
-                    }}
-                    className={`relative truncate rounded-md px-2 py-0.5 text-[11px] font-medium ${badgeStyle.bg} ${badgeStyle.text} ${badge.isActiveDownload ? 'min-w-0 flex-1' : 'inline-block max-w-full'}`}
-                  >
-                    {progressConfig && badgeStyle.fillColor && (
-                      <span
-                        className="absolute inset-y-0 left-0 overflow-hidden rounded-md transition-[width] duration-300"
-                        style={{ width: `${progressConfig.percent}%` }}
-                      >
-                        <span
-                          className="absolute inset-0 rounded-md"
-                          style={{ backgroundColor: badgeStyle.fillColor }}
-                        />
-                        <span
-                          className="activity-wave absolute inset-0 rounded-md opacity-30"
-                          style={{
-                            background:
-                              'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%)',
-                            backgroundSize: '200% 100%',
-                          }}
-                        />
-                      </span>
-                    )}
-                    <span className="relative">{badge.text}</span>
-                  </span>
-                </Tooltip>
-              );
-            })}
-          </div>
-
-          {isRequestDetailsOpen && reviewRecord && reviewApproveHandler ? (
-            <ReviewInlinePanel
-              key={`review-${reviewRecord.id}-${reviewRecord.updated_at ?? 'unknown'}`}
-              reviewRecord={reviewRecord}
-              showSourceField={showSourceField}
-              requestedAt={requestedAt}
-              requestType={requestType}
-              sourceLabel={sourceLabel}
-              hasAttachedRelease={hasAttachedRelease}
-              missingAttachedReleaseMessage={missingAttachedReleaseMessage}
-              approveLabel={approveLabel}
-              canMarkAsApprovedWithoutRelease={canMarkAsApprovedWithoutRelease}
-              canBrowseAlternatives={canBrowseAlternatives}
-              fileTitle={fileTitle}
-              fileSize={fileSize}
-              fileFormat={fileFormat}
-              requiresBrowseBeforeApprove={requiresBrowseBeforeApprove}
-              reviewApproveHandler={reviewApproveHandler}
-            />
           ) : null}
 
-          {isRequestRejectOpen && typeof item.requestId === 'number' && rejectConfirmHandler ? (
-            <RejectInlinePanel
-              key={`reject-${item.requestId}-${reviewRecord?.id ?? 'none'}-${reviewRecord?.updated_at ?? 'unknown'}`}
-              requestId={item.requestId}
-              itemTitle={item.title}
-              onRequestRejectClose={onRequestRejectClose}
-              onRequestRejectConfirm={rejectConfirmHandler}
-            />
+          {typeof item.requestId === 'number' && rejectConfirmHandler ? (
+            <div className={`sheet-advanced-panel ${isRequestRejectOpen ? 'is-open' : ''}`}>
+              <div className="sheet-advanced-panel-inner">
+                <RejectInlinePanel
+                  key={`reject-${item.requestId}-${reviewRecord?.id ?? 'none'}-${reviewRecord?.updated_at ?? 'unknown'}`}
+                  requestId={item.requestId}
+                  itemTitle={item.title}
+                  onRequestRejectClose={onRequestRejectClose}
+                  onRequestRejectConfirm={rejectConfirmHandler}
+                />
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

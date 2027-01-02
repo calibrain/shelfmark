@@ -1,10 +1,69 @@
+/* Theme switches only: whole-page crossfade via the View Transitions API when
+   supported (keeps background and text in lockstep on mobile), with a brief
+   color-token fade fallback for browsers without it. */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 700ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    animation-fill-mode: both;
+  }
+
+  ::view-transition-old(root) {
+    animation-name: theme-view-fade-out;
+  }
+
+  ::view-transition-new(root) {
+    animation-name: theme-view-fade-in;
+  }
+
+  @keyframes theme-view-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes theme-view-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  html.theme-transition,
+  html.theme-transition *,
+  html.theme-transition *::before,
+  html.theme-transition *::after {
+    transition-property:
+      background-color, border-color, color, fill, stroke, caret-color, accent-color, outline-color,
+      text-decoration-color, box-shadow !important;
+    transition-duration: 700ms !important;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+    transition-delay: 0ms !important;
+  }
+}
+
 /* Base styles and CSS reset */
 @import 'tailwindcss';
 
 @source '../index.html';
 @source './**/*.{ts,tsx}';
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="oled"], [data-theme="oled"] *, [data-theme="midnight"], [data-theme="midnight"] *, [data-theme="dracula"], [data-theme="dracula"] *));
+
+/* Tailwind `hover:` utilities: real hover on pointer devices, plus the short-lived
+   `.is-pressed` class that pressFeedback.ts adds on a stationary touch press — so
+   controls with hover feedback show it on touch too, without leaving a stuck hover. */
+@custom-variant hover {
+  @media (hover: hover) {
+    &:hover {
+      @slot;
+    }
+  }
+  &.is-pressed,
+  &[data-pressed='true'] {
+    @slot;
+  }
+}
 
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
@@ -25,6 +84,10 @@
 
   html {
     scrollbar-gutter: stable;
+    /* No default grey tap highlight: iOS flashes it on touchstart, even while a finger
+       is only scrubbing across buttons. Press feedback comes from the .is-pressed class
+       (touch) and :active (mouse) below. */
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -36,12 +99,32 @@
   }
 }
 
+/* Keep the home genre cloud from competing with the desktop Search context popover. */
+.genre-browse-cloud {
+  transition:
+    opacity 150ms ease,
+    visibility 150ms ease;
+}
+
+.search-wrapper:has([role='dialog'][aria-label='Search context']) .genre-browse-cloud {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .genre-browse-cloud {
+    transition: none;
+  }
+}
+
 /* Fonts */
 @font-face {
   font-family: 'Inter';
-  src: url('./assets/fonts/Inter-Variable.ttf') format('truetype');
+  src: url('./assets/fonts/Inter-Variable.woff2') format('woff2');
   font-weight: 100 900;
-  font-display: swap;
+  /* optional avoids a late font-swap flash/fade on startup; cached visits use Inter immediately */
+  font-display: optional;
   font-style: normal;
 }
 
@@ -58,24 +141,9 @@
     animation-duration: 0s !important;
   }
 
-  /* Smooth theme transitions for all elements using CSS variables */
-  header,
-  footer,
-  section,
-  input,
-  select,
-  textarea,
-  button,
-  .details-container,
-  .modal-overlay {
-    transition:
-      background-color 0.2s ease,
-      color 0.2s ease,
-      border-color 0.2s ease;
-  }
-
   :root {
     color-scheme: light;
+    accent-color: var(--selection-bg);
 
     /* Light theme variables */
     --primary-color: oklch(44.3% 0.11 240.79);
@@ -87,9 +155,13 @@
     --card-background: #fff;
     --input-background: #fff;
     --heading-color: #333;
+    --skeleton-base: #d1d5db;
+    --skeleton-highlight: #e5e7eb;
 
     /* Modern UI alias tokens */
     --bg: var(--background-color);
+    --panel-bg: var(--bg);
+    --pinned-panel-bg: var(--bg-soft);
     --text: var(--text-color);
     --border-muted: var(--border-color);
     --bg-soft: var(--card-background);
@@ -98,6 +170,52 @@
     --hover-row: rgba(15, 23, 42, 0.07);
     --scrollbar-thumb: rgba(15, 23, 42, 0.15);
     --scrollbar-thumb-hover: rgba(15, 23, 42, 0.25);
+
+    /* Shelfmark logo palette: sage green (#aacac6) and deep navy (#12374f).
+       Both accent ramps are lifted and derived from the logo so green and blue
+       stay vivid yet share the same tonal character across themes. */
+    --color-emerald-50: #effaf8;
+    --color-emerald-100: #dbf5f0;
+    --color-emerald-200: #bcebe3;
+    --color-emerald-300: #84dbcb;
+    --color-emerald-400: #51cdb6;
+    --color-emerald-500: #32ae97;
+    --color-emerald-600: #268473;
+    --color-emerald-700: #1e6759;
+    --color-emerald-800: #185348;
+    --color-emerald-900: #123f37;
+    --color-emerald-950: #09201c;
+
+    --color-sky-50: #eef7fb;
+    --color-sky-100: #daedf7;
+    --color-sky-200: #b8deef;
+    --color-sky-300: #82c4e3;
+    --color-sky-400: #48a9d5;
+    --color-sky-500: #2a8ab7;
+    --color-sky-600: #216e91;
+    --color-sky-700: #195570;
+    --color-sky-800: #144257;
+    --color-sky-900: #0f3243;
+    --color-sky-950: #081921;
+
+    /* Shared selection/active accent layer. Selection follows the brand emerald
+       (or each theme's accent ramp) so menu rows, checkboxes and active triggers
+       speak one language. Solid fill mirrors macOS menu selection. */
+    --selection-bg: var(--color-emerald-600);
+    --selection-bg-hover: var(--color-emerald-700);
+    --selection-fg: #ffffff;
+    --selection-check: var(--selection-fg);
+    --selection-soft: color-mix(in srgb, var(--selection-bg) 15%, transparent);
+    --selection-soft-hover: color-mix(in srgb, var(--selection-bg) 22%, transparent);
+    --accent-text: var(--color-emerald-700);
+    --accent-soft: color-mix(in srgb, var(--selection-bg) 15%, transparent);
+    --accent-soft-border: color-mix(in srgb, var(--selection-bg) 35%, transparent);
+    --direct-accent-text: var(--color-sky-800);
+    --sky-selection-bg: var(--color-sky-700);
+    --sky-selection-bg-hover: var(--color-sky-800);
+    --sky-selection-fg: #ffffff;
+    --direct-accent-soft: color-mix(in srgb, var(--color-sky-500) 15%, transparent);
+    --direct-accent-soft-border: color-mix(in srgb, var(--color-sky-500) 35%, transparent);
   }
 
   [data-theme='dark'] {
@@ -110,11 +228,268 @@
     --card-background: #1e1e1e;
     --border-color: #404040;
     --input-background: #2d2d2d;
+    --skeleton-base: #374151;
+    --skeleton-highlight: #4b5563;
     --hover-surface: rgba(255, 255, 255, 0.05);
     --hover-action: rgba(255, 255, 255, 0.12);
     --hover-row: rgba(255, 255, 255, 0.08);
     --scrollbar-thumb: rgba(255, 255, 255, 0.15);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.25);
+  }
+
+  /* True Black theme: true-black background with near-black surfaces and subtle hairline
+       borders — minimal, high-contrast and power-friendly on OLED screens. */
+  [data-theme='oled'] {
+    color-scheme: dark;
+
+    --background-color: #000000;
+    --text-color: #f2f2f2;
+    --heading-color: #ffffff;
+    --card-background: #0a0a0a;
+    --pinned-panel-bg: var(--bg-soft);
+    --border-color: #262626;
+    --input-background: #0f0f0f;
+    --skeleton-base: #1a1a1a;
+    --skeleton-highlight: #2a2a2a;
+    --loading-overlay: rgba(0, 0, 0, 0.8);
+    --hover-surface: rgba(255, 255, 255, 0.06);
+    --hover-action: rgba(255, 255, 255, 0.1);
+    --hover-row: rgba(255, 255, 255, 0.07);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+  }
+
+  /* Midnight theme: professional dark ink-navy with layered slate surfaces. Inspired by
+     Linear/Raycast dark systems: nearly-neutral canvas, calm surface steps, translucent
+     hairline borders and restrained contrast. Universal accents use a luminous cool
+     teal ramp and Direct/Settings accents a soft periwinkle ramp so the two families
+     stay distinct against the navy canvas. */
+  [data-theme='midnight'] {
+    color-scheme: dark;
+
+    --background-color: #070b1e;
+    --panel-bg: var(--bg);
+    --pinned-panel-bg: var(--bg-soft);
+    --text-color: #eceffb;
+    --heading-color: #ffffff;
+    --card-background: #121832;
+    --border-color: rgba(255, 255, 255, 0.12);
+    --input-background: #0b1026;
+    --skeleton-base: #121832;
+    --skeleton-highlight: #1e2748;
+    --loading-overlay: rgba(4, 7, 20, 0.82);
+    --hover-surface: rgba(255, 255, 255, 0.055);
+    --hover-action: rgba(255, 255, 255, 0.095);
+    --hover-row: rgba(255, 255, 255, 0.065);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+
+    /* Midnight teal ramp for emerald (Universal actions/selection). */
+    --color-emerald-50: #e8fffb;
+    --color-emerald-100: #ccfbf3;
+    --color-emerald-200: #9cf2e7;
+    --color-emerald-300: #6ee7d8;
+    --color-emerald-400: #32d6c8;
+    --color-emerald-500: #16b3a6;
+    --color-emerald-600: #0b7a71;
+    --color-emerald-700: #09645d;
+    --color-emerald-800: #0a514b;
+    --color-emerald-900: #0a403c;
+    --color-emerald-950: #052422;
+
+    /* Midnight periwinkle ramp for sky (Direct mode, links, settings). */
+    --color-sky-50: #eef2ff;
+    --color-sky-100: #dbe3ff;
+    --color-sky-200: #bcc9ff;
+    --color-sky-300: #9aabff;
+    --color-sky-400: #7d8ff5;
+    --color-sky-500: #6474e8;
+    --color-sky-600: #505dc9;
+    --color-sky-700: #414ba8;
+    --color-sky-800: #343c86;
+    --color-sky-900: #2a3169;
+    --color-sky-950: #171b3b;
+  }
+
+  /* Dracula theme: the classic dark palette — slate canvas, violet borders, green
+     Universal accents and purple Direct accents. Keeps the two accent families
+     distinct so Shelfmark's mode colours remain legible. */
+  [data-theme='dracula'] {
+    color-scheme: dark;
+
+    --background-color: #282a36;
+    --panel-bg: var(--bg);
+    --pinned-panel-bg: var(--bg-soft);
+    --text-color: #f8f8f2;
+    --heading-color: #ffffff;
+    --card-background: #343746;
+    --border-color: #44475a;
+    --input-background: #21222c;
+    --skeleton-base: #44475a;
+    --skeleton-highlight: #6272a4;
+    --loading-overlay: rgba(40, 42, 54, 0.86);
+    --hover-surface: rgba(248, 248, 242, 0.055);
+    --hover-action: rgba(248, 248, 242, 0.1);
+    --hover-row: rgba(248, 248, 242, 0.07);
+    --scrollbar-thumb: rgba(248, 248, 242, 0.2);
+    --scrollbar-thumb-hover: rgba(248, 248, 242, 0.34);
+
+    /* Dracula green ramp for emerald (Universal actions/selection). */
+    --color-emerald-50: #effff4;
+    --color-emerald-100: #d4ffe1;
+    --color-emerald-200: #a8ffc2;
+    --color-emerald-300: #74fa9f;
+    --color-emerald-400: #50fa7b;
+    --color-emerald-500: #2fd862;
+    --color-emerald-600: #1c8a43;
+    --color-emerald-700: #166e37;
+    --color-emerald-800: #13592f;
+    --color-emerald-900: #0c3e21;
+    --color-emerald-950: #052412;
+
+    /* Dracula purple ramp for sky (Direct mode, links, settings). */
+    --color-sky-50: #f8f3ff;
+    --color-sky-100: #eee2ff;
+    --color-sky-200: #dfc6ff;
+    --color-sky-300: #cfa6ff;
+    --color-sky-400: #bd93f9;
+    --color-sky-500: #a678ea;
+    --color-sky-600: #8657d2;
+    --color-sky-700: #6e45b3;
+    --color-sky-800: #5a3894;
+    --color-sky-900: #432a6e;
+    --color-sky-950: #24163d;
+  }
+
+  /* Sepia theme: warm aged-paper palette — clearly darker than the white Light theme.
+     Accent ramps are tuned for paper: a copper/amber Universal ramp and a muted
+     slate-blue Direct/Settings ramp. */
+  [data-theme='sepia'] {
+    color-scheme: light;
+
+    --background-color: #e8ddcc;
+    --text-color: #342c24;
+    --heading-color: #241d16;
+    --card-background: #f2e9da;
+    --border-color: #c9b8a0;
+    --input-background: #f5eee2;
+    --skeleton-base: #d8c9b3;
+    --skeleton-highlight: #ebe0cf;
+    --loading-overlay: rgba(42, 36, 30, 0.55);
+    --hover-surface: rgba(65, 50, 30, 0.07);
+    --hover-action: rgba(65, 50, 30, 0.12);
+    --hover-row: rgba(65, 50, 30, 0.11);
+    --scrollbar-thumb: rgba(65, 50, 30, 0.25);
+    --scrollbar-thumb-hover: rgba(65, 50, 30, 0.4);
+
+    /* Sepia muted bronze/copper ramp for emerald (Universal actions/selection). */
+    --color-emerald-50: #fbf5f0;
+    --color-emerald-100: #f5e7dd;
+    --color-emerald-200: #ead0bf;
+    --color-emerald-300: #dcb39b;
+    --color-emerald-400: #cb9678;
+    --color-emerald-500: #b47c60;
+    --color-emerald-600: #966b4f;
+    --color-emerald-700: #7d5a43;
+    --color-emerald-800: #684b39;
+    --color-emerald-900: #553d2f;
+    --color-emerald-950: #2e2119;
+
+    /* Sepia slate-blue ramp for sky (Direct mode, links, settings). */
+    --color-sky-50: #edf3f6;
+    --color-sky-100: #d9e7ee;
+    --color-sky-200: #b7d1de;
+    --color-sky-300: #8db5c9;
+    --color-sky-400: #6797b1;
+    --color-sky-500: #4c7e99;
+    --color-sky-600: #3d6982;
+    --color-sky-700: #33586e;
+    --color-sky-800: #2b485b;
+    --color-sky-900: #233b4b;
+    --color-sky-950: #13222c;
+  }
+
+  [data-theme='dark'],
+  [data-theme='oled'],
+  [data-theme='midnight'] {
+    --selection-bg: var(--color-emerald-600);
+    --selection-bg-hover: var(--color-emerald-700);
+    --selection-fg: #ffffff;
+    --selection-check: var(--selection-fg);
+    --selection-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --selection-soft-hover: color-mix(in srgb, var(--selection-bg) 28%, transparent);
+    --accent-text: var(--color-emerald-300);
+    --accent-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --accent-soft-border: color-mix(in srgb, var(--selection-bg) 42%, transparent);
+    --direct-accent-text: var(--color-sky-400);
+    --sky-selection-bg: var(--color-sky-700);
+    --sky-selection-bg-hover: var(--color-sky-800);
+    --sky-selection-fg: #ffffff;
+    --direct-accent-soft: color-mix(in srgb, var(--color-sky-500) 15%, transparent);
+    --direct-accent-soft-border: color-mix(in srgb, var(--color-sky-500) 42%, transparent);
+  }
+
+  /* Dracula uses its theme accent ramps for solid selection as well. */
+  [data-theme='dracula'] {
+    --selection-bg: var(--color-emerald-600);
+    --selection-bg-hover: var(--color-emerald-700);
+    --selection-fg: #ffffff;
+    --selection-check: var(--selection-fg);
+    --selection-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --selection-soft-hover: color-mix(in srgb, var(--selection-bg) 28%, transparent);
+    --accent-text: var(--color-emerald-400);
+    --accent-soft: color-mix(in srgb, var(--selection-bg) 20%, transparent);
+    --accent-soft-border: color-mix(in srgb, var(--selection-bg) 42%, transparent);
+    --direct-accent-text: var(--color-sky-300);
+    --sky-selection-bg: var(--color-sky-700);
+    --sky-selection-bg-hover: var(--color-sky-800);
+    --sky-selection-fg: #ffffff;
+    --direct-accent-soft: color-mix(in srgb, var(--color-sky-500) 20%, transparent);
+    --direct-accent-soft-border: color-mix(in srgb, var(--color-sky-500) 42%, transparent);
+  }
+
+  /* Series Gaps selection checkboxes follow the active theme surface instead of
+     the browser's pure-white native checkbox background. */
+  .series-gap-checkbox {
+    display: inline-grid;
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    place-content: center;
+    margin: 0;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1.5px solid color-mix(in srgb, var(--border-muted) 80%, var(--text) 20%);
+    border-radius: 4px;
+    background-color: var(--bg);
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+  }
+
+  .series-gap-checkbox::before {
+    content: '';
+    width: 0.55rem;
+    height: 0.55rem;
+    background-color: #fff;
+    clip-path: polygon(14% 44%, 0 60%, 40% 100%, 100% 20%, 86% 8%, 38% 72%);
+    transform: scale(0);
+    transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .series-gap-checkbox:checked {
+    border-color: var(--selection-bg);
+    background-color: var(--selection-bg);
+  }
+
+  .series-gap-checkbox:checked::before {
+    transform: scale(1);
+  }
+
+  .series-gap-checkbox:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 
   /* Global scrollbar styling - thin, subtle, theme-aware */
@@ -157,9 +532,15 @@
   /* Typography */
   html,
   body {
+    /* iOS Safari's 100vh includes the area behind its toolbars, which gives the
+       home screen a hidden scroll range and lets a search-bar touch pan the page.
+       Use the small viewport so the shell fits the visible screen exactly. */
     min-height: 100vh;
+    min-height: 100svh;
     margin: 0;
     padding: 0;
+    overflow-x: clip;
+    overscroll-behavior-y: none;
   }
 
   html {
@@ -192,8 +573,22 @@
     flex-direction: column;
     flex: 1;
     min-height: 100vh;
+    min-height: 100svh;
     transition: background-color 0.2s ease;
     background-color: var(--background-color);
+  }
+
+  /* iOS Home Screen apps launch short by the status-bar height when the root matches
+     the small viewport. The large viewport (100vh) makes WebKit grow the installed app
+     to full screen. The class is set before paint from navigator.standalone as well as
+     display-mode, since iOS does not always report display-mode without a manifest. */
+  html.ios-standalone {
+    height: 100vh;
+  }
+
+  html.ios-standalone body,
+  html.ios-standalone #root {
+    min-height: 100vh;
   }
 
   main {
@@ -237,10 +632,10 @@
 }
 
 /* Use translate3d() for GPU acceleration on iOS Safari */
-@keyframes slide-up {
+@keyframes pop-up {
   from {
     opacity: 0;
-    transform: translate3d(0, 30px, 0);
+    transform: translate3d(0, 16px, 0);
   }
   to {
     opacity: 1;
@@ -248,10 +643,10 @@
   }
 }
 
-@keyframes pop-up {
+@keyframes genre-results-in {
   from {
-    opacity: 0;
-    transform: translate3d(0, 16px, 0);
+    opacity: 0.9;
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
@@ -281,6 +676,26 @@
   }
 }
 
+/* Bottom sheet entry/exit: translate only on the compositor (no opacity fade — the
+   scrim handles dimming, so the sheet never enters/leaves semi-transparent). */
+@keyframes sheet-up {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheet-down {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
 @keyframes shimmer {
   0% {
     background-position: -200% 0;
@@ -293,11 +708,20 @@
 @keyframes settings-modal-enter {
   from {
     opacity: 0;
-    transform: scale3d(0.95, 0.95, 1);
+    transform: scale3d(0.96, 0.96, 1);
   }
   to {
     opacity: 1;
     transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes mobile-modal-enter {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -308,7 +732,58 @@
   }
   to {
     opacity: 0;
-    transform: scale3d(0.95, 0.95, 1);
+    transform: scale3d(0.96, 0.96, 1);
+  }
+}
+
+@keyframes settings-tab-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes settings-detail-enter {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes settings-detail-exit {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes dropdown-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dropdown-panel-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
   }
 }
 
@@ -348,14 +823,6 @@
     animation: wave 2s linear infinite;
   }
 
-  .animate-slide-up {
-    animation: slide-up 0.5s ease-out;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
-    -webkit-transform: translateZ(0);
-    transform: translateZ(0);
-  }
-
   .animate-pop-up {
     animation: pop-up 0.35s ease-out;
     -webkit-backface-visibility: hidden;
@@ -373,7 +840,7 @@
   }
 
   .animate-fade-out-up {
-    animation: fade-out-up 0.15s ease-in;
+    animation: fade-out-up 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
@@ -444,14 +911,25 @@
     .modal-overlay {
       padding: 0;
       align-items: stretch;
-      /* Match page background so iOS PWA safe areas stay consistent */
+      /* Keep the mobile backdrop opaque so Safari's shorter fixed viewport never shows
+         page content under the sheet. Swipe code leaves this background untouched on
+         mobile, so it does not flash in the iOS standalone app. */
       background: var(--background-color);
+    }
+
+    .modal-overlay {
+      height: 100dvh;
+      max-height: 100dvh;
     }
 
     .details-container {
       max-width: none;
-      max-height: none;
-      height: 100%;
+      max-height: 100dvh;
+      height: 100dvh;
+      /* The surface itself paints the safe-area bands: the overlay fades during
+         swipe-down, so transparent safe-area padding would show as a bottom gap
+         in the iOS standalone app. */
+      background: var(--panel-bg);
       /* Add safe area padding for iOS notch/home indicator */
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
@@ -510,16 +988,113 @@
       color 0.2s ease;
   }
 
-  .hover-surface:hover {
+  /* Touch screens emulate :hover on tap and it sticks — only apply hover styles where
+     there is a real pointer that can hover. */
+  @media (hover: hover) {
+    .hover-surface:hover {
+      background-color: var(--hover-surface);
+    }
+
+    .hover-action:hover {
+      background-color: var(--hover-action);
+    }
+
+    .hover-row:hover {
+      background-color: var(--hover-row);
+    }
+  }
+
+  /* Touch press feedback on controls with hover styling: the swipe-guarded `.is-pressed`
+     class shows the same hover feedback (Tailwind hover: utilities via the custom variant
+     above, plus the shared hover fills here). */
+  .hover-surface.is-pressed,
+  .hover-surface[data-pressed='true'],
+  .hover-action.is-pressed,
+  .hover-action[data-pressed='true'] {
+    transition-duration: 0.01s;
+  }
+
+  .hover-surface.is-pressed,
+  .hover-surface[data-pressed='true'] {
     background-color: var(--hover-surface);
   }
 
-  .hover-action:hover {
+  .hover-action.is-pressed,
+  .hover-action[data-pressed='true'] {
     background-color: var(--hover-action);
   }
 
-  .hover-row:hover {
-    background-color: var(--hover-row);
+  /* Controls with no hover styling at all still need press feedback: give them a subtle
+     Apple-style press movement + dim instead. */
+  @media (hover: none) {
+    :is(
+        button,
+        [role='button'],
+        [role='tab'],
+        [role='option'],
+        [role='menuitem'],
+        [role='switch'],
+        a[href],
+        summary,
+        .press-bounce
+      ):not([class*='hover:']):not(.hover-surface):not(.hover-action):not(.hover-row) {
+      transition:
+        scale 280ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 240ms ease-out !important;
+    }
+
+    :is(
+        button,
+        [role='button'],
+        [role='tab'],
+        [role='option'],
+        [role='menuitem'],
+        [role='switch'],
+        a[href],
+        summary,
+        .press-bounce
+      ):is(.is-pressed, [data-pressed='true']):not([class*='hover:']):not(.hover-surface):not(
+        .hover-action
+      ):not(.hover-row) {
+      transition:
+        scale 100ms cubic-bezier(0.2, 0, 0, 1),
+        opacity 100ms ease-out !important;
+      scale: 0.97;
+      opacity: 0.85;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is(
+        button,
+        [role='button'],
+        [role='tab'],
+        [role='option'],
+        [role='menuitem'],
+        [role='switch'],
+        a[href],
+        summary,
+        .press-bounce
+      ):is(.is-pressed, [data-pressed='true']):not([class*='hover:']):not(.hover-surface):not(
+        .hover-action
+      ):not(.hover-row) {
+      scale: none;
+    }
+  }
+
+  @media (hover: hover) {
+    .hover-surface:active,
+    .hover-action:active {
+      transition-duration: 0.01s;
+    }
+
+    .hover-surface:active {
+      background-color: var(--hover-surface);
+    }
+
+    .hover-action:active {
+      background-color: var(--hover-action);
+    }
   }
 
   .dropdown-trigger {
@@ -530,8 +1105,10 @@
       border-radius 0.15s ease;
   }
 
-  .dropdown-trigger:hover {
-    background-color: color-mix(in srgb, var(--bg-soft) 95%, var(--text) 5%);
+  @media (hover: hover) {
+    .dropdown-trigger:hover {
+      background-color: color-mix(in srgb, var(--bg-soft) 95%, var(--text) 5%);
+    }
   }
 
   /* Search wrapper and input - base styles */
@@ -568,12 +1145,32 @@
     animation: shimmer 2s ease-in-out infinite;
   }
 
+  .skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      var(--skeleton-base) 0%,
+      var(--skeleton-highlight) 50%,
+      var(--skeleton-base) 100%
+    );
+    background-size: 200% 100%;
+  }
+
   .settings-modal-enter {
-    animation: settings-modal-enter 0.2s ease-out;
+    animation: settings-modal-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
     transform: translateZ(0);
+  }
+
+  .mobile-modal-enter {
+    animation: mobile-modal-enter 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+
+  .settings-root-enter {
+    animation: settings-detail-enter 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
   }
 
   .release-modal-no-step-animation,
@@ -582,11 +1179,33 @@
   }
 
   .settings-modal-exit {
-    animation: settings-modal-exit 0.15s ease-in;
+    animation: settings-modal-exit 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
     -webkit-transform: translateZ(0);
     transform: translateZ(0);
+  }
+
+  .settings-detail-enter {
+    animation: settings-detail-enter 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+
+  .settings-detail-exit {
+    animation: settings-detail-exit 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    will-change: transform;
+  }
+
+  .settings-tab-enter {
+    animation: settings-tab-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dropdown-panel-enter {
+    animation: dropdown-panel-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dropdown-panel-exit {
+    animation: dropdown-panel-exit 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
   }
 
   .animate-fade-in {
@@ -594,7 +1213,195 @@
   }
 
   .animate-fade-out {
-    animation: fade-out 0.15s ease-in;
+    animation: fade-out 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+
+  @media (min-width: 640px) {
+    .modal-overlay-enter {
+      animation: fade-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .modal-overlay-exit {
+      animation: fade-out 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+    }
+  }
+
+  .animate-sheet-up {
+    animation: sheet-up 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .animate-sheet-down {
+    animation: sheet-down 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  }
+
+  .sheet-backdrop-enter {
+    animation: fade-in 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .sheet-backdrop-exit {
+    animation: fade-out 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  }
+
+  /* Advanced disclosure (search sheet) and Settings group expander: animates the
+     height (0fr <-> 1fr grid track) with a soft fade instead of snapping. Collapsed
+     content keeps no height and leaves hit-testing/tab order after the transition. */
+  .sheet-advanced-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sheet-advanced-panel.is-open {
+    grid-template-rows: 1fr;
+  }
+
+  .sheet-advanced-panel > .sheet-advanced-panel-inner {
+    min-height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(0, -4px, 0);
+    transition:
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0.22s;
+  }
+
+  .sheet-advanced-panel.is-open > .sheet-advanced-panel-inner {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0);
+    transition:
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @keyframes details-enter-right {
+    from {
+      transform: translate3d(18px, 0, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes details-enter-left {
+    from {
+      transform: translate3d(-18px, 0, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .details-enter-right {
+    animation: details-enter-right 190ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .details-enter-left {
+    animation: details-enter-left 190ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .press-link {
+    cursor: pointer;
+    transition: opacity 0.22s ease-out;
+  }
+
+  .press-link:active,
+  .press-link.is-pressed,
+  .press-link[data-pressed='true'] {
+    opacity: 0.55;
+    transition: opacity 0.1s ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .press-link {
+      transition: none;
+    }
+  }
+
+  /* App-wide single-select dropdown feedback: soft accent tint plus a matching check. */
+  .dropdown-option-selected {
+    background-color: var(--selection-soft);
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+
+  @media (hover: hover) {
+    .dropdown-option-selected:hover {
+      background-color: var(--selection-soft-hover);
+    }
+  }
+
+  .dropdown-option-selected:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px;
+  }
+
+  .dropdown-option-selected-direct,
+  .dropdown-option-selected-sky {
+    background-color: var(--direct-accent-soft);
+    color: var(--direct-accent-text);
+  }
+
+  @media (hover: hover) {
+    .dropdown-option-selected-direct:hover,
+    .dropdown-option-selected-sky:hover {
+      background-color: color-mix(in srgb, var(--color-sky-500) 22%, transparent);
+    }
+  }
+
+  .dropdown-option-selected-direct:focus-visible,
+  .dropdown-option-selected-sky:focus-visible {
+    outline-color: var(--direct-accent-text);
+  }
+
+  .dropdown-option-check {
+    display: inline-flex;
+    height: 1.25rem;
+    width: 1.25rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-text);
+  }
+
+  .dropdown-option-selected-direct .dropdown-option-check,
+  .dropdown-option-selected-sky .dropdown-option-check {
+    color: var(--direct-accent-text);
+  }
+
+  .dropdown-option-check svg {
+    height: 1rem;
+    width: 1rem;
+  }
+
+  /* Smooth, non-bouncy disclosure used by Details sections */
+  .details-reveal {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .details-reveal.is-open {
+    grid-template-rows: 1fr;
+  }
+
+  .details-reveal > .details-reveal-inner {
+    min-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    transform: translate3d(0, -2px, 0);
+    transition:
+      opacity 0.18s ease-out,
+      transform 0.18s ease-out;
+  }
+
+  .details-reveal.is-open > .details-reveal-inner {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 
   /* ============================================
@@ -673,9 +1480,20 @@
       padding-top: 18vh; /* push the search UI toward the upper third */
     }
 
-    /* When advanced filters are visible, pull the search bar to the very top */
-    .search-initial-state.search-advanced-visible {
-      padding-top: calc(env(safe-area-inset-top) + 1rem);
+    /* Result cards already preload their covers; skip the staggered pop-up so the
+       poster grid appears in one paint instead of flashing in card by card. */
+    .book-card.animate-pop-up {
+      animation: none;
+    }
+
+    #search-section {
+      transition:
+        padding-top 280ms cubic-bezier(0.32, 0.72, 0, 1),
+        margin-bottom 280ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    .genre-results-enter {
+      animation: genre-results-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     .book-card-content {
@@ -769,4 +1587,315 @@
       height: 1rem;
     }
   }
+}
+/* Phone Activity drawer: dismissal (X, swipe-down, Back) is a downward slide, so open
+   from the bottom with the same 240ms Apple curve. Unlayered to beat Tailwind's
+   translate/transition utilities on the aside. */
+@media (max-width: 639px) {
+  .activity-drawer {
+    translate: none;
+    transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .activity-drawer[data-activity-drawer-open='false'] {
+    transform: translate3d(0, 100%, 0);
+  }
+
+  .activity-drawer[data-activity-drawer-open='true'] {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Phone sheets: use the small viewport height where supported so iOS browser chrome never
+   pushes a tall/full-height sheet above the visible area (utility order for the duplicated
+   arbitrary values put the 100vh rule last, so vh silently won). Unlayered to beat utilities. */
+.sheet-max-height {
+  max-height: calc(100vh - 1rem);
+}
+
+@supports (height: 100svh) {
+  .sheet-max-height {
+    max-height: calc(100svh - 1rem);
+  }
+}
+
+/* iOS 26+ Safari clips fixed layers above the floating bottom toolbar and fills the
+   toolbar area with the colour of the first fixed element at that screen edge.
+   This invisible strip (all height is padding, background clipped to the empty content
+   box) gives Safari the sheet colour from the sheet's first animation frame, so the
+   toolbar area reads as a continuation of the sheet. Safari's edge hit test reads
+   background-color despite the clip; other browsers hide the strip. */
+.search-sheet-bar-tint {
+  display: none;
+}
+
+@supports (-webkit-touch-callout: none) and (color: color-mix(in srgb, red 50%, blue)) {
+  .search-sheet-bar-tint {
+    display: block;
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 71;
+    box-sizing: border-box;
+    height: 16px;
+    padding-bottom: 16px;
+    background-color: var(--bg);
+    background-clip: content-box;
+    pointer-events: none;
+  }
+}
+
+/* Motion preferences (unlayered so they beat utility classes). The sheet also skips
+   its exit animation in JS, so reduced-motion users get an instant close, not a wait. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-up,
+  .animate-sheet-down,
+  .sheet-backdrop-enter,
+  .sheet-backdrop-exit,
+  .animate-fade-in,
+  .animate-fade-out,
+  .settings-modal-enter,
+  .settings-modal-exit,
+  .mobile-modal-enter,
+  .settings-root-enter,
+  .settings-detail-enter,
+  .settings-detail-exit,
+  .settings-tab-enter,
+  .dropdown-panel-enter,
+  .dropdown-panel-exit {
+    animation: none;
+  }
+
+  .sheet-advanced-panel,
+  .sheet-advanced-panel > .sheet-advanced-panel-inner,
+  .details-reveal,
+  .details-reveal > .details-reveal-inner {
+    transition: none;
+  }
+
+  .details-enter-right,
+  .details-enter-left {
+    animation: none;
+  }
+
+  .activity-drawer {
+    transition: none;
+  }
+}
+
+/* iOS WebKit auto-zooms the page when a focused text control computes below 16px
+   (scale = 16 / fontSize; 14px -> ~1.14x). Keep all text controls at >=16px on iOS
+   instead of limiting the viewport with maximum-scale, so pinch-zoom stays available.
+   Component classes also use text-base md:text-sm so desktop keeps its compact sizes;
+   this unlayered rule is the safety net for any field we missed (needs !important to
+   beat utility classes on the element). */
+@supports (-webkit-touch-callout: none) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not(
+      [type='file']
+    ),
+  select,
+  textarea,
+  [contenteditable='true'] {
+    font-size: max(16px, 1rem) !important;
+  }
+}
+
+/* Midnight open panels share the page surface, so layer a soft dark shadow with a
+   subtle inset top highlight to keep modals, drawers and dropdowns legible without
+   looking heavy (Raycast-style depth on dark glass). */
+[data-theme='midnight'] .shadow-2xl {
+  --tw-shadow:
+    0 24px 64px -16px rgb(0 0 0 / 0.8), 0 8px 24px -12px rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --tw-shadow-colored:
+    0 24px 64px -16px var(--tw-shadow-color), 0 8px 24px -12px var(--tw-shadow-color),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  box-shadow: var(--tw-shadow);
+}
+
+[data-theme='midnight'] .shadow-lg {
+  --tw-shadow:
+    0 16px 40px -12px rgb(0 0 0 / 0.72), 0 6px 18px -8px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --tw-shadow-colored:
+    0 16px 40px -12px var(--tw-shadow-color), 0 6px 18px -8px var(--tw-shadow-color),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+  box-shadow: var(--tw-shadow);
+}
+
+/* Settings sidebar desktop hover uses the normal surface hover instead of recoloring text. */
+@media (hover: hover) {
+  .settings-nav-accent:hover {
+    background-color: var(--hover-surface);
+  }
+}
+
+/* Release Finder controls: desktop hover lives in CSS (not hover utility classes) so
+   touch presses use the app-wide movement/dim feedback instead of sticky hover flashes. */
+@media (hover: hover) {
+  .release-toolbar-control:not(:disabled):hover {
+    background-color: var(--hover-surface);
+  }
+
+  .release-toolbar-control[data-active='true']:not(:disabled):hover {
+    background-color: color-mix(in srgb, var(--color-emerald-500) 25%, transparent);
+  }
+
+  .release-primary-control:not(:disabled):hover {
+    background-color: var(--color-emerald-700);
+  }
+
+  .release-secondary-control:not(:disabled):hover {
+    background-color: var(--hover-action);
+    border-color: color-mix(in srgb, var(--color-sky-500) 50%, transparent);
+  }
+
+  .release-link-control:hover {
+    text-decoration-line: underline;
+  }
+
+  .release-icon-control:not(:disabled):hover {
+    background-color: var(--hover-action);
+    color: var(--text);
+  }
+
+  .release-sky-primary-control:not(:disabled):hover {
+    background-color: var(--color-sky-800);
+  }
+
+  .release-tab-control:hover {
+    color: var(--color-zinc-900);
+  }
+
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .release-tab-control:hover {
+    color: var(--color-zinc-100);
+  }
+}
+
+/* PhaseChip: swap the checkmark for the clear icon while pressed on touch. */
+.release-link-control.group:is(.is-pressed, [data-pressed='true']) .group-press-opacity {
+  opacity: 1;
+}
+.release-link-control.group:is(.is-pressed, [data-pressed='true']) .phase-chip-check {
+  opacity: 0;
+}
+
+/* Button hover styles handled in CSS (not Tailwind hover: utilities) so touch controls
+   keep the app-wide swipe-guarded press movement while desktop keeps hover feedback. */
+@media (hover: hover) {
+  .press-hover-surface:not(:disabled):hover {
+    background-color: var(--hover-surface);
+  }
+  .press-hover-action:not(:disabled):hover {
+    background-color: var(--hover-action);
+  }
+  .press-hover-border:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--color-sky-500) 50%, transparent);
+  }
+  .press-primary-sky:not(:disabled):hover {
+    background-color: var(--color-sky-800);
+  }
+  .press-primary-emerald:not(:disabled):hover {
+    background-color: var(--color-emerald-700);
+  }
+  .press-primary-green:not(:disabled):hover {
+    background-color: var(--color-green-700);
+  }
+  .press-primary-red:not(:disabled):hover {
+    background-color: var(--color-red-700);
+  }
+  .press-primary-red-deep:not(:disabled):hover {
+    background-color: var(--color-red-800);
+  }
+  .press-primary-current:not(:disabled):hover {
+    background-color: var(--primary-dark);
+  }
+  .press-danger-soft:hover {
+    background-color: var(--color-red-100);
+  }
+  .press-sky-soft:hover {
+    background-color: var(--color-sky-100);
+  }
+  .press-green-soft:hover {
+    background-color: var(--color-green-100);
+  }
+  .press-neutral-soft:hover {
+    background-color: var(--color-gray-100);
+  }
+  .press-zinc-soft:hover {
+    background-color: color-mix(in srgb, var(--color-zinc-500) 25%, transparent);
+  }
+  .press-danger-ghost:hover {
+    background-color: color-mix(in srgb, var(--color-red-500) 10%, transparent);
+  }
+  .press-sky-text:hover {
+    color: var(--color-sky-700);
+  }
+  .press-gray-text:hover {
+    color: var(--color-gray-900);
+  }
+  .press-gray-soft-text:hover {
+    color: var(--color-gray-700);
+  }
+  .press-red-text:hover {
+    color: var(--color-red-600);
+  }
+  .press-sky-link:hover {
+    color: var(--color-sky-400);
+  }
+  .press-link:hover {
+    text-decoration-line: underline;
+  }
+  .press-opacity:hover {
+    opacity: 1;
+  }
+  .release-link-control.group:hover .group-press-opacity {
+    opacity: 1;
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-danger-soft:hover {
+    background-color: color-mix(in srgb, var(--color-red-900) 30%, transparent);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-sky-soft:hover {
+    background-color: color-mix(in srgb, var(--color-sky-900) 30%, transparent);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-green-soft:hover {
+    background-color: color-mix(in srgb, var(--color-green-900) 30%, transparent);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-neutral-soft:hover {
+    background-color: var(--color-gray-700);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-sky-text:hover {
+    color: var(--color-sky-300);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-gray-text:hover {
+    color: var(--color-gray-100);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-gray-soft-text:hover {
+    color: var(--color-gray-200);
+  }
+  :where([data-theme='dark'], [data-theme='oled'], [data-theme='midnight'], [data-theme='dracula'])
+    .press-sky-link:hover {
+    color: var(--color-sky-300);
+  }
+}
+
+/* Fallback focus ring for controls that do not specify their own focus-visible ring. */
+:where(
+    button,
+    a[href],
+    [role='button'],
+    [role='tab'],
+    [role='option'],
+    [role='menuitem'],
+    summary
+  ):focus-visible:not([class*='focus-visible:']) {
+  outline: 2px solid color-mix(in srgb, var(--color-sky-500) 70%, transparent);
+  outline-offset: 2px;
 }

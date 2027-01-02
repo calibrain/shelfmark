@@ -14,6 +14,9 @@ export interface ParsedUrlSearch {
    * the live targets, so a custom provider's camelCase key still resolves.
    */
   searchBy?: string;
+  /** Human-readable display label for the query value (e.g. series name for an `id:`). */
+  queryLabel?: string;
+  genre?: { value: string; label: string; provider?: string };
   hasSearchParams: boolean;
 }
 
@@ -62,6 +65,16 @@ export function parseUrlSearchParams(searchParams: URLSearchParams): ParsedUrlSe
     contentType: contentTypeParam.contentType,
     combinedMode: contentTypeParam.combinedMode,
     searchBy: searchByParam || undefined,
+    queryLabel: (searchParams.get('ql') || '').trim() || undefined,
+    genre: (() => {
+      const value = (searchParams.get('genre') || '').trim();
+      if (!value) return undefined;
+      return {
+        value,
+        label: (searchParams.get('genre_label') || '').trim() || value,
+        provider: (searchParams.get('genre_provider') || '').trim() || undefined,
+      };
+    })(),
     hasSearchParams: false,
   };
 
@@ -111,6 +124,9 @@ export function parseUrlSearchParams(searchParams: URLSearchParams): ParsedUrlSe
   }
   if (formatValues.length > 0) {
     result.advancedFilters.formats = formatValues;
+    result.hasSearchParams = true;
+  }
+  if (result.genre) {
     result.hasSearchParams = true;
   }
 

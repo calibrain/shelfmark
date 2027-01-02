@@ -198,6 +198,28 @@ class DownloadHistoryService:
     @staticmethod
     def to_download_payload(row: dict[str, Any]) -> dict[str, Any]:
         """Build the sidebar/history download payload for a persisted row."""
+        retry_payload = DownloadHistoryService._deserialize_retry_payload(row.get("retry_payload"))
+        provider = retry_payload.get("provider") if retry_payload else None
+        provider_id = retry_payload.get("provider_id") if retry_payload else None
+        if not (provider and provider_id):
+            provider = None
+            provider_id = None
+            preview = row.get("preview")
+            if isinstance(preview, str):
+                marker = "/api/covers/"
+                if marker in preview:
+                    cache_id = preview.split(marker, 1)[1].split("?", 1)[0]
+                    cache_provider, separator, cache_provider_id = cache_id.partition("_")
+                    if separator and cache_provider and cache_provider_id:
+                        provider = cache_provider
+                        provider_id = cache_provider_id
+        valid_provider = provider if isinstance(provider, str) and provider.strip() else None
+        valid_provider_id = (
+            provider_id if isinstance(provider_id, str) and provider_id.strip() else None
+        )
+        if not (valid_provider and valid_provider_id):
+            valid_provider = None
+            valid_provider_id = None
         return {
             "id": row.get("task_id"),
             "title": row.get("title"),
@@ -205,6 +227,8 @@ class DownloadHistoryService:
             "format": row.get("format"),
             "size": row.get("size"),
             "preview": transform_cover_url(row.get("preview"), str(row.get("task_id") or "")),
+            "provider": valid_provider,
+            "provider_id": valid_provider_id,
             "content_type": row.get("content_type"),
             "source": row.get("source"),
             "source_display_name": row.get("source_display_name"),

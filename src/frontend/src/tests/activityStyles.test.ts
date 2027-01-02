@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import {
   STATUS_ACCENT_CLASSES,
   STATUS_BADGE_STYLES,
+  STATUS_LABELS,
   getProgressConfig,
   isActiveDownloadStatus,
 } from '../components/activity/activityStyles';
@@ -19,7 +20,9 @@ describe('activityStyles', () => {
   it('exposes badge style entries for all key statuses', () => {
     expect(STATUS_BADGE_STYLES.queued.bg).toBe('bg-amber-500/15');
     expect(STATUS_BADGE_STYLES.downloading.text).toBe('text-sky-700 dark:text-sky-300');
+    expect(STATUS_BADGE_STYLES.resolving.fillColor).toBe(STATUS_BADGE_STYLES.downloading.fillColor);
     expect(STATUS_BADGE_STYLES.rejected.bg).toBe('bg-red-500/15');
+    expect(STATUS_LABELS.resolving).toBe('Preparing');
   });
 
   it('returns progress config values matching existing sidebar behavior', () => {
@@ -29,8 +32,8 @@ describe('activityStyles', () => {
       animated: true,
     });
     expect(getProgressConfig('resolving')).toEqual({
-      percent: 15,
-      color: 'bg-indigo-600',
+      percent: 20,
+      color: 'bg-sky-600',
       animated: true,
     });
     expect(getProgressConfig('locating')).toEqual({

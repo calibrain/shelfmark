@@ -873,6 +873,8 @@ def build_release_data(release: Release, book: BookMetadata, content_type: str) 
         "author": author,
         "year": book.publish_year,
         "preview": preview,
+        "provider": book.provider,
+        "provider_id": book.provider_id,
         "format": release.format,
         "size": release.size,
         "size_bytes": release.size_bytes,

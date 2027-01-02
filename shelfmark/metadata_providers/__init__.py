@@ -186,6 +186,18 @@ class DisplayField:
 
 
 @dataclass
+class SimilarBook:
+    """Minimal book record for a related/similar title."""
+
+    provider_id: str
+    title: str
+    authors: list[str] = field(default_factory=list)
+    cover_url: str | None = None
+    publish_year: int | None = None
+    source_url: str | None = None
+
+
+@dataclass
 class BookMetadata:
     """Book from metadata provider (not a specific release)."""
 
@@ -216,6 +228,12 @@ class BookMetadata:
 
     # Provider-specific display fields for cards/lists
     display_fields: list[DisplayField] = field(default_factory=list)
+    rating_counts: list[int] = field(default_factory=list)  # Ratings bucketed 1..5 stars
+    moods: list[str] = field(default_factory=list)
+    similar_books: list[SimilarBook] = field(default_factory=list)
+    publication_date: str | None = None
+    literary_type: str | None = None
+    edition_count: int | None = None
 
     # Series info (if book is part of a series)
     series_id: str | None = None  # Provider-specific series ID
@@ -338,6 +356,8 @@ class SearchResult:
     has_more: bool = False  # True if more results available
     source_url: str | None = None  # External URL for the result set (e.g. Hardcover list page)
     source_title: str | None = None  # Display title for the result set (e.g. list name)
+    extras: list[BookMetadata] = field(default_factory=list)
+    editions: list[BookMetadata] = field(default_factory=list)
 
 
 class MetadataProvider(ABC):
@@ -365,6 +385,8 @@ class MetadataProvider(ABC):
     # Search fields that read the provider's own account (private lists, shelves) rather than public
     # data. Only an admin may use them; see ``_session_may_use_provider_account``.
     account_search_fields: ClassVar[frozenset[str]] = frozenset()
+    # Fields accepted by /api/metadata/search without appearing in the Search By button grid.
+    hidden_search_fields: ClassVar[frozenset[str]] = frozenset()
     capabilities: ClassVar[tuple[MetadataCapability, ...]] = ()
 
     @abstractmethod

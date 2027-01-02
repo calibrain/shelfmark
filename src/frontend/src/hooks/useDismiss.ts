@@ -4,6 +4,7 @@ export const useDismiss = (
   isOpen: boolean,
   refs: RefObject<HTMLElement | null>[],
   onClose: () => void,
+  ignoreSelector?: string,
 ) => {
   const handlePointerDown = useEffectEvent((event: MouseEvent) => {
     const target = event.target;
@@ -15,13 +16,23 @@ export const useDismiss = (
       return;
     }
 
+    // Floating panels opened from inside this one (portalled option lists) are part of it.
+    if (ignoreSelector && target instanceof Element && target.closest(ignoreSelector)) {
+      return;
+    }
+
     onClose();
   });
 
   const handleEscape = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      onClose();
+    if (event.key !== 'Escape') {
+      return;
     }
+    // Let an open floating panel close first; the next Escape closes this one.
+    if (ignoreSelector && document.querySelector(ignoreSelector)) {
+      return;
+    }
+    onClose();
   });
 
   useEffect(() => {

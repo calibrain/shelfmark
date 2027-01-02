@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
+import { useBackButtonHandler } from '../../hooks/useBackButton';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
@@ -11,10 +12,12 @@ import {
   testSelfNotificationPreferences,
   updateSelfUser,
 } from '../../services/api';
+import { hasOpenFloatingDropdownWithin } from '../../utils/dialogFocus';
 import {
+  THEME_FIELD,
+  THEME_PREFERENCE_KEY,
   getStoredThemePreference,
   setThemePreference,
-  THEME_FIELD,
 } from '../../utils/themePreference';
 import { SelectField } from './fields';
 import { FieldWrapper } from './shared';
@@ -77,7 +80,7 @@ export const SelfSettingsModal = ({
       onClose();
       setIsClosing(false);
       setSessionVersion((current) => current + 1);
-    }, 150);
+    }, 220);
   }, [onClose]);
 
   useBodyScrollLock(isOpen);
@@ -134,7 +137,18 @@ const SelfSettingsModalSession = ({
   const [editPasswordConfirm, setEditPasswordConfirm] = useState('');
   const [editCurrentPassword, setEditCurrentPassword] = useState('');
 
-  const [themeValue, setThemeValue] = useState(getStoredThemePreference());
+  const [themeValue, setThemeValue] = useState<string>(getStoredThemePreference());
+
+  // Keep this selector in sync when the theme changes in another tab/window.
+  useMountEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_PREFERENCE_KEY || event.key === null) {
+        setThemeValue(getStoredThemePreference());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  });
 
   const preferenceGroups = useMemo(
     () => [deliveryPreferences, searchPreferences, notificationPreferences, hardcoverPreferences],
@@ -190,7 +204,16 @@ const SelfSettingsModalSession = ({
     onRequestClose();
   }, [isSaving, onRequestClose]);
 
-  useEscapeKey(isOpen, handleClose);
+  // Let an open dropdown owned by this modal consume Escape before the modal closes.
+  const handleEscape = useCallback(() => {
+    if (hasOpenFloatingDropdownWithin('[data-settings-surface]')) {
+      return;
+    }
+    handleClose();
+  }, [handleClose]);
+
+  useEscapeKey(isOpen, handleEscape);
+  useBackButtonHandler(isOpen, 50, handleClose);
   const dialogFocus = useDialogFocus();
 
   const hasProfileChanges = Boolean(
@@ -294,19 +317,19 @@ const SelfSettingsModalSession = ({
   const showInitialLoadErrorState = Boolean(loadError) && !hasCachedEditContext;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div data-settings-surface className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
-        className={`absolute inset-0 bg-black/60 transition-opacity duration-150 ${isClosing ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 bg-black/60 transition-opacity duration-[220ms] ${isClosing ? 'opacity-0' : 'opacity-100'}`}
         onClick={handleClose}
         tabIndex={-1}
         aria-label="Close account settings"
       />
 
       <div
-        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
+        className={`relative flex h-[85vh] max-h-[750px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-(--border-muted) shadow-2xl ${isClosing ? 'settings-modal-exit' : 'settings-modal-enter'}`}
         {...dialogFocus}
-        style={{ background: 'var(--bg)' }}
+        style={{ background: 'var(--panel-bg)' }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -324,7 +347,7 @@ const SelfSettingsModalSession = ({
             <button
               type="button"
               onClick={handleClose}
-              className="hover-action rounded-full p-2 text-gray-500 transition-colors hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-100"
+              className="hover-action press-gray-text rounded-full p-2 text-gray-500 transition-colors disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
               aria-label="Close account settings"
               disabled={isSaving}
             >
@@ -341,7 +364,7 @@ const SelfSettingsModalSession = ({
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-5">
           {(() => {
             if (showInitialLoadingState) {
               return (
@@ -360,7 +383,7 @@ const SelfSettingsModalSession = ({
                     onClick={() => {
                       void loadEditContext();
                     }}
-                    className="rounded-lg border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors hover:bg-(--hover-surface)"
+                    className="press-hover-surface rounded-xl border border-(--border-muted) bg-(--bg-soft) px-4 py-2 text-sm font-medium transition-colors"
                   >
                     Retry
                   </button>

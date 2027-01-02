@@ -1,19 +1,26 @@
-import { useState, useRef, useMemo, forwardRef, useImperativeHandle } from 'react';
+import type { ReactNode } from 'react';
+import { useState, useRef, useMemo, forwardRef, useImperativeHandle, useLayoutEffect } from 'react';
 
 import { useDismiss } from '../hooks/useDismiss';
 import { useMountEffect } from '../hooks/useMountEffect';
 import type {
   ContentType,
   ActingAsUserSelection,
+  MetadataProviderSummary,
   MetadataSearchField,
   QueryTargetOption,
+  SearchMode,
 } from '../types';
 import { formatActingAsUserName } from '../utils/actingAsUser';
 import type { ActivityStatusCounts } from '../utils/activityBadge';
 import { getActivityBadgeState } from '../utils/activityBadge';
 import { withBasePath } from '../utils/basePath';
 import { isRecord } from '../utils/objectHelpers';
-import { DropdownList } from './DropdownList';
+import {
+  THEME_PREFERENCE_KEY,
+  applyThemePreference,
+  getStoredThemePreference,
+} from '../utils/themePreference';
 import type { SearchBarHandle } from './SearchBar';
 import { SearchBar } from './SearchBar';
 import { UserAvatar } from './shared/UserAvatar';
@@ -30,10 +37,14 @@ interface HeaderProps {
   showSearch?: boolean;
   searchInput?: string | number | boolean;
   searchInputLabel?: string;
+  typedQuery?: string;
   onSearchChange?: (value: string | number | boolean, label?: string) => void;
   onSearch?: () => void;
-  onAdvancedToggle?: () => void;
-  isAdvancedActive?: boolean;
+  onSearchModeChange?: (mode: SearchMode) => void;
+  metadataProviders?: MetadataProviderSummary[];
+  activeMetadataProvider?: string | null;
+  onMetadataProviderChange?: (provider: string) => void;
+  searchFiltersContent?: ReactNode;
   isLoading?: boolean;
   onDownloadsClick?: () => void;
   onSettingsClick?: () => void;
@@ -72,16 +83,6 @@ interface HeaderProps {
   activeQueryField?: MetadataSearchField | null;
 }
 
-const applyTheme = (preference: string): void => {
-  let effective = preference;
-  if (preference === 'auto') {
-    effective = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
-
-  document.documentElement.setAttribute('data-theme', effective);
-  document.documentElement.style.colorScheme = effective;
-};
-
 const DEFAULT_STATUS_COUNTS: ActivityStatusCounts = {
   ongoing: 0,
   completed: 0,
@@ -101,10 +102,14 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       showSearch = false,
       searchInput = '',
       searchInputLabel,
+      typedQuery = '',
       onSearchChange,
       onSearch,
-      onAdvancedToggle,
-      isAdvancedActive = false,
+      onSearchModeChange,
+      metadataProviders,
+      activeMetadataProvider,
+      onMetadataProviderChange,
+      searchFiltersContent,
       isLoading = false,
       onDownloadsClick,
       onSettingsClick,
@@ -152,17 +157,20 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
     const [shouldAnimateIn, setShouldAnimateIn] = useState(false);
+    const [isActingAsOpen, setIsActingAsOpen] = useState(false);
+    const actingAsRef = useRef<HTMLDivElement | null>(null);
+    const actingAsListboxRef = useRef<HTMLDivElement | null>(null);
     let dropdownAnimationClass = '';
     if (isClosing) {
-      dropdownAnimationClass = 'animate-fade-out-up';
+      dropdownAnimationClass = 'dropdown-panel-exit';
     } else if (shouldAnimateIn) {
-      dropdownAnimationClass = 'animate-fade-in-down';
+      dropdownAnimationClass = 'dropdown-panel-enter';
     }
     const dropdownRef = useRef<HTMLDivElement>(null);
 
     const actingAsOptions = useMemo(
       () => [
-        { value: '', label: 'Myself' },
+        { value: '', label: 'Myself', description: undefined },
         ...adminUsers.map((user) => {
           const displayLabel = formatActingAsUserName(user);
           return {
@@ -176,43 +184,84 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     );
 
     const selectedActingAsValue = actingAsUser ? String(actingAsUser.id) : '';
-    const dropdownPanelWidthClass = 'w-48';
+    const selectedActingAsLabel =
+      actingAsOptions.find((option) => option.value === selectedActingAsValue)?.label ?? 'Myself';
+    const dropdownPanelWidthClass = 'w-max min-w-60';
 
     useMountEffect(() => {
-      const saved = localStorage.getItem('preferred-theme') || 'auto';
-      applyTheme(saved);
+      applyThemePreference(getStoredThemePreference());
 
-      // Remove preload class and inline theme-init styles now that the
-      // external CSS is loaded and React has mounted.
-      requestAnimationFrame(() => {
-        document.documentElement.classList.remove('preload');
-        document.getElementById('theme-init')?.remove();
-      });
+      // The app has mounted with the stylesheet applied, so drop the pre-paint guard now.
+      // (Not in requestAnimationFrame: throttled/hidden tabs may never run it, leaving the
+      // inline theme-init colors to override later theme switches.)
+      document.documentElement.classList.remove('preload');
+      document.getElementById('theme-init')?.remove();
     });
 
     useMountEffect(() => {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const handler = (e: MediaQueryListEvent) => {
-        if (localStorage.getItem('preferred-theme') === 'auto') {
-          const effective = e.matches ? 'dark' : 'light';
-          document.documentElement.setAttribute('data-theme', effective);
-          document.documentElement.style.colorScheme = effective;
+      const handler = () => {
+        if (getStoredThemePreference() === 'auto') {
+          applyThemePreference('auto');
         }
       };
       mq.addEventListener('change', handler);
-      return () => mq.removeEventListener('change', handler);
+
+      // Keep other open tabs in sync when the theme changes.
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === THEME_PREFERENCE_KEY || event.key === null) {
+          applyThemePreference(getStoredThemePreference());
+        }
+      };
+      window.addEventListener('storage', onStorage);
+
+      return () => {
+        mq.removeEventListener('change', handler);
+        window.removeEventListener('storage', onStorage);
+      };
     });
 
     // Helper function to close dropdown with animation
     const closeDropdown = () => {
+      setIsActingAsOpen(false);
       setIsClosing(true);
       setTimeout(() => {
         setIsDropdownOpen(false);
         setIsClosing(false);
-      }, 150); // Match the animation duration
+      }, 220); // Match the animation duration
     };
 
-    useDismiss(isDropdownOpen && !isClosing, [dropdownRef], closeDropdown);
+    useDismiss(
+      isDropdownOpen && !isClosing,
+      [dropdownRef],
+      closeDropdown,
+      isActingAsOpen ? '#download-as-listbox' : undefined,
+    );
+    useDismiss(isActingAsOpen, [actingAsRef], () => setIsActingAsOpen(false));
+
+    // Cap the list to the viewport space actually left below it so short/rotated
+    // viewports can still reach every option.
+    useLayoutEffect(() => {
+      if (!isActingAsOpen) {
+        return undefined;
+      }
+      const updateMaxHeight = () => {
+        const listbox = actingAsListboxRef.current;
+        if (!listbox) {
+          return;
+        }
+        const top = listbox.getBoundingClientRect().top;
+        const available = Math.max(0, window.innerHeight - top - 16);
+        listbox.style.maxHeight = `${Math.min(256, Math.floor(available))}px`;
+      };
+      updateMaxHeight();
+      window.addEventListener('resize', updateMaxHeight);
+      window.visualViewport?.addEventListener('resize', updateMaxHeight);
+      return () => {
+        window.removeEventListener('resize', updateMaxHeight);
+        window.visualViewport?.removeEventListener('resize', updateMaxHeight);
+      };
+    }, [isActingAsOpen]);
 
     const handleLogout = () => {
       closeDropdown();
@@ -227,9 +276,10 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
           void onLoadAdminUsers?.();
         }
         setShouldAnimateIn(true);
+        setIsActingAsOpen(false);
         setIsDropdownOpen(true);
         // Reset animation flag after animation completes
-        setTimeout(() => setShouldAnimateIn(false), 200);
+        setTimeout(() => setShouldAnimateIn(false), 220);
       }
     };
 
@@ -319,32 +369,17 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     // Determine if we should show icons only (both URLs configured)
     const showIconsOnly = Boolean(calibreWebUrl && audiobookLibraryUrl);
 
-    const renderSettingsButton = (variant: 'nav' | 'menu') => {
+    const renderSettingsButton = () => {
       if (!onSettingsClick) return null;
-      const isNav = variant === 'nav';
       return (
         <button
           type="button"
-          onClick={
-            settingsEnabled
-              ? () => {
-                  if (!isNav) closeDropdown();
-                  onSettingsClick();
-                }
-              : undefined
-          }
+          onClick={settingsEnabled ? onSettingsClick : undefined}
           disabled={!settingsEnabled}
-          className={
-            isNav
-              ? `hover-action relative rounded-full p-2 text-gray-900 transition-colors dark:text-gray-100 ${
-                  settingsEnabled ? '' : 'cursor-not-allowed opacity-40'
-                }`
-              : `flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-                  settingsEnabled ? 'hover-surface' : 'cursor-not-allowed opacity-40'
-                }`
-          }
+          className={`hover-action relative inline-flex h-11 w-11 items-center justify-center rounded-full transition-none sm:h-10 sm:w-10 ${
+            settingsEnabled ? '' : 'cursor-not-allowed opacity-40'
+          }`}
           aria-label="Settings"
-          title={isNav ? 'Settings' : undefined}
         >
           <svg
             className="h-5 w-5"
@@ -365,7 +400,6 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
               d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
             />
           </svg>
-          {!isNav && <span>Settings</span>}
         </button>
       );
     };
@@ -466,14 +500,14 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
           </button>
         )}
 
-        {renderSettingsButton('nav')}
+        {renderSettingsButton()}
 
         {/* User Menu Dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button
             type="button"
             onClick={toggleDropdown}
-            className={`hover-action relative rounded-full p-2 transition-colors ${
+            className={`hover-action relative inline-flex h-11 w-11 items-center justify-center rounded-full transition-none sm:h-10 sm:w-10 ${
               isDropdownOpen ? 'bg-(--hover-action)' : ''
             }`}
             aria-label="User menu"
@@ -505,20 +539,22 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
           {/* Dropdown Menu */}
           {(isDropdownOpen || isClosing) && (
             <div
-              className={`absolute right-0 mt-2 ${dropdownPanelWidthClass} z-50 rounded-lg border shadow-lg ${
+              className={`absolute right-0 mt-2 ${dropdownPanelWidthClass} z-50 rounded-2xl border shadow-lg ${
                 dropdownAnimationClass
               }`}
               style={{
-                background: 'var(--bg)',
+                background: 'var(--panel-bg)',
                 borderColor: 'var(--border-muted)',
+                maxWidth: 'min(24rem, calc(100vw - 32px))',
               }}
             >
-              <div className="py-1">
+              <div className="p-2">
+                {/* Report a bug */}
                 <a
                   href="https://github.com/calibrain/shelfmark/issues"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover-surface flex w-full items-center gap-3 px-4 py-2 text-left text-slate-700 transition-colors dark:text-slate-200"
+                  className="hover-surface flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-(--text) transition-none md:min-h-0"
                   title="Submit a bug report"
                 >
                   <svg
@@ -538,15 +574,12 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                   <span>Report a Bug</span>
                 </a>
 
-                {/* Settings Button */}
-                {renderSettingsButton('menu')}
-
                 {/* Debug Buttons */}
                 {debug && (
                   <>
                     <button
                       type="button"
-                      className="hover-surface flex w-full items-center gap-3 px-4 py-2 text-left text-orange-600 transition-colors dark:text-orange-400"
+                      className="hover-surface flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-orange-600 transition-none md:min-h-0 dark:text-orange-400"
                       onClick={() => void handleDebugDownload()}
                     >
                       <svg
@@ -567,7 +600,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                     </button>
                     <form action={withBasePath('/api/restart')} method="get" className="w-full">
                       <button
-                        className="hover-surface flex w-full items-center gap-3 px-4 py-2 text-left text-orange-600 transition-colors dark:text-orange-400"
+                        className="hover-surface flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-orange-600 transition-none md:min-h-0 dark:text-orange-400"
                         type="submit"
                       >
                         <svg
@@ -592,75 +625,149 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
 
                 {/* User Footer */}
                 {authRequired && isAuthenticated && username && (
-                  <div className="border-t" style={{ borderColor: 'var(--border-muted)' }}>
-                    <div className="flex items-center gap-2.5 px-4 py-3">
-                      <UserAvatar
-                        path={avatarPath}
-                        initials={(displayName || username).slice(0, 2)}
-                        className="h-7 w-7 text-[11px] font-semibold uppercase"
-                        style={{ backgroundColor: 'var(--hover-surface)', color: 'var(--text)' }}
-                      />
-                      <div className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {displayName || username}
-                      </div>
-                      {onLogout && (
-                        <button
-                          type="button"
-                          onClick={handleLogout}
-                          className="hover-action shrink-0 rounded-full p-2 text-red-600 transition-colors dark:text-red-400"
-                          title="Sign Out"
-                          aria-label="Sign Out"
-                        >
-                          <svg
-                            className="h-5 w-5"
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            strokeWidth="1.5"
-                            stroke="currentColor"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"
-                            />
-                          </svg>
-                        </button>
-                      )}
+                  <div className="mt-2 flex min-h-11 items-center gap-3 px-3 py-2 md:min-h-0">
+                    <UserAvatar
+                      path={avatarPath}
+                      initials={(displayName || username).slice(0, 2)}
+                      className="h-8 w-8 text-[11px] font-semibold uppercase"
+                      style={{ backgroundColor: 'var(--hover-surface)', color: 'var(--text)' }}
+                    />
+                    <div className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {displayName || username}
                     </div>
+                    {onLogout && (
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="hover-action inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-red-600 transition-none dark:text-red-400"
+                        title="Sign Out"
+                        aria-label="Sign Out"
+                      >
+                        <svg
+                          className="h-5 w-5"
+                          xmlns="http://www.w3.org/2000/svg"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          strokeWidth="1.5"
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"
+                          />
+                        </svg>
+                      </button>
+                    )}
                   </div>
                 )}
 
                 {isAdmin && onActingAsUserChange && (
-                  <div
-                    className="space-y-2 border-t px-4 py-3"
-                    style={{ borderColor: 'var(--border-muted)' }}
-                  >
-                    <div className="text-xs font-medium tracking-wide uppercase opacity-70">
+                  <div ref={actingAsRef} className="mt-2">
+                    <div className="mb-1.5 px-3 text-xs font-semibold tracking-wider uppercase opacity-70">
                       Download as
                     </div>
-                    <div className={isAdminUsersLoading ? 'pointer-events-none opacity-60' : ''}>
-                      <DropdownList
-                        options={actingAsOptions}
-                        value={selectedActingAsValue}
-                        onChange={handleActingAsChange}
-                        placeholder="Myself"
-                        widthClassName="w-full"
-                        buttonClassName="rounded-lg text-sm"
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsActingAsOpen((open) => !open)}
+                      disabled={isAdminUsersLoading}
+                      className="dropdown-trigger flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-(--border-muted) px-3 py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-sky-500/50 focus-visible:outline-hidden md:min-h-0"
+                      style={{ color: 'var(--text)' }}
+                      aria-haspopup="listbox"
+                      aria-expanded={isActingAsOpen}
+                      aria-controls="download-as-listbox"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{selectedActingAsLabel}</span>
+                      <svg
+                        className={`h-4 w-4 shrink-0 transition-transform ${isActingAsOpen ? 'rotate-180' : ''}`}
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        strokeWidth="1.5"
+                        aria-hidden="true"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="m19.5 8.25-7.5 7.5-7.5-7.5"
+                        />
+                      </svg>
+                    </button>
+                    {isActingAsOpen && (
+                      <div
+                        className="dropdown-panel-enter mt-1 overflow-hidden border border-(--border-muted) shadow-lg"
+                        style={{
+                          background: 'var(--panel-bg)',
+                          borderColor: 'var(--border-muted)',
+                          borderRadius: '0.5rem',
+                        }}
+                      >
+                        <div
+                          ref={actingAsListboxRef}
+                          id="download-as-listbox"
+                          role="listbox"
+                          aria-label="Download as user"
+                          className="overflow-y-auto overscroll-contain p-1"
+                        >
+                          {actingAsOptions.map((option) => {
+                            const isSelected = option.value === selectedActingAsValue;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                className={`flex min-h-10 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-none md:min-h-0 md:py-2 ${
+                                  isSelected
+                                    ? 'dropdown-option-selected dropdown-option-selected-sky'
+                                    : 'hover-surface'
+                                }`}
+                                onClick={() => {
+                                  handleActingAsChange(option.value);
+                                  setIsActingAsOpen(false);
+                                }}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <span className="block truncate">{option.label}</span>
+                                </div>
+                                {isSelected && (
+                                  <span
+                                    className="dropdown-option-check ml-auto"
+                                    aria-hidden="true"
+                                  >
+                                    <svg
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      viewBox="0 0 24 24"
+                                      strokeWidth="3"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="m4.5 12.75 6 6 9-13.5"
+                                      />
+                                    </svg>
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     {isAdminUsersLoading && (
-                      <div className="text-xs opacity-70">Loading users...</div>
+                      <div className="px-3 py-2 text-xs opacity-70">Loading users...</div>
                     )}
                     {adminUsersError && (
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-3 px-3 py-2">
                         <div className="text-xs text-red-600 dark:text-red-400">
                           {adminUsersError}
                         </div>
                         <button
                           type="button"
                           onClick={() => void onLoadAdminUsers?.()}
-                          className="text-xs font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+                          className="press-sky-text text-xs font-medium text-sky-600 dark:text-sky-400"
                         >
                           Retry
                         </button>
@@ -680,7 +787,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
         className="sticky top-0 z-40 w-full"
         style={{ background: 'var(--bg)', paddingTop: 'env(safe-area-inset-top)' }}
       >
-        <div className="mx-auto max-w-full px-4 py-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-full px-4 py-2.5 sm:px-6 sm:py-3 lg:px-8">
           {/* When search is active: stack on mobile, side-by-side on desktop */}
           {showSearch && (
             <div className="animate-pop-up flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -692,15 +799,17 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                     <button
                       type="button"
                       onClick={onLogoClick}
-                      className="shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:hidden"
+                      className="hover-action inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-none lg:hidden"
                       aria-label="Reset search"
                     >
-                      <img src={logoUrl} alt="" className="h-10 w-10" />
+                      <img src={logoUrl} alt="" width={40} height={40} className="h-10 w-10" />
                     </button>
                   ) : (
                     <img
                       src={logoUrl}
                       alt="Shelfmark logo"
+                      width={40}
+                      height={40}
                       className="h-10 w-10 shrink-0 lg:hidden"
                     />
                   ))}
@@ -716,15 +825,17 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                     <button
                       type="button"
                       onClick={onLogoClick}
-                      className="hidden shrink-0 cursor-pointer border-0 bg-transparent p-0 lg:block"
+                      className="hover-action hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-none lg:inline-flex"
                       aria-label="Reset search"
                     >
-                      <img src={logoUrl} alt="" className="h-12 w-12" />
+                      <img src={logoUrl} alt="" width={48} height={48} className="h-12 w-12" />
                     </button>
                   ) : (
                     <img
                       src={logoUrl}
                       alt="Shelfmark logo"
+                      width={48}
+                      height={48}
                       className="hidden h-12 w-12 shrink-0 lg:block"
                     />
                   ))}
@@ -733,10 +844,15 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                   className="flex-1 lg:w-[calc(50vw+5rem)] lg:flex-none"
                   value={searchInput}
                   valueLabel={searchInputLabel}
+                  typedQuery={typedQuery}
                   onChange={handleSearchChange}
                   onSubmit={handleHeaderSearch}
-                  onAdvancedToggle={onAdvancedToggle}
-                  isAdvancedActive={isAdvancedActive}
+                  isAdmin={isAdmin}
+                  onSearchModeChange={onSearchModeChange}
+                  metadataProviders={metadataProviders}
+                  activeMetadataProvider={activeMetadataProvider}
+                  onMetadataProviderChange={onMetadataProviderChange}
+                  filtersContent={searchFiltersContent}
                   isLoading={isLoading}
                   contentType={contentType}
                   onContentTypeChange={onContentTypeChange}
