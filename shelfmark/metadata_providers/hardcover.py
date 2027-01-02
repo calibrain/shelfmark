@@ -7,7 +7,7 @@ import threading
 import time
 import unicodedata
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -911,6 +911,27 @@ def _is_series_position(text: str) -> bool:
 def _strip_parenthetical_suffix(title: str) -> str:
     # Drop trailing qualifiers like "(Unabridged)", "(Illustrated Edition)", etc.
     return re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
+
+
+def _search_author_credits(item: dict) -> tuple[list[str], bool]:
+    """Return verified author pairs and whether other credits need a detail lookup."""
+    names = item.get("author_names") or []
+    roles = item.get("contribution_types") or []
+    if isinstance(names, str):
+        names = [names]
+    if not isinstance(names, list) or not isinstance(roles, list) or len(names) != len(roles):
+        return [], True
+    authors = []
+    incomplete = False
+    for name, role in zip(names, roles, strict=True):
+        if not isinstance(role, str) or not role.strip():
+            incomplete = True
+        elif role == "Author":
+            if not isinstance(name, str) or not name.strip():
+                incomplete = True
+                continue
+            authors.append(" ".join(name.split()))
+    return authors, incomplete
 
 
 def _simplify_author_for_search(author: str) -> str | None:
@@ -2609,11 +2630,30 @@ class HardcoverProvider(MetadataProvider):
             default=False,
         )
         cache_key = f"{options.query}:{options.search_type.value}:{options.sort.value}:{options.limit}:{options.page}:{fields_key}:excl_comp={exclude_compilations}:excl_unrel={exclude_unreleased}"
-        return self._search_cached(cache_key, options)
+        page, unresolved = self._search_cached(cache_key, options)
+        if not unresolved:
+            return page
+
+        # Cache the search and the supplemental call independently so a failed lookup
+        # can be retried without repeating the search or mutating the cached page.
+        authors_by_id = self._fetch_search_authors(tuple(sorted(set(unresolved.values()))))
+        if not authors_by_id:
+            return page
+        books = page.books.copy()
+        for index, book_id in unresolved.items():
+            if authors := authors_by_id.get(book_id):
+                books[index] = replace(
+                    books[index],
+                    authors=authors.copy(),
+                    search_author=_simplify_author_for_search(authors[0]),
+                )
+        return replace(page, books=books)
 
     @cacheable(ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:search")
-    def _search_cached(self, cache_key: str, options: MetadataSearchOptions) -> SearchResult:
-        """Return cached Hardcover search results."""
+    def _search_cached(
+        self, cache_key: str, options: MetadataSearchOptions
+    ) -> tuple[SearchResult, dict[int, int]]:
+        """Return the search page and a mapping of unresolved result indexes to book IDs."""
         # Determine query and fields based on custom search fields
         # Note: Hardcover API requires 'weights' when using 'fields' parameter
         author_value = options.fields.get("author", "").strip()
@@ -2662,7 +2702,7 @@ class HardcoverProvider(MetadataProvider):
             result = self._execute_search_query(graphql_query, variables)
             if not result:
                 logger.debug("Hardcover search: No result from API")
-                return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+                return SearchResult(books=[], page=options.page, total_found=0, has_more=False), {}
 
             # Extract hits from Typesense response
             hits, found_count = _extract_typesense_hits(result)
@@ -2678,6 +2718,7 @@ class HardcoverProvider(MetadataProvider):
             )
             current_year = datetime.now(UTC).year
             books = []
+            unresolved = {}
             for hit in hits:
                 item = _unwrap_hit_document(hit)
                 if item is None:
@@ -2688,10 +2729,13 @@ class HardcoverProvider(MetadataProvider):
                     release_year = item.get("release_year")
                     if release_year is not None and release_year > current_year:
                         continue
+                authors, incomplete = _search_author_credits(item)
                 book = self._parse_search_result(
-                    item, matched_title=_matched_alternative_title(hit, item)
+                    item, matched_title=_matched_alternative_title(hit, item), authors=authors
                 )
                 if book:
+                    if incomplete and (book_id := coerce_int(book.provider_id, 0)) > 0:
+                        unresolved[len(books)] = book_id
                     books.append(book)
 
             logger.info(
@@ -2705,13 +2749,59 @@ class HardcoverProvider(MetadataProvider):
             results_so_far = (options.page - 1) * HARDCOVER_PAGE_SIZE + len(hits)
             has_more = results_so_far < found_count
 
-            return SearchResult(
+            page = SearchResult(
                 books=books, page=options.page, total_found=found_count, has_more=has_more
             )
 
         except AttributeError, KeyError, TypeError, ValueError:
             logger.exception("Hardcover search error")
-            return SearchResult(books=[], page=options.page, total_found=0, has_more=False)
+            return SearchResult(books=[], page=options.page, total_found=0, has_more=False), {}
+        else:
+            return page, unresolved
+
+    @cacheable(
+        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:search-authors"
+    )
+    def _fetch_search_authors(self, ids: tuple[int, ...]) -> dict[int, list[str]] | None:
+        """Fetch author-only details, leaving failed responses out of the cache."""
+        query = """
+        query SearchBookAuthors($ids: [Int!]!) {
+            books(where: {id: {_in: $ids}}) {
+                id
+                contributions(where: {contribution: {_eq: "Author"}}) {
+                    author { name }
+                }
+            }
+        }
+        """
+        try:
+            result = self._execute_query(query, {"ids": list(ids)})
+        except AttributeError, KeyError, TypeError, ValueError, requests.RequestException:
+            logger.warning("Hardcover supplemental author lookup failed", exc_info=True)
+            return None
+        rows = result.get("books") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            return None
+
+        authors_by_id: dict[int, list[str]] = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            book_id = coerce_int(row.get("id"), 0)
+            contributions = row.get("contributions")
+            if book_id not in ids or not isinstance(contributions, list):
+                continue
+            names = []
+            for contribution in contributions:
+                author = contribution.get("author") if isinstance(contribution, dict) else None
+                if isinstance(author, dict) and (
+                    name := normalize_optional_text(author.get("name"))
+                ):
+                    names.append(" ".join(name.split()))
+            if names:
+                authors_by_id[book_id] = list(dict.fromkeys(names))
+
+        return authors_by_id
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="hardcover:book")
     def get_book(self, book_id: str) -> BookMetadata | None:
@@ -3094,7 +3184,7 @@ class HardcoverProvider(MetadataProvider):
         return retry
 
     def _parse_search_result(
-        self, item: dict, matched_title: str | None = None
+        self, item: dict, matched_title: str | None = None, *, authors: list[str] | None = None
     ) -> BookMetadata | None:
         """Parse a search result item into BookMetadata.
 
@@ -3109,27 +3199,8 @@ class HardcoverProvider(MetadataProvider):
             if not book_id or not title:
                 return None
 
-            # Extract authors - use contribution_types to filter author_names if available
-            authors = []
-
-            author_names = item.get("author_names", [])
-            if isinstance(author_names, str):
-                author_names = [author_names]
-
-            contribution_types = item.get("contribution_types", [])
-
-            # If we have parallel arrays, filter to only "Author" contributions
-            if contribution_types and len(contribution_types) == len(author_names):
-                for name, contrib_type in zip(author_names, contribution_types, strict=True):
-                    if contrib_type == "Author":
-                        authors.append(name)
-            elif author_names:
-                # No contribution_types or length mismatch - use all names as fallback
-                authors = author_names
-
-            # Normalize whitespace in author names (some API data has multiple spaces)
-            authors = [" ".join(name.split()) for name in authors]
-
+            if authors is None:
+                authors, _ = _search_author_credits(item)
             search_author = _simplify_author_for_search(authors[0]) if authors else None
 
             cover_url = _extract_cover_url(item, "image")
