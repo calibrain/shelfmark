@@ -313,6 +313,7 @@ def _post_process_email(
 ) -> str | None:
     from shelfmark.download.postprocess.packs import drop_ignored_files
     from shelfmark.download.postprocess.pipeline import (
+        PRE_TRANSFER_PHASE,
         CustomScriptContext,
         OutputPlan,
         cleanup_output_staging,
@@ -383,6 +384,28 @@ def _post_process_email(
             status_callback("error", "No book files found")
             return None
 
+        email_details = {
+            "email": {
+                "to": recipient,
+                "label": label,
+                "host": smtp_config.host,
+                "port": smtp_config.port,
+                "security": smtp_config.security,
+            }
+        }
+        email_destination = prepared.files[0].parent if prepared.files else None
+
+        pre_script_context = CustomScriptContext(
+            task=task,
+            phase=PRE_TRANSFER_PHASE,
+            output_mode=EMAIL_OUTPUT_MODE,
+            destination=email_destination,
+            source_paths=prepared.files,
+            output_details=email_details,
+        )
+        if not maybe_run_custom_script(pre_script_context, status_callback=status_callback):
+            return None
+
         limit_mb_raw = core_config.config.get("EMAIL_ATTACHMENT_SIZE_LIMIT_MB", 25)
         attachment_limit_mb = _parse_attachment_limit_mb(limit_mb_raw)
 
@@ -438,17 +461,9 @@ def _post_process_email(
             task=task,
             phase="post_email",
             output_mode=EMAIL_OUTPUT_MODE,
-            destination=prepared.files[0].parent if prepared.files else None,
+            destination=email_destination,
             final_paths=prepared.files,
-            output_details={
-                "email": {
-                    "to": recipient,
-                    "label": label,
-                    "host": smtp_config.host,
-                    "port": smtp_config.port,
-                    "security": smtp_config.security,
-                }
-            },
+            output_details=email_details,
         )
         if not maybe_run_custom_script(script_context, status_callback=status_callback):
             return None

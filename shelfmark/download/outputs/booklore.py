@@ -312,6 +312,7 @@ def _post_process_booklore(
 ) -> str | None:
     from shelfmark.download.postprocess.packs import drop_ignored_files
     from shelfmark.download.postprocess.pipeline import (
+        PRE_TRANSFER_PHASE,
         CustomScriptContext,
         OutputPlan,
         cleanup_output_staging,
@@ -389,6 +390,44 @@ def _post_process_booklore(
             status_callback("error", error_message)
             return None
 
+        destination: Path | None
+        if len(prepared.files) == 1:
+            destination = prepared.files[0].parent
+        else:
+            try:
+                destination = Path(os.path.commonpath([str(p.parent) for p in prepared.files]))
+            except ValueError:
+                destination = prepared.files[0].parent if prepared.files else None
+
+        output_details = {
+            "booklore": {
+                "base_url": booklore_config.base_url,
+                "destination": (
+                    BOOKLORE_DESTINATION_BOOKDROP
+                    if booklore_config.upload_to_bookdrop
+                    else BOOKLORE_DESTINATION_LIBRARY
+                ),
+                "library_id": (
+                    None if booklore_config.upload_to_bookdrop else booklore_config.library_id
+                ),
+                "path_id": None
+                if booklore_config.upload_to_bookdrop
+                else booklore_config.path_id,
+                "refresh_after_upload": bool(booklore_config.refresh_after_upload),
+            }
+        }
+
+        pre_script_context = CustomScriptContext(
+            task=task,
+            phase=PRE_TRANSFER_PHASE,
+            output_mode=BOOKLORE_OUTPUT_MODE,
+            destination=destination,
+            source_paths=prepared.files,
+            output_details=output_details,
+        )
+        if not maybe_run_custom_script(pre_script_context, status_callback=status_callback):
+            return None
+
         token = booklore_login(booklore_config)
         logger.info(
             "Task %s: uploading %d file(s) to Booklore",
@@ -418,38 +457,13 @@ def _post_process_booklore(
             len(prepared.files),
         )
 
-        destination: Path | None
-        if len(prepared.files) == 1:
-            destination = prepared.files[0].parent
-        else:
-            try:
-                destination = Path(os.path.commonpath([str(p.parent) for p in prepared.files]))
-            except ValueError:
-                destination = prepared.files[0].parent if prepared.files else None
-
         script_context = CustomScriptContext(
             task=task,
             phase="post_upload",
             output_mode=BOOKLORE_OUTPUT_MODE,
             destination=destination,
             final_paths=prepared.files,
-            output_details={
-                "booklore": {
-                    "base_url": booklore_config.base_url,
-                    "destination": (
-                        BOOKLORE_DESTINATION_BOOKDROP
-                        if booklore_config.upload_to_bookdrop
-                        else BOOKLORE_DESTINATION_LIBRARY
-                    ),
-                    "library_id": (
-                        None if booklore_config.upload_to_bookdrop else booklore_config.library_id
-                    ),
-                    "path_id": None
-                    if booklore_config.upload_to_bookdrop
-                    else booklore_config.path_id,
-                    "refresh_after_upload": bool(booklore_config.refresh_after_upload),
-                }
-            },
+            output_details=output_details,
         )
         if not maybe_run_custom_script(script_context, status_callback=status_callback):
             return None

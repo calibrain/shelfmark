@@ -2191,8 +2191,8 @@ def advanced_settings() -> list[SettingsField]:
         ),
         CheckboxField(
             key="CUSTOM_SCRIPT_PRE_DELIVERY",
-            label="Also Run Before Folder Delivery",
-            description="Also run the custom script before files reach the destination folder. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.",
+            label="Also Run Before Delivery",
+            description="Also run the custom script before files are delivered to the destination folder, uploaded to Grimmory/Booklore, or emailed. A non-zero exit blocks the delivery and keeps the download for a retry. The script runs twice per download, so it must check the phase in the JSON payload, which this run always receives.",
             default=False,
         ),
         SelectField(
