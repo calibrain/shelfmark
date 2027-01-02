@@ -146,7 +146,7 @@ class TestSending:
             )
 
         assert send.call_args.args[2] == ["json://10.0.0.5:8080/hook"]
-        assert send.call_args.kwargs == {"personal": False}
+        assert send.call_args.kwargs == {"personal": False, "audience": "user"}
 
     def test_the_send_checks_again(self):
         with patch.object(notifications, "_send_admin_event") as send:
@@ -158,7 +158,7 @@ class TestSending:
             )
 
         assert send.call_args.args[2] == ["discord://1234567890/abcdefghijk"]
-        assert send.call_args.kwargs == {"personal": True}
+        assert send.call_args.kwargs == {"personal": True, "audience": "user"}
 
     def test_admin_routes_are_not_restricted(self):
         with (

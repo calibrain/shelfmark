@@ -10,7 +10,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeGuard
 from urllib.parse import quote, urlsplit
 
 try:
@@ -20,8 +20,10 @@ except ImportError:  # pragma: no cover - exercised in tests via monkeypatch
 
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.models import normalize_format
 from shelfmark.core.notification_guard import host_is_public, restrict_to_public_addresses
 from shelfmark.core.request_helpers import is_plain_email_address, normalize_positive_int
+from shelfmark.core.request_policy import normalize_content_type
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -493,29 +495,125 @@ def _clean_text(value: object, fallback: str) -> str:
     return text or fallback
 
 
-def _render_message(context: NotificationContext) -> tuple[str, str]:
+NotificationAudience = Literal["admin", "user"]
+
+
+def _download_detail_label(context: NotificationContext) -> str:
+    """Identify what was downloaded, e.g. ``Audiobook (M4B)`` or ``Ebook (EPUB)``."""
+    kind = ""
+    if context.content_type:
+        kind = (
+            "Audiobook" if normalize_content_type(context.content_type) == "audiobook" else "Ebook"
+        )
+    file_format = normalize_format(context.format)
+    if kind and file_format:
+        return f"{kind} ({file_format.upper()})"
+    if kind:
+        return kind
+    if file_format:
+        return file_format.upper()
+    return ""
+
+
+def _notification_username(context: NotificationContext) -> str:
+    return str(context.username or "").strip()
+
+
+def _notification_heading(
+    context: NotificationContext,
+    *,
+    audience: NotificationAudience,
+    lead: str,
+) -> str:
+    """The first line: admin gets who + what; a user gets just what."""
+    detail = _download_detail_label(context)
+    if audience == "user":
+        return detail
+
+    parts: list[str] = []
+    username = _notification_username(context)
+    if username:
+        parts.append(f"{lead} {username}")
+    if detail:
+        parts.append(detail)
+    return " · ".join(parts)
+
+
+def _compose_notification(heading: str, message: str, *extra_lines: str) -> str:
+    lines = [line for line in (heading, message, *extra_lines) if line]
+    return "\n".join(lines)
+
+
+def _render_message(
+    context: NotificationContext,
+    *,
+    audience: NotificationAudience = "admin",
+) -> tuple[str, str]:
     event = context.event
     title = _clean_text(context.title, "Unknown title")
     author = _clean_text(context.author, "Unknown author")
     username = _clean_text(context.username, "A user")
+    is_user = audience == "user"
 
     if event == NotificationEvent.REQUEST_CREATED:
-        return "New Request", f'{username} requested "{title}" by {author}'
+        heading = _notification_heading(context, audience=audience, lead="Requested by")
+        if is_user:
+            return (
+                "New Request",
+                _compose_notification(
+                    heading,
+                    f'Your request for "{title}" by {author} was submitted.',
+                ),
+            )
+        if heading:
+            message = f'"{title}" by {author}'
+        else:
+            heading = ""
+            message = f'{username} requested "{title}" by {author}'
+        return "New Request", _compose_notification(heading, message)
+
     if event == NotificationEvent.REQUEST_FULFILLED:
-        return "Request Approved", f'Request for "{title}" by {author} was approved.'
+        heading = _notification_heading(context, audience=audience, lead="For")
+        requester = "Your request" if is_user else "Request"
+        return (
+            "Request Approved",
+            _compose_notification(heading, f'{requester} for "{title}" by {author} was approved.'),
+        )
+
     if event == NotificationEvent.REQUEST_REJECTED:
+        heading = _notification_heading(context, audience=audience, lead="For")
+        requester = "Your request" if is_user else "Request"
         note = _clean_text(context.admin_note, "")
-        note_line = f"\nNote: {note}" if note else ""
+        note_line = f"Note: {note}" if note else ""
         return (
             "Request Rejected",
-            f'Request for "{title}" by {author} was rejected.{note_line}',
+            _compose_notification(
+                heading,
+                f'{requester} for "{title}" by {author} was rejected.',
+                note_line,
+            ),
         )
+
+    heading = _notification_heading(context, audience=audience, lead="For")
     if event == NotificationEvent.DOWNLOAD_COMPLETE:
-        return "Download Complete", f'"{title}" by {author} downloaded successfully.'
+        return (
+            "Download Complete",
+            _compose_notification(
+                heading,
+                f'"{title}" by {author} downloaded successfully.',
+            ),
+        )
 
     error_message = _clean_text(context.error_message, "")
-    error_line = f"\nError: {error_message}" if error_message else ""
-    return "Download Failed", f'Failed to download "{title}" by {author}.{error_line}'
+    error_line = f"Error: {error_message}" if error_message else ""
+    return (
+        "Download Failed",
+        _compose_notification(
+            heading,
+            f'Failed to download "{title}" by {author}.',
+            error_line,
+        ),
+    )
 
 
 def _plugin_label(plugin: object, fallback_scheme: str) -> str:
@@ -742,8 +840,9 @@ def _send_admin_event(
     urls: list[str],
     *,
     personal: bool = False,
+    audience: NotificationAudience = "admin",
 ) -> dict[str, Any]:
-    title, body = _render_message(context)
+    title, body = _render_message(context, audience=audience)
     notify_type = _resolve_notify_type(event)
     return _dispatch_to_apprise(
         urls, title=title, body=body, notify_type=notify_type, personal=personal
@@ -832,7 +931,7 @@ def _dispatch_user_async(
         urls = _allowed_user_urls(urls)
     if not urls:
         return
-    result = _send_admin_event(event, context, urls, personal=not admin_default)
+    result = _send_admin_event(event, context, urls, personal=not admin_default, audience="user")
     if not result.get("success", False):
         logger.warning(
             "User notification failed for event '%s' (user_id=%s): %s",

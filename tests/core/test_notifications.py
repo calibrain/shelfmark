@@ -128,6 +128,199 @@ def test_render_message_includes_admin_note_for_rejection():
     assert "Missing metadata" in body
 
 
+def test_render_message_admin_download_puts_user_and_type_first():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.DOWNLOAD_COMPLETE,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="audiobook",
+        format="m4b",
+    )
+
+    title, body = notifications_module._render_message(context)
+
+    assert title == "Download Complete"
+    assert body == (
+        'For alice · Audiobook (M4B)\n"Example Title" by Example Author downloaded successfully.'
+    )
+
+
+def test_render_message_user_download_omits_recipient_and_shows_type():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.DOWNLOAD_COMPLETE,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="audiobook",
+        format="m4b",
+    )
+
+    title, body = notifications_module._render_message(context, audience="user")
+
+    assert title == "Download Complete"
+    assert body == 'Audiobook (M4B)\n"Example Title" by Example Author downloaded successfully.'
+
+
+def test_render_message_ebook_download_shows_format_and_user():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.DOWNLOAD_COMPLETE,
+        title="Example Title",
+        author="Example Author",
+        username="bob",
+        content_type="ebook",
+        format="epub",
+    )
+
+    _, body = notifications_module._render_message(context)
+
+    assert (
+        body == 'For bob · Ebook (EPUB)\n"Example Title" by Example Author downloaded successfully.'
+    )
+
+
+def test_render_message_download_failure_includes_type_format_and_user():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.DOWNLOAD_FAILED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="audiobook",
+        format="m4b",
+        error_message="Connection timeout",
+    )
+
+    title, body = notifications_module._render_message(context)
+
+    assert title == "Download Failed"
+    assert body == (
+        "For alice · Audiobook (M4B)\n"
+        'Failed to download "Example Title" by Example Author.\n'
+        "Error: Connection timeout"
+    )
+
+
+def test_render_message_user_download_failure_shows_error():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.DOWNLOAD_FAILED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="ebook",
+        format="epub",
+        error_message="Disk full",
+    )
+
+    _, body = notifications_module._render_message(context, audience="user")
+
+    assert body == (
+        'Ebook (EPUB)\nFailed to download "Example Title" by Example Author.\nError: Disk full'
+    )
+
+
+def test_render_message_admin_request_created_puts_requester_and_type_first():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.REQUEST_CREATED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="ebook",
+        format="epub",
+    )
+
+    title, body = notifications_module._render_message(context)
+
+    assert title == "New Request"
+    assert body == 'Requested by alice · Ebook (EPUB)\n"Example Title" by Example Author'
+
+
+def test_render_message_user_request_created_submits_their_request():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.REQUEST_CREATED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="audiobook",
+        format="m4b",
+    )
+
+    title, body = notifications_module._render_message(context, audience="user")
+
+    assert title == "New Request"
+    assert body == (
+        'Audiobook (M4B)\nYour request for "Example Title" by Example Author was submitted.'
+    )
+
+
+def test_render_message_admin_request_rejection_shows_requester_note_and_type():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.REQUEST_REJECTED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="ebook",
+        format="epub",
+        admin_note="Missing metadata",
+    )
+
+    _, body = notifications_module._render_message(context)
+
+    assert body == (
+        "For alice · Ebook (EPUB)\n"
+        'Request for "Example Title" by Example Author was rejected.\n'
+        "Note: Missing metadata"
+    )
+
+
+def test_render_message_user_request_rejection_says_your_request_without_username():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.REQUEST_REJECTED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="ebook",
+        format="epub",
+        admin_note="Missing metadata",
+    )
+
+    _, body = notifications_module._render_message(context, audience="user")
+
+    assert body == (
+        "Ebook (EPUB)\n"
+        'Your request for "Example Title" by Example Author was rejected.\n'
+        "Note: Missing metadata"
+    )
+
+
+def test_render_message_user_request_approval_says_your_request():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.REQUEST_FULFILLED,
+        title="Example Title",
+        author="Example Author",
+        username="alice",
+        content_type="audiobook",
+        format="m4b",
+    )
+
+    _, body = notifications_module._render_message(context, audience="user")
+
+    assert (
+        body == 'Audiobook (M4B)\nYour request for "Example Title" by Example Author was approved.'
+    )
+
+
+def test_render_message_download_without_details_keeps_legacy_wording():
+    context = notifications_module.NotificationContext(
+        event=notifications_module.NotificationEvent.DOWNLOAD_COMPLETE,
+        title="Example Title",
+        author="Example Author",
+    )
+
+    _, body = notifications_module._render_message(context)
+
+    assert body == '"Example Title" by Example Author downloaded successfully.'
+
+
 def test_render_message_includes_error_line_for_download_failure():
     context = notifications_module.NotificationContext(
         event=notifications_module.NotificationEvent.DOWNLOAD_FAILED,
