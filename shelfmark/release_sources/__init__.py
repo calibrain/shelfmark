@@ -475,6 +475,17 @@ class DownloadHandler(ABC):
         """
         return
 
+    def discard_staged_download(self, task: DownloadTask, temp_path: str | HandoffResult) -> None:
+        """Remove a staged download the orchestrator discards before post-processing.
+
+        Called after ``download`` returned ``temp_path`` when a newer attempt replaced
+        the task or the download was cancelled before post-processing. The default does
+        nothing: most handlers stage to a path that can be reused. Handlers with
+        attempt-private staging override this to remove their own file and directory
+        without touching another attempt's workspace.
+        """
+        return
+
     def build_retry_resolution_fields(self, release_data: dict[str, Any]) -> dict[str, Any]:
         """Return private queue-time fields needed for restart-safe retry."""
         return {}
@@ -513,6 +524,7 @@ class DownloadHandler(ABC):
 _SOURCES: dict[str, type[ReleaseSource]] = {}
 _HANDLERS: dict[str, type[DownloadHandler]] = {}
 _BUILTIN_SOURCE_MODULES = (
+    "shelfmark.release_sources.alexandria",
     "shelfmark.release_sources.audiobookbay",
     "shelfmark.release_sources.direct_download",
     "shelfmark.release_sources.irc",
