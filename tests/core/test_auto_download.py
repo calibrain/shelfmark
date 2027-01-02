@@ -1804,6 +1804,276 @@ class TestOtherWorkGuard:
         assert auto_download.strict_match(release, book, audiobook_formats=AUDIOBOOK_FORMATS)
 
 
+class TestUnbracketedFormatWords:
+    """Scene-style ebook names append format words to the title with no brackets."""
+
+    @staticmethod
+    def _ebook_matches(book, release_title):
+        release = _release(title=release_title, format=None, content_type="book")
+        return auto_download.strict_match(release, book, content_type="ebook")
+
+    @pytest.mark.parametrize(
+        "release_title",
+        [
+            "Jane Austen - Emma (epub)",
+            "Jane Austen - Emma (2015) [RETAIL EPUB]",
+            "Jane Austen - Emma 2015 EPUB",
+            "Jane Austen - Emma 2015 RETAIL EPUB eBook-GRP",
+            "Jane.Austen.-.Emma.2015.RETAIL.EPUB.eBook-GRP",
+            "Herman Melville - Moby-Dick 2015 RETAIL EPUB eBook-GRP",
+            "Jane Austen - Emma 2015 EPUB PDF",
+        ],
+    )
+    def test_format_words_after_the_title_are_not_another_work(self, release_title):
+        author = "Herman Melville" if "Moby-Dick" in release_title else "Jane Austen"
+        title = "Moby-Dick" if "Moby-Dick" in release_title else "Emma"
+        book = _book(title=title, authors=[author])
+
+        assert self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        ("wanted", "series", "release_title"),
+        [
+            ("Last Summer Day", "The Valley", "Ann Author - Last Summer Day The Valley 1 (epub)"),
+            ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley (epub)"),
+            ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 1 (epub)"),
+            ("One Summer Day", "The Valley", "Ann Author - One Summer Day The Valley 2015 (epub)"),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys (epub)",
+            ),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day Two Valleys 1 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 2015 (epub)",
+            ),
+        ],
+    )
+    def test_the_series_own_number_is_not_another_volume(self, wanted, series, release_title):
+        book = _book(title=wanted, authors=["Ann Author"], series_name=series)
+
+        assert self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        ("wanted", "author", "series", "release_title"),
+        [
+            (
+                "Dune",
+                "Frank Herbert",
+                None,
+                "Frank Herbert - Dune Messiah 2015 RETAIL EPUB eBook-GRP",
+            ),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune EPUB 2"),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 1 Book 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 1 Book II (epub)",
+            ),
+            (
+                "Last Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - Last Summer Day The Valley 1 Book 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day 1 (epub)",
+            ),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB 2"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB II"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 320 EPUB 2"),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Valley",
+                "Ann Author - One Summer Day The Valley 2015 1 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 Book 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 Book II (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 Book Two (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 2 (epub)",
+            ),
+            (
+                "One Summer Day",
+                "Ann Author",
+                "The Two Valleys",
+                "Ann Author - One Summer Day The Two Valleys 1 2 (epub)",
+            ),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB 1 Book 2"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune 2015 EPUB 1 Book II"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune EPUB 1 Book 2"),
+            ("Dune", "Frank Herbert", None, "Frank Herbert - Dune EPUB 1 2"),
+            ("Dune", "Frank Herbert", "Dune", "Frank Herbert - Dune EPUB 1 Book 2"),
+        ],
+    )
+    def test_another_work_behind_the_format_words_is_still_rejected(
+        self, wanted, author, series, release_title
+    ):
+        book = _book(title=wanted, authors=[author], series_name=series)
+
+        assert not self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        "release_title",
+        [
+            "Frank Herbert - Dune 2015 EPUB",
+            "Frank Herbert - Dune 2015 EPUB 2020",
+            "Frank Herbert - Dune 320 EPUB",
+            "Frank Herbert - Dune 2015 EPUB 1",
+            "Frank Herbert - Dune EPUB 1 Book 1",
+        ],
+    )
+    def test_a_year_or_bitrate_without_a_sequel_number_still_matches(self, release_title):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert self._ebook_matches(book, release_title)
+
+    @pytest.mark.parametrize(
+        ("book_fields", "release_title"),
+        [
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later [epub]",
+            ),
+        ],
+    )
+    def test_numbers_inside_author_and_full_title_metadata_still_match(
+        self, book_fields, release_title
+    ):
+        assert self._ebook_matches(_book(**book_fields), release_title)
+
+    @pytest.mark.parametrize(
+        ("book_fields", "release_title"),
+        [
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III Book 2 [epub]",
+            ),
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III Book 3 [epub]",
+            ),
+            (
+                {"title": "Stony the Road", "authors": ["Henry Louis Gates III"]},
+                "Stony the Road Henry Louis Gates III 3 [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later Book 2 [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later Book 20 [epub]",
+            ),
+            (
+                {
+                    "title": "Summer Day: 20 Years Later",
+                    "search_title": "Summer Day",
+                    "subtitle": "20 Years Later",
+                    "authors": ["Ann Author"],
+                },
+                "Ann Author - Summer Day 20 Years Later 20 [epub]",
+            ),
+        ],
+    )
+    def test_numbers_after_author_and_full_title_metadata_still_name_a_sequel(
+        self, book_fields, release_title
+    ):
+        assert not self._ebook_matches(_book(**book_fields), release_title)
+
+    def test_a_hyphenated_sequel_keeps_its_last_word(self):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert auto_download._names_other_work(book, "Frank Herbert - Dune-Messiah")
+
+    def test_a_series_label_with_a_format_word_does_not_vouch_for_another_book(self):
+        book = _book(title="Cross", authors=["James Patterson"], series_name="Alex Cross")
+
+        assert not self._ebook_matches(book, "James Patterson - Alex Cross EPUB - Cross Fire")
+        assert self._ebook_matches(book, "James Patterson - Alex Cross EPUB - Cross")
+
+    def test_format_eligibility_still_belongs_to_the_format_check(self):
+        book = _book(title="Emma", authors=["Jane Austen"])
+
+        # PDF is a known format word but not an enabled ebook format by default.
+        assert not self._ebook_matches(book, "Jane Austen - Emma 2015 PDF")
+
+    @pytest.mark.parametrize("suffix", ["2", "II", "Two"])
+    def test_a_hyphenated_number_after_a_format_word_is_still_a_sequel(self, suffix):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert not self._ebook_matches(book, f"Frank Herbert - Dune EPUB-{suffix}")
+
+    def test_a_nonnumeric_group_tag_after_a_format_word_is_still_dropped(self):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+
+        assert self._ebook_matches(book, "Frank Herbert - Dune 2015 EPUB-GRP")
+
+
 def _matches(book, release_title):
     release = _release(title=release_title)
     return auto_download.strict_match(release, book, audiobook_formats=AUDIOBOOK_FORMATS)
@@ -1977,6 +2247,19 @@ class TestSequelNumberGuard:
         book = _book(title="Catch-22", authors=["Joseph Heller"])
 
         assert _matches(book, "Catch-22 - Joseph Heller [m4b]")
+
+    def test_a_series_number_after_a_numbered_title_is_the_series_own_volume(self):
+        book = _book(title="One Summer Day", authors=["Ann Author"], series_name="The Valley")
+
+        assert _matches(book, "Ann Author - One Summer Day The Valley 1 [m4b]")
+        assert not _matches(book, "Ann Author - One Summer Day The Valley 2 [m4b]")
+        assert not _matches(book, "Ann Author - One Summer Day 1 [m4b]")
+
+    def test_a_number_in_the_series_name_does_not_exempt_a_later_volume(self):
+        book = _book(title="One Summer Day", authors=["Ann Author"], series_name="The Two Valleys")
+
+        assert _matches(book, "Ann Author - One Summer Day The Two Valleys 1 [m4b]")
+        assert not _matches(book, "Ann Author - One Summer Day The Two Valleys 1 Book 2 [m4b]")
 
 
 def test_every_processable_audiobook_format_outranks_an_unknown_one():
