@@ -108,8 +108,10 @@ def test_direct_download_handler_removes_partial_file_when_cancelled_after_downl
     monkeypatch, tmp_path
 ):
     status_updates: list[tuple[str, str | None]] = []
+    seen: list = []
 
     def fake_download_book(book_info, book_path, progress_callback, cancel_flag, status_callback):
+        seen.append(book_path)
         book_path.write_text("partial")
         cancel_flag.set()
         return "https://example.com/file.epub"
@@ -142,10 +144,13 @@ def test_direct_download_handler_removes_partial_file_when_cancelled_after_downl
         lambda status, message: status_updates.append((status, message)),
     )
 
-    expected_path = tmp_path / "A. Author - Partial Book (2024).epub"
-
+    assert len(seen) == 1
+    expected_path = seen[0]
+    assert expected_path.name == "A. Author - Partial Book (2024).epub"
+    assert expected_path.resolve().is_relative_to(tmp_path.resolve())
     assert result is None
     assert not expected_path.exists()
+    assert not expected_path.parent.exists()
     assert status_updates[-1] == ("cancelled", "Cancelled")
 
 
@@ -190,7 +195,7 @@ def test_direct_download_handler_never_stages_outside_tmp_dir_via_format(monkeyp
         monkeypatch, tmp_path, file_org="rename", task=task, cancel_after=True
     )
     for path in seen:
-        assert path.resolve().parent == tmp_dir.resolve()
+        assert path.resolve().is_relative_to(tmp_dir.resolve())
     assert victim.read_text() == "keep"
 
 
@@ -218,7 +223,10 @@ def test_a_replaced_attempt_leaves_the_file_the_retry_downloads_to_the_same_path
     from shelfmark.core.queue import AttemptFlag
     from shelfmark.release_sources.direct_download import handler as dd
 
+    seen: list = []
+
     def fake_download_book(book_info, book_path, progress_callback, cancel_flag, status_callback):
+        seen.append(book_path)
         book_path.write_text("the retry's download")
         # The task was cancelled and queued again while this attempt was downloading.
         cancel_flag.replaced = True
@@ -246,4 +254,54 @@ def test_a_replaced_attempt_leaves_the_file_the_retry_downloads_to_the_same_path
     )
 
     assert result is None
-    assert (tmp_path / "A. Author - Shared Book (2024).epub").exists()
+    assert len(seen) == 1
+    assert seen[0].name == "A. Author - Shared Book (2024).epub"
+    assert seen[0].exists()
+
+
+def test_direct_download_isolates_concurrent_releases_with_same_metadata(monkeypatch, tmp_path):
+    from shelfmark.release_sources.direct_download import handler as dd
+
+    def fake_download_book(book_info, book_path, _progress, cancel_flag, _status):
+        book_path.write_text(f"payload-{book_info.id}")
+        if book_info.id == "release-2":
+            cancel_flag.set()
+        return "https://example.com/file.epub"
+
+    monkeypatch.setattr(dd, "_download_book", fake_download_book)
+    monkeypatch.setattr(dd, "TMP_DIR", tmp_path)
+    monkeypatch.setattr(
+        config,
+        "get",
+        lambda key, default=None: "rename" if key == "FILE_ORGANIZATION" else default,
+    )
+
+    task_1 = DownloadTask(
+        task_id="release-1",
+        source="direct_download",
+        title="Same Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+    )
+    task_2 = DownloadTask(
+        task_id="release-2",
+        source="direct_download",
+        title="Same Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+    )
+
+    handler = DirectDownloadHandler()
+    path_1 = handler.download(task_1, Event(), lambda _p: None, lambda _s, _m: None)
+    path_2 = handler.download(task_2, Event(), lambda _p: None, lambda _s, _m: None)
+
+    assert path_1 is not None
+    assert path_2 is None
+    from pathlib import Path
+
+    first = Path(path_1)
+    assert first.name == "A. Author - Same Book (2024).epub"
+    assert first.read_text() == "payload-release-1"
+    assert first.resolve().is_relative_to(tmp_path.resolve())

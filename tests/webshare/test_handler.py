@@ -24,7 +24,16 @@ def _http_response(body: bytes, *, content_length=True):
     return response
 
 
-def _run(tmp_path, *, file_link, body=b"x" * 20000, cancel=None, task=None, content_length=True):
+def _run(
+    tmp_path,
+    *,
+    file_link,
+    body=b"x" * 20000,
+    cancel=None,
+    task=None,
+    content_length=True,
+    file_org="none",
+):
     """Run one Webshare download into tmp_path and return its result with the status and progress mocks."""
     status = MagicMock()
     progress = MagicMock()
@@ -34,7 +43,7 @@ def _run(tmp_path, *, file_link, body=b"x" * 20000, cancel=None, task=None, cont
         patch.object(
             webshare_handler.config,
             "get",
-            side_effect=lambda k, d=None: "none" if k == "FILE_ORGANIZATION" else d,
+            side_effect=lambda k, d=None: file_org if k == "FILE_ORGANIZATION" else d,
         ),
         patch.object(webshare_handler, "get_credentials", return_value=("user", "pw")),
         patch.object(webshare_handler.WebshareClient, "file_link", side_effect=file_link),
@@ -132,3 +141,48 @@ def test_a_replaced_attempt_leaves_the_file_at_the_shared_path(tmp_path):
 
     assert result is None
     assert retry_file.read_bytes() == b"r" * 5000
+
+
+def test_rename_mode_isolates_two_releases_and_failure_keeps_other_file(tmp_path):
+    from pathlib import Path
+
+    task_a = DownloadTask(
+        task_id="webshare:rel-a",
+        source="webshare",
+        title="Same Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+    )
+    task_b = DownloadTask(
+        task_id="webshare:rel-b",
+        source="webshare",
+        title="Same Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+    )
+
+    res_a, _, _ = _run(
+        tmp_path,
+        file_link=lambda _i: "https://dl.webshare.cz/a.epub",
+        body=b"a" * 20000,
+        task=task_a,
+        file_org="rename",
+    )
+    res_b, _, _ = _run(
+        tmp_path,
+        file_link=lambda _i: "https://dl.webshare.cz/b.epub",
+        body=b"tiny",
+        task=task_b,
+        file_org="rename",
+    )
+
+    assert res_a is not None
+    assert res_b is None
+    path_a = Path(res_a)
+    assert path_a.name == "A. Author - Same Book (2024).epub"
+    assert path_a.read_bytes() == b"a" * 20000
+    assert path_a.resolve().is_relative_to(tmp_path.resolve())
+    # Only release A's subdirectory should remain in tmp_path.
+    assert list(tmp_path.iterdir()) == [path_a.parent]

@@ -23,7 +23,7 @@ def _buf(nbytes=20000):
     return buf
 
 
-def _run(task, tmp_path, *, mirrors_list, fetch_page, download_url):
+def _run(task, tmp_path, *, mirrors_list, fetch_page, download_url, file_org="none"):
     status = MagicMock()
     cancel = threading.Event()
     with (
@@ -31,7 +31,7 @@ def _run(task, tmp_path, *, mirrors_list, fetch_page, download_url):
         patch.object(
             libgen_handler.config,
             "get",
-            side_effect=lambda k, d=None: "none" if k == "FILE_ORGANIZATION" else d,
+            side_effect=lambda k, d=None: file_org if k == "FILE_ORGANIZATION" else d,
         ),
         patch("shelfmark.core.mirrors.get_libgen_mirrors", return_value=mirrors_list),
         patch.object(libgen_handler.scraper, "fetch_page", side_effect=fetch_page),
@@ -167,3 +167,57 @@ def test_hostile_md5_cannot_escape_tmp_dir(tmp_path):
     )
     assert result is None
     assert not (tmp_path / "evil.epub").exists()
+
+
+def test_rename_mode_isolates_two_releases_of_same_book(tmp_path):
+    def make_buf(marker: bytes):
+        buf = io.BytesIO(marker * 20000)
+        buf.seek(0, io.SEEK_END)
+        return buf
+
+    task_a = DownloadTask(
+        task_id=f"libgen:{html.MD5_A}",
+        source="libgen",
+        title="Same Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+        size="6 MB",
+    )
+    task_b = DownloadTask(
+        task_id="libgen:11111111111111111111111111111111",
+        source="libgen",
+        title="Same Book",
+        author="A. Author",
+        year="2024",
+        format="epub",
+        size="6 MB",
+    )
+
+    res_a, _ = _run(
+        task_a,
+        tmp_path,
+        file_org="rename",
+        mirrors_list=["https://libgen.li"],
+        fetch_page=lambda url, timeout=(5, 10): html.ADS_HTML,
+        download_url=lambda *a, **k: make_buf(b"a"),
+    )
+    res_b, _ = _run(
+        task_b,
+        tmp_path,
+        file_org="rename",
+        mirrors_list=["https://libgen.li"],
+        fetch_page=lambda url, timeout=(5, 10): html.ADS_HTML,
+        download_url=lambda *a, **k: make_buf(b"b"),
+    )
+
+    assert res_a is not None
+    assert res_b is not None
+    path_a, path_b = Path(res_a), Path(res_b)
+    assert path_a != path_b
+    assert path_a.name == "A. Author - Same Book (2024).epub"
+    assert path_b.name == "A. Author - Same Book (2024).epub"
+    assert path_a.read_bytes() == b"a" * 20000
+    assert path_b.read_bytes() == b"b" * 20000
+    assert path_a.resolve().is_relative_to(tmp_path.resolve())
+    assert path_b.resolve().is_relative_to(tmp_path.resolve())

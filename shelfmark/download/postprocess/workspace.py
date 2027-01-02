@@ -80,6 +80,9 @@ def safe_cleanup_path(path: Path | None, task: DownloadTask) -> None:
             run_blocking_io(shutil.rmtree, path, ignore_errors=True)
         elif path.exists():
             path.unlink(missing_ok=True)
+            with suppress(OSError):
+                if path.parent.resolve() != _tmp_dir().resolve():
+                    path.parent.rmdir()
     except (OSError, PermissionError) as exc:
         logger.warning("Cleanup failed for task %s (%s): %s", task.task_id, path, exc)
 

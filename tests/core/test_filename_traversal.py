@@ -1,6 +1,11 @@
 import pytest
 
-from shelfmark.core.models import build_filename, normalize_format, resolve_staged_path
+from shelfmark.core.models import (
+    build_filename,
+    normalize_format,
+    resolve_release_staged_path,
+    resolve_staged_path,
+)
 
 
 @pytest.mark.parametrize(
@@ -66,3 +71,23 @@ def test_resolve_staged_path_rejects_symlink_out(tmp_path):
     (base / "link").symlink_to(outside / "file")
     with pytest.raises(ValueError, match="outside"):
         resolve_staged_path(base, "link")
+
+
+def test_resolve_release_staged_path_isolates_releases_and_preserves_basename(tmp_path):
+    first = resolve_release_staged_path(tmp_path, "webshare:rel-1", "Dune (1965).epub")
+    second = resolve_release_staged_path(tmp_path, "webshare:rel-2", "Dune (1965).epub")
+    retry = resolve_release_staged_path(tmp_path, "webshare:rel-1", "Dune (1965).epub")
+
+    assert first != second
+    assert first == retry
+    assert first.name == "Dune (1965).epub"
+    assert second.name == "Dune (1965).epub"
+    assert first.parent.parent == tmp_path
+    assert second.parent.parent == tmp_path
+
+
+def test_resolve_release_staged_path_rejects_hostile_name_and_digests_release_id(tmp_path):
+    path = resolve_release_staged_path(tmp_path, "../../evil-id", "book.epub")
+    assert path.parent.parent == tmp_path
+    with pytest.raises(ValueError, match="outside"):
+        resolve_release_staged_path(tmp_path, "safe-id", "../escape.epub")
