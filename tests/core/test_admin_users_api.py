@@ -1151,6 +1151,34 @@ class TestAdminSyncCwaUsersEndpoint:
         assert bob_cwa["role"] == "user"
         assert user_db.get_user(user_id=stale_cwa["id"]) is None
 
+    def test_sync_cwa_users_reports_accounts_without_a_required_download_role(
+        self, admin_client, user_db, tmp_path
+    ):
+        cwa_db_path = tmp_path / "app.db"
+        conn = sqlite3.connect(cwa_db_path)
+        try:
+            conn.execute("CREATE TABLE user (name TEXT, role INTEGER, email TEXT)")
+            conn.executemany(
+                "INSERT INTO user VALUES (?, ?, ?)",
+                [("opds", 0, "opds@example.com"), ("carol", 2, "carol@example.com")],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        with (
+            patch("shelfmark.core.admin_routes.load_active_auth_mode", return_value="cwa"),
+            patch("shelfmark.core.admin_routes.CWA_DB_PATH", cwa_db_path),
+            patch("shelfmark.core.cwa_user_sync.cwa_download_role_required", return_value=True),
+        ):
+            resp = admin_client.post("/api/admin/users/sync-cwa")
+
+        assert resp.status_code == 200
+        assert resp.json["skipped"] == 1
+        assert resp.json["message"].endswith("Skipped 1 without the Download role.")
+        assert user_db.get_user(username="carol") is not None
+        assert user_db.get_user(username="opds") is None
+
     def test_sync_cwa_users_rejected_when_not_in_cwa_mode(self, admin_client):
         with patch("shelfmark.core.admin_routes.load_active_auth_mode", return_value="builtin"):
             resp = admin_client.post("/api/admin/users/sync-cwa")

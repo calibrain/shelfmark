@@ -9,6 +9,8 @@ from shelfmark.core.auth_modes import normalize_auth_source
 from shelfmark.core.logger import setup_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from shelfmark.core.user_db import UserDB
 
 UNSET = object()
@@ -75,6 +77,12 @@ def find_unique_user_by_email(
     return matches[0] if len(matches) == 1 else None
 
 
+def is_stored_for(username: str, names: Collection[str], alias_suffix: str) -> bool:
+    """Return True when ``username`` is one of ``names`` or a collision alias of one."""
+    base = re.sub(rf"{re.escape(alias_suffix)}(?:_\d+)?$", "", username)
+    return username in names or base in names
+
+
 def find_external_user_match(
     user_db: UserDB,
     *,
@@ -84,8 +92,15 @@ def find_external_user_match(
     subject_field: str | None = None,
     subject: str | None = None,
     allow_email_link: bool = False,
+    other_names: Collection[str] = (),
+    alias_suffix: str | None = None,
 ) -> tuple[dict[str, Any] | None, MatchReason | None]:
-    """Find an existing local user that should be linked to an external identity."""
+    """Find an existing local user that should be linked to an external identity.
+
+    ``other_names`` are the external usernames of other current accounts. An email
+    cannot link a user stored under one of them, or under an alias of one, whichever auth
+    source that user has: a later sync would give it to, or delete it for, that account.
+    """
     normalized_username = _normalize_username(username)
     normalized_email = _normalize_email(email)
 
@@ -106,9 +121,14 @@ def find_external_user_match(
         return by_username, "existing_source_username_match"
 
     if allow_email_link:
-        return find_unique_user_by_email(
-            user_db, normalized_email, subject_field
-        ), "unique_email_match"
+        by_email = find_unique_user_by_email(user_db, normalized_email, subject_field)
+        if by_email and is_stored_for(
+            str(by_email.get("username") or ""),
+            other_names,
+            alias_suffix or f"__{auth_source}",
+        ):
+            return None, None
+        return by_email, "unique_email_match"
     return None, None
 
 
@@ -190,17 +210,24 @@ def _next_suffix_username(
     return candidate
 
 
-def _find_existing_alias_user(
+def find_existing_alias_user(
     user_db: UserDB,
     *,
     auth_source: str,
     alias_base: str,
+    real_names: Collection[str] = (),
 ) -> dict[str, Any] | None:
+    """Return the oldest user of this auth source stored under a collision alias.
+
+    ``real_names`` are external usernames that exist in their own right, so a user
+    stored under one of them is that account and not an alias.
+    """
     pattern = re.compile(rf"^{re.escape(alias_base)}(?:_\d+)?$")
     candidates = [
         user
         for user in user_db.list_users()
         if pattern.match(str(user.get("username") or ""))
+        and str(user.get("username") or "") not in real_names
         and normalize_auth_source(user.get("auth_source"), user.get("oidc_subject")) == auth_source
     ]
     if not candidates:
@@ -215,7 +242,12 @@ def _resolve_create_username(
     requested_username: str,
     strategy: CollisionStrategy,
     alias_suffix: str,
+    real_names: Collection[str] = (),
 ) -> tuple[str | None, dict[str, Any] | None, str]:
+    """Pick the username for a new user, or the existing user to use instead.
+
+    ``real_names`` are other current external usernames, which are never reused as aliases.
+    """
     existing = user_db.get_user(username=requested_username)
     if not existing:
         return requested_username, None, "new_username_available"
@@ -231,17 +263,18 @@ def _resolve_create_username(
         )
 
     alias_base = f"{requested_username}{alias_suffix}"
-    alias_existing = _find_existing_alias_user(
+    alias_existing = find_existing_alias_user(
         user_db,
         auth_source=auth_source,
         alias_base=alias_base,
+        real_names=real_names,
     )
     if alias_existing is not None:
         return None, alias_existing, "reuse_existing_alias"
     return _next_suffix_username(user_db, alias_base), None, "username_collision_alias"
 
 
-def _resolve_update_username(
+def resolve_update_username(
     user_db: UserDB,
     *,
     current_user: dict[str, Any],
@@ -249,6 +282,7 @@ def _resolve_update_username(
     strategy: CollisionStrategy,
     alias_suffix: str,
 ) -> str:
+    """Return the username a matched user takes when its external name is requested."""
     current_user_id = int(current_user["id"])
     existing = user_db.get_user(username=requested_username)
     if existing is None or int(existing.get("id") or 0) == current_user_id:
@@ -291,6 +325,7 @@ def upsert_external_user(
     collision_strategy: CollisionStrategy = "takeover",
     alias_suffix: str | None = None,
     context: str | None = None,
+    other_names: Collection[str] = (),
 ) -> tuple[dict[str, Any] | None, str]:
     """Create/update a user from an external auth identity.
 
@@ -318,6 +353,8 @@ def upsert_external_user(
         subject_field=subject_field,
         subject=subject,
         allow_email_link=allow_email_link,
+        other_names=other_names,
+        alias_suffix=alias_suffix,
     )
     resolved_alias_suffix = alias_suffix or f"__{auth_source}"
     update_username: str | object = UNSET
@@ -327,7 +364,7 @@ def upsert_external_user(
         and normalize_auth_source(matched.get("auth_source"), matched.get("oidc_subject"))
         == auth_source
     ):
-        update_username = _resolve_update_username(
+        update_username = resolve_update_username(
             user_db,
             current_user=matched,
             requested_username=normalized_username,
@@ -376,6 +413,7 @@ def upsert_external_user(
         requested_username=normalized_username,
         strategy=collision_strategy,
         alias_suffix=resolved_alias_suffix,
+        real_names=other_names,
     )
     if takeover_target is not None:
         _clear_previous_avatar(updates, takeover_target)

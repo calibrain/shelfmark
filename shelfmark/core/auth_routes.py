@@ -16,6 +16,9 @@ from shelfmark.core.avatar_routes import avatar_path
 from shelfmark.core.config import config as app_config
 from shelfmark.core.cwa_user_sync import (
     connect_cwa_db,
+    cwa_download_role_required,
+    cwa_role_is_admin,
+    cwa_role_may_sign_in,
     disconnect_changed_users,
     upsert_cwa_user,
 )
@@ -297,21 +300,35 @@ def register_auth_routes(
                     return jsonify({"error": "Database configuration error"}), 500
 
                 try:
-                    conn = connect_cwa_db(cwa_db_path)
+                    conn = connect_cwa_db(cwa_db_path, require_current=cwa_download_role_required())
                     cur = conn.cursor()
                     cur.execute(
                         "SELECT password, role, email FROM user WHERE name = ?", (username,)
                     )
                     row = cur.fetchone()
+                    cur.execute("SELECT name FROM user WHERE name != ?", (username,))
+                    other_names = {str(other[0] or "").strip() for other in cur.fetchall()}
                     conn.close()
 
                     # Check if user exists and password is correct
                     if not row or not row[0] or not check_password(row[0], password):
                         return _failed_login_response(username, ip_address)
 
-                    # Check if user has admin role (ROLE_ADMIN = 1, bit flag)
-                    user_role = row[1] if row[1] is not None else 0
-                    is_admin = (user_role & 1) == 1
+                    # The password was right, so this is not a failed attempt to count.
+                    if not cwa_role_may_sign_in(row[1]):
+                        logger.warning(
+                            "Login refused for user '%s' from IP %s: the Calibre-Web account "
+                            "does not have the Download role",
+                            username,
+                            ip_address,
+                        )
+                        return jsonify(
+                            {
+                                "error": "Your Calibre-Web account needs the Download role to sign in here."
+                            }
+                        ), 403
+
+                    is_admin = cwa_role_is_admin(row[1])
                     cwa_email = row[2] or None
 
                     db_user = None
@@ -325,6 +342,7 @@ def register_auth_routes(
                                 cwa_email=cwa_email,
                                 role=role,
                                 context="cwa_login",
+                                other_names=other_names,
                             )
 
                     # Successful authentication - create session and clear failed attempts

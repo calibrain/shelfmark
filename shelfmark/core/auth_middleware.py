@@ -20,6 +20,7 @@ from shelfmark.core.stats_routes import STATS_PATH
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from flask import Flask
 
@@ -57,6 +58,7 @@ def register_auth_middleware(
     *,
     resolve_auth_mode: Callable[[], str],
     get_user_db: Callable[[], UserDB | None],
+    get_cwa_db_path: Callable[[], Path | None],
 ) -> None:
     """Register the API-key, proxy-auth and session-revalidation ``before_request`` hooks and
     the cookie-stripping ``after_request`` hook.
@@ -279,10 +281,16 @@ def register_auth_middleware(
         copied into the cookie; this keeps them true to the user's current row, so a
         demotion, deletion or password change ends what the old cookie could do.
         """
-        if g.get("api_key_auth"):
+        # Logout only clears the session, so it must not depend on reading app.db.
+        if g.get("api_key_auth") or request.path == "/api/auth/logout":
             return None
         try:
-            revalidate_session(session, user_db=get_user_db(), auth_mode=resolve_auth_mode())
+            revalidate_session(
+                session,
+                user_db=get_user_db(),
+                auth_mode=resolve_auth_mode(),
+                cwa_db_path=get_cwa_db_path(),
+            )
         except _OPERATIONAL_ERRORS:
             logger.exception("Session revalidation error")
             return jsonify({"error": "Authentication error"}), 500

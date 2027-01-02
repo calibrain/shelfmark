@@ -141,6 +141,18 @@ def security_settings() -> list[SettingsField]:
             show_when={"field": "AUTH_METHOD", "value": ["builtin", "oidc"]},
         ),
         _auth_field(
+            CheckboxField,
+            "cwa",
+            key="CWA_REQUIRE_DOWNLOAD_ROLE",
+            label="Require the Download Role",
+            description=(
+                "Only let Calibre-Web accounts with the Download role sign in. Calibre-Web "
+                "admins can always sign in. Accounts without the role are signed out, and "
+                "syncing users no longer adds them."
+            ),
+            default=False,
+        ),
+        _auth_field(
             TextField,
             "proxy",
             key="PROXY_AUTH_USER_HEADER",
