@@ -19,9 +19,9 @@ dependencies = [
     "psutil",
     "emoji",
     "rarfile",
-    "qbittorrent-api>=2026.11.0",
+    "qbittorrent-api>=2026.12.1",
     "transmission-rpc",
-    "authlib>=1.9.12,<1.10",
+    "authlib>=1.10.0,<1.11",
     # Authlib validates ID tokens with joserfc and raises its errors, so the OIDC routes
     # catch joserfc's InvalidClaimError. authlib.jose is deprecated and goes in Authlib 2.0.
     "joserfc>=1.8.0",
@@ -40,13 +40,13 @@ dependencies = [
 browser = [
     "pyvirtualdisplay",
     "pyautogui",
-    "seleniumbase==4.60.4",
+    "seleniumbase==4.60.5",
     "python-xlib",
 ]
 
 [dependency-groups]
 dev = [
-    "basedpyright>=1.40.2",
+    "basedpyright>=1.40.3",
     "prek",
     "pytest",
     "pytest-cov",
