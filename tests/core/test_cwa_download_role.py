@@ -473,6 +473,41 @@ def test_login_does_not_take_another_accounts_user_by_email(app, user_db):
     assert user_db.get_user(username="reader")["id"] != other["id"]
 
 
+@pytest.mark.parametrize("reader_first", [True, False])
+@pytest.mark.parametrize("name", ["opds", "opds__cwa"])
+def test_sync_leaves_a_local_user_named_after_another_account(
+    user_db, role_required, name, reader_first
+):
+    """A matching email does not link a local user whose name is another account's."""
+    local = user_db.create_user(
+        username=name, auth_source="builtin", email="reader@example.invalid"
+    )
+    rows = [("reader", 2, "reader@example.invalid"), ("opds", 2, "opds@example.invalid")]
+
+    summaries = [
+        sync_cwa_users_from_rows(user_db, rows if reader_first else rows[::-1]) for _ in range(3)
+    ]
+
+    assert [summary["deleted"] for summary in summaries] == [0, 0, 0]
+    after = user_db.get_user(user_id=local["id"])
+    assert (after["username"], after["auth_source"]) == (name, "builtin")
+    cwa_emails = [u["email"] for u in user_db.list_users() if u["auth_source"] == "cwa"]
+    assert sorted(cwa_emails) == ["opds@example.invalid", "reader@example.invalid"]
+
+
+@pytest.mark.parametrize("name", ["opds", "opds__cwa"])
+def test_login_leaves_a_local_user_named_after_another_account(app, user_db, name):
+    local = user_db.create_user(
+        username=name, auth_source="builtin", email="reader@example.invalid"
+    )
+
+    assert _login(app.test_client(), "reader").status_code == 200
+
+    after = user_db.get_user(user_id=local["id"])
+    assert (after["username"], after["auth_source"]) == (name, "builtin")
+    assert user_db.get_user(username="reader")["id"] != local["id"]
+
+
 def test_login_still_follows_a_renamed_account_by_email(app, user_db):
     old = user_db.create_user(username="oldname", auth_source="cwa", email="reader@example.invalid")
 

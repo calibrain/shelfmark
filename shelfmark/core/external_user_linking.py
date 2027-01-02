@@ -97,9 +97,9 @@ def find_external_user_match(
 ) -> tuple[dict[str, Any] | None, MatchReason | None]:
     """Find an existing local user that should be linked to an external identity.
 
-    ``other_names`` are the external usernames of other current accounts. A user of this
-    auth source stored under one of them, or under an alias of one, is that account's, so
-    an email cannot link it.
+    ``other_names`` are the external usernames of other current accounts. An email
+    cannot link a user stored under one of them, or under an alias of one, whichever auth
+    source that user has: a later sync would give it to, or delete it for, that account.
     """
     normalized_username = _normalize_username(username)
     normalized_email = _normalize_email(email)
@@ -122,15 +122,10 @@ def find_external_user_match(
 
     if allow_email_link:
         by_email = find_unique_user_by_email(user_db, normalized_email, subject_field)
-        if (
-            by_email
-            and is_stored_for(
-                str(by_email.get("username") or ""),
-                other_names,
-                alias_suffix or f"__{auth_source}",
-            )
-            and normalize_auth_source(by_email.get("auth_source"), by_email.get("oidc_subject"))
-            == auth_source
+        if by_email and is_stored_for(
+            str(by_email.get("username") or ""),
+            other_names,
+            alias_suffix or f"__{auth_source}",
         ):
             return None, None
         return by_email, "unique_email_match"
