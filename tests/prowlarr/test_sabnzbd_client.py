@@ -1037,6 +1037,31 @@ class TestSABnzbdClientFindExisting:
 
             assert result is None
 
+    def test_find_existing_ignores_a_failed_job(self, monkeypatch):
+        """A retry adds the release again instead of joining the job that failed."""
+        from shelfmark.download.clients.sabnzbd import SABnzbdClient
+
+        config_values = {"SABNZBD_URL": "http://localhost:8080", "SABNZBD_API_KEY": "abc123"}
+        monkeypatch.setattr(
+            "shelfmark.download.clients.sabnzbd.config.get",
+            lambda key, default="": config_values.get(key, default),
+        )
+        failed = {
+            "nzo_id": "SABnzbd_nzo_failed",
+            "name": "Test Book",
+            "category": "books",
+            "status": "Failed",
+        }
+
+        def api_call(_self, mode, _params=None):
+            return {"queue": {}} if mode == "queue" else {"history": {"slots": [failed]}}
+
+        monkeypatch.setattr(SABnzbdClient, "_api_call", api_call)
+        client = SABnzbdClient()
+
+        found = client.find_existing("https://example.com/Test%20Book.nzb", category="books")
+        assert found is None
+
     def test_find_existing_ignores_different_category(self, monkeypatch):
         """Test that find_existing ignores downloads in different categories.
 

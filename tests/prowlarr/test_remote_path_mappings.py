@@ -50,7 +50,7 @@ def test_remaps_completed_path_when_remote_path_missing():
         )
         mock_client.get_download_path.return_value = remote_path
 
-        def config_get(key: str, default=""):
+        def config_get(key: str, default="", user_id=None):
             if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
                 return [
                     {
@@ -128,7 +128,7 @@ def test_remap_prefers_mapping_when_original_exists():
         )
         mock_client.get_download_path.return_value = remote_path
 
-        def config_get(key: str, default=""):
+        def config_get(key: str, default="", user_id=None):
             if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
                 return [
                     {
@@ -204,7 +204,7 @@ def test_remap_fails_when_mapping_exists_but_path_missing():
         )
         mock_client.get_download_path.return_value = remote_path
 
-        def config_get(key: str, default=""):
+        def config_get(key: str, default="", user_id=None):
             if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
                 return [
                     {
@@ -270,7 +270,7 @@ def test_wait_for_completed_path_allows_delayed_remapped_file(monkeypatch, tmp_p
     mock_client.name = "qbittorrent"
     mock_client.get_download_path.return_value = remote_path
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return [
                 {
@@ -391,7 +391,7 @@ def test_waits_for_supported_file_to_stop_growing_in_remapped_directory(monkeypa
     mock_client.name = "qbittorrent"
     mock_client.get_download_path.return_value = "/remote/downloads/book"
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return [
                 {
@@ -451,7 +451,7 @@ def _wait_for_local_directory(
     mock_client.get_download_path.return_value = str(directory)
     mock_client.get_expected_files.return_value = expected
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return []
         if key == "DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT":
@@ -697,7 +697,7 @@ def test_wait_for_completed_path_fails_fast_for_unsafe_mapping(monkeypatch, tmp_
     mock_client.name = "qbittorrent"
     mock_client.get_download_path.return_value = raw_path
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return [
                 {
@@ -738,7 +738,7 @@ def test_wait_for_completed_path_fails_fast_for_permission_error(monkeypatch):
     mock_client.name = "qbittorrent"
     mock_client.get_download_path.return_value = raw_path
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return []
         if key == "DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT":
@@ -796,7 +796,7 @@ def test_remaps_windows_path_to_linux():
         )
         mock_client.get_download_path.return_value = windows_path
 
-        def config_get(key: str, default=""):
+        def config_get(key: str, default="", user_id=None):
             if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
                 return [
                     {
@@ -876,7 +876,7 @@ def test_windows_path_case_insensitive_matching():
         )
         mock_client.get_download_path.return_value = windows_path
 
-        def config_get(key: str, default=""):
+        def config_get(key: str, default="", user_id=None):
             if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
                 return [
                     {
@@ -947,7 +947,7 @@ def test_resolve_download_path_rejects_unsafe_mapping_remainder_even_if_original
     mock_client.name = "qbittorrent"
     mock_client.get_download_path.return_value = raw_path
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return [
                 {
@@ -990,7 +990,7 @@ def test_delete_local_download_data_skips_unsafe_mapping_remainder_even_if_origi
     mock_client.name = "nzbget"
     mock_client.get_download_path.return_value = raw_path
 
-    def config_get(key: str, default=""):
+    def config_get(key: str, default="", user_id=None):
         if key == "PROWLARR_REMOTE_PATH_MAPPINGS":
             return [
                 {

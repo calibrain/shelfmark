@@ -304,3 +304,67 @@ class TestDelugeClientErrors:
 
         assert client._authenticated is False
         assert client._connected is False
+
+
+def test_a_label_deluge_refuses_is_logged_as_a_warning(monkeypatch):
+    """Deluge only takes labels in [a-z0-9_.-]: "Sam Books" leaves the torrent unlabeled.
+
+    A label-based importer then never sees the torrent, so the log has to say so where an
+    admin will look, not at debug level.
+    """
+    from shelfmark.download.clients import deluge
+    from shelfmark.download.clients.deluge import DelugeClient, DelugeRpcError
+    from tests.core.fakes import capture_log
+
+    client = DelugeClient.__new__(DelugeClient)
+
+    def rpc_call(method, *_args):
+        if method == "label.set_torrent":
+            raise DelugeRpcError("Unknown Label")
+
+    monkeypatch.setattr(client, "_rpc_call", rpc_call)
+    warnings = capture_log(monkeypatch, deluge.logger, "warning")
+
+    assert client._try_set_label("abc123", "Sam Books") is False
+    assert any("Sam Books" in line and "abc123" in line for line in warnings), warnings
+    assert any("Label plugin" in line and "lowercase" in line for line in warnings), warnings
+
+
+def test_a_connection_failure_is_not_blamed_on_the_label(monkeypatch):
+    """Advice about label characters would send an admin with a network problem the wrong way."""
+    from shelfmark.download.clients import deluge
+    from shelfmark.download.clients.deluge import DelugeClient
+    from tests.core.fakes import capture_log
+
+    client = DelugeClient.__new__(DelugeClient)
+    monkeypatch.setattr(
+        client, "_rpc_call", MagicMock(side_effect=ConnectionError("connection refused"))
+    )
+    warnings = capture_log(monkeypatch, deluge.logger, "warning")
+
+    assert client._try_set_label("abc123", "sam-books") is False
+    assert len(warnings) == 1
+    assert "connection refused" in warnings[0]
+    assert "Label plugin" not in warnings[0]
+
+
+def test_a_label_deluge_already_has_is_set_without_a_warning(monkeypatch):
+    """Deluge refuses to create a label twice; the torrent still gets it, and nothing is logged."""
+    from shelfmark.download.clients import deluge
+    from shelfmark.download.clients.deluge import DelugeClient, DelugeRpcError
+    from tests.core.fakes import capture_log
+
+    client = DelugeClient.__new__(DelugeClient)
+    calls = []
+
+    def rpc_call(method, *args):
+        calls.append((method, *args))
+        if method == "label.add":
+            raise DelugeRpcError("Label already exists")
+
+    monkeypatch.setattr(client, "_rpc_call", rpc_call)
+    warnings = capture_log(monkeypatch, deluge.logger, "warning")
+
+    assert client._try_set_label("abc123", "sam-books") is True
+    assert calls == [("label.add", "sam-books"), ("label.set_torrent", "abc123", "sam-books")]
+    assert warnings == []
