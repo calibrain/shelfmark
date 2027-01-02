@@ -13,6 +13,7 @@ import pytest
 
 from shelfmark.core.models import DownloadTask
 from shelfmark.download.clients import DownloadState, DownloadStatus
+from shelfmark.download.clients.sabnzbd import SABnzbdClient
 from shelfmark.release_sources.prowlarr.handler import ProwlarrHandler
 
 
@@ -309,6 +310,73 @@ def test_wait_for_completed_path_allows_delayed_remapped_file(monkeypatch, tmp_p
     assert resolved_path == local_file
     assert error is None
     assert ("locating", "Waiting for completed files...") in recorder.status_updates
+
+
+def _sabnzbd_with_history_storage(*storages: str) -> SABnzbdClient:
+    """A client whose history reports a completed job with these folders, one per request."""
+    remaining = list(storages)
+
+    def api_call(mode, params=None):
+        if mode == "queue":
+            return {"queue": {"slots": []}}
+        storage = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+        slot = {"nzo_id": "nzo_1", "name": "book", "status": "Completed", "storage": storage}
+        return {"history": {"slots": [slot]}}
+
+    with patch.object(SABnzbdClient, "__init__", lambda self: None):
+        client = SABnzbdClient()
+    client._api_call = api_call
+    return client
+
+
+def test_wait_for_completed_path_asks_again_when_sabnzbd_has_no_folder_yet(monkeypatch, tmp_path):
+    import shelfmark.download.clients.base_handler as base_handler
+
+    job_dir = tmp_path / "book"
+    job_dir.mkdir()
+    (job_dir / "book.epub").write_text("book")
+
+    handler = ProwlarrHandler()
+    recorder = ProgressRecorder()
+    timeout = {"DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT": 1}
+    monkeypatch.setattr(
+        base_handler.config, "get", lambda key, default="": timeout.get(key, default)
+    )
+    monkeypatch.setattr(handler, "_completed_path_retry_interval", lambda: 0.01)
+
+    resolved_path, error = handler._wait_for_completed_path(
+        _sabnzbd_with_history_storage("", "", str(job_dir)),
+        "nzo_1",
+        cancel_flag=Event(),
+        status_callback=recorder.status_callback,
+    )
+
+    assert resolved_path == job_dir
+    assert error is None
+    assert ("locating", "Waiting for completed files...") in recorder.status_updates
+
+
+def test_wait_for_completed_path_fails_when_sabnzbd_never_reports_a_folder(monkeypatch):
+    import shelfmark.download.clients.base_handler as base_handler
+
+    handler = ProwlarrHandler()
+    recorder = ProgressRecorder()
+    timeout = {"DOWNLOAD_CLIENT_COMPLETED_PATH_TIMEOUT": 0.05}
+    monkeypatch.setattr(
+        base_handler.config, "get", lambda key, default="": timeout.get(key, default)
+    )
+    monkeypatch.setattr(handler, "_completed_path_retry_interval", lambda: 0.01)
+
+    resolved_path, error = handler._wait_for_completed_path(
+        _sabnzbd_with_history_storage(""),
+        "nzo_1",
+        cancel_flag=Event(),
+        status_callback=recorder.status_callback,
+    )
+
+    assert resolved_path is None
+    assert error is not None
+    assert "path not returned" in error
 
 
 def test_waits_for_supported_file_to_stop_growing_in_remapped_directory(monkeypatch, tmp_path):
