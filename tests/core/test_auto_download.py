@@ -298,6 +298,16 @@ class TestBuildReleaseData:
         assert data["content_type"] == "audiobook"
         assert data["extra"] == {"preview": "https://img.example/rel.jpg"}
 
+    def test_uses_the_book_title_instead_of_the_release_name(self):
+        data = auto_download.build_release_data(_release(), _book(), "audiobook")
+
+        assert data["title"] == "Dungeon Crawler Carl"
+
+    def test_falls_back_to_the_release_name_without_a_book_title(self):
+        data = auto_download.build_release_data(_release(), _book(title=""), "audiobook")
+
+        assert data["title"] == "Dungeon Crawler Carl - Matt Dinniman [M4B]"
+
     def test_falls_back_to_release_preview_without_book_cover(self):
         release = _release(extra={"preview": "https://img.example/rel.jpg"})
 
