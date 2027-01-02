@@ -6,6 +6,7 @@ search time. Audiobook archives can run to gigabytes, so the body is streamed st
 into TMP_DIR instead of buffered in memory like the Libgen handler does.
 """
 
+from contextlib import suppress
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
@@ -15,7 +16,7 @@ import requests
 from shelfmark.config.env import TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.models import build_filename
+from shelfmark.core.models import build_filename, resolve_release_staged_path
 from shelfmark.core.queue import is_replaced
 from shelfmark.download import http as downloader
 from shelfmark.download import network
@@ -39,11 +40,23 @@ _DOWNLOAD_TIMEOUT = (10, 60)
 
 
 def _target_path(task: DownloadTask, ident: str, link: str) -> Path:
-    """Staging path: the naming template, or Webshare's own file name for "none"."""
+    """Staging path: per-release dir with naming template, or Webshare's name for "none"."""
     if config.get("FILE_ORGANIZATION", "rename") != "none":
-        return TMP_DIR / build_filename(task.title, task.author, task.year, task.format)
+        return resolve_release_staged_path(
+            TMP_DIR,
+            task.task_id,
+            build_filename(task.title, task.author, task.year, task.format),
+        )
     link_name = PurePosixPath(unquote(urlsplit(link).path)).name
     return TMP_DIR / (link_name or f"{ident}.{task.format or 'bin'}")
+
+
+def _remove_staged_file(book_path: Path) -> None:
+    """Remove a staged file and prune its empty per-release subdirectory."""
+    book_path.unlink(missing_ok=True)
+    if book_path.parent != TMP_DIR:
+        with suppress(OSError):
+            book_path.parent.rmdir()
 
 
 @register_handler("webshare")
@@ -75,18 +88,18 @@ class WebshareHandler(DownloadHandler):
             if not self._stream(link, book_path, cancel_flag, progress_callback, expected_size):
                 # A newer attempt at the same release downloads to the same path.
                 if not is_replaced(cancel_flag):
-                    book_path.unlink(missing_ok=True)
+                    _remove_staged_file(book_path)
                 status_callback("cancelled", "Cancelled")
                 return None
 
             if book_path.stat().st_size < _MIN_VALID_FILE_SIZE:
-                book_path.unlink(missing_ok=True)
+                _remove_staged_file(book_path)
                 status_callback("error", "Webshare returned an invalid file")
                 return None
             return str(book_path)
         except (WebshareError, requests.exceptions.RequestException, OSError) as exc:
             if book_path is not None and not is_replaced(cancel_flag):
-                book_path.unlink(missing_ok=True)
+                _remove_staged_file(book_path)
             if cancel_flag.is_set():
                 status_callback("cancelled", "Cancelled")
             else:
@@ -119,6 +132,8 @@ class WebshareHandler(DownloadHandler):
             if cancel_flag.is_set():
                 # Before opening: a retry may already be writing to the same path.
                 return False
+            if book_path.parent != TMP_DIR:
+                book_path.parent.mkdir(parents=True, exist_ok=True)
             with book_path.open("wb") as file:
                 for chunk in response.iter_content(chunk_size=_CHUNK_SIZE):
                     if cancel_flag.is_set():

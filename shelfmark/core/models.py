@@ -1,5 +1,6 @@
 """Data structures and models used across the application."""
 
+import hashlib
 import re
 import time
 from dataclasses import dataclass, field
@@ -34,6 +35,19 @@ def resolve_staged_path(base_dir: Path, name: str) -> Path:
     if not name or path.resolve().parent != resolved_base:
         raise ValueError(f"Refusing staging path outside {base_dir}")
     return path
+
+
+def resolve_release_staged_path(base_dir: Path, release_id: str, name: str) -> Path:
+    """Return a per-release staging path under ``base_dir`` preserving ``name`` as basename.
+
+    Uses a deterministic digest of ``release_id`` for the parent directory so concurrent
+    downloads of different releases with the same book metadata never share a temp file,
+    while retries of the same release keep the same path and ``name`` stays intact for
+    ``{OriginalName}`` template metadata.
+    """
+    digest = hashlib.sha256(release_id.encode("utf-8")).hexdigest()[:16]
+    release_dir = resolve_staged_path(base_dir, f".dl-{digest}")
+    return resolve_staged_path(release_dir, name)
 
 
 def build_filename(

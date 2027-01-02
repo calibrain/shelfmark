@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING
 from shelfmark.config.env import TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.models import build_filename, normalize_format, resolve_staged_path
+from shelfmark.core.models import (
+    build_filename,
+    normalize_format,
+    resolve_release_staged_path,
+    resolve_staged_path,
+)
 from shelfmark.download import http as downloader
 from shelfmark.release_sources import DownloadHandler, register_handler
 from shelfmark.release_sources.libgen import scraper
@@ -58,9 +63,10 @@ class LibgenHandler(DownloadHandler):
 
             if config.get("FILE_ORGANIZATION", "rename") == "none":
                 book_name = f"{md5}.{normalize_format(task.format) or 'bin'}"
+                book_path = resolve_staged_path(TMP_DIR, book_name)
             else:
                 book_name = build_filename(task.title, task.author, task.year, task.format)
-            book_path = resolve_staged_path(TMP_DIR, book_name)
+                book_path = resolve_release_staged_path(TMP_DIR, task.task_id, book_name)
 
             for base in mirrors.get_libgen_mirrors():
                 if cancel_flag.is_set():
@@ -94,6 +100,8 @@ class LibgenHandler(DownloadHandler):
                     continue
 
                 data.seek(0)
+                if book_path.parent != TMP_DIR:
+                    book_path.parent.mkdir(parents=True, exist_ok=True)
                 with book_path.open("wb") as file:
                     file.write(data.getbuffer())
                 return str(book_path)

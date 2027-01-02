@@ -1,5 +1,6 @@
 """Direct Download routing, staging, and cancellation."""
 
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ from shelfmark.core.models import (
     DownloadTask,
     build_filename,
     normalize_format,
+    resolve_release_staged_path,
     resolve_staged_path,
 )
 from shelfmark.core.queue import is_replaced
@@ -121,6 +123,7 @@ class DirectDownloadHandler(DownloadHandler):
             file_org = config.get("FILE_ORGANIZATION", "rename")
             if file_org == "none":
                 book_name = f"{book_info.id}.{normalize_format(book_info.format) or 'bin'}"
+                book_path = resolve_staged_path(TMP_DIR, book_name)
             else:
                 book_name = build_filename(
                     book_info.title,
@@ -128,13 +131,16 @@ class DirectDownloadHandler(DownloadHandler):
                     book_info.year,
                     book_info.format,
                 )
-            book_path = resolve_staged_path(TMP_DIR, book_name)
+                book_path = resolve_release_staged_path(TMP_DIR, book_info.id, book_name)
 
             # Check cancellation before download
             if cancel_flag.is_set():
                 logger.info("Download cancelled before download call: %s", book_info.id)
                 status_callback("cancelled", "Cancelled")
                 return None
+
+            if book_path.parent != TMP_DIR:
+                book_path.parent.mkdir(parents=True, exist_ok=True)
 
             # Execute download via _download_book (handles cascade and bypass)
             status_callback("resolving", "Finding download source")
@@ -148,6 +154,9 @@ class DirectDownloadHandler(DownloadHandler):
                 # A newer attempt at the same release downloads to the same path.
                 if book_path.exists() and not is_replaced(cancel_flag):
                     book_path.unlink()
+                    if book_path.parent != TMP_DIR:
+                        with suppress(OSError):
+                            book_path.parent.rmdir()
                 status_callback("cancelled", "Cancelled")
                 return None
 
