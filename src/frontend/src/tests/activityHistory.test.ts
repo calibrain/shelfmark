@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 
-import { appendUniqueHistoryRows, collectHistoryWindow, dedupeHistoryItems } from '../components/activity/activityHistory';
+import {
+  appendUniqueHistoryRows,
+  collectHistoryWindow,
+  dedupeHistoryItems,
+} from '../components/activity/activityHistory';
 import type { ActivityItem } from '../components/activity/activityTypes';
 import type { ActivityHistoryItem } from '../services/api';
 
@@ -77,7 +81,12 @@ describe('collectHistoryWindow', () => {
   });
 
   it('returns null when the request is cancelled', async () => {
-    const window = await collectHistoryWindow(5, async () => [makeHistoryRow('1')], () => true, 5);
+    const window = await collectHistoryWindow(
+      5,
+      async () => [makeHistoryRow('1')],
+      () => true,
+      5,
+    );
 
     expect(window).toBeNull();
   });

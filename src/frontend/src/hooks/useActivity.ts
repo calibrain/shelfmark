@@ -3,7 +3,11 @@ import type { Socket } from 'socket.io-client';
 
 import type { ActivityDismissTarget, ActivityItem } from '../components/activity';
 import { downloadToActivityItem, requestToActivityItem } from '../components/activity';
-import { appendUniqueHistoryRows, collectHistoryWindow, dedupeHistoryItems } from '../components/activity/activityHistory.js';
+import {
+  appendUniqueHistoryRows,
+  collectHistoryWindow,
+  dedupeHistoryItems,
+} from '../components/activity/activityHistory.js';
 import type { ActivityHistoryItem, ActivityDismissPayload } from '../services/api';
 import {
   clearActivityHistory,
@@ -502,12 +506,7 @@ export const useActivity = ({
       socket.off('connect', refreshFromSocketEvent);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [
-    isAuthenticated,
-    refreshActivitySnapshot,
-    refreshActivityHistory,
-    socket,
-  ]);
+  }, [isAuthenticated, refreshActivitySnapshot, refreshActivityHistory, socket]);
 
   useEffect(() => {
     if (!activityHistoryLoaded || activityHistoryLoading || !historyRefreshQueuedRef.current) {
