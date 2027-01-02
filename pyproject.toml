@@ -34,6 +34,7 @@ dependencies = [
     # Runs Tor and WireGuard under tor.sh and wireguard.sh. Installed here and not from apt, which
     # pulls in Debian's Python 3.13.
     "supervisor==4.3.0",
+    "pillow>=13.0.0",
 ]
 
 [project.optional-dependencies]

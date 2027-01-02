@@ -7,6 +7,7 @@ import { useEscapeKey } from '../hooks/useEscapeKey';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { getMetadataBookInfo } from '../services/api';
 import type { CreateRequestPayload } from '../types';
+import { COVER_CARD_WIDTH, coverUrlWithWidth } from '../utils/coverUrl';
 import type { RequestConfirmationPreview } from '../utils/requestConfirmation';
 import {
   applyRequestNoteToPayload,
@@ -252,7 +253,7 @@ function RequestConfirmationModalSession({
               <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg border border-(--border-muted) bg-(--bg)">
                 {coverPreview ? (
                   <img
-                    src={coverPreview}
+                    src={coverUrlWithWidth(coverPreview, COVER_CARD_WIDTH)}
                     alt={`${preview.title} cover`}
                     className="h-full w-full object-cover object-top"
                     onError={onCoverError}

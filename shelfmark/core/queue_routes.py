@@ -42,6 +42,29 @@ _OPERATIONAL_ERRORS = (OSError, RuntimeError, TypeError, ValueError, sqlite3.Err
 _IMPORT_OPERATIONAL_ERRORS = (ImportError, *_OPERATIONAL_ERRORS)
 
 
+def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
+    """Return True when an If-None-Match header matches the supplied ETag."""
+    if not header_value:
+        return False
+    candidates: list[str] = []
+    start = 0
+    in_quotes = False
+    for index, char in enumerate(header_value):
+        if char == '"':
+            in_quotes = not in_quotes
+        elif char == "," and not in_quotes:
+            candidates.append(header_value[start:index])
+            start = index + 1
+    candidates.append(header_value[start:])
+
+    target = etag.removeprefix("W/")
+    for candidate in candidates:
+        tag = candidate.strip()
+        if tag == "*" or tag.removeprefix("W/") == target:
+            return True
+    return False
+
+
 def _task_owned_by_actor(
     task: Any, *, actor_user_id: int | None, actor_username: str | None
 ) -> bool:
@@ -371,7 +394,13 @@ def register_queue_routes(
             import base64
 
             from shelfmark.config.env import is_covers_cache_enabled
-            from shelfmark.core.image_cache import cover_cache_key, get_image_cache
+            from shelfmark.core.image_cache import (
+                cover_cache_key,
+                cover_etag,
+                cover_variant_cache_key,
+                get_image_cache,
+                normalize_cover_variant_width,
+            )
 
             # Check if caching is enabled
             if not is_covers_cache_enabled():
@@ -391,16 +420,69 @@ def register_queue_routes(
             # let any user cache an image of their choosing under another book's link.
             cache = get_image_cache()
             cache_key = cover_cache_key(original_url)
+            raw_width = request.args.get("w")
+            variant_width = normalize_cover_variant_width(raw_width)
+            if (
+                raw_width is not None
+                and str(raw_width).strip().lower() not in {"", "full", "original", "0"}
+                and variant_width is None
+            ):
+                return jsonify({"error": "Invalid cover width"}), 400
+
+            def image_response(
+                image_data: bytes,
+                content_type: str,
+                etag_cache_id: str,
+                x_cache: str,
+                *,
+                etag_from_bytes: bool = False,
+            ) -> Response:
+                etag = cover_etag(
+                    cache, etag_cache_id, image_data, trust_stored=not etag_from_bytes
+                )
+                if _if_none_match_matches(request.headers.get("If-None-Match"), etag):
+                    not_modified = app.response_class(status=304)
+                    not_modified.headers["ETag"] = etag
+                    not_modified.headers["Cache-Control"] = "public, max-age=86400"
+                    not_modified.headers["X-Cache"] = x_cache
+                    return not_modified
+                response = app.response_class(
+                    response=image_data, status=200, mimetype=content_type
+                )
+                response.headers["ETag"] = etag
+                response.headers["Cache-Control"] = "public, max-age=86400"
+                response.headers["X-Cache"] = x_cache
+                return response
+
+            if variant_width is not None:
+                variant_key = cover_variant_cache_key(original_url, variant_width)
+                cached_variant = cache.get(variant_key)
+                if cached_variant:
+                    image_data, content_type = cached_variant
+                    return image_response(image_data, content_type, variant_key, "HIT")
+                variant = cache.get_or_create_variant(original_url, variant_width)
+                if not variant:
+                    return jsonify({"error": "Failed to fetch cover image"}), 404
+                image_data, content_type = variant
+                variant_metadata = cache.get_metadata(variant_key)
+                if variant_metadata or not cache.has_failed(variant_key):
+                    etag_key = variant_key
+                    etag_from_bytes = False
+                else:
+                    etag_key = cache_key
+                    etag_from_bytes = True
+                return image_response(
+                    image_data,
+                    content_type,
+                    etag_key,
+                    "MISS",
+                    etag_from_bytes=etag_from_bytes,
+                )
 
             cached = cache.get(cache_key)
             if cached:
                 image_data, content_type = cached
-                response = app.response_class(
-                    response=image_data, status=200, mimetype=content_type
-                )
-                response.headers["Cache-Control"] = "public, max-age=86400"
-                response.headers["X-Cache"] = "HIT"
-                return response
+                return image_response(image_data, content_type, cache_key, "HIT")
 
             # Fetch and cache the image
             result = cache.fetch_and_cache(cache_key, original_url)
@@ -408,14 +490,10 @@ def register_queue_routes(
                 return jsonify({"error": "Failed to fetch cover image"}), 404
 
             image_data, content_type = result
-            response = app.response_class(response=image_data, status=200, mimetype=content_type)
-            response.headers["Cache-Control"] = "public, max-age=86400"
-            response.headers["X-Cache"] = "MISS"
+            return image_response(image_data, content_type, cache_key, "MISS")
         except _IMPORT_OPERATIONAL_ERRORS as e:
             logger.error_trace(f"Cover fetch error: {e}")
             return jsonify({"error": "Could not fetch the cover image"}), 500
-        else:
-            return response
 
     @app.route("/api/download/<path:book_id>/cancel", methods=["DELETE"])
     @login_required

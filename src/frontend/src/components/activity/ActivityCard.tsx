@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCoverPreview } from '../../hooks/useCoverPreview';
 import type { RequestRecord } from '../../types';
 import { withBasePath } from '../../utils/basePath';
+import { COVER_THUMB_WIDTH, coverUrlWithWidth } from '../../utils/coverUrl';
 import { Tooltip } from '../shared/Tooltip';
 import type { ActivityCardAction } from './activityCardModel';
 import { buildActivityCardModel } from './activityCardModel';
@@ -794,7 +795,7 @@ export const ActivityCard = ({
         <div className="h-18 w-12 shrink-0 overflow-hidden rounded-sm bg-gray-200 dark:bg-gray-700">
           {coverPreview ? (
             <img
-              src={coverPreview}
+              src={coverUrlWithWidth(coverPreview, COVER_THUMB_WIDTH)}
               alt={`${item.title} cover`}
               className="h-full w-full object-cover object-top"
               onError={onCoverError}

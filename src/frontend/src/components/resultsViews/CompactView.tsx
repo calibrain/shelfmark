@@ -4,6 +4,7 @@ import { useSearchMode } from '../../contexts/SearchModeContext';
 import type { Book, ButtonStateInfo } from '../../types';
 import { getDownloadsCount } from '../../types';
 import { bookSupportsTargets } from '../../utils/bookTargetLoader';
+import { COVER_CARD_WIDTH, coverUrlWithWidth } from '../../utils/coverUrl';
 import type { PendingRequestKeys } from '../../utils/requestedBooks';
 import { NO_PENDING_REQUESTS } from '../../utils/requestedBooks';
 import { BookActionButton } from '../BookActionButton';
@@ -120,7 +121,7 @@ export const CompactView = ({
                 </div>
               )}
               <img
-                src={book.preview}
+                src={coverUrlWithWidth(book.preview, COVER_CARD_WIDTH)}
                 alt={book.title || 'Book cover'}
                 className="h-full w-full"
                 loading="lazy"

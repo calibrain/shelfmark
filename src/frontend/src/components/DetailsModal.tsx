@@ -9,6 +9,7 @@ import { useMountEffect } from '../hooks/useMountEffect';
 import type { Book, ButtonStateInfo } from '../types';
 import { isMetadataBook } from '../types';
 import { bookSupportsTargets } from '../utils/bookTargetLoader';
+import { COVER_DETAIL_WIDTH, coverUrlWithWidth } from '../utils/coverUrl';
 import { isUserCancelledError } from '../utils/errors';
 import type { PendingRequestKeys } from '../utils/requestedBooks';
 import { NO_PENDING_REQUESTS, requestedFormats } from '../utils/requestedBooks';
@@ -218,7 +219,7 @@ export const DetailsModal = ({
                   >
                     <img
                       key={coverPreview}
-                      src={coverPreview}
+                      src={coverUrlWithWidth(coverPreview, COVER_DETAIL_WIDTH)}
                       onError={onCoverError}
                       alt="Book cover"
                       className="h-auto max-h-full w-auto max-w-full rounded-xl object-contain shadow-lg"

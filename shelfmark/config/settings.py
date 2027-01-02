@@ -349,13 +349,22 @@ def _get_aa_base_url_options() -> list[dict[str, str]]:
     return options
 
 
+def _format_cover_bytes(num_bytes: int) -> str:
+    """Format a cover cache byte count for Settings action messages."""
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.2f} MB"
+
+
 def _clear_covers_cache(current_values: dict) -> dict:
     """Clear the cover image cache."""
     try:
         from shelfmark.core.image_cache import get_image_cache, reset_image_cache
 
         cache = get_image_cache()
-        count = cache.clear()
+        details = cache.clear_with_details()
 
         # Reset the singleton so it reinitializes with fresh state
         reset_image_cache()
@@ -367,10 +376,76 @@ def _clear_covers_cache(current_values: dict) -> dict:
             "message": f"Failed to clear cache: {e!s}",
         }
     else:
+        parts = [
+            f"{details['original_count']} originals",
+            f"{details['variant_count']} thumbnails",
+        ]
+        if details["other_count"]:
+            parts.append(f"{details['other_count']} other images")
         return {
             "success": True,
-            "message": f"Cleared {count} cached cover images.",
+            "message": (
+                f"Cleared {', '.join(parts)} ({_format_cover_bytes(details['bytes'])} freed)."
+            ),
         }
+
+
+def _clear_cover_thumbnails(current_values: dict) -> dict:
+    """Clear resized cover thumbnails while keeping cached originals."""
+    try:
+        from shelfmark.core.image_cache import get_image_cache
+
+        cache = get_image_cache()
+        result = cache.clear_variants()
+        remaining_originals = cache.stats()["original_count"]
+
+    except Exception as e:
+        logger.exception("Failed to clear cover thumbnails")
+        return {
+            "success": False,
+            "message": f"Failed to clear cover thumbnails: {e!s}",
+        }
+    else:
+        return {
+            "success": True,
+            "message": (
+                f"Cleared {result['count']} cached cover thumbnails "
+                f"({_format_cover_bytes(result['bytes'])} freed). "
+                f"Kept {remaining_originals} cached originals."
+            ),
+        }
+
+
+def _show_cover_cache_usage(current_values: dict) -> dict:
+    """Report cover cache usage split between originals and thumbnails."""
+    try:
+        from shelfmark.core.image_cache import get_image_cache
+
+        stats = get_image_cache().stats()
+    except Exception as e:
+        logger.exception("Failed to read cover cache usage")
+        return {
+            "success": False,
+            "message": f"Failed to read cover cache usage: {e!s}",
+        }
+    widths = ", ".join(
+        f"{width}px: {count}"
+        for width, count in sorted(stats["variant_widths"].items(), key=lambda item: int(item[0]))
+    )
+    message = (
+        f"Cover cache: {stats['original_count']} originals "
+        f"({_format_cover_bytes(stats['original_bytes'])}), "
+        f"{stats['variant_count']} thumbnails "
+        f"({_format_cover_bytes(stats['variant_bytes'])})"
+    )
+    if stats["other_count"]:
+        message += (
+            f", {stats['other_count']} other images ({_format_cover_bytes(stats['other_bytes'])})"
+        )
+    message += f", total {_format_cover_bytes(stats['total_size_bytes'])}."
+    if widths:
+        message += f" Thumbnails by width: {widths}."
+    return {"success": True, "message": message}
 
 
 def _clear_metadata_cache(current_values: dict) -> dict:
@@ -2299,9 +2374,23 @@ def advanced_settings() -> list[SettingsField]:
             max_value=5000,
         ),
         ActionButton(
+            key="show_covers_cache_usage",
+            label="Show Cover Cache Usage",
+            description="Show how much space cached originals and thumbnails are using.",
+            style="default",
+            callback=_show_cover_cache_usage,
+        ),
+        ActionButton(
+            key="clear_cover_thumbnails",
+            label="Clear Cover Thumbnails",
+            description="Delete resized cover thumbnails only. Cached originals are kept and thumbnails regenerate on demand.",
+            style="default",
+            callback=_clear_cover_thumbnails,
+        ),
+        ActionButton(
             key="clear_covers_cache",
             label="Clear Cover Cache",
-            description="Delete all cached cover images.",
+            description="Delete all cached cover images and thumbnails.",
             style="danger",
             callback=_clear_covers_cache,
         ),
