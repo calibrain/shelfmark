@@ -724,6 +724,11 @@ function App() {
     setConfigBannerOpen(true);
   }, [authIsAdmin, config?.settings_enabled]);
 
+  const handleOpenAccountSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setSelfSettingsOpen(true);
+  }, []);
+
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   useShowOnboardingDebug({
     setOnboardingOpen,
@@ -2869,6 +2874,7 @@ function App() {
         onShowToast={showToast}
         onSettingsSaved={handleSettingsSaved}
         onRefreshAuth={refreshAuth}
+        onOpenAccount={authRequired ? handleOpenAccountSettings : undefined}
       />
 
       <SelfSettingsModal
