@@ -79,6 +79,11 @@ _TITLE_RANGE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(?:-|\u2013|\u2014|\bto\b|\bthru\b|\bthrough\b)\s*(\d+(?:\.\d+)?)(?!\d)",
     re.IGNORECASE,
 )
+# Leading series-label+number prefix like "First Law World 01: " or "DCC 1: "
+# (aligned with audiobookshelf._SERIES_PREFIX).
+_SERIES_TITLE_PREFIX = re.compile(
+    r"^(?P<label>[^\d:]{1,40}?)\s+(?P<number>\d+(?:\.\d+)?)\s*:\s*(?=\S)"
+)
 
 _build_lock = threading.Lock()
 
@@ -496,6 +501,23 @@ def _standalone_numbers(text: str) -> set[str]:
     return {tok for tok in numeral_tokens(text) if tok.isdigit()}
 
 
+def _strip_series_prefix(title: str | None, *, has_series: bool) -> str:
+    """Strip leading series-label+number prefixes like ``First Law World 01: ``.
+
+    Preserves prefixes that themselves carry bundle/collection wording (such as
+    ``The First Law Box Set 2: Books 4-6``) so set numbers are never discarded.
+    """
+    if not title or not has_series:
+        return title or ""
+    match = _SERIES_TITLE_PREFIX.match(title)
+    if not match:
+        return title
+    label = match.group("label")
+    if bundle_markers(set(tokens(label))) or is_bundle_title(label):
+        return title
+    return title[match.end() :]
+
+
 def _compilation_query(
     compilation: SeriesCompilation, *, title: str | None = None
 ) -> library_index.MatchQuery:
@@ -534,10 +556,14 @@ def _entry_matches_compilation(entry: LibraryEntry, compilation: SeriesCompilati
         return False
 
     comp_ranges = _compilation_ranges(compilation)
-    _, comp_title_without_ranges = _extract_range_pairs(compilation.book.title)
+    comp_title = _strip_series_prefix(
+        compilation.book.title, has_series=bool(compilation.book.series_name)
+    )
+    _, comp_title_without_ranges = _extract_range_pairs(comp_title)
 
     if entry.title:
-        entry_ranges, entry_without_ranges = _extract_range_pairs(entry.title)
+        entry_title = _strip_series_prefix(entry.title, has_series=bool(entry.series_name))
+        entry_ranges, entry_without_ranges = _extract_range_pairs(entry_title)
         if entry_ranges and comp_ranges and entry_ranges != comp_ranges:
             return False
         if entry_ranges and not comp_ranges:
@@ -551,7 +577,7 @@ def _entry_matches_compilation(entry: LibraryEntry, compilation: SeriesCompilati
         entry_token_numbers = {
             num for tok in entry.title_tokens if (num := canonical_numeral(tok)).isdigit()
         }
-        comp_title_numbers = _standalone_numbers(compilation.book.title or "")
+        comp_title_numbers = _standalone_numbers(comp_title)
         if entry_token_numbers != comp_title_numbers:
             return False
 
@@ -636,7 +662,7 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
             cache.set(_resolution_key(series), dict(found), VOLUME_CACHE_TTL)
             compilations = _cached_compilations(provider, found["id"], fetch=True)
             if compilations is None:
-                return Listing(pending=True)
+                return Listing(message=f"Hardcover compilation lookup failed for '{found['name']}'")
             return Listing(
                 series=HardcoverSeries(found["id"], found["name"], volumes, compilations)
             )
@@ -660,7 +686,9 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
         return Listing(message=f"Hardcover listed no released volumes for '{name}'")
     compilations = _cached_compilations(provider, series_id, fetch=fetch)
     if compilations is None:
-        return Listing(pending=True)
+        if not fetch:
+            return Listing(pending=True)
+        return Listing(message=f"Hardcover compilation lookup failed for '{name}'")
     return Listing(series=HardcoverSeries(series_id, name, volumes, compilations))
 
 
@@ -937,7 +965,17 @@ def request_volumes(user_db: UserDB, provider: Any, items: object) -> dict[str, 
         outcome["title"] = book.search_title or book.title
         entries = entries_by_type.get(content_type)
         if entries is not None:
-            compilations = _cached_compilations(provider, series_id, fetch=True) or []
+            compilations = _cached_compilations(provider, series_id, fetch=True)
+            if compilations is None:
+                logger.warning(
+                    "series-gap: could not verify compilations for '%s' (series_id=%s)",
+                    book.title,
+                    series_id,
+                )
+                outcome["result"] = "error"
+                outcome["message"] = "Could not check Hardcover compilations; please retry"
+                summary["errors"] += 1
+                continue
             _individual, collection_positions = _series_format_positions(
                 None,
                 content_type,

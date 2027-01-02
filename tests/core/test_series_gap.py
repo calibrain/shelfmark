@@ -1191,20 +1191,170 @@ class TestCompilationMatching:
         hardcover._fetch_series_compilations_by_id = _flaky_compilations  # type: ignore[attr-defined]
 
         first_report = series_gap.build_report(user_db, hardcover)
-        assert first_report["pending"] == 1
-        assert first_report["series"][0]["status"] == "pending"
+        assert first_report["pending"] == 0
+        assert first_report["series"][0]["status"] == "unresolved"
+        assert "compilation lookup failed" in (first_report["series"][0]["message"] or "").lower()
         assert get_metadata_cache().get(series_gap._compilations_key(500)) is None
 
-        second_report = series_gap.build_report(user_db, hardcover)
-        assert attempts == 2
-        assert second_report["pending"] == 0
-        assert second_report["series"][0]["status"] == "ok"
-        assert _statuses(second_report, "ebook") == {
+        # A second failure with cached resolution+volumes also settles as non-pending error.
+        second_attempt_failed = False
+
+        def _fail_once_more(series_id: int) -> list[dict[str, Any]] | None:
+            nonlocal attempts, second_attempt_failed
+            attempts += 1
+            if not second_attempt_failed:
+                second_attempt_failed = True
+                return None
+            return [{"book": comp_book, "details": "1-3", "position": 1.0}]
+
+        hardcover._fetch_series_compilations_by_id = _fail_once_more  # type: ignore[attr-defined]
+        cached_fail_report = series_gap.build_report(user_db, hardcover)
+        assert cached_fail_report["pending"] == 0
+        assert cached_fail_report["series"][0]["status"] == "unresolved"
+        assert get_metadata_cache().get(series_gap._compilations_key(500)) is None
+
+        recovered_report = series_gap.build_report(user_db, hardcover)
+        assert attempts == 3
+        assert recovered_report["pending"] == 0
+        assert recovered_report["series"][0]["status"] == "ok"
+        assert _statuses(recovered_report, "ebook") == {
             1.0: "collection",
             2.0: "collection",
             3.0: "collection",
             4.0: "missing",
         }
+
+    def test_title_fallback_ignores_audiobookshelf_series_prefix_number(
+        self, libraries, user_db
+    ) -> None:
+        from shelfmark.core.library_providers.audiobookshelf import _item_to_entry
+
+        prefixed_entry = _item_to_entry(
+            {
+                "id": "abs-1",
+                "relPath": "First Law World/The First Law Trilogy",
+                "media": {
+                    "metadata": {
+                        "title": "First Law World 01: The First Law Trilogy",
+                        "authorName": self.ABERCROMBIE,
+                        "seriesName": f"{self.FIRST_LAW} #1",
+                    }
+                },
+            }
+        )
+        libraries.append(_Library("audiobookshelf", "audiobook", [prefixed_entry]))
+
+        report = series_gap.build_report(user_db, self._first_law_hardcover())
+
+        assert _statuses(report, "audiobook") == {
+            1.0: "collection",
+            2.0: "collection",
+            3.0: "collection",
+            4.0: "missing",
+        }
+
+    def test_title_fallback_keeps_set_number_after_audiobookshelf_series_prefix(
+        self, libraries, user_db
+    ) -> None:
+        from shelfmark.core.library_providers.audiobookshelf import _item_to_entry
+
+        box_set_1 = BookMetadata(
+            provider="hardcover",
+            provider_id="470675",
+            title="The First Law Box Set",
+            authors=[self.ABERCROMBIE],
+            search_title="The First Law",
+            search_author=self.ABERCROMBIE,
+            series_id="500",
+            series_name=self.FIRST_LAW,
+            series_position=1,
+        )
+        box_set_2 = BookMetadata(
+            provider="hardcover",
+            provider_id="470676",
+            title="The First Law Box Set 2",
+            authors=[self.ABERCROMBIE],
+            search_title="The First Law",
+            search_author=self.ABERCROMBIE,
+            series_id="500",
+            series_name=self.FIRST_LAW,
+            series_position=4,
+        )
+        prefixed_box_2 = _item_to_entry(
+            {
+                "id": "abs-2",
+                "relPath": "First Law World/The First Law Box Set 2",
+                "media": {
+                    "metadata": {
+                        "title": "First Law World 01: The First Law Box Set 2",
+                        "authorName": self.ABERCROMBIE,
+                        "seriesName": f"{self.FIRST_LAW} #4",
+                    }
+                },
+            }
+        )
+        libraries.append(_Library("audiobookshelf", "audiobook", [prefixed_box_2]))
+        hardcover = self._hardcover_with_compilations(
+            [
+                {"book": box_set_1, "details": "1-3", "position": 1.0},
+                {"book": box_set_2, "details": "4-6", "position": 4.0},
+            ]
+        )
+
+        box_report = series_gap.build_report(user_db, hardcover)
+
+        assert _statuses(box_report, "audiobook") == {
+            1.0: "missing",
+            2.0: "missing",
+            3.0: "missing",
+            4.0: "collection",
+            5.0: "collection",
+            6.0: "collection",
+        }
+
+    def test_request_volumes_returns_error_on_failed_compilation_fetch_and_allows_empty_list(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "470675")}),
+                    )
+                ],
+            )
+        )
+        hardcover = _Hardcover(
+            hits={self.FIRST_LAW: [{"id": 500, "name": self.FIRST_LAW}]},
+            volumes={500: self._first_law_volumes()},
+        )
+        hardcover._fetch_series_compilations_by_id = lambda _sid: None  # type: ignore[attr-defined]
+        items = [{"series_id": 500, "provider_id": "102", "content_type": "ebook"}]
+
+        failed_result = series_gap.request_volumes(user_db, hardcover, items)
+
+        assert (failed_result["created"], failed_result["skipped"], failed_result["errors"]) == (
+            0,
+            0,
+            1,
+        )
+        assert failed_result["items"][0]["result"] == "error"
+        assert user_db.list_requests() == []
+        assert get_metadata_cache().get(series_gap._compilations_key(500)) is None
+
+        # A successfully fetched empty compilation list still allows requesting a missing volume.
+        hardcover._fetch_series_compilations_by_id = lambda _sid: []  # type: ignore[attr-defined]
+        ok_result = series_gap.request_volumes(user_db, hardcover, items)
+
+        assert (ok_result["created"], ok_result["skipped"], ok_result["errors"]) == (1, 0, 0)
+        assert ok_result["items"][0]["result"] == "created"
+        assert len(user_db.list_requests()) == 1
 
     def test_matched_compilation_with_empty_coverage_keeps_entry_series_index(
         self, libraries, user_db
