@@ -53,7 +53,7 @@ export const SocketProvider = ({ children }: SocketProviderProps) => {
         setConnected(false);
         if (stoppedReconnecting) {
           console.warn(
-            'SocketProvider: Stopping reconnection after HTTP 400 polling error (falling back to HTTP polling)',
+            'SocketProvider: Stopping reconnection after repeated HTTP 400 polling errors (falling back to HTTP polling)',
           );
         }
       },

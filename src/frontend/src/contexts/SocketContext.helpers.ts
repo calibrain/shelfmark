@@ -40,11 +40,16 @@ const isUnrecoverablePollingBadRequest = (error: Error): boolean => {
   return getTransportHttpStatus(transportError) === 400;
 };
 
+const MAX_CONSECUTIVE_POLLING_BAD_REQUESTS = 3;
+
 export const attachSocketLifecycle = (
   socket: Socket,
   callbacks: SocketLifecycleCallbacks,
 ): void => {
+  let consecutiveBadRequests = 0;
+
   socket.on('connect', () => {
+    consecutiveBadRequests = 0;
     callbacks.onConnect(socket.io.engine.transport.name);
   });
 
@@ -53,9 +58,15 @@ export const attachSocketLifecycle = (
   });
 
   socket.on('connect_error', (err) => {
-    const stoppedReconnecting = isUnrecoverablePollingBadRequest(err);
-    if (stoppedReconnecting) {
-      socket.disconnect();
+    let stoppedReconnecting = false;
+    if (isUnrecoverablePollingBadRequest(err)) {
+      consecutiveBadRequests += 1;
+      if (consecutiveBadRequests >= MAX_CONSECUTIVE_POLLING_BAD_REQUESTS) {
+        stoppedReconnecting = true;
+        socket.disconnect();
+      }
+    } else {
+      consecutiveBadRequests = 0;
     }
     callbacks.onConnectError(err, stoppedReconnecting);
   });
