@@ -68,6 +68,11 @@ def coerce_float_like(value: object) -> float | None:
     return float(normalized)
 
 
+def usenet_title_query(title: str) -> str:
+    """Usenet release names typically omit apostrophes without splitting the word."""
+    return title.replace("'", "").replace("’", "").strip() or title
+
+
 def get_protocol(result: dict) -> str:
     """Get the download protocol from a Prowlarr result.
 

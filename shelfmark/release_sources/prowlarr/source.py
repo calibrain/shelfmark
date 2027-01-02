@@ -57,6 +57,7 @@ from shelfmark.release_sources.prowlarr.utils import (
     coerce_float_like,
     coerce_int_like,
     get_protocol,
+    usenet_title_query,
 )
 
 logger = setup_logger(__name__)
@@ -1210,6 +1211,12 @@ class ProwlarrSource(ReleaseSource):
                 restrict_to=indexer_ids, indexers=enabled_indexers
             )
             enriched_indexer_ids_set = set(enriched_indexer_ids)
+            usenet_ids = {
+                indexer_id
+                for indexer in enabled_indexers
+                if str(indexer.get("protocol")).lower() == "usenet"
+                and (indexer_id := _coerce_indexer_id(indexer.get("id"))) is not None
+            }
             mam_indexers = {
                 indexer_id: indexer
                 for indexer in enabled_indexers
@@ -1257,7 +1264,7 @@ class ProwlarrSource(ReleaseSource):
             ) -> _IndexerSearchOutcome:
                 """Search indexers with given categories via Torznab/Newznab.
 
-                Every indexer gets the same title-only query. Enriched indexers used
+                Usenet drops apostrophes from automatic title queries. Enriched indexers used
                 to be sent "{title} {author}", but an indexer that ANDs its search
                 terms (MyAnonamouse) returns nothing whenever the metadata provider
                 spells the author differently to the tracker - "Timothy Ferriss" vs
@@ -1296,9 +1303,14 @@ class ProwlarrSource(ReleaseSource):
                         else:
                             _check_timeout()
                         outcome.attempted += 1
+                        indexer_query = query
+                        if mam_query and indexer_id in mam_indexers:
+                            indexer_query = mam_query
+                        elif not plan.manual_query and indexer_id in usenet_ids:
+                            indexer_query = usenet_title_query(query)
                         raw = torznab_search(
                             indexer_id=indexer_id,
-                            query=mam_query if mam_query and indexer_id in mam_indexers else query,
+                            query=indexer_query,
                             categories=cats,
                             search_type="book",
                         )

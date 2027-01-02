@@ -40,6 +40,7 @@ from shelfmark.release_sources.prowlarr.source import (
     _detect_content_type_from_categories,
     parse_size,
 )
+from shelfmark.release_sources.prowlarr.utils import usenet_title_query
 
 logger = setup_logger(__name__)
 
@@ -419,7 +420,8 @@ class NewznabSource(ReleaseSource):
                 ):
                     continue
                 try:
-                    for idx, query in enumerate(queries, start=1):
+                    for idx, title in enumerate(queries, start=1):
+                        query = title if plan.manual_query else usenet_title_query(title)
                         _check_timeout()
                         if len(queries) > 1:
                             logger.debug(

@@ -347,6 +347,22 @@ class TestSearch:
         assert results == []
         client.search.assert_not_called()
 
+    def test_uses_release_spelling_for_titles_but_keeps_manual_queries(self, monkeypatch):
+        client = MagicMock()
+        client.search.return_value = []
+        src = self._patched_source(monkeypatch, client, {"NEWZNAB_AUTO_EXPAND": True})
+        book = _make_book(title="O’Brien's Atlas")
+
+        src.search(book, _make_plan(book))
+        assert [call.kwargs["query"] for call in client.search.call_args_list] == [
+            "OBriens Atlas",
+            "OBriens Atlas",
+        ]
+
+        client.search.reset_mock()
+        src.search(book, _make_plan(book, manual_query="O'Brien"))
+        assert client.search.call_args.kwargs["query"] == "O'Brien"
+
     def test_searches_with_ebook_category(self, monkeypatch):
         client = MagicMock()
         client.search.return_value = []
