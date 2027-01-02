@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, type KeyboardEventHandler } from 'react';
+import { Fragment, useState, useCallback, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useDescriptionOverflow } from '../hooks/releaseModal/useDescriptionOverflow';
@@ -13,6 +13,7 @@ import { inspectRelease } from '../services/api';
 import type {
   Book,
   Release,
+  ReleasesResponse,
   Language,
   StatusData,
   ButtonStateInfo,
@@ -44,7 +45,10 @@ import { buildReleaseDownloadPayload, type ReleaseDownloadOptions } from '../uti
 import {
   getBookTitleCandidates,
   getBookAuthorCandidates,
+  getBookAuthorSurnames,
+  gradeReleasesByBookMatch,
   sortReleasesByBookMatch,
+  type ReleaseMatchGrade,
 } from '../utils/releaseScoring';
 import type { SortState } from '../utils/releaseSort';
 import {
@@ -405,6 +409,19 @@ const PhaseChip = ({
     </span>
   );
 };
+
+// Section bands for the best-match order, tinted like the badges in utils/colorMaps.ts.
+const MATCH_GRADE_HEADINGS: Record<ReleaseMatchGrade, { label: string; tone: string }> = {
+  match: { label: 'Match', tone: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' },
+  close: { label: 'Close', tone: 'bg-amber-500/20 text-amber-700 dark:text-amber-300' },
+  other: { label: 'Other', tone: 'bg-rose-500/20 text-rose-700 dark:text-rose-300' },
+};
+
+// A query the user typed searches for something other than the book, so grading against
+// the book would only push the results they asked for down.
+function isTypedQuery(result: ReleasesResponse | null | undefined, source: string): boolean {
+  return result?.search_info?.[source]?.search_type?.startsWith('manual') ?? false;
+}
 
 // Release row component with dynamic columns
 const ReleaseRow = ({
@@ -1139,7 +1156,14 @@ const ReleaseModalSession = ({
       const responseBook = releasesBySource[activeTab]?.book;
       const titleCandidates = getBookTitleCandidates(book, responseBook);
       const authorCandidates = getBookAuthorCandidates(book, responseBook);
-      filtered = sortReleasesByBookMatch(filtered, titleCandidates, authorCandidates);
+      filtered = sortReleasesByBookMatch(
+        filtered,
+        titleCandidates,
+        authorCandidates,
+        isTypedQuery(releasesBySource[activeTab], activeTab)
+          ? undefined
+          : getBookAuthorSurnames(book, responseBook),
+      );
     }
 
     return { filteredReleases: filtered, hiddenBySupportedFormat: formatsExcludedReleases };
@@ -1157,6 +1181,31 @@ const ReleaseModalSession = ({
     columnConfig,
     book,
   ]);
+
+  // Section headings for the visible list. Shown only when the list is grouped by grade,
+  // which the default best-match sort does and a column or format sort does not, so a
+  // heading never contradicts the order on screen. Not for a typed query, which isn't
+  // sorted by grade either.
+  const matchSections = useMemo(() => {
+    const result = releasesBySource[activeTab];
+    if (isTypedQuery(result, activeTab)) return null;
+    const grades = gradeReleasesByBookMatch(
+      filteredReleases,
+      getBookTitleCandidates(book, result?.book),
+      getBookAuthorSurnames(book, result?.book),
+    );
+    if (!grades) return null;
+    const counts: Record<ReleaseMatchGrade, number> = { match: 0, close: 0, other: 0 };
+    const starts = new Set<Release>();
+    filteredReleases.forEach((release, index) => {
+      const grade = grades.get(release);
+      if (!grade) return;
+      counts[grade] += 1;
+      if (index === 0 || grades.get(filteredReleases[index - 1]) !== grade) starts.add(release);
+    });
+    const grouped = starts.size === Object.values(counts).filter((count) => count > 0).length;
+    return grouped ? { grades, counts, starts } : null;
+  }, [filteredReleases, releasesBySource, activeTab, book]);
 
   // Pre-compute display field lookups to avoid repeated .find() calls in JSX
   const displayFields = useMemo(() => {
@@ -2445,25 +2494,43 @@ const ReleaseModalSession = ({
                       key={`releases-${formatFilter}-${languageFilter.join(',')}`}
                       className="divide-y divide-zinc-200/60 dark:divide-zinc-800/60"
                     >
-                      {filteredReleases.map((release, index) => (
-                        <ReleaseRow
-                          key={`${release.source}-${release.source_id}`}
-                          release={release}
-                          index={index}
-                          onDownload={() => handleReleaseAction(release)}
-                          buttonState={getButtonState(release)}
-                          columns={columnConfig.columns}
-                          gridTemplate={columnConfig.grid_template}
-                          leadingCell={columnConfig.leading_cell}
-                          onlineServers={columnConfig.online_servers}
-                          showReleaseSourceLinks={showReleaseSourceLinks}
-                          selectionMode={isCombinedMode}
-                          isSelected={
-                            isCombinedMode && selectedRelease?.source_id === release.source_id
-                          }
-                          onSelect={isCombinedMode ? () => setSelectedRelease(release) : undefined}
-                        />
-                      ))}
+                      {filteredReleases.map((release, index) => {
+                        const grade = matchSections?.starts.has(release)
+                          ? matchSections.grades.get(release)
+                          : undefined;
+                        return (
+                          <Fragment key={`${release.source}-${release.source_id}`}>
+                            {grade && (
+                              <h3
+                                className={`px-5 py-1.5 text-xs font-semibold tracking-wide uppercase ${MATCH_GRADE_HEADINGS[grade].tone}`}
+                              >
+                                {MATCH_GRADE_HEADINGS[grade].label}{' '}
+                                <span className="font-normal opacity-70">
+                                  ({matchSections?.counts[grade]})
+                                </span>
+                              </h3>
+                            )}
+                            <ReleaseRow
+                              release={release}
+                              index={index}
+                              onDownload={() => handleReleaseAction(release)}
+                              buttonState={getButtonState(release)}
+                              columns={columnConfig.columns}
+                              gridTemplate={columnConfig.grid_template}
+                              leadingCell={columnConfig.leading_cell}
+                              onlineServers={columnConfig.online_servers}
+                              showReleaseSourceLinks={showReleaseSourceLinks}
+                              selectionMode={isCombinedMode}
+                              isSelected={
+                                isCombinedMode && selectedRelease?.source_id === release.source_id
+                              }
+                              onSelect={
+                                isCombinedMode ? () => setSelectedRelease(release) : undefined
+                              }
+                            />
+                          </Fragment>
+                        );
+                      })}
                     </div>
                     {/* Action button - plugin-defined or default expand search */}
                     {!currentTabLoading &&
