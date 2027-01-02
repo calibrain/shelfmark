@@ -11,12 +11,16 @@ from threading import Event
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from shelfmark.core.models import DownloadTask
 from shelfmark.download.clients import (
     DownloadState,
     DownloadStatus,
 )
+from shelfmark.download.clients.nzbget import NZBGetClient
+from shelfmark.download.clients.sabnzbd import SABnzbdClient
+from shelfmark.download.network import get_session as _shared_session
 from shelfmark.release_sources import Release, ReleaseProtocol
 from shelfmark.release_sources.prowlarr.cache import cache_release, remove_release
 from shelfmark.release_sources.prowlarr.handler import ProwlarrHandler
@@ -385,6 +389,70 @@ class TestProwlarrHandlerDownloadErrors:
                 mock_search_method.assert_not_called()
         finally:
             remove_release(task_id)
+
+    @pytest.mark.parametrize(
+        ("client_name", "failed_url"),
+        [
+            ("nzbget", "https://indexer.example.com/api"),
+            ("sabnzbd", "http://localhost:8080/api"),
+        ],
+    )
+    def test_add_failure_message_keeps_api_keys_out(self, monkeypatch, client_name, failed_url):
+        """A client error quotes the failed URL, and its query carries an API key."""
+        config_values = {
+            "NZBGET_URL": "http://localhost:6789",
+            "NZBGET_PASSWORD": "password",
+            "SABNZBD_URL": "http://localhost:8080",
+            "SABNZBD_API_KEY": "secret-key",
+        }
+        module = f"shelfmark.download.clients.{client_name}"
+        monkeypatch.setattr(
+            f"{module}.config.get",
+            lambda key, default="", **_kwargs: config_values.get(key, default),
+        )
+
+        def forbidden(url, params=None, **_kwargs):
+            response = requests.Response()
+            response.status_code = 403
+            response.reason = "Forbidden"
+            response.url = requests.Request("GET", url, params=params).prepare().url
+            return response
+
+        monkeypatch.setattr(_shared_session(), "get", forbidden)
+        client = NZBGetClient() if client_name == "nzbget" else SABnzbdClient()
+        monkeypatch.setattr(client, "find_existing", lambda *_args, **_kwargs: None)
+
+        with (
+            patch(
+                "shelfmark.release_sources.prowlarr.handler.get_release",
+                return_value={
+                    "protocol": "usenet",
+                    "downloadUrl": "https://indexer.example.com/api?t=get&id=1&apikey=secret-key",
+                    "title": "Test Release",
+                },
+            ),
+            patch(
+                "shelfmark.release_sources.prowlarr.handler.ProwlarrSource.search",
+                return_value=[],
+            ),
+            patch(
+                "shelfmark.release_sources.prowlarr.handler.get_client",
+                return_value=client,
+            ),
+        ):
+            recorder = ProgressRecorder()
+            result = ProwlarrHandler().download(
+                task=DownloadTask(task_id="add-failure", source="prowlarr", title="Test Book"),
+                cancel_flag=Event(),
+                progress_callback=recorder.progress_callback,
+                status_callback=recorder.status_callback,
+            )
+
+        assert result is None
+        assert recorder.last_status == "error"
+        assert recorder.last_message is not None
+        assert recorder.last_message.startswith(f"Failed to add to {client_name}: ")
+        assert recorder.last_message.endswith(f"403 Client Error: Forbidden for url: {failed_url}")
 
     def test_download_fails_without_download_url(self):
         """Test that download fails when release has no download URL."""
