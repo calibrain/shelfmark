@@ -8,6 +8,58 @@ import { LANGUAGE_OPTION_DEFAULT } from '../utils/languageFilters';
 import { describeSearchFailure } from '../utils/searchFailureMessage';
 
 const DEFAULT_FORMAT_SELECTION = DEFAULT_SUPPORTED_FORMATS;
+const MAX_CONSECUTIVE_EMPTY_PAGES = 3;
+
+type MetadataSearchPage = Awaited<ReturnType<typeof searchMetadata>>;
+
+async function searchMetadataSkippingEmptyPages(options: {
+  query: string;
+  sort: string;
+  fieldValues: Record<string, string | number | boolean>;
+  page: number;
+  contentType: ContentType;
+  providerOverride?: string;
+  emptyPagesSkipped?: number;
+  isCurrent: () => boolean;
+  onPageSkipped?: (page: number) => void;
+}): Promise<{ result: MetadataSearchPage; page: number }> {
+  const {
+    query,
+    sort,
+    fieldValues,
+    page,
+    contentType,
+    providerOverride,
+    emptyPagesSkipped = 0,
+    isCurrent,
+    onPageSkipped,
+  } = options;
+  const result = await searchMetadata(
+    query,
+    40,
+    sort,
+    fieldValues,
+    page,
+    contentType,
+    providerOverride,
+  );
+
+  if (
+    !isCurrent() ||
+    result.books.length > 0 ||
+    !result.hasMore ||
+    emptyPagesSkipped >= MAX_CONSECUTIVE_EMPTY_PAGES
+  ) {
+    return { result, page };
+  }
+
+  onPageSkipped?.(page);
+  return searchMetadataSkippingEmptyPages({
+    ...options,
+    page: page + 1,
+    emptyPagesSkipped: emptyPagesSkipped + 1,
+  });
+}
 
 interface UseSearchOptions {
   showToast: (message: string, type: 'info' | 'success' | 'error') => void;
@@ -69,6 +121,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
     contentType = 'ebook',
   } = options;
   const navigate = useNavigate();
+  const searchGenerationRef = useRef(0);
 
   const [books, setBooks] = useState<Book[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -191,6 +244,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
       providerOverride?: string;
       sort?: string;
     }) => {
+      const searchGeneration = ++searchGenerationRef.current;
+      lastSearchParamsRef.current = null;
+      setIsLoadingMore(false);
       const effectiveContentType = contentTypeOverride ?? contentType;
       const searchMode = (searchModeOverride ?? config?.search_mode) || 'universal';
 
@@ -206,6 +262,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
         const sortOrder = params.get('sort') || 'relevance';
 
         if (!searchQuery && !hasFieldValues) {
+          setIsSearching(false);
           setBooks([]);
           setLastSearchQuery('');
           setHasMore(false);
@@ -227,20 +284,24 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
         setHasMore(false);
         setTotalFound(0);
         setDirectTotalResults(null);
+        setResultsSourceUrl(undefined);
+        setResultsSourceTitle(undefined);
 
         try {
-          const result = await searchMetadata(
-            searchQuery,
-            40,
-            sortOrder,
-            effectiveFieldValues,
-            1,
-            effectiveContentType,
+          const { result, page: resultPage } = await searchMetadataSkippingEmptyPages({
+            query: searchQuery,
+            sort: sortOrder,
+            fieldValues: effectiveFieldValues,
+            page: 1,
+            contentType: effectiveContentType,
             providerOverride,
-          );
+            isCurrent: () => searchGeneration === searchGenerationRef.current,
+          });
+          if (searchGeneration !== searchGenerationRef.current) return;
           if (result.books.length > 0) {
             setBooks(result.books);
             setHasMore(result.hasMore);
+            setCurrentPage(resultPage);
             setTotalFound(result.totalFound);
             setResultsSourceUrl(result.sourceUrl);
             setResultsSourceTitle(result.sourceTitle);
@@ -258,22 +319,33 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
             };
           } else {
             setBooks([]);
-            setHasMore(false);
+            setHasMore(result.hasMore);
+            setCurrentPage(resultPage);
             setTotalFound(0);
             setResultsSourceUrl(undefined);
             setResultsSourceTitle(undefined);
-            showToast('No results found', 'error');
+            lastSearchParamsRef.current = {
+              query: searchQuery,
+              sort: sortOrder,
+              fieldValues: effectiveFieldValues,
+              providerOverride,
+              contentType: effectiveContentType,
+            };
+            if (!result.hasMore) showToast('No results found', 'error');
           }
         } catch (error) {
-          handleSearchError(error, 'Search failed');
+          if (searchGeneration === searchGenerationRef.current) {
+            handleSearchError(error, 'Search failed');
+          }
         } finally {
-          setIsSearching(false);
+          if (searchGeneration === searchGenerationRef.current) setIsSearching(false);
         }
         return;
       }
 
       // Direct mode: require a query
       if (!query) {
+        setIsSearching(false);
         setBooks([]);
         setLastSearchQuery('');
         return;
@@ -283,6 +355,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
 
       try {
         const { books: results, totalResults } = await searchBooks(query);
+        if (searchGeneration !== searchGenerationRef.current) return;
 
         if (results.length > 0) {
           // When no explicit server-side sort is selected (empty or "downloads"),
@@ -298,6 +371,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           setDirectTotalResults(null);
         }
       } catch (error) {
+        if (searchGeneration !== searchGenerationRef.current) return;
         if (error instanceof AuthenticationError) {
           handleSearchError(error, 'Search failed');
         } else {
@@ -305,7 +379,7 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
           showToast(describeSearchFailure(error), 'error');
         }
       } finally {
-        setIsSearching(false);
+        if (searchGeneration === searchGenerationRef.current) setIsSearching(false);
       }
     },
     [
@@ -320,6 +394,9 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
 
   const handleResetSearch = useCallback(
     (config: AppConfig | null) => {
+      searchGenerationRef.current += 1;
+      setIsSearching(false);
+      setIsLoadingMore(false);
       setBooks([]);
       setSearchInput('');
       setShowAdvanced(false);
@@ -368,31 +445,37 @@ export function useSearch(options: UseSearchOptions): UseSearchReturn {
         providerOverride,
         contentType: searchContentType,
       } = lastSearchParamsRef.current;
-      const nextPage = currentPage + 1;
+      const searchGeneration = searchGenerationRef.current;
+      let nextPage = currentPage + 1;
 
       setIsLoadingMore(true);
 
       try {
-        const result = await searchMetadata(
+        const { result, page: resultPage } = await searchMetadataSkippingEmptyPages({
           query,
-          40,
           sort,
           fieldValues,
-          nextPage,
-          searchContentType,
+          page: nextPage,
+          contentType: searchContentType,
           providerOverride,
-        );
+          isCurrent: () => searchGeneration === searchGenerationRef.current,
+          onPageSkipped: setCurrentPage,
+        });
+        if (searchGeneration !== searchGenerationRef.current) return;
         if (result.books.length > 0) {
           setBooks((prev) => [...prev, ...result.books]);
           setHasMore(result.hasMore);
-          setCurrentPage(nextPage);
+          setCurrentPage(resultPage);
         } else {
-          setHasMore(false);
+          setCurrentPage(resultPage);
+          setHasMore(result.hasMore);
         }
       } catch (error) {
-        handleSearchError(error, 'Failed to load more results');
+        if (searchGeneration === searchGenerationRef.current) {
+          handleSearchError(error, 'Failed to load more results');
+        }
       } finally {
-        setIsLoadingMore(false);
+        if (searchGeneration === searchGenerationRef.current) setIsLoadingMore(false);
       }
     },
     [currentPage, hasMore, isLoadingMore, handleSearchError],

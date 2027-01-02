@@ -400,6 +400,7 @@ def generate_env_docs() -> str:
     import shelfmark.metadata_providers.dnb
     import shelfmark.metadata_providers.googlebooks
     import shelfmark.metadata_providers.hardcover
+    import shelfmark.metadata_providers.lubimyczytac
     import shelfmark.metadata_providers.openlibrary
     import shelfmark.release_sources.irc.settings
     import shelfmark.release_sources.prowlarr.settings  # noqa: F401
