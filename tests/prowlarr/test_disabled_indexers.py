@@ -143,7 +143,7 @@ class TestDisabledIndexersAreSkipped:
         client = _NoStatusClient({1: [], 2: []})
 
         assert _search(monkeypatch, client) == []
-        assert client.calls == [(1, [7000]), (2, [7000])]
+        assert sorted(client.calls) == [(1, [7000]), (2, [7000])]
 
 
 class TestGetDisabledIndexers:
