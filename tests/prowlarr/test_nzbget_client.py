@@ -735,9 +735,34 @@ class TestNZBGetClientRemove:
             client.remove("123", delete_files=True)
             assert calls[-1][1][0] == "GroupFinalDelete"
 
-            # Test with delete_files=False
+            # Test with delete_files=False: keep downloaded files (GroupDelete deletes them)
             client.remove("456", delete_files=False)
-            assert calls[-1][1][0] == "GroupDelete"
+            assert calls[-1][1][0] == "GroupParkDelete"
+
+    def test_remove_keep_files_never_falls_back_to_group_delete(self, monkeypatch):
+        """Keep-files removal uses GroupParkDelete/history, never file-deleting GroupDelete."""
+        calls = []
+
+        def mock_rpc_call(method, params=None):
+            if method == "editqueue":
+                calls.append((method, params))
+                return params is not None and params[0] == "HistoryDelete"
+            return None
+
+        from shelfmark.download.clients.nzbget import NZBGetClient
+
+        with patch.object(NZBGetClient, "__init__", lambda x: None):
+            client = NZBGetClient()
+            client.url = "http://localhost:6789"
+            client.username = "nzbget"
+            client.password = "password"
+            client._category = "Books"
+            client._rpc_call = mock_rpc_call
+
+            result = client.remove("456", delete_files=False)
+
+        assert result is True
+        assert [call[1][0] for call in calls] == ["GroupParkDelete", "HistoryDelete"]
 
     def test_remove_falls_back_to_history_delete(self, monkeypatch):
         """If HistoryFinalDelete is unsupported, fall back to HistoryDelete."""

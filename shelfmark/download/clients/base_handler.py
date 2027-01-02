@@ -9,11 +9,13 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Protocol, TypeGuard
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.queue import is_replaced
+from shelfmark.core.redaction import redact_secrets
 from shelfmark.core.request_helpers import coerce_int, normalize_optional_text
 from shelfmark.core.utils import AUDIOBOOK_FORMATS, DEFAULT_EBOOK_FORMATS, is_audiobook
 from shelfmark.download import torrent_ledger
@@ -44,6 +46,8 @@ if TYPE_CHECKING:
 
 logger = setup_logger(__name__)
 _CLIENT_CLEANUP_ERRORS = (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError)
+# Serializes completion-notice updates on the shared task with attempt ownership checks.
+_COMPLETION_NOTICE_LOCK = Lock()
 
 
 class _SabnzbdLikeClient(Protocol):
@@ -117,6 +121,10 @@ class DownloadRequest:
     expected_hash: str | None
     seeding_time_limit: int | None = None  # minutes
     ratio_limit: float | None = None
+    # Set when the source builds the NZB itself instead of pointing at an NZB URL.
+    nzb_content: bytes | None = None
+    archive_password: str | None = None  # password for the client's archive unpacker
+    completion_notice: str | None = None  # non-secret warning committed for the current attempt
 
 
 @dataclass(frozen=True)
@@ -354,8 +362,13 @@ class ExternalClientHandler(DownloadHandler, ABC):
         self,
         task: DownloadTask,
         status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event | None = None,
     ) -> DownloadRequest | None:
-        """Resolve source-specific task metadata into a client download request."""
+        """Resolve source-specific task metadata into a client download request.
+
+        ``cancel_flag`` lets slow resolutions (network lookups, header searches)
+        notice a cancelled download; implementations that do not block may ignore it.
+        """
 
     def _on_download_complete(self, task: DownloadTask) -> None:
         """Run post-completion source cleanup hooks."""
@@ -559,6 +572,28 @@ class ExternalClientHandler(DownloadHandler, ABC):
         else:
             client.remove(download_id, delete_files=delete_files)
 
+    def _release_replaced_inline_job(self, client: DownloadClient, download_id: str) -> None:
+        """Remove a replaced inline NZB job without deleting local files.
+
+        A replacing attempt can submit another job with the same release name, which
+        may share the old job's directory; deleting local data here could delete the
+        replacement's files. Removing only the client job keeps any payload on disk.
+        """
+        try:
+            self._remove_usenet_download(client, download_id, delete_files=False, archive=False)
+            logger.info(
+                "Released replaced inline job %s from %s without deleting files",
+                download_id,
+                client.name,
+            )
+        except _CLIENT_CLEANUP_ERRORS as e:
+            logger.warning(
+                "Failed to release replaced inline job %s from %s: %s",
+                download_id,
+                client.name,
+                e,
+            )
+
     def _delete_local_download_data(self, client: DownloadClient, download_id: str) -> None:
         """Best-effort local deletion of client download data."""
         try:
@@ -673,14 +708,25 @@ class ExternalClientHandler(DownloadHandler, ABC):
         cancel_flag: Event,
         *,
         remove_if_unstarted: bool,
+        adoptable_by_replacement: bool = True,
     ) -> None:
         if is_replaced(cancel_flag):
-            # A newer attempt at this task may have joined the same job, so it stays.
+            if adoptable_by_replacement:
+                # A newer attempt at this task may have joined the same job, so it stays.
+                logger.info(
+                    "Download cancelled; leaving %s in %s to the attempt that replaced it",
+                    download_id,
+                    client.name,
+                )
+                return
+            # An inline NZB job cannot be found and adopted by the replacing attempt, so
+            # it would stay in the client with no owner: remove it instead.
             logger.info(
-                "Download cancelled; leaving %s in %s to the attempt that replaced it",
+                "Download replaced; removing %s from %s (replacement cannot adopt an inline job)",
                 download_id,
                 client.name,
             )
+            self._release_replaced_inline_job(client, download_id)
             return
         self._handle_cancelled_download(
             client,
@@ -1153,13 +1199,37 @@ class ExternalClientHandler(DownloadHandler, ABC):
     ) -> str | HandoffResult | None:
         """Execute download via configured torrent/usenet client."""
         try:
-            if cancel_flag.is_set():
+            cancelled = False
+            with _COMPLETION_NOTICE_LOCK:
+                if is_replaced(cancel_flag):
+                    return None
+                if cancel_flag.is_set():
+                    cancelled = True
+                else:
+                    # Start each attempt with a clean notice; the handler returns its
+                    # notice on the request so an older replaced attempt cannot mutate
+                    # the shared task.
+                    task.completion_notice = None
+            if cancelled:
                 status_callback("cancelled", "Cancelled")
                 return None
 
-            request = self._resolve_download(task, status_callback)
+            request = self._resolve_download(task, status_callback, cancel_flag=cancel_flag)
             if not request:
                 return None
+            with _COMPLETION_NOTICE_LOCK:
+                if not is_replaced(cancel_flag) and not cancel_flag.is_set():
+                    task.completion_notice = getattr(request, "completion_notice", None)
+
+            if request.nzb_content is not None:
+                if not request.nzb_content:
+                    status_callback("error", "Download request carried no NZB data")
+                    return None
+                if request.protocol != "usenet":
+                    status_callback(
+                        "error", "NZB content can only be sent to a usenet download client"
+                    )
+                    return None
 
             client = self._get_client(request.protocol)
             if not client:
@@ -1176,7 +1246,12 @@ class ExternalClientHandler(DownloadHandler, ABC):
             # Check if this download already exists in the client
             status_callback("resolving", f"Checking {client.name}")
             category = self._get_category_for_task(client, task)
-            existing = client.find_existing(request.url, category=category)
+            # A request carrying its own NZB bytes has no client-visible URL to match on.
+            existing = (
+                None
+                if request.nzb_content is not None
+                else client.find_existing(request.url, category=category)
+            )
             # A torrent the client already had is joined, not added again; the card says so.
             # Set here so every path below, including a copy of a finished download, carries it.
             task.reattached = existing is not None
@@ -1237,19 +1312,32 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 # No existing download - add new
                 refresh_attempted = False
                 while True:
+                    if cancel_flag.is_set():
+                        # Cancelled while resolving or refreshing: never submit (or
+                        # resubmit after a refresh) for a task the user already stopped.
+                        status_callback("cancelled", "Cancelled")
+                        return None
                     status_callback("resolving", f"Sending to {client.name}")
                     try:
-                        download_id = client.add_download(
-                            url=request.url,
-                            name=request.release_name,
-                            category=category,
-                            expected_hash=request.expected_hash,
-                            seeding_time_limit=request.seeding_time_limit,
-                            ratio_limit=request.ratio_limit,
-                            # rTorrent has no category concept, so its audiobook label
-                            # can only be chosen from the content type (#1235).
-                            content_type=task.content_type,
-                        )
+                        if request.nzb_content is not None:
+                            download_id = client.add_nzb_content(
+                                request.nzb_content,
+                                name=request.release_name,
+                                category=category,
+                                password=request.archive_password,
+                            )
+                        else:
+                            download_id = client.add_download(
+                                url=request.url,
+                                name=request.release_name,
+                                category=category,
+                                expected_hash=request.expected_hash,
+                                seeding_time_limit=request.seeding_time_limit,
+                                ratio_limit=request.ratio_limit,
+                                # rTorrent has no category concept, so its audiobook label
+                                # can only be chosen from the content type (#1235).
+                                content_type=task.content_type,
+                            )
                     except Exception as e:
                         if not refresh_attempted:
                             refresh_attempted = True
@@ -1267,13 +1355,27 @@ class ExternalClientHandler(DownloadHandler, ABC):
                                 continue
 
                         logger.exception("Failed to add to %s", client.name)
-                        status_callback("error", f"Failed to add to {client.name}: {e}")
+                        status_callback(
+                            "error",
+                            f"Failed to add to {client.name}: {redact_secrets(str(e))}",
+                        )
                         return None
                     break
 
                 logger.info(
                     "Added to %s: %s for '%s'", client.name, download_id, request.release_name
                 )
+                if request.nzb_content is not None and is_replaced(cancel_flag):
+                    # A URL job can be adopted by the replacing attempt through
+                    # find_existing; a byte-carried NZB cannot, so this job would stay in
+                    # the client with no owner. Remove it and let the replacement re-add.
+                    logger.info(
+                        "Replaced after adding %s to %s; removing the orphaned job",
+                        download_id,
+                        client.name,
+                    )
+                    self._release_replaced_inline_job(client, download_id)
+                    return None
                 if request.protocol == "torrent":
                     torrent_ledger.record(download_id, task.task_id)
                 if getattr(client, "handoff_only", False) is True:
@@ -1314,11 +1416,12 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 progress_callback=progress_callback,
                 status_callback=status_callback,
                 added_by_shelfmark=existing is None,
+                inline_job=request.nzb_content is not None,
             )
 
         except Exception as e:
             logger.exception("External client download error")
-            status_callback("error", str(e))
+            status_callback("error", redact_secrets(str(e)))
             return None
 
     def _poll_and_complete(
@@ -1332,11 +1435,14 @@ class ExternalClientHandler(DownloadHandler, ABC):
         status_callback: Callable[[str, str | None], None],
         *,
         added_by_shelfmark: bool = False,
+        inline_job: bool = False,
     ) -> str | None:
         """Poll the download client for progress and handle completion.
 
         ``added_by_shelfmark`` is False when the task joined a torrent the client already had;
         such a torrent is never removed on cancel, and its files are never deleted.
+        ``inline_job`` marks a job added from NZB bytes rather than a URL: a replacing
+        attempt has no URL to adopt it by, so a replaced inline job is removed.
         """
         poll_interval = self._poll_interval()
         queued_since: float | None = None
@@ -1560,6 +1666,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                     status_callback,
                     cancel_flag,
                     remove_if_unstarted=added_by_shelfmark,
+                    adoptable_by_replacement=not inline_job,
                 )
                 return None
 
@@ -1580,13 +1687,40 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         status_callback,
                         cancel_flag,
                         remove_if_unstarted=added_by_shelfmark,
+                        adoptable_by_replacement=not inline_job,
                     )
                     return None
+                if inline_job:
+                    # A completed inline NZB job cannot be adopted by a retry, so drop
+                    # it from the client without deleting its files; a retry then
+                    # submits a fresh job and any completed payload stays on disk.
+                    try:
+                        self._remove_usenet_download(
+                            client, download_id, delete_files=False, archive=False
+                        )
+                    except _CLIENT_CLEANUP_ERRORS as exc:
+                        logger.warning(
+                            "Failed to release completed inline job %s from %s: %s",
+                            download_id,
+                            client.name,
+                            exc,
+                        )
                 status_callback(
                     "error",
                     path_error
                     or f"Could not locate completed download in {client.name} (path not returned). Check volume mappings and category settings.",
                 )
+                return None
+
+            if inline_job and cancel_flag.is_set():
+                # Cancelled or replaced during the final path probe: the orchestrator
+                # discards this attempt's result, and a replacing attempt cannot adopt
+                # an inline NZB job by URL, so remove it rather than importing and
+                # orphaning it. URL jobs keep their existing path.
+                if is_replaced(cancel_flag):
+                    self._release_replaced_inline_job(client, download_id)
+                else:
+                    self._safe_remove_download(client, download_id, protocol, "cancelled")
                 return None
 
             result = self._handle_completed_file(
@@ -1596,11 +1730,26 @@ class ExternalClientHandler(DownloadHandler, ABC):
                 status_callback=status_callback,
             )
 
+            if inline_job and cancel_flag.is_set():
+                # Cancelled or replaced while finalising the completed file: the
+                # orchestrator discards a replaced/cancelled attempt, and a replacing
+                # attempt cannot adopt an inline NZB job by URL, so remove it before
+                # returning. Nothing from this job has been imported yet.
+                if is_replaced(cancel_flag):
+                    self._release_replaced_inline_job(client, download_id)
+                else:
+                    self._safe_remove_download(client, download_id, protocol, "cancelled")
+                return None
+
         except Exception as e:
             logger.exception("Error during download polling")
-            status_callback("error", str(e))
+            status_callback("error", redact_secrets(str(e)))
+            # A replaced URL job stays for the replacing attempt to adopt; a replaced
+            # inline NZB job cannot be adopted and must not be left orphaned either.
             if not is_replaced(cancel_flag):
                 self._safe_remove_download(client, download_id, protocol, "polling exception")
+            elif inline_job:
+                self._release_replaced_inline_job(client, download_id)
             return None
 
         # Clean up on success. A replaced attempt leaves the job to the newer attempt, which
@@ -1608,6 +1757,11 @@ class ExternalClientHandler(DownloadHandler, ABC):
         if result and not is_replaced(cancel_flag):
             self._on_download_complete(task)
             self._cleanup_refs[task.task_id] = (client, download_id, protocol, added_by_shelfmark)
+        elif result and inline_job:
+            # A replacement landed between the last cancellation check and here: the
+            # newer attempt cannot adopt an inline NZB job, so release it without
+            # deleting files that may belong to the replacement.
+            self._release_replaced_inline_job(client, download_id)
 
         return result
 

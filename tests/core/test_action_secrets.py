@@ -623,4 +623,5 @@ def test_the_bound_secrets_and_their_addresses():
         "JACKETT_API_KEY": ("JACKETT_URL",),
         "NEWZNAB_API_KEY": ("NEWZNAB_URL",),
         "SLSKD_API_KEY": ("SLSKD_URL",),
+        "ABOOKLINK_NNTP_PASS": ("ABOOKLINK_NNTP_HOST", "ABOOKLINK_NNTP_USER"),
     }

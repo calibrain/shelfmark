@@ -206,6 +206,59 @@ def test_concurrent_download_loop_recovers_and_processes_task_after_transient_lo
     error_trace.assert_called_once_with("Download coordinator loop error: %s", ANY)
 
 
+def test_completion_status_message_appends_notice():
+    import shelfmark.download.orchestrator as orchestrator
+
+    task = DownloadTask(task_id="notice-task", source="abooklink", title="Book")
+    assert (
+        orchestrator._completion_status_message(task, "Complete (2 files)") == "Complete (2 files)"
+    )
+    task.completion_notice = "2 matching Usenet file group(s) were incomplete and omitted"
+    assert orchestrator._completion_status_message(task, "Complete (2 files)") == (
+        "Complete (2 files) — 2 matching Usenet file group(s) were incomplete and omitted"
+    )
+
+
+def test_completion_notice_survives_retry_serialization():
+    import shelfmark.download.orchestrator as orchestrator
+
+    task = DownloadTask(task_id="notice-task", source="abooklink", title="Book")
+    task.completion_notice = "2 matching Usenet file group(s) were incomplete and omitted"
+
+    payload = orchestrator.serialize_task_for_retry(task)
+    restored = orchestrator._restore_task_from_retry_payload(payload)
+
+    assert restored is not None
+    assert restored.completion_notice == task.completion_notice
+
+
+@pytest.mark.parametrize(
+    "message", ["Complete (2 files)", "Uploaded to Booklore", "Sent to Kindle"]
+)
+def test_completion_notice_reaches_orchestrator_completion_callback(monkeypatch, message):
+    import shelfmark.download.orchestrator as orchestrator
+    from shelfmark.release_sources import HandoffResult
+
+    task = DownloadTask(task_id="notice-task", source="abooklink", title="Book")
+    task.completion_notice = "1 incomplete Usenet file group was omitted"
+    queue = MagicMock()
+    queue.get_task.return_value = task
+    monkeypatch.setattr(orchestrator, "book_queue", queue)
+    monkeypatch.setattr(orchestrator, "_source_unavailable_message", lambda _source: None)
+    monkeypatch.setattr(orchestrator, "get_source_display_name", lambda _source: "abook.link")
+
+    handler = MagicMock()
+    handler.download.return_value = HandoffResult(path="/downloads/book", message=message)
+    monkeypatch.setattr(orchestrator, "get_handler", lambda _source: handler)
+
+    assert orchestrator._download_task(task.task_id, Event()) == str(Path("/downloads/book"))
+    queue.update_status_message.assert_called_once_with(
+        task.task_id,
+        f"{message} — {task.completion_notice}",
+        attempt=ANY,
+    )
+
+
 def test_start_replaces_dead_coordinator_thread(monkeypatch):
     import shelfmark.download.orchestrator as orchestrator
 
@@ -262,7 +315,7 @@ def test_download_task_completes_blackhole_handoff_without_post_processing(
     monkeypatch.setattr(
         handler,
         "_resolve_download",
-        lambda *_args: DownloadRequest(
+        lambda *_args, **_kwargs: DownloadRequest(
             "https://indexer.example/book.torrent", "torrent", "Book", None
         ),
     )

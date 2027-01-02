@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
+    from threading import Event
+
     from shelfmark.core.models import DownloadTask
 
 from shelfmark.core.logger import setup_logger
@@ -137,6 +139,7 @@ class NewznabHandler(ExternalClientHandler):
         self,
         task: DownloadTask,
         status_callback: Callable[[str, str | None], None],
+        cancel_flag: Event | None = None,
     ) -> DownloadRequest | None:
         result = get_release(task.task_id)
         if not result:

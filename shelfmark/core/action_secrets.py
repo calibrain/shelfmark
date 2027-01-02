@@ -32,12 +32,23 @@ _SAVE_ADDRESS_CHANGED_MESSAGE = (
     "Enter it again to save the new address."
 )
 
+# Text destinations that are identifiers rather than URLs: compare them after
+# trimming whitespace only, so a trailing slash changes the username.
+_IDENTIFIER_DESTINATIONS: frozenset[str] = frozenset({"ABOOKLINK_NNTP_USER"})
+
 
 def normalize_address(value: object) -> str:
     """Trim whitespace and trailing slashes; any other difference is a change."""
     if value is None:
         return ""
     return str(value).strip().rstrip("/")
+
+
+def _normalize_identifier(value: object) -> str:
+    """Trim whitespace but preserve slashes for identifier destinations."""
+    if value is None:
+        return ""
+    return str(value).strip()
 
 
 def _as_whole_number(value: object) -> int | None:
@@ -76,6 +87,8 @@ def _same_destination(field: FieldBase | None, posted: object, stored: object) -
     elif isinstance(field, SelectField):
         # A choice is one of fixed options; "STARTTLS" is the "starttls" option.
         return normalize_address(posted).casefold() == normalize_address(stored).casefold()
+    if field is not None and field.key in _IDENTIFIER_DESTINATIONS:
+        return _normalize_identifier(posted) == _normalize_identifier(stored)
     return normalize_address(posted) == normalize_address(stored)
 
 
