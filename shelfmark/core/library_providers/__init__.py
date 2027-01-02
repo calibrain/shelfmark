@@ -49,6 +49,10 @@ class LibraryEntry:
     # the item is not filed under a series or has no position.
     series_name: str | None = None
     series_index: float | None = None
+    # The formats this one copy is held as: "ebook", "audiobook", or both when a single
+    # Audiobookshelf item carries audio files and an ebook file. Empty means the
+    # provider's own ``content_types`` apply (a Calibre book is always an ebook).
+    content_types: frozenset[str] = frozenset()
 
 
 class LibraryProvider(Protocol):
@@ -67,6 +71,16 @@ class LibraryProvider(Protocol):
     def fingerprint(self) -> object | None:
         """Cheap change token (e.g. a file mtime); None when the library has none."""
         ...
+
+
+def holds_content_type(entry: LibraryEntry, content_type: str) -> bool:
+    """Whether one library entry holds ``content_type``.
+
+    An entry that names no format (every provider that holds only one, and any entry
+    built without one) counts as holding every format its library answers for; the
+    caller has already limited the libraries to those.
+    """
+    return not entry.content_types or content_type in entry.content_types
 
 
 def setting(

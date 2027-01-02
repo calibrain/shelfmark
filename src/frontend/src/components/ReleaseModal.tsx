@@ -36,6 +36,7 @@ import {
   releaseLanguageMatchesFilter,
   buildLanguageNormalizer,
 } from '../utils/languageFilters';
+import { isLibraryFormatMissing } from '../utils/libraryOwnershipRefresh';
 import { getNestedValue, toComparableText, toStringValue } from '../utils/objectHelpers';
 import { toBookPlanPayload } from '../utils/packReview';
 import { getReleaseFormats } from '../utils/releaseFormats';
@@ -168,6 +169,7 @@ interface ReleaseModalProps {
   defaultLanguages: string[];
   bookLanguages: Language[];
   currentStatus: StatusData;
+  shouldUnlockCompletedDownload?: (book: Book, contentType: ContentType) => boolean;
   defaultReleaseSource?: string; // Default book tab to show (e.g., 'direct_download')
   defaultAudiobookReleaseSource?: string; // Default audiobook tab to show
   searchAllSources?: boolean; // Search every tab when the modal opens, not only the open one
@@ -768,6 +770,7 @@ const ReleaseModalSession = ({
   defaultLanguages,
   bookLanguages,
   currentStatus,
+  shouldUnlockCompletedDownload,
   defaultReleaseSource,
   defaultAudiobookReleaseSource,
   searchAllSources = false,
@@ -1199,8 +1202,12 @@ const ReleaseModalSession = ({
         }
         return failedDownloadButtonState(currentStatus.error[releaseId]);
       }
-      // Check completed
-      if (currentStatus.complete && currentStatus.complete[releaseId]) {
+      // Check completed (unless the library check now says this format was removed:
+      // a completed task must not block re-downloading after a delete in Audiobookshelf)
+      const completedUnlocked = shouldUnlockCompletedDownload
+        ? shouldUnlockCompletedDownload(book, contentType)
+        : isLibraryFormatMissing(book, contentType);
+      if (currentStatus.complete && currentStatus.complete[releaseId] && !completedUnlocked) {
         return { text: 'Downloaded', state: 'complete' };
       }
       // Check in-progress states
@@ -1229,7 +1236,7 @@ const ReleaseModalSession = ({
       }
       return { text: 'Download', state: 'download' };
     },
-    [currentStatus, getReleaseActionMode],
+    [book, contentType, currentStatus, getReleaseActionMode, shouldUnlockCompletedDownload],
   );
 
   // Handle row action based on resolved policy mode.

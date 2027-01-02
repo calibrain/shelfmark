@@ -4,6 +4,11 @@ Fetches the libraries of an Audiobookshelf (ABS) server over its REST API, with 
 author, ISBN and ASIN per item. ABS metadata is often messy (titles are raw folder
 names, the author is frequently empty), so each item is tokenized from title, author and
 folder path.
+
+An item is held as an audiobook when it has audio files and as an ebook when it has an
+ebook file - one item can carry both, and a server can keep its audiobooks and ebooks in
+separate libraries. Each entry therefore records the formats it holds, so the ownership
+check, series gaps and automatic downloads answer per format.
 """
 
 from __future__ import annotations
@@ -26,6 +31,82 @@ _ITEMS_PAGE_LIMIT = 500
 
 # "Alex Cross 02: ", "DCC 1: ", "Reacher 19.5: ": a short label, a number and a colon.
 _SERIES_PREFIX = re.compile(r"^(?P<label>[^\d:]{1,40}?)\s+(?P<number>\d+(?:\.\d+)?)\s*:\s*(?=\S)")
+# The media fields that report a format: counts on the item list, file objects on one item.
+_AUDIO_MARKERS = ("numAudioFiles", "audioFiles", "numTracks")
+_EBOOK_MARKERS = ("ebookFormat", "ebookFile", "numEbooks")
+
+
+class _LibraryEntries(list[LibraryEntry]):
+    """A listing that knows whether its empty result was explicitly confirmed."""
+
+    def __init__(self, entries: list[LibraryEntry], *, authoritative_empty: bool) -> None:
+        super().__init__(entries)
+        self.authoritative_empty = authoritative_empty
+
+
+def _selected_libraries(libraries: object, lib_ids: list[str]) -> list[dict[str, Any]]:
+    """The book libraries to index: configured ids, or every book library."""
+    if not isinstance(libraries, list):
+        return []
+    selected: list[dict[str, Any]] = []
+    for lib in libraries:
+        if not isinstance(lib, dict):
+            continue
+        lib_id = lib.get("id")
+        if not lib_id:
+            continue
+        # Only book libraries: a podcast library has no audio or ebook files and its
+        # items carry none of the format markers, so listing its id by hand must not
+        # index its podcasts as books.
+        if lib.get("mediaType") != "book":
+            continue
+        if lib_ids and lib_id not in lib_ids:
+            continue
+        selected.append(lib)
+    return selected
+
+
+def _timestamp(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def _fetch_library_fingerprint(url: str, token: str, lib_ids: list[str]) -> tuple[Any, ...]:
+    """A cheap change marker: item count plus scan/update times per selected library.
+
+    Audiobookshelf updates an item count as soon as the watcher adds or deletes a book;
+    ``lastScan`` / ``lastUpdate`` catch rescans and settings changes. The item request asks
+    for one row only, so polling this is cheap compared with re-indexing the whole shelf.
+    """
+    session = _session(url, token)
+    resp = session.get(f"{url}/api/libraries", timeout=_REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    payload = resp.json()
+    libraries = payload.get("libraries", []) if isinstance(payload, dict) else []
+    selected = _selected_libraries(libraries, lib_ids)
+
+    fingerprint: list[tuple[str, int | None, int | None, int | None]] = []
+    for lib in selected:
+        lib_id = str(lib["id"])
+        resp = session.get(
+            f"{url}/api/libraries/{lib_id}/items",
+            params={"limit": 1, "page": 0},
+            timeout=_REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        total = data.get("total") if isinstance(data, dict) else None
+        item_count = total if isinstance(total, int) and not isinstance(total, bool) else None
+        fingerprint.append(
+            (
+                lib_id,
+                item_count,
+                _timestamp(lib.get("lastScan")),
+                _timestamp(lib.get("lastUpdate")),
+            )
+        )
+    return tuple(fingerprint)
 
 
 def _config(overrides: Mapping[str, Any] | None = None) -> tuple[bool, str, str, list[str]]:
@@ -76,6 +157,46 @@ def _parse_series_name(value: object) -> tuple[str | None, float | None]:
     return name or None, position
 
 
+def _count(value: object) -> int:
+    """A count from a server payload; anything that is not a number is zero."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except TypeError, ValueError:
+        return 0
+
+
+def _item_content_types(media: dict[str, Any]) -> frozenset[str]:
+    """The formats one Audiobookshelf item is held as.
+
+    The item list carries ``numAudioFiles`` and ``ebookFormat``; a single-item read
+    carries ``audioFiles`` and ``ebookFile`` instead, so either spelling counts. An item
+    the server reports as holding no audio is not an audiobook: with no ebook marker
+    either (an ebook whose file is not linked yet) it is kept as an ebook. Only a media
+    payload with none of the markers at all (an older server, a sparse fixture) falls
+    back to audiobook, which is all Shelfmark read from Audiobookshelf before ebooks
+    were supported.
+    """
+    has_audio = (
+        _count(media.get("numAudioFiles")) > 0
+        or bool(media.get("audioFiles"))
+        or _count(media.get("numTracks")) > 0
+    )
+    has_ebook = (
+        bool(media.get("ebookFormat"))
+        or bool(media.get("ebookFile"))
+        or _count(media.get("numEbooks")) > 0
+    )
+    if has_audio or has_ebook:
+        return frozenset(
+            name for name, held in (("audiobook", has_audio), ("ebook", has_ebook)) if held
+        )
+    if any(key in media for key in (*_AUDIO_MARKERS, *_EBOOK_MARKERS)):
+        return frozenset({"ebook"})
+    return frozenset({"audiobook"})
+
+
 def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
     media = item.get("media") or {}
     meta = media.get("metadata") or {}
@@ -88,6 +209,11 @@ def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
     )
 
     context_tok = set(tokens(author))
+    # Audiobookshelf keeps the subtitle out of the title, so a search that carries the
+    # subtitle in its title ("The End of Craving: Recovering the Lost Wisdom of Eating
+    # Well") finds the book only if its words are on the entry. As context they do not
+    # make a title-only search for the book look like a different work.
+    context_tok |= set(tokens(meta.get("subtitle") or ""))
     series_name, series_index = _parse_series_name(meta.get("seriesName"))
     # As in the Calibre provider, so a searched title that names the series still matches
     # a library whose folders don't.
@@ -119,6 +245,7 @@ def _item_to_entry(item: dict[str, Any]) -> LibraryEntry:
         tags=item_tags,
         series_name=series_name,
         series_index=series_index,
+        content_types=_item_content_types(media),
     )
 
 
@@ -127,21 +254,15 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
 
     resp = session.get(f"{url}/api/libraries", timeout=_REQUEST_TIMEOUT)
     resp.raise_for_status()
-    libraries = resp.json().get("libraries", [])
-
-    selected: list[str] = []
-    for lib in libraries:
-        lib_id = lib.get("id")
-        if not lib_id:
-            continue
-        if lib_ids:
-            if lib_id in lib_ids:
-                selected.append(lib_id)
-        elif lib.get("mediaType") == "book":
-            selected.append(lib_id)
+    payload = resp.json()
+    libraries = payload.get("libraries", []) if isinstance(payload, dict) else []
+    selected = _selected_libraries(libraries, lib_ids)
 
     entries: list[LibraryEntry] = []
-    for lib_id in selected:
+    saw_items = False
+    confirmed_empty = 0
+    for lib in selected:
+        lib_id = str(lib["id"])
         page = 0
         while True:
             resp = session.get(
@@ -156,16 +277,39 @@ def _fetch_library_entries(url: str, token: str, lib_ids: list[str]) -> list[Lib
                 # An answer without an item list is not an empty library.
                 msg = f"Audiobookshelf's item list for library {lib_id} has an unexpected shape"
                 raise TypeError(msg)
-            total = int(data.get("total", 0) or 0)
-            if page == 0 and not results and total > 0:
+            raw_total = data.get("total")
+            total = (
+                raw_total
+                if isinstance(raw_total, int) and not isinstance(raw_total, bool)
+                else None
+            )
+            if page == 0 and not results and total:
                 msg = f"Audiobookshelf reports {total} items in library {lib_id} but listed none"
                 raise ValueError(msg)
-            entries.extend(_item_to_entry(item) for item in results)
+            if page == 0 and not results and total == 0:
+                confirmed_empty += 1
+            if results:
+                saw_items = True
+            # An item the server flags as missing has no file on disk: counting it as
+            # owned would hide the book from the user who actually needs a copy.
+            entries.extend(_item_to_entry(item) for item in results if not item.get("isMissing"))
             page += 1
-            if not results or page * _ITEMS_PAGE_LIMIT >= total:
+            if not results:
+                break
+            if total is not None and total > 0:
+                if page * _ITEMS_PAGE_LIMIT >= total:
+                    break
+            elif len(results) < _ITEMS_PAGE_LIMIT:
+                # A page count the server omits or zeroes is not a reason to stop early:
+                # only a short page says the library is exhausted.
                 break
 
-    return entries
+    return _LibraryEntries(
+        entries,
+        authoritative_empty=bool(selected)
+        and not entries
+        and (saw_items or confirmed_empty == len(selected)),
+    )
 
 
 def search_books(
@@ -254,11 +398,13 @@ class AudiobookshelfTagClient:
 
 
 class AudiobookshelfLibrary:
-    """Audiobook ownership via the Audiobookshelf REST API."""
+    """Audiobook and ebook ownership via the Audiobookshelf REST API."""
 
     name = "audiobookshelf"
     display_name = "Audiobookshelf"
-    content_types = frozenset({"audiobook"})
+    content_types = frozenset({"audiobook", "ebook"})
+    # Checking the item count costs one request per library, so search pages reuse it briefly.
+    fingerprint_cache_seconds = 5
 
     def __init__(self, overrides: Mapping[str, Any] | None = None) -> None:
         self._overrides = overrides
@@ -271,8 +417,11 @@ class AudiobookshelfLibrary:
         _enabled, url, _token, _lib_ids = _config(self._overrides)
         return f"Audiobookshelf at {url}" if url else "Audiobookshelf"
 
-    def fingerprint(self) -> None:
-        return None
+    def fingerprint(self) -> object | None:
+        enabled, url, token, lib_ids = _config(self._overrides)
+        if not enabled or not url or not token:
+            return None
+        return _fetch_library_fingerprint(url, token, lib_ids)
 
     def fetch_entries(self) -> list[LibraryEntry]:
         _enabled, url, token, lib_ids = _config(self._overrides)

@@ -10,6 +10,7 @@ interface UseStatusChangeNotificationsOptions {
   openDownloadsSidebar: () => void;
   bookToReleaseMap: Record<string, string[]>;
   markBookCompleted: (bookId: string) => void;
+  onDownloadCompleted?: () => void;
 }
 
 export const useStatusChangeNotifications = ({
@@ -19,6 +20,7 @@ export const useStatusChangeNotifications = ({
   openDownloadsSidebar,
   bookToReleaseMap,
   markBookCompleted,
+  onDownloadCompleted,
 }: UseStatusChangeNotificationsOptions): void => {
   const prevStatusRef = useRef<StatusData>({});
   const handleStatusTransition = useEffectEvent(
@@ -78,6 +80,7 @@ export const useStatusChangeNotifications = ({
               markBookCompleted(metadataBookId);
             }
           });
+          onDownloadCompleted?.();
         }
       });
 

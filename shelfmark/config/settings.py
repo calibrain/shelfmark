@@ -481,10 +481,11 @@ def general_settings() -> list[SettingsField]:
         ),
         CheckboxField(
             key="LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED",
-            label="Mark audiobooks already in your Audiobookshelf library",
+            label="Mark books already in your Audiobookshelf library",
             description=(
-                "Ask your Audiobookshelf server which audiobooks you already own, so synced "
-                "and automatic downloads skip them. Read only, nothing is written to Audiobookshelf."
+                "Ask your Audiobookshelf server which audiobooks and ebooks you already own, so "
+                "synced and automatic downloads skip them. Each item counts as the formats it "
+                "actually holds. Read only, nothing is written to Audiobookshelf."
             ),
             default=False,
         ),

@@ -482,6 +482,64 @@ def register_metadata_routes(
             logger.warning("Metadata field options endpoint error: %s", e)
             return jsonify({"options": []})
 
+    @app.route("/api/metadata/library-ownership", methods=["POST"])
+    @login_required
+    def api_metadata_library_ownership() -> Response | tuple[Response, int]:
+        """Re-check per-format library ownership for books already on screen.
+
+        Search and book responses carry ownership when they are loaded; this small batch
+        endpoint lets an open results page refresh those badges after a download lands
+        or a book is removed from the library.
+        """
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid request body"}), 400
+        raw_books = payload.get("books")
+        if not isinstance(raw_books, list):
+            return jsonify({"error": "books must be a list"}), 400
+        if len(raw_books) > 500:
+            return jsonify({"error": "Too many books"}), 400
+
+        from shelfmark.core import library_index as index
+
+        if not index.any_provider_enabled():
+            return jsonify({"ownership": [None] * len(raw_books)})
+
+        from shelfmark.metadata_providers import BookMetadata
+
+        def _clean(value: object, limit: int = 500) -> str:
+            return value.strip()[:limit] if isinstance(value, str) else ""
+
+        ownership: list[dict[str, str | None] | None] = []
+        for raw in raw_books:
+            if not isinstance(raw, dict):
+                ownership.append(None)
+                continue
+            provider = _clean(raw.get("provider"), 100)
+            provider_id = _clean(raw.get("provider_id"), 200)
+            title = _clean(raw.get("title"))
+            if not provider or not provider_id or not title:
+                ownership.append(None)
+                continue
+            raw_authors = raw.get("authors")
+            authors = (
+                [name for name in (_clean(a, 200) for a in raw_authors) if name][:5]
+                if isinstance(raw_authors, list)
+                else []
+            )
+            book = BookMetadata(
+                provider=provider,
+                provider_id=provider_id,
+                title=title,
+                authors=authors,
+                isbn_10=_clean(raw.get("isbn_10"), 32) or None,
+                isbn_13=_clean(raw.get("isbn_13"), 32) or None,
+                search_title=_clean(raw.get("search_title")) or None,
+                search_author=_clean(raw.get("search_author")) or None,
+            )
+            ownership.append(index.ownership(book))
+        return jsonify({"ownership": ownership})
+
     @app.route("/api/metadata/book/<provider>/<book_id>", methods=["GET"])
     @login_required
     def api_metadata_book(provider: str, book_id: str) -> Response | tuple[Response, int]:

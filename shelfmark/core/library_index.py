@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from shelfmark.core.library_providers import all_providers
+from shelfmark.core.library_providers import all_providers, holds_content_type
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.text_match import (
     PACKAGING_MARKERS,
@@ -52,6 +52,7 @@ class _CacheSlot:
     entries: list[LibraryEntry] | None = None
     fetched_at: float = 0.0
     fingerprint: object | None = None
+    fingerprint_at: float = 0.0
     failed_at: float | None = None
 
 
@@ -66,10 +67,12 @@ def _slot(provider_name: str) -> _CacheSlot:
 
 def _store(provider_name: str, entries: list[LibraryEntry], fingerprint: object | None) -> None:
     slot = _slot(provider_name)
+    now = time.monotonic()
     with _lock:
         slot.entries = entries
-        slot.fetched_at = time.monotonic()
+        slot.fetched_at = now
         slot.fingerprint = fingerprint
+        slot.fingerprint_at = now
         slot.failed_at = None
 
 
@@ -77,39 +80,61 @@ class LibraryUnavailableError(RuntimeError):
     """An enabled library could not be read and there is no earlier index to fall back on."""
 
 
-def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[LibraryEntry]:
-    """Cached entries for one provider, re-indexed past the TTL or when the library changed.
+def _entries_for_with_health(
+    provider: LibraryProvider, *, strict: bool = False
+) -> tuple[list[LibraryEntry], bool]:
+    """Cached entries for one provider plus whether the answer came from a usable read.
 
     A library that cannot be read answers from its stale cache when there is one. With
     nothing cached the default is to fail open (no entries, so nothing counts as owned),
     which suits badges. ``strict`` raises instead, for callers that act on the answer.
     """
     slot = _slot(provider.name)
+    now = time.monotonic()
+    fingerprint_interval = float(getattr(provider, "fingerprint_cache_seconds", 0) or 0)
     with _lock:
         backing_off = slot.failed_at is not None and (
-            time.monotonic() - slot.failed_at < _FAILURE_BACKOFF_SECONDS
+            now - slot.failed_at < _FAILURE_BACKOFF_SECONDS
         )
         stale = slot.entries
+        fresh = stale is not None and now - slot.fetched_at < _CACHE_TTL_SECONDS
+        fingerprint_fresh = (
+            fresh and fingerprint_interval > 0 and now - slot.fingerprint_at < fingerprint_interval
+        )
     if backing_off:
         # Same answer the failure gave: the stale index, or (strict) a refusal to guess.
         if stale is not None:
-            return stale
+            return stale, True
         if strict:
             msg = f"{provider.describe()} is unavailable (retrying after a short back-off)"
             raise LibraryUnavailableError(msg)
-        return []
+        return [], False
+    if fresh and fingerprint_fresh and stale is not None and not strict:
+        # A fingerprint that costs network requests is checked on an interval of its own;
+        # every result in one search page reuses the check instead of repeating it.
+        return stale, True
     try:
-        fingerprint = provider.fingerprint()
+        try:
+            fingerprint = provider.fingerprint()
+        except Exception as exc:  # noqa: BLE001 - fingerprint is an optional optimization
+            logger.debug(
+                "library check: %s fingerprint failed (%s); falling back to TTL",
+                provider.describe(),
+                exc,
+            )
+            fingerprint = slot.fingerprint
         with _lock:
             cached = slot.entries
             fresh = time.monotonic() - slot.fetched_at < _CACHE_TTL_SECONDS
             unchanged = fingerprint == slot.fingerprint
         if cached is not None and fresh and unchanged:
-            return cached
+            with _lock:
+                slot.fingerprint_at = time.monotonic()
+            return cached, True
         entries = provider.fetch_entries()
         with _lock:
             had_entries = bool(slot.entries)
-        if had_entries and not entries:
+        if had_entries and not entries and not getattr(entries, "authoritative_empty", False):
             # A library that held books a moment ago and now lists none is far more likely a
             # changed answer from the server than an emptied shelf. Indexing it would make
             # every owned book look missing, so it is treated like any other failed read
@@ -125,15 +150,20 @@ def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[Lib
             logger.warning(
                 "library check: %s unavailable (%s); using stale index", provider.describe(), exc
             )
-            return stale
+            return stale, True
         if strict:
             msg = f"{provider.describe()} is unavailable: {exc}"
             raise LibraryUnavailableError(msg) from exc
         logger.warning("library check: %s unavailable (%s); failing open", provider.describe(), exc)
-        return []
+        return [], False
 
     _store(provider.name, entries, fingerprint)
     logger.info("library check: indexed %d %s item(s)", len(entries), provider.display_name)
+    return entries, True
+
+
+def _entries_for(provider: LibraryProvider, *, strict: bool = False) -> list[LibraryEntry]:
+    entries, _readable = _entries_for_with_health(provider, strict=strict)
     return entries
 
 
@@ -162,15 +192,24 @@ def enabled_content_types() -> list[str]:
     ]
 
 
+def _of_content_type(entries: list[LibraryEntry], content_type: str | None) -> list[LibraryEntry]:
+    """The entries held as ``content_type``, or all of them when no type is named."""
+    if content_type is None:
+        return entries
+    return [entry for entry in entries if holds_content_type(entry, content_type)]
+
+
 def entries_for_content_type(content_type: str, *, strict: bool = False) -> list[LibraryEntry]:
     """Every enabled library's entries for ``content_type``, concatenated.
 
-    Same caching and fail-open rules as ``is_in_library``; ``strict`` raises
+    A library may hold both formats, and one item both at once (an Audiobookshelf item
+    with audio files and an ebook file), so each entry keeps only the formats it is
+    held as. Same caching and fail-open rules as ``is_in_library``; ``strict`` raises
     LibraryUnavailableError instead of answering from nothing.
     """
     entries: list[LibraryEntry] = []
     for provider in _enabled_providers(content_type):
-        entries.extend(_entries_for(provider, strict=strict))
+        entries.extend(_of_content_type(_entries_for(provider, strict=strict), content_type))
     return entries
 
 
@@ -379,33 +418,53 @@ def is_in_library(
     counts as not holding the book, unless ``strict``, which raises LibraryUnavailableError.
     """
     return any(
-        book_matches_entries(book, _entries_for(provider, strict=strict))
+        book_matches_entries(
+            book, _of_content_type(_entries_for(provider, strict=strict), content_type)
+        )
         for provider in _enabled_providers(content_type)
     )
 
 
-def _holding(book: BookMetadata, content_type: str) -> str | None:
-    """Strongest holding across the enabled libraries for one content type."""
-    kinds = {
-        match_entries(book, _entries_for(provider)) for provider in _enabled_providers(content_type)
-    }
+def _holding(book: BookMetadata, content_type: str) -> tuple[bool, str | None]:
+    """Strongest holding across the enabled libraries, and whether the answer is known.
+
+    If every enabled library answered (or had a usable cached index), None means the book
+    is genuinely not held. If a library could not be read and no other library proves a
+    holding, the format is unknown: callers must omit it instead of reporting None, so a
+    fail-open read cannot look like a deletion.
+    """
+    kinds: set[str | None] = set()
+    all_readable = True
+    for provider in _enabled_providers(content_type):
+        entries, readable = _entries_for_with_health(provider)
+        if not readable:
+            all_readable = False
+            continue
+        kinds.add(match_entries(book, _of_content_type(entries, content_type)))
     if "owned" in kinds:
-        return "owned"
-    return "collection" if "collection" in kinds else None
+        return True, "owned"
+    if "collection" in kinds:
+        return True, "collection"
+    return all_readable, None
 
 
 def ownership(book: BookMetadata) -> dict[str, str | None] | None:
     """Per-format holding for the UI: ``{"ebook": "owned" | "collection" | None}``.
 
-    Only content types with an enabled library are reported; None when no library
-    check is enabled at all. Fail-open like ``is_in_library``.
+    Only content types with an enabled library are reported; None when no library check
+    is enabled at all. An enabled format whose libraries could not be read is omitted from
+    the dict rather than reported as None, so fail-open reads never look like deletions.
     """
-    result = {
-        content_type: _holding(book, content_type)
-        for content_type in ("ebook", "audiobook")
-        if _enabled_providers(content_type)
-    }
-    return result or None
+    result: dict[str, str | None] = {}
+    enabled_any = False
+    for content_type in ("ebook", "audiobook"):
+        if not _enabled_providers(content_type):
+            continue
+        enabled_any = True
+        known, holding = _holding(book, content_type)
+        if known:
+            result[content_type] = holding
+    return result if enabled_any else None
 
 
 def test_connection(provider_name: str, current_values: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -422,4 +481,28 @@ def test_connection(provider_name: str, current_values: Mapping[str, Any] | None
     except Exception as exc:  # noqa: BLE001 - surface any error to the user
         return {"success": False, "message": f"{provider.describe()}: {exc}"}
     _store(provider.name, entries, fingerprint)
-    return {"success": True, "message": f"{provider.describe()}: indexed {len(entries)} item(s)."}
+    return {
+        "success": True,
+        "message": (
+            f"{provider.describe()}: indexed {len(entries)} item(s)"
+            f"{_format_breakdown(provider, entries)}."
+        ),
+    }
+
+
+def _format_breakdown(provider: LibraryProvider, entries: list[LibraryEntry]) -> str:
+    """Per-format counts for a library that answers for more than one content type."""
+    types = [
+        content_type
+        for content_type in ("ebook", "audiobook")
+        if content_type in provider.content_types
+    ]
+    if len(types) < 2:
+        return ""
+    counts = {
+        content_type: sum(1 for entry in entries if holds_content_type(entry, content_type))
+        for content_type in types
+    }
+    return (
+        " (" + ", ".join(f"{counts[content_type]} {content_type}" for content_type in types) + ")"
+    )

@@ -54,6 +54,8 @@ class _Provider:
         self.error = error
         self.token = token
         self.fetches = 0
+        self.fingerprint_calls = 0
+        self.fingerprint_cache_seconds = 0
 
     def is_enabled(self) -> bool:
         return self.enabled
@@ -62,6 +64,7 @@ class _Provider:
         return f"{self.display_name} (test)"
 
     def fingerprint(self) -> object | None:
+        self.fingerprint_calls += 1
         return self.token
 
     def fetch_entries(self) -> list[LibraryEntry]:
@@ -318,6 +321,31 @@ def test_fingerprint_change_refreshes_before_the_ttl(
     assert provider.fetches == 2
 
 
+def test_network_fingerprint_is_checked_on_its_own_interval(
+    providers: list[_Provider], clock: list[float]
+) -> None:
+    provider = _Provider("audio", {"audiobook"}, [], token=1.0)
+    provider.fingerprint_cache_seconds = 5
+    providers.append(provider)
+
+    assert library_index.is_in_library(_book(), "audiobook") is False
+    assert provider.fingerprint_calls == 1
+
+    clock[0] += 4
+    assert library_index.is_in_library(_book(), "audiobook") is False
+    assert provider.fingerprint_calls == 1
+
+    provider.entries = [_DCC_ENTRY]
+    provider.token = 2.0
+    assert library_index.is_in_library(_book(), "audiobook") is False
+    assert provider.fingerprint_calls == 1
+
+    clock[0] += 2
+    assert library_index.is_in_library(_book(), "audiobook") is True
+    assert provider.fingerprint_calls == 2
+    assert provider.fetches == 2
+
+
 def test_cache_is_kept_per_provider(providers: list[_Provider]) -> None:
     audio = _Provider("audio", {"audiobook"}, [])
     ebook = _Provider("ebook", {"ebook"}, [_DCC_ENTRY])
@@ -341,6 +369,28 @@ def test_connection_reports_the_count_and_primes_the_cache(providers: list[_Prov
     assert result == {"success": True, "message": "Ebook (test): indexed 2 item(s)."}
     assert library_index.is_in_library(_book(), "ebook") is True
     assert provider.fetches == 1
+
+
+def test_connection_reports_the_formats_when_a_library_holds_more_than_one(
+    providers: list[_Provider],
+) -> None:
+    provider = _Provider(
+        "shelf",
+        {"ebook", "audiobook"},
+        [
+            replace(_entry("dune"), content_types=frozenset({"ebook"})),
+            replace(_entry("martian"), content_types=frozenset({"audiobook"})),
+            replace(_entry("hailmary"), content_types=frozenset({"ebook", "audiobook"})),
+        ],
+    )
+    providers.append(provider)
+
+    result = library_index.test_connection("shelf", None)
+
+    assert result == {
+        "success": True,
+        "message": "Shelf (test): indexed 3 item(s) (2 ebook, 2 audiobook).",
+    }
 
 
 def test_connection_reports_provider_errors(providers: list[_Provider]) -> None:
@@ -417,6 +467,74 @@ def test_ownership_covers_both_formats_when_both_libraries_are_enabled(providers
     }
 
 
+def test_an_entry_without_a_format_counts_for_every_format_its_library_answers_for(providers):
+    untyped = _entry("dune", isbns=isbn_variants("9780441013593"))
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [untyped]))
+
+    assert library_index.ownership(_book(isbn_13="9780441013593")) == {
+        "ebook": "owned",
+        "audiobook": "owned",
+    }
+
+
+def test_an_ebook_counts_as_owned_when_either_library_has_it(providers):
+    calibre_entry = replace(_entry("dune", isbns=isbn_variants("9780441013593")), item_id="1")
+    abs_entry = replace(
+        _entry("hailmary", isbns=isbn_variants("9780593135204")),
+        item_id="li_1",
+        content_types=frozenset({"ebook"}),
+    )
+    providers.append(_Provider("calibre", {"ebook"}, [calibre_entry]))
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [abs_entry]))
+
+    assert library_index.ownership(_book(isbn_13="9780441013593")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+    assert library_index.ownership(_book(isbn_13="9780593135204")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+
+
+def test_one_library_can_hold_both_formats_and_answers_each_by_its_own_entry(providers):
+    ebook = replace(
+        _entry("dune", isbns=isbn_variants("9780441013593")),
+        item_id="dune",
+        content_types=frozenset({"ebook"}),
+    )
+    audiobook = replace(
+        _entry("martian", isbns=isbn_variants("9780553418026")),
+        item_id="martian",
+        content_types=frozenset({"audiobook"}),
+    )
+    both = replace(
+        _entry("hailmary", isbns=isbn_variants("9780593135204")),
+        item_id="hailmary",
+        content_types=frozenset({"ebook", "audiobook"}),
+    )
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [ebook, audiobook, both]))
+
+    assert library_index.enabled_content_types() == ["ebook", "audiobook"]
+    assert library_index.ownership(_book(isbn_13="9780441013593")) == {
+        "ebook": "owned",
+        "audiobook": None,
+    }
+    assert library_index.ownership(_book(isbn_13="9780553418026")) == {
+        "ebook": None,
+        "audiobook": "owned",
+    }
+    assert library_index.ownership(_book(isbn_13="9780593135204")) == {
+        "ebook": "owned",
+        "audiobook": "owned",
+    }
+    assert library_index.is_in_library(_book(isbn_13="9780441013593"), "audiobook") is False
+    assert {entry.item_id for entry in library_index.entries_for_content_type("ebook")} == {
+        "hailmary",
+        "dune",
+    }
+
+
 def _shelf_entry(title_tokens: set[str], context: set[str] | None = None) -> LibraryEntry:
     context = context or set()
     return LibraryEntry(
@@ -483,6 +601,16 @@ def test_a_collection_reports_itself_as_a_collection() -> None:
     book = _book(title="Dungeon Crawler Carl", authors=["Matt Dinniman"])
 
     assert library_index.match_entries(book, shelf) == "collection"
+
+
+def test_a_collection_is_reported_only_for_the_format_it_is_held_as(providers):
+    collection = replace(
+        _shelf_entry({"dungeon", "crawler", "carl", "books", "1", "6"}, {"matt", "dinniman"}),
+        content_types=frozenset({"ebook"}),
+    )
+    providers.append(_Provider("abs", {"ebook", "audiobook"}, [collection]))
+
+    assert library_index.ownership(_book()) == {"ebook": "collection", "audiobook": None}
 
 
 def test_a_collection_word_the_search_title_carries_is_the_book_itself() -> None:
@@ -668,7 +796,46 @@ def test_a_strict_check_still_answers_from_a_stale_cache(
 def test_a_down_library_leaves_the_badges_fail_open(providers: list[_Provider]) -> None:
     providers.append(_Provider("ebook", {"ebook"}, error=OSError("mount gone")))
 
-    assert library_index.ownership(_book()) == {"ebook": None}
+    # Fail-open is "not owned", but the format is omitted so the UI can tell it is unknown
+    # rather than a confirmed deletion (which would unlock re-download).
+    assert library_index.ownership(_book()) == {}
+
+
+def test_a_down_library_does_not_hide_a_known_holding_from_another_provider(
+    providers: list[_Provider],
+) -> None:
+    providers.append(_Provider("calibre", {"ebook"}, [_DCC_ENTRY]))
+    providers.append(_Provider("abs", {"ebook"}, error=OSError("abs down")))
+
+    assert library_index.ownership(_book()) == {"ebook": "owned"}
+
+
+def test_a_stale_cache_still_answers_when_the_library_goes_down(
+    providers: list[_Provider], clock: list[float]
+) -> None:
+    provider = _Provider("ebook", {"ebook"}, [_DCC_ENTRY])
+    providers.append(provider)
+    assert library_index.ownership(_book()) == {"ebook": "owned"}
+
+    provider.error = OSError("mount gone")
+    clock[0] += library_index._CACHE_TTL_SECONDS + 1
+
+    assert library_index.ownership(_book()) == {"ebook": "owned"}
+
+
+def test_a_fingerprint_error_does_not_freeze_the_first_index(
+    providers: list[_Provider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _Provider("ebook", {"ebook"}, [_DCC_ENTRY])
+
+    def bad_fingerprint() -> object | None:
+        raise RuntimeError("bad fingerprint")
+
+    monkeypatch.setattr(provider, "fingerprint", bad_fingerprint)
+    providers.append(provider)
+
+    assert library_index.is_in_library(_book(), "ebook") is True
+    assert provider.fetches == 1
 
 
 def test_require_ready_names_the_library_that_cannot_be_read(providers: list[_Provider]) -> None:

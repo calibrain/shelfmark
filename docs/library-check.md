@@ -24,18 +24,28 @@ and in the details dialog.
 ## Audiobookshelf
 
 Shelfmark asks the Audiobookshelf server over its REST API for the title, author, ISBN and
-ASIN of every item, and nothing is written back.
+ASIN of every item in each book library, and nothing is written back. Audiobooks and
+ebooks are both read: Audiobookshelf reports per item whether it holds audio files, an
+ebook file or both, and each item counts only as the formats it actually holds. Ebook
+support needs no Calibre connection.
 
-1. In **Settings, General**, turn on **Mark audiobooks already in your Audiobookshelf
+1. In **Settings, General**, turn on **Mark books already in your Audiobookshelf
    library**.
 2. Set **Audiobookshelf URL** to an address the Shelfmark container can reach (often the
    host's LAN IP, not the public URL), for example `http://10.0.0.91:13378`.
 3. Paste an **Audiobookshelf API Token** (Audiobookshelf **Settings, Users, your user, API
    Token**). Read access is enough.
-4. Leave **Audiobookshelf Library IDs** blank to check every book library, or list the IDs
-   to check (comma separated).
-5. Press **Test Audiobookshelf library**. It reports how many items it indexed, using the
-   values on the form, so it works before you save.
+4. Leave **Audiobookshelf Library IDs** blank to check every book library (audiobook and
+   ebook libraries alike), or list the IDs to check (comma separated).
+5. Press **Test Audiobookshelf library**. It reports how many items it indexed and, for a
+   library that holds both formats, how many entries count as ebooks and as audiobooks (an
+   item held as both counts in each), using the values on the form, so it works before you
+   save.
+
+An ebook result is checked against the Audiobookshelf ebooks, and an audiobook result
+against the Audiobookshelf audiobooks, including series gaps, automatic-download duplicate
+skipping and the Hardcover sync. With both Calibre and Audiobookshelf on, an ebook counts
+as owned when either library has it.
 
 Audiobookshelf titles are often raw folder names such as `Alex Cross 02: Kiss the Girls`.
 When the server reports a series for the item, the leading label and number are read as the
@@ -55,20 +65,34 @@ In order of confidence:
 Sequels and other near-miss titles fail the title rule; the same title by a different author fails the surname rule. A series label in front of a library title ("Alex Cross 02: Kiss the Girls", "HHG 5: Mostly Harmless") is read as the series, not as part of the title, when the entry is in a series, so renaming a shelf to show reading order doesn't make its books look unowned. A shelf title whose bracketed words name another edition ("Full Cast Edition", "Dramatized Adaptation") is not the book either: owning the adaptation is not owning the recording asked for. Printing words ("Illustrated Edition", "Unabridged") change nothing, and in a Calibre title a numbered parenthetical ("(Alex Cross Series #11)") is read as the series, not as an edition. A searched title that ends in its series and volume ("This Inevitable Ruin: Dungeon Crawler Carl, Book 7") can also match the plain library title when the library files that book in the same series at the same number.
 
 - **It fails open for badges.** If a library cannot be read, Shelfmark logs a warning, reuses
-  the last successful read if it has one, and otherwise treats the book as not owned. A
-  broken path degrades the badge, it never blocks a search.
+  the last successful read if it has one, and otherwise leaves that format's badge unknown
+  (omitted from the ownership result) rather than presenting it as not owned, so a failed read
+  is never mistaken for a deletion that would unlock re-download. A broken path degrades the
+  badge, it never blocks a search.
 - **It fails closed for anything that acts on the answer.** The Hardcover sync and automatic
   downloads would otherwise request or download books the library already holds, so when an
   enabled library cannot be read and has not been read before, the sync cycle is skipped and
   the request stays pending until the next one. A library that listed items a moment ago and
-  now lists none is treated as unreadable too, not as an emptied shelf.
-- **Results are cached** for ten minutes, and refreshed early when the database file
-  changes, so a large library costs one read rather than one per search.
-- **Each library answers for its own format.** Calibre holds ebooks and Audiobookshelf holds
-  audiobooks, so an ebook result is only checked against Calibre and an audiobook against
-  Audiobookshelf. The provider interface in `shelfmark/core/library_providers/` takes more libraries: add a
+  now returns an unreadable list is treated as unreadable too, not as an emptied shelf; an
+  Audiobookshelf shelf that returns a valid empty listing for its selected book libraries is
+  treated as genuinely emptied, so deleting its last book clears the old badges.
+- **Results are cached** for ten minutes. Calibre refreshes early when the database file
+  changes; Audiobookshelf checks a lightweight fingerprint (each selected library's item count
+  plus its last scan and update times, reused for 5 seconds so a search page does not repeat
+  it per result), so additions and deletions are noticed without waiting out the cache. An
+  open results page also rechecks the badges for the books on screen after a download
+  completes and every 20 seconds while visible; if Audiobookshelf reports that the book's
+  format is no longer in the library, a completed download no longer blocks downloading that
+  release again.
+- **Each library answers for the formats it holds.** Calibre holds ebooks; Audiobookshelf
+  holds audiobooks and ebooks, and an item can be both. An entry without a format of its
+  own counts as holding every format its library answers for. The provider interface in
+  `shelfmark/core/library_providers/` takes more libraries: add a
   module with the `LibraryProvider` shape and list it in `all_providers()`. Nothing above
   that function knows which libraries exist.
+- **Cross-format markers** pair Calibre ebooks with Audiobookshelf audiobooks only: an
+  ebook held in Audiobookshelf is not paired, and a tag left on such an item is removed,
+  because the tag names the Calibre copy.
 - **Badges show the format.** Search results (card, list and compact views) and the details
   dialog show an **Ebook** or **Audiobook** badge on a book the check finds in the matching
   library. Only formats with an enabled library are reported, and the badges read the same

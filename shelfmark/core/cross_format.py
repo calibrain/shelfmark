@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from shelfmark.core import library_index
 from shelfmark.core.config import config as app_config
 from shelfmark.core.library_index import LibraryUnavailableError
-from shelfmark.core.library_providers import all_providers, setting
+from shelfmark.core.library_providers import all_providers, holds_content_type, setting
 from shelfmark.core.library_providers.audiobookshelf import (
     FORBIDDEN_MESSAGE,
     AudiobookshelfForbiddenError,
@@ -107,7 +107,12 @@ def tagging_enabled() -> bool:
 def _libraries(
     overrides: Mapping[str, Any] | None = None,
 ) -> tuple[list[LibraryEntry], list[LibraryEntry]]:
-    """Both indexes, strictly: an unreadable library raises rather than reading as empty."""
+    """Calibre's ebooks and every Audiobookshelf entry, strictly: an unreadable library raises.
+
+    The Audiobookshelf side keeps its ebooks too, because the tag sync has to be able to
+    strip the tag from an item that is no longer a paired audiobook (a server that keeps
+    the ebook as its own item). Pairing and tag additions only ever use the audiobooks.
+    """
     providers = {p.name: p for p in all_providers(overrides) if p.is_enabled()}
     calibre = providers.get("calibre")
     audiobookshelf = providers.get("audiobookshelf")
@@ -122,6 +127,11 @@ def _libraries(
         library_index.entries_for_provider(calibre, strict=True),
         library_index.entries_for_provider(audiobookshelf, strict=True),
     )
+
+
+def _audiobooks(entries: list[LibraryEntry]) -> list[LibraryEntry]:
+    """The Audiobookshelf entries held as audiobooks; an entry naming no format counts."""
+    return [entry for entry in entries if holds_content_type(entry, "audiobook")]
 
 
 def _read_uncached(provider: LibraryProvider) -> list[LibraryEntry]:
@@ -142,7 +152,8 @@ def pairs_report(overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
     ``by_calibre_id`` answers "which audiobook(s) match Calibre book N" for a script
     marking the Calibre side; ``by_audiobookshelf_id`` is the reverse.
     """
-    ebooks, audiobooks = _libraries(overrides)
+    ebooks, shelf_items = _libraries(overrides)
+    audiobooks = _audiobooks(shelf_items)
     pairs = compute_pairs(ebooks, audiobooks)
     by_calibre: dict[str, list[dict[str, str]]] = {}
     by_audiobookshelf: dict[str, list[dict[str, str]]] = {}
@@ -162,22 +173,22 @@ def pairs_report(overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
-def plan_tag_changes(
-    audiobooks: list[LibraryEntry], pairs: list[Pair], tag: str
-) -> list[TagChange]:
-    """Which audiobooks need ``tag`` added or removed, going by the cached index.
+def plan_tag_changes(entries: list[LibraryEntry], pairs: list[Pair], tag: str) -> list[TagChange]:
+    """Which Audiobookshelf items need ``tag`` added or removed, going by the cached index.
 
-    Only this one tag is ever touched: a paired item without it gets it, an unpaired
-    item carrying it loses it, and everything else on the item is left alone.
+    ``entries`` is the server's whole shelf, ebooks included: only a paired audiobook gets
+    the tag, and any entry that is not a paired audiobook loses it, so a tag left on an
+    item that now holds only an ebook is cleaned up instead of lingering. Only this one
+    tag is ever touched: everything else on the item is left alone.
     """
     paired = {pair.audiobook.item_id for pair in pairs}
     changes: list[TagChange] = []
-    for audiobook in audiobooks:
-        tagged = tag in audiobook.tags
-        if audiobook.item_id in paired and not tagged:
-            changes.append(TagChange(audiobook.item_id, audiobook.title, "add"))
-        elif audiobook.item_id not in paired and tagged:
-            changes.append(TagChange(audiobook.item_id, audiobook.title, "remove"))
+    for entry in entries:
+        tagged = tag in entry.tags
+        if entry.item_id in paired and not tagged:
+            changes.append(TagChange(entry.item_id, entry.title, "add"))
+        elif entry.item_id not in paired and tagged:
+            changes.append(TagChange(entry.item_id, entry.title, "remove"))
     return changes
 
 
@@ -221,9 +232,10 @@ def sync_audiobookshelf_tags(
     if not dry_run and not tagging_enabled():
         raise CrossFormatDisabledError(TAGGING_OFF_MESSAGE)
     tag = tag_name(overrides)
-    ebooks, audiobooks = _libraries(overrides)
+    ebooks, shelf_items = _libraries(overrides)
+    audiobooks = _audiobooks(shelf_items)
     pairs = compute_pairs(ebooks, audiobooks)
-    changes = plan_tag_changes(audiobooks, pairs, tag)
+    changes = plan_tag_changes(shelf_items, pairs, tag)
     summary = _summary(dry_run, tag, len(pairs), len(ebooks), len(audiobooks))
 
     if dry_run:
