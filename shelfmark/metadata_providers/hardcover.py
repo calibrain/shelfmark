@@ -400,6 +400,26 @@ query GetSeriesBooks($seriesId: Int!) {
                 editions_count
                 cached_image
                 cached_contributors
+                default_physical_edition {
+                    isbn_10
+                    isbn_13
+                    asin
+                }
+                editions(
+                    where: {
+                        _or: [
+                            {isbn_10: {_is_null: false}},
+                            {isbn_13: {_is_null: false}},
+                            {asin: {_is_null: false}}
+                        ]
+                    }
+                    order_by: [{users_count: desc_nulls_last}]
+                    limit: 50
+                ) {
+                    isbn_10
+                    isbn_13
+                    asin
+                }
                 contributions(where: {contribution: {_eq: "Author"}}) {
                     author {
                         name
@@ -1741,8 +1761,32 @@ class HardcoverProvider(MetadataProvider):
         )
         return {"id": chosen["id"], "name": chosen["name"]}
 
+    @staticmethod
+    def _extract_book_identifiers(
+        book_data: dict[str, Any],
+    ) -> tuple[frozenset[str], frozenset[str]]:
+        """Collect normalized ISBNs (all variants) and ASINs across a book's editions."""
+        from shelfmark.core.text_match import isbn_variants
+
+        isbns: set[str] = set()
+        asins: set[str] = set()
+        sources: list[dict[str, Any]] = [book_data]
+        default_edition = book_data.get("default_physical_edition")
+        if isinstance(default_edition, dict):
+            sources.append(default_edition)
+        editions = book_data.get("editions")
+        if isinstance(editions, list):
+            sources.extend(ed for ed in editions if isinstance(ed, dict))
+        for source in sources:
+            isbns.update(isbn_variants(source.get("isbn_10")))
+            isbns.update(isbn_variants(source.get("isbn_13")))
+            raw_asin = str(source.get("asin") or "").strip().upper()
+            if raw_asin:
+                asins.add(raw_asin)
+        return frozenset(isbns), frozenset(asins)
+
     @cacheable(
-        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v5"
+        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v6"
     )
     def _fetch_series_ordered_rows(
         self,
@@ -1750,22 +1794,32 @@ class HardcoverProvider(MetadataProvider):
         *,
         exclude_compilations: bool,
         exclude_unreleased: bool,
-    ) -> dict[str, Any]:
-        """Fetch and process all books for a series (cached independently of page)."""
-        empty: dict[str, Any] = {"rows": [], "compilations": [], "series_name": "", "total": 0}
+    ) -> dict[str, Any] | None:
+        """Fetch and process all books for a series (cached independently of page).
+
+        Returns ``None`` when the provider is unconfigured or the GraphQL request fails
+        so ``@cacheable`` never caches transient errors.
+        """
         if not self.api_key:
-            return empty
+            return None
 
         result = self._execute_query(
             SERIES_BOOKS_BY_ID_QUERY,
             {"seriesId": series_id},
         )
         if not result:
-            return empty
+            return None
 
         series_items = result.get("series", [])
-        if not isinstance(series_items, list) or not series_items:
-            return empty
+        if not isinstance(series_items, list):
+            return None
+        if not series_items:
+            return {
+                "rows": [],
+                "compilations": [],
+                "series_name": "",
+                "total": 0,
+            }
 
         series_data = series_items[0] if isinstance(series_items[0], dict) else {}
         series_name = (
@@ -1829,17 +1883,21 @@ class HardcoverProvider(MetadataProvider):
             "total": len(ordered_rows),
         }
 
-    def _fetch_series_compilations_by_id(self, series_id: int) -> list[dict[str, Any]]:
+    def _fetch_series_compilations_by_id(self, series_id: int) -> list[dict[str, Any]] | None:
         """Return compilation entries (omnibuses / boxed sets) belonging to a Hardcover series.
 
         Reads from the same cached ``_fetch_series_ordered_rows`` result that series-gap
-        volume fetches populate, so this costs zero extra GraphQL calls.
+        volume fetches populate, so this costs zero extra GraphQL calls. Returns ``None``
+        when the underlying provider query failed so callers do not cache transient errors
+        as empty compilation lists.
         """
         cached = self._fetch_series_ordered_rows(
             series_id,
             exclude_compilations=True,
             exclude_unreleased=True,
         )
+        if cached is None:
+            return None
         compilation_rows = cached.get("compilations") or []
         series_name = cached.get("series_name") or ""
         compilations: list[dict[str, Any]] = []
@@ -1857,11 +1915,14 @@ class HardcoverProvider(MetadataProvider):
                 if series_name:
                     parsed_book.series_name = series_name
                 parsed_book.series_position = row.get("position")
+                isbns, asins = self._extract_book_identifiers(book_data)
                 compilations.append(
                     {
                         "book": parsed_book,
                         "details": row.get("details"),
                         "position": row.get("position"),
+                        "isbns": isbns,
+                        "asins": asins,
                     }
                 )
             except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
@@ -1887,6 +1948,8 @@ class HardcoverProvider(MetadataProvider):
             exclude_compilations=exclude_compilations,
             exclude_unreleased=exclude_unreleased,
         )
+        if cached is None:
+            return SearchResult(books=[], page=page, total_found=0, has_more=False)
         ordered_rows = cached["rows"]
         series_name = cached["series_name"]
         total_found = cached["total"]

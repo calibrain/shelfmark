@@ -908,9 +908,111 @@ class TestHardcoverSeriesSearch:
 
         assert len(query_calls) == 1
         assert "details" in query_calls[0]["query"]
+        assert "default_physical_edition" in query_calls[0]["query"]
+        assert "editions(" in query_calls[0]["query"]
+        assert "asin" in query_calls[0]["query"]
         assert [b.title for b in volumes.books] == ["The Blade Itself"]
         assert len(compilations) == 1
         assert compilations[0]["book"].provider_id == "470675"
         assert compilations[0]["book"].title == "The First Law Trilogy"
         assert compilations[0]["details"] == "1-3"
         assert compilations[0]["position"] == 1
+
+    def test_fetch_series_compilations_extracts_edition_isbns_and_asins(self, monkeypatch):
+        from shelfmark.core.cache import get_metadata_cache
+
+        get_metadata_cache().clear()
+        provider = HardcoverProvider(api_key="test-token")
+
+        monkeypatch.setattr(
+            provider,
+            "_execute_query",
+            lambda query, variables: {
+                "series": [
+                    {
+                        "id": 500,
+                        "name": "First Law World",
+                        "primary_books_count": 3,
+                        "book_series": [
+                            {
+                                "position": 1,
+                                "details": "1-3",
+                                "compilation": True,
+                                "book": {
+                                    "id": 470675,
+                                    "title": "The First Law Trilogy",
+                                    "subtitle": None,
+                                    "slug": "the-first-law-trilogy",
+                                    "release_date": "2012-01-01",
+                                    "headline": None,
+                                    "description": None,
+                                    "rating": 4.6,
+                                    "ratings_count": 400,
+                                    "users_count": 1200,
+                                    "editions_count": 4,
+                                    "compilation": True,
+                                    "cached_image": None,
+                                    "cached_contributors": [{"name": "Joe Abercrombie"}],
+                                    "contributions": [{"author": {"name": "Joe Abercrombie"}}],
+                                    "default_physical_edition": {
+                                        "isbn_10": "0575095865",
+                                        "isbn_13": "9780575095861",
+                                        "asin": "b00phys001",
+                                    },
+                                    "editions": [
+                                        {
+                                            "isbn_10": None,
+                                            "isbn_13": "978-0-316-36119-4",
+                                            "asin": None,
+                                        },
+                                        {
+                                            "isbn_10": None,
+                                            "isbn_13": None,
+                                            "asin": "b00audio02",
+                                        },
+                                    ],
+                                    "featured_book_series": {
+                                        "position": 1,
+                                        "series": {
+                                            "id": 500,
+                                            "name": "First Law World",
+                                            "primary_books_count": 3,
+                                        },
+                                    },
+                                },
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+
+        compilations = provider._fetch_series_compilations_by_id(500)
+
+        assert compilations is not None
+        assert len(compilations) == 1
+        assert compilations[0]["book"].isbn_13 == "9780575095861"
+        assert "9780575095861" in compilations[0]["isbns"]
+        assert "0575095865" in compilations[0]["isbns"]
+        assert "9780316361194" in compilations[0]["isbns"]
+        assert compilations[0]["asins"] == frozenset({"B00PHYS001", "B00AUDIO02"})
+
+    def test_fetch_series_compilations_returns_none_on_failure_without_caching(self, monkeypatch):
+        from shelfmark.core.cache import get_metadata_cache
+
+        get_metadata_cache().clear()
+        provider = HardcoverProvider(api_key="test-token")
+        calls = 0
+
+        def flaky_execute(query: str, variables):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return None
+            return {"series": []}
+
+        monkeypatch.setattr(provider, "_execute_query", flaky_execute)
+
+        assert provider._fetch_series_compilations_by_id(500) is None
+        assert provider._fetch_series_compilations_by_id(500) == []
+        assert calls == 2

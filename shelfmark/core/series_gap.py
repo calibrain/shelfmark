@@ -31,8 +31,10 @@ from shelfmark.core.request_policy import normalize_content_type
 from shelfmark.core.text_match import (
     author_surname,
     bundle_markers,
+    canonical_numeral,
     is_bundle_title,
     isbn_variants,
+    numeral_tokens,
     title_tokens_match,
     tokens,
 )
@@ -165,6 +167,8 @@ class SeriesCompilation:
     book: BookMetadata
     details: str | None = None
     position: float | None = None
+    isbns: frozenset[str] = frozenset()
+    asins: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -347,14 +351,17 @@ def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookM
     return volumes
 
 
-def _fetch_compilations(provider: Any, series_id: int) -> list[SeriesCompilation]:
-    """Hardcover's compilations (omnibuses / boxed sets) for a series, if supported."""
+def _fetch_compilations(provider: Any, series_id: int) -> list[SeriesCompilation] | None:
+    """Hardcover's compilations (omnibuses / boxed sets) for a series, if supported.
+
+    Returns ``None`` when the provider lookup failed so callers avoid caching failures.
+    """
     fetcher = getattr(provider, "_fetch_series_compilations_by_id", None)
     if not callable(fetcher):
         return []
     raw_items = fetcher(series_id)
     if not isinstance(raw_items, list):
-        return []
+        return None
     compilations: list[SeriesCompilation] = []
     for item in raw_items:
         if isinstance(item, SeriesCompilation):
@@ -367,25 +374,42 @@ def _fetch_compilations(provider: Any, series_id: int) -> list[SeriesCompilation
             continue
         raw_details = item.get("details")
         details = str(raw_details).strip() if raw_details is not None else None
+        raw_isbns = item.get("isbns") or ()
+        parsed_isbns: set[str] = set()
+        if isinstance(raw_isbns, (list, set, frozenset, tuple)):
+            for raw_isbn in raw_isbns:
+                parsed_isbns.update(isbn_variants(raw_isbn))
+        raw_asins = item.get("asins") or ()
+        parsed_asins: set[str] = set()
+        if isinstance(raw_asins, (list, set, frozenset, tuple)):
+            for raw_asin in raw_asins:
+                normalized_asin = str(raw_asin or "").strip().upper()
+                if normalized_asin:
+                    parsed_asins.add(normalized_asin)
         compilations.append(
             SeriesCompilation(
                 book=book,
                 details=details or None,
                 position=_position(item.get("position")),
+                isbns=frozenset(parsed_isbns),
+                asins=frozenset(parsed_asins),
             )
         )
     return compilations
 
 
-def _cached_compilations(provider: Any, series_id: int, *, fetch: bool) -> list[SeriesCompilation]:
+def _cached_compilations(
+    provider: Any, series_id: int, *, fetch: bool
+) -> list[SeriesCompilation] | None:
     cache = get_metadata_cache()
     cached = cache.get(_compilations_key(series_id))
     if isinstance(cached, list):
         return list(cached)
     if not fetch:
-        return []
+        return None
     compilations = _fetch_compilations(provider, series_id)
-    cache.set(_compilations_key(series_id), compilations, VOLUME_CACHE_TTL)
+    if compilations is not None:
+        cache.set(_compilations_key(series_id), compilations, VOLUME_CACHE_TTL)
     return compilations
 
 
@@ -441,14 +465,50 @@ def _compilation_positions(
     return set()
 
 
-def _compilation_query(book: BookMetadata) -> library_index.MatchQuery:
+def _extract_range_pairs(text: str | None) -> tuple[set[tuple[float, float]], str]:
+    """Extract book-number ranges (e.g. ``1-3``, ``0.5-3``) and return text with ranges stripped."""
+    if not text:
+        return set(), ""
+    ranges: set[tuple[float, float]] = set()
+    stripped_parts: list[str] = []
+    last_end = 0
+    for match in _POSITION_RANGE.finditer(text):
+        start = _position(match.group(1))
+        end = _position(match.group(2))
+        if start is not None and end is not None and 0 <= start <= end < 1000:
+            ranges.add((start, end))
+            stripped_parts.append(text[last_end : match.start()])
+            stripped_parts.append(" ")
+            last_end = match.end()
+    stripped_parts.append(text[last_end:])
+    return ranges, "".join(stripped_parts)
+
+
+def _compilation_ranges(compilation: SeriesCompilation) -> set[tuple[float, float]]:
+    details_ranges, _ = _extract_range_pairs(compilation.details)
+    if details_ranges:
+        return details_ranges
+    title_ranges, _ = _extract_range_pairs(compilation.book.title)
+    return title_ranges
+
+
+def _standalone_numbers(text: str) -> set[str]:
+    return {tok for tok in numeral_tokens(text) if tok.isdigit()}
+
+
+def _compilation_query(
+    compilation: SeriesCompilation, *, title: str | None = None
+) -> library_index.MatchQuery:
+    book = compilation.book
     external_ids = (
         frozenset({(book.provider, str(book.provider_id))}) if book.provider_id else frozenset()
     )
+    isbns = isbn_variants(book.isbn_13) | isbn_variants(book.isbn_10) | compilation.isbns
     return library_index.MatchQuery(
-        title=book.search_title or book.title,
+        title=title if title is not None else (book.title or book.search_title or ""),
         surname=author_surname(book.search_author or (book.authors[0] if book.authors else "")),
-        isbns=isbn_variants(book.isbn_13) | isbn_variants(book.isbn_10),
+        isbns=isbns,
+        asins=compilation.asins,
         external_ids=external_ids,
     )
 
@@ -456,23 +516,58 @@ def _compilation_query(book: BookMetadata) -> library_index.MatchQuery:
 def _entry_matches_compilation(entry: LibraryEntry, compilation: SeriesCompilation) -> bool:
     """True when ``entry`` is the owned copy of ``compilation``.
 
-    Identifiers (Hardcover ID, ISBN, ASIN) match unconditionally. When no identifier
-    matches, fall back to title+author matching only when the entry has no conflicting
-    Hardcover ID and its title carries bundle/collection wording (preventing a standalone
-    volume from matching a same-named compilation).
+    Identifiers (Hardcover ID, edition ISBNs, edition ASINs) match unconditionally. When
+    no identifier matches, fall back to title+author matching against the full compilation
+    title only when the entry has no conflicting Hardcover ID, carries bundle/collection
+    wording, and has no conflicting set number or volume range.
     """
-    query = _compilation_query(compilation.book)
+    full_query = _compilation_query(compilation)
     if (
-        query.external_ids & entry.external_ids
-        or query.isbns & entry.isbns
-        or query.asins & entry.asins
+        full_query.external_ids & entry.external_ids
+        or full_query.isbns & entry.isbns
+        or full_query.asins & entry.asins
     ):
         return True
     if any(provider == "hardcover" for provider, _value in entry.external_ids):
         return False
     if not (bundle_markers(entry.title_tokens) or is_bundle_title(entry.title)):
         return False
-    return library_index.find_match(query, [entry]) is not None
+
+    comp_ranges = _compilation_ranges(compilation)
+    _, comp_title_without_ranges = _extract_range_pairs(compilation.book.title)
+
+    if entry.title:
+        entry_ranges, entry_without_ranges = _extract_range_pairs(entry.title)
+        if entry_ranges and comp_ranges and entry_ranges != comp_ranges:
+            return False
+        if entry_ranges and not comp_ranges:
+            return False
+        if _standalone_numbers(entry_without_ranges) != _standalone_numbers(
+            comp_title_without_ranges
+        ):
+            return False
+    else:
+        entry_ranges = set()
+        entry_token_numbers = {
+            num for tok in entry.title_tokens if (num := canonical_numeral(tok)).isdigit()
+        }
+        comp_title_numbers = _standalone_numbers(compilation.book.title or "")
+        if entry_token_numbers != comp_title_numbers:
+            return False
+
+    if library_index.find_match(full_query, [entry]) is not None:
+        return True
+
+    search_title = compilation.book.search_title
+    if (
+        entry_ranges
+        and entry_ranges == comp_ranges
+        and search_title
+        and search_title != full_query.title
+    ):
+        search_query = _compilation_query(compilation, title=search_title)
+        return library_index.find_match(search_query, [entry]) is not None
+    return False
 
 
 def _series_format_positions(
@@ -490,10 +585,13 @@ def _series_format_positions(
     matched_entries: set[LibraryEntry] = set()
     collection_positions: set[float] = set()
     for compilation in compilations:
+        covered = _compilation_positions(compilation, volume_positions)
+        if not covered:
+            continue
         for entry in entries:
             if _entry_matches_compilation(entry, compilation):
                 matched_entries.add(entry)
-                collection_positions.update(_compilation_positions(compilation, volume_positions))
+                collection_positions.update(covered)
 
     if series is None:
         individual_positions: set[float] = set()
@@ -537,6 +635,8 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
                 continue
             cache.set(_resolution_key(series), dict(found), VOLUME_CACHE_TTL)
             compilations = _cached_compilations(provider, found["id"], fetch=True)
+            if compilations is None:
+                return Listing(pending=True)
             return Listing(
                 series=HardcoverSeries(found["id"], found["name"], volumes, compilations)
             )
@@ -559,6 +659,8 @@ def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listi
     if not volumes:
         return Listing(message=f"Hardcover listed no released volumes for '{name}'")
     compilations = _cached_compilations(provider, series_id, fetch=fetch)
+    if compilations is None:
+        return Listing(pending=True)
     return Listing(series=HardcoverSeries(series_id, name, volumes, compilations))
 
 
@@ -835,7 +937,7 @@ def request_volumes(user_db: UserDB, provider: Any, items: object) -> dict[str, 
         outcome["title"] = book.search_title or book.title
         entries = entries_by_type.get(content_type)
         if entries is not None:
-            compilations = _cached_compilations(provider, series_id, fetch=True)
+            compilations = _cached_compilations(provider, series_id, fetch=True) or []
             _individual, collection_positions = _series_format_positions(
                 None,
                 content_type,
