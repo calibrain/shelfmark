@@ -144,6 +144,11 @@ def _raise_out_of_time() -> NoReturn:
     raise SourceUnavailableError(msg)
 
 
+def _raise_accepted_timed_out() -> NoReturn:
+    msg = "The search bot accepted the search but did not send results in time; try again shortly"
+    raise SourceUnavailableError(msg)
+
+
 def _within_deadline(seconds: float) -> float:
     """``seconds``, cut to what the search deadline has left. Raises once it is spent.
 
@@ -430,6 +435,17 @@ class IRCReleaseSource(ReleaseSource):
                 # is skipped by the next search.
                 connection_manager.release_connection(client)
                 _raise_out_of_time()
+
+            if (
+                not offer
+                and client.last_wait_timed_out
+                and getattr(client, "last_wait_accepted", False)
+            ):
+                # The bot accepted the search or reported matches before the wait ran out,
+                # so this is neither "did not answer" nor "no results". Keep the connection
+                # open; the client already marked the query stale so a late file is skipped.
+                connection_manager.release_connection(client)
+                _raise_accepted_timed_out()
 
             if not offer:
                 # Release connection for reuse (don't close it)

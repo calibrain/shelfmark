@@ -941,15 +941,18 @@ class _SilentClient:
     is_connected = True
     online_servers: set[str] = set()
 
-    def __init__(self, *, timed_out: bool) -> None:
+    def __init__(self, *, timed_out: bool, accepted: bool = False) -> None:
         self.timed_out = timed_out
+        self.accepted = accepted
         self.last_wait_timed_out = False
+        self.last_wait_accepted = False
 
     def send_message(self, _channel: str, _message: str) -> None:
         pass
 
     def wait_for_dcc(self, **_kwargs: object) -> None:
         self.last_wait_timed_out = self.timed_out
+        self.last_wait_accepted = self.accepted
 
 
 def test_an_unanswered_search_is_cached_only_briefly(monkeypatch):
@@ -967,6 +970,41 @@ def test_an_unanswered_search_is_cached_only_briefly(monkeypatch):
 
 def test_a_no_results_answer_is_cached_for_the_configured_duration(monkeypatch):
     calls = _search_recording_cache_kwargs(monkeypatch, _SilentClient(timed_out=False))
+
+    assert len(calls) == 1
+    assert "ttl_seconds" not in calls[0]
+
+
+def test_an_accepted_search_that_times_out_is_unavailable_and_not_cached(monkeypatch):
+    """Once the bot accepts a search, timing out before DCC is not 'unanswered' or 'no results'."""
+    released: list[object] = []
+    closed: list[object] = []
+    client = _SilentClient(timed_out=True, accepted=True)
+    cache_calls = _configured_search(monkeypatch, client)
+    manager = "shelfmark.release_sources.irc.connection_manager.connection_manager"
+    monkeypatch.setattr(f"{manager}.release_connection", released.append)
+    monkeypatch.setattr(f"{manager}.close_connection", closed.append)
+
+    import pytest
+
+    from shelfmark.release_sources import SourceUnavailableError
+
+    source = IRCReleaseSource()
+    monkeypatch.setattr(source, "is_available", lambda: True)
+
+    with pytest.raises(SourceUnavailableError):
+        source.search(BookMetadata(provider="hardcover", provider_id="a", title="T"), _plan("T"))
+
+    assert cache_calls == []
+    assert released == [client]
+    assert closed == []
+
+
+def test_an_accepted_search_that_reports_no_results_is_still_cached(monkeypatch):
+    """A bot that accepts the search and then sends 'Sorry, no matches' still gave a real answer."""
+    calls = _search_recording_cache_kwargs(
+        monkeypatch, _SilentClient(timed_out=False, accepted=True)
+    )
 
     assert len(calls) == 1
     assert "ttl_seconds" not in calls[0]
