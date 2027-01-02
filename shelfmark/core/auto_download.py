@@ -49,6 +49,7 @@ from shelfmark.core.text_match import (
     DEFAULT_TITLE_MATCH_THRESHOLD,
     PACKAGING_MARKERS,
     STOPWORDS,
+    all_tokens_match,
     author_surname,
     extra_work_tokens,
     is_bundle_title,
@@ -56,6 +57,8 @@ from shelfmark.core.text_match import (
     significant_tokens,
     strip_alternate_title,
     title_tokens_match,
+    token_forms,
+    tokens_match,
 )
 from shelfmark.core.text_match import (
     numeral_tokens as _tokens,
@@ -247,12 +250,21 @@ def _is_series_label(seg_tokens: list[str], title_tokens: set[str], series: set[
     so it must not vouch for the release. A segment that is the title itself ("Dune" in
     the Dune series) is not a label.
     """
-    words = {
-        tok
-        for tok in seg_tokens
-        if tok.isalpha() and tok not in STOPWORDS and tok not in PACKAGING_MARKERS
-    }
-    return bool(words) and words <= series and not words <= title_tokens
+    series_forms = {form for tok in series for form in token_forms(tok)}
+    words = set()
+    for tok in seg_tokens:
+        if not tok.isalpha() or tok in STOPWORDS:
+            continue
+        forms = token_forms(tok)
+        if forms & PACKAGING_MARKERS and not (forms & series_forms):
+            continue
+        words.add(tok)
+    if not words:
+        return False
+    exact_series = words <= series and not words <= title_tokens
+    return exact_series or (
+        all_tokens_match(words, series) and not all_tokens_match(words, title_tokens)
+    )
 
 
 def _carries_sequel_number(seg_tokens: list[str], title: str, context: set[str]) -> bool:
@@ -268,25 +280,37 @@ def _carries_sequel_number(seg_tokens: list[str], title: str, context: set[str])
     title_seq = _tokens(title)
     title_toks = set(title_seq)
     title_numbered = any(tok.isdigit() and len(tok) <= 2 for tok in title_toks)
+
+    def in_title(tok: str) -> bool:
+        return any(tokens_match(tok, title_tok) for title_tok in title_toks)
+
     # The title ends where its own last word does: in "The Two Towers 2" the trailing 2
-    # follows "towers" and is not the title's "two" over again.
-    anchored = [i for i, tok in enumerate(seg_tokens) if title_seq and tok == title_seq[-1]]
-    last = max(
-        anchored or (i for i, tok in enumerate(seg_tokens) if tok in title_toks), default=None
-    )
+    # follows "towers" and is not the title's "two" over again. Prefer an exact anchor
+    # so a plural series word later in the name cannot move the scan past the number.
+    exact = [i for i, tok in enumerate(seg_tokens) if title_seq and tok == title_seq[-1]]
+    anchored = exact or [
+        i for i, tok in enumerate(seg_tokens) if title_seq and tokens_match(tok, title_seq[-1])
+    ]
+    last = max(anchored or (i for i, tok in enumerate(seg_tokens) if in_title(tok)), default=None)
     if last is None:
         return False
+    context_forms = {form for tok in context for form in token_forms(tok)}
     for tok in seg_tokens[last + 1 :]:
         # The book's own title is part of the context, so its number would be skipped
         # as context; past the title's end that number is another volume's.
         repeated = bool(anchored) and tok in title_toks
-        if (tok in context and not repeated) or tok in PACKAGING_MARKERS or tok in STOPWORDS:
+        forms = token_forms(tok)
+        if (
+            (bool(forms & context_forms) and not repeated)
+            or bool(forms & PACKAGING_MARKERS)
+            or tok in STOPWORDS
+        ):
             continue
         return (
             tok.isdigit()
             and len(tok) <= 2
             and (int(tok) >= 2 or title_numbered)
-            and (bool(anchored) or tok not in title_toks)
+            and (bool(anchored) or not in_title(tok))
         )
     return False
 
