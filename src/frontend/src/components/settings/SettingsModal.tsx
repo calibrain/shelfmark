@@ -20,6 +20,7 @@ interface SettingsModalProps {
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onSettingsSaved?: () => void;
   onRefreshAuth?: () => Promise<void>;
+  onOpenAccount?: () => void;
 }
 
 export const SettingsModal = ({
@@ -29,6 +30,7 @@ export const SettingsModal = ({
   onShowToast,
   onSettingsSaved,
   onRefreshAuth,
+  onOpenAccount,
 }: SettingsModalProps) => {
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [isClosing, setIsClosing] = useState(false);
@@ -82,6 +84,7 @@ export const SettingsModal = ({
       onShowToast={onShowToast}
       onSettingsSaved={onSettingsSaved}
       onRefreshAuth={onRefreshAuth}
+      onOpenAccount={onOpenAccount}
       onMobileDetailChange={registerMobileDetailState}
     />
   );
@@ -96,6 +99,7 @@ interface SettingsModalSessionProps {
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onSettingsSaved?: () => void;
   onRefreshAuth?: () => Promise<void>;
+  onOpenAccount?: () => void;
   onMobileDetailChange: (isOpen: boolean, closeDetail: (() => void) | null) => void;
 }
 
@@ -156,6 +160,7 @@ const SettingsModalSession = ({
   onShowToast,
   onSettingsSaved,
   onRefreshAuth,
+  onOpenAccount,
   onMobileDetailChange,
 }: SettingsModalSessionProps) => {
   const {
@@ -466,6 +471,7 @@ const SettingsModalSession = ({
                 selectedTab={selectedTab}
                 onSelectTab={handleSelectTab}
                 mode="list"
+                onOpenAccount={onOpenAccount}
               />
             </>
           ) : (
@@ -513,6 +519,7 @@ const SettingsModalSession = ({
             selectedTab={selectedTab}
             onSelectTab={handleSelectTab}
             mode="sidebar"
+            onOpenAccount={onOpenAccount}
           />
 
           {currentTabContent ?? (

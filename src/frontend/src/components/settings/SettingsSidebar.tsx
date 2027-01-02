@@ -8,6 +8,7 @@ interface SettingsSidebarProps {
   selectedTab: string | null;
   onSelectTab: (tabName: string) => void;
   mode: 'sidebar' | 'list';
+  onOpenAccount?: () => void;
 }
 
 // Map icon names to SVG paths
@@ -185,6 +186,23 @@ const getIcon = (iconName?: string) => {
           />
         </svg>
       );
+    case 'user':
+      return (
+        <svg
+          className="h-5 w-5"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+          strokeWidth={1.5}
+          stroke="currentColor"
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"
+          />
+        </svg>
+      );
     case 'bell':
       return (
         <svg
@@ -274,6 +292,7 @@ export const SettingsSidebar = ({
   selectedTab,
   onSelectTab,
   mode,
+  onOpenAccount,
 }: SettingsSidebarProps) => {
   // Track which groups are expanded (all closed by default)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
@@ -344,6 +363,19 @@ export const SettingsSidebar = ({
         className="flex-1 overflow-y-auto"
         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
       >
+        {onOpenAccount && (
+          <div>
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors active:bg-(--hover-surface)"
+            >
+              <span className="opacity-50">{getIcon('user')}</span>
+              <span className="flex-1">My Account</span>
+            </button>
+            <div className="mr-5 ml-14 border-b border-(--border-muted)" />
+          </div>
+        )}
         {sidebarItems.map((item, itemIndex) => {
           if (item.type === 'section') {
             return (
@@ -419,6 +451,19 @@ export const SettingsSidebar = ({
   // Desktop: Sidebar navigation
   return (
     <nav className="w-60 shrink-0 overflow-y-auto border-r border-(--border-muted) py-2">
+      {onOpenAccount && (
+        <>
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-(--hover-surface)"
+          >
+            <span className="opacity-60">{getIcon('user')}</span>
+            <span>My Account</span>
+          </button>
+          <div className="mx-4 my-2 border-t border-(--border-muted)" />
+        </>
+      )}
       {sidebarItems.map((item) => {
         if (item.type === 'section') {
           return (
