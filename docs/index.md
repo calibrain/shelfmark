@@ -22,6 +22,7 @@ Use the guides below to set up the app, connect your library tools, and understa
 - [URL Search Parameters](url-search-parameters.md)
 - [MyAnonamouse Enrichment](myanonamouse-enrichment.md)
 - [Library Check](library-check.md)
+- [Rename an Existing Folder](library-rename.md)
 - [Custom Scripts](custom-scripts.md)
 
 ## Developers
