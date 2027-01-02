@@ -20,6 +20,7 @@ from shelfmark.download import torrent_ledger
 from shelfmark.download.activity import release_activity_grace, request_activity_grace
 from shelfmark.download.clients import (
     DownloadClient,
+    DownloadClientUnavailableError,
     DownloadState,
     DownloadStatus,
     ExpectedFile,
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 
 logger = setup_logger(__name__)
 _CLIENT_CLEANUP_ERRORS = (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError)
+_CLIENT_READ_RETRY_DELAYS = (5, 15, 30, 60)
 
 
 class _SabnzbdLikeClient(Protocol):
@@ -1144,6 +1146,27 @@ class ExternalClientHandler(DownloadHandler, ABC):
 
         return msg
 
+    @staticmethod
+    def _find_existing_with_retry(
+        client: DownloadClient,
+        url: str,
+        category: str | None,
+        cancel_flag: Event,
+        status_callback: Callable[[str, str | None], None],
+    ) -> tuple[str, DownloadStatus] | None:
+        delays = iter(_CLIENT_READ_RETRY_DELAYS)
+        while not cancel_flag.is_set():
+            try:
+                return client.find_existing(url, category=category)
+            except DownloadClientUnavailableError:
+                delay = next(delays, None)
+                if delay is None:
+                    raise
+                status_callback("resolving", f"{client.name} is unavailable. Retrying in {delay}s.")
+                if cancel_flag.wait(delay):
+                    return None
+        return None
+
     def download(
         self,
         task: DownloadTask,
@@ -1176,7 +1199,18 @@ class ExternalClientHandler(DownloadHandler, ABC):
             # Check if this download already exists in the client
             status_callback("resolving", f"Checking {client.name}")
             category = self._get_category_for_task(client, task)
-            existing = client.find_existing(request.url, category=category)
+            try:
+                existing = self._find_existing_with_retry(
+                    client, request.url, category, cancel_flag, status_callback
+                )
+            except DownloadClientUnavailableError:
+                if not cancel_flag.is_set():
+                    status_callback(
+                        "error", f"Cannot connect to {client.name} after automatic retries."
+                    )
+                return None
+            if cancel_flag.is_set():
+                return None
             # A torrent the client already had is joined, not added again; the card says so.
             # Set here so every path below, including a copy of a finished download, carries it.
             task.reattached = existing is not None
@@ -1357,16 +1391,39 @@ class ExternalClientHandler(DownloadHandler, ABC):
         # Track consecutive "not found" errors - torrents may take time to appear in client
         not_found_count = 0
         max_not_found_retries = 15  # 15 retries * poll interval ~= 30s grace period
+        transport_delays = iter(_CLIENT_READ_RETRY_DELAYS)
+        highest_progress = 0.0
 
         try:
             result: str | None = None
             logger.debug("Starting poll for %s (content_type=%s)", download_id, task.content_type)
             while not cancel_flag.is_set():
                 status = client.get_status(download_id)
-                if is_replaced(cancel_flag):
+                if cancel_flag.is_set():
                     # Replaced while waiting for the client. What this pass would do (give up
                     # on a dead torrent, remove a failed job) is the newer attempt's call now.
                     break
+                if status.transport_unavailable:
+                    # Seed counts are unknown until the client answers again.
+                    no_seeders_since = None
+                    zero_seeds_since = None
+                    delay = next(transport_delays, None)
+                    if delay is None:
+                        status_callback(
+                            "error",
+                            f"Cannot connect to {client.name} after automatic retries. "
+                            "The existing download was kept in the client.",
+                        )
+                        return None
+                    status_callback(
+                        "downloading", f"{client.name} is unavailable. Retrying in {delay}s."
+                    )
+                    if cancel_flag.wait(delay):
+                        break
+                    continue
+                if status.progress > highest_progress:
+                    highest_progress = status.progress
+                    transport_delays = iter(_CLIENT_READ_RETRY_DELAYS)
                 progress_callback(status.progress)
                 task.client_queued = status.state == DownloadState.QUEUED
 
@@ -1434,7 +1491,7 @@ class ExternalClientHandler(DownloadHandler, ABC):
                             max_not_found_retries,
                         )
                     else:
-                        # Fail fast on actionable errors (auth, connectivity, API issues)
+                        # Fail fast on actionable errors outside the transport retry policy.
                         logger.error("Download %s error state: %s", download_id, status.message)
 
                     status_callback("error", status.message or "Download failed")

@@ -39,9 +39,25 @@ RETRYABLE_EXCEPTIONS = (
     requests.exceptions.HTTPError,
 )
 _MIN_RETRYABLE_STATUS = 500
+TRANSIENT_GATEWAY_STATUSES = frozenset({502, 503, 504})
 _MIN_PROGRESS_PERCENT = 0
 _MAX_PROGRESS_PERCENT = 100
 _RNG = random.SystemRandom()
+
+
+class DownloadClientUnavailableError(RuntimeError):
+    """A transient client API error prevented checking for an existing job."""
+
+
+def is_client_transport_unavailable(error: Exception) -> bool:
+    """Identify transport failures without inspecting job or authentication messages."""
+    if isinstance(error, requests.exceptions.HTTPError):
+        return (
+            error.response is not None and error.response.status_code in TRANSIENT_GATEWAY_STATUSES
+        )
+    return isinstance(
+        error, requests.exceptions.ConnectionError | requests.exceptions.Timeout
+    ) and not isinstance(error, requests.exceptions.SSLError)
 
 
 def with_retry(
@@ -144,9 +160,10 @@ class DownloadStatus:
     seeders: int | None = None  # Seeds connected right now (torrent clients that report it)
     swarm_seeders: int | None = None  # Seeds the tracker says exist, connected or not
     peers: int | None = None  # Other peers connected right now
+    transport_unavailable: bool = False  # Polling failed before the client reported a job state
 
     @classmethod
-    def error(cls, message: str) -> DownloadStatus:
+    def error(cls, message: str, *, transport_unavailable: bool = False) -> DownloadStatus:
         """Create an error status."""
         return cls(
             progress=0,
@@ -154,6 +171,7 @@ class DownloadStatus:
             message=message,
             complete=False,
             file_path=None,
+            transport_unavailable=transport_unavailable,
         )
 
     def __post_init__(self) -> None:
@@ -395,6 +413,9 @@ class DownloadClient(ABC):
         Returns:
             Tuple of (download_id, status) if found, None if not found.
             Default implementation returns None.
+
+        Raises:
+            DownloadClientUnavailableError: A transient client API failure prevented the lookup.
 
         """
         return None

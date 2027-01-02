@@ -1714,7 +1714,9 @@ class TestQBittorrentClientAddDownload:
         torrents, error = client._request_torrent_info_records({"hashes": "abc"})
 
         assert torrents == []
-        assert error == "qBittorrent authentication failed (login rejected)"
+        assert error is not None
+        assert error.message == "qBittorrent authentication failed (login rejected)"
+        assert not error.transport_unavailable
 
     def test_a_401_while_checking_a_torrent_is_an_authentication_failure(self, monkeypatch):
         """HTTP 401 on the info call is the client's login, not the torrent."""
@@ -1729,7 +1731,9 @@ class TestQBittorrentClientAddDownload:
         torrents, error = client._request_torrent_info_records({"hashes": "abc"})
 
         assert torrents == []
-        assert error == "qBittorrent authentication failed (HTTP 401)"
+        assert error is not None
+        assert error.message == "qBittorrent authentication failed (HTTP 401)"
+        assert not error.transport_unavailable
 
     def test_add_download_omits_empty_category(self, monkeypatch):
         """Avoid sending empty category values to qBittorrent-compatible clients."""
