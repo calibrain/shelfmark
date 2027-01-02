@@ -817,3 +817,100 @@ class TestHardcoverSeriesSearch:
             "Allomancer Jak and the Pits of Eltania",
         ]
         assert [book.series_position for book in result.books] == [0.5, 4, 4.5]
+
+    def test_fetch_series_compilations_reuses_series_query_and_preserves_details(self, monkeypatch):
+        from shelfmark.core.cache import get_metadata_cache
+
+        get_metadata_cache().clear()
+        provider = HardcoverProvider(api_key="test-token")
+        query_calls: list[dict] = []
+
+        def fake_execute(query: str, variables):
+            query_calls.append({"query": query, "variables": variables})
+            return {
+                "series": [
+                    {
+                        "id": 500,
+                        "name": "First Law World",
+                        "primary_books_count": 3,
+                        "book_series": [
+                            {
+                                "position": 1,
+                                "details": "1",
+                                "compilation": False,
+                                "book": {
+                                    "id": 101,
+                                    "title": "The Blade Itself",
+                                    "subtitle": None,
+                                    "slug": "the-blade-itself",
+                                    "release_date": "2006-05-04",
+                                    "headline": None,
+                                    "description": None,
+                                    "rating": 4.2,
+                                    "ratings_count": 1000,
+                                    "users_count": 5000,
+                                    "editions_count": 10,
+                                    "compilation": False,
+                                    "cached_image": None,
+                                    "cached_contributors": [{"name": "Joe Abercrombie"}],
+                                    "contributions": [{"author": {"name": "Joe Abercrombie"}}],
+                                    "featured_book_series": {
+                                        "position": 1,
+                                        "series": {
+                                            "id": 500,
+                                            "name": "First Law World",
+                                            "primary_books_count": 3,
+                                        },
+                                    },
+                                },
+                            },
+                            {
+                                "position": 1,
+                                "details": "1-3",
+                                "compilation": True,
+                                "book": {
+                                    "id": 470675,
+                                    "title": "The First Law Trilogy",
+                                    "subtitle": None,
+                                    "slug": "the-first-law-trilogy",
+                                    "release_date": "2012-01-01",
+                                    "headline": None,
+                                    "description": None,
+                                    "rating": 4.6,
+                                    "ratings_count": 400,
+                                    "users_count": 1200,
+                                    "editions_count": 4,
+                                    "compilation": True,
+                                    "cached_image": None,
+                                    "cached_contributors": [{"name": "Joe Abercrombie"}],
+                                    "contributions": [{"author": {"name": "Joe Abercrombie"}}],
+                                    "featured_book_series": {
+                                        "position": 1,
+                                        "series": {
+                                            "id": 500,
+                                            "name": "First Law World",
+                                            "primary_books_count": 3,
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    }
+                ]
+            }
+
+        monkeypatch.setattr(provider, "_execute_query", fake_execute)
+
+        volumes = provider._fetch_series_books_by_id(
+            500, page=1, limit=500, exclude_compilations=True, exclude_unreleased=True
+        )
+        compilations = provider._fetch_series_compilations_by_id(500)
+
+        assert len(query_calls) == 1
+        assert "details" in query_calls[0]["query"]
+        assert [b.title for b in volumes.books] == ["The Blade Itself"]
+        assert len(compilations) == 1
+        assert compilations[0]["book"].provider_id == "470675"
+        assert compilations[0]["book"].title == "The First Law Trilogy"
+        assert compilations[0]["details"] == "1-3"
+        assert compilations[0]["position"] == 1

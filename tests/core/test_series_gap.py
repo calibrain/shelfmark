@@ -680,3 +680,270 @@ class TestRequestVolumes:
             series_gap.request_volumes(db, _Hardcover(), self._items("3"))
 
         assert info.value.status_code == 503
+
+
+class TestCompilationMatching:
+    """Owned boxed sets and omnibuses matched via Hardcover compilation metadata (#1998)."""
+
+    FIRST_LAW = "First Law World"
+    ABERCROMBIE = "Joe Abercrombie"
+
+    def _first_law_volumes(self) -> list[BookMetadata]:
+        return [
+            _volume(101, "The Blade Itself", 1, author=self.ABERCROMBIE, series=self.FIRST_LAW),
+            _volume(
+                102, "Before They Are Hanged", 2, author=self.ABERCROMBIE, series=self.FIRST_LAW
+            ),
+            _volume(
+                103, "Last Argument of Kings", 3, author=self.ABERCROMBIE, series=self.FIRST_LAW
+            ),
+            _volume(104, "Best Served Cold", 4, author=self.ABERCROMBIE, series=self.FIRST_LAW),
+        ]
+
+    def _first_law_hardcover(
+        self,
+        *,
+        details: str | None = "1-3",
+        comp_title: str = "The First Law Trilogy",
+        volumes: list[BookMetadata] | None = None,
+    ) -> Any:
+        comp_book = _volume(470675, comp_title, 1, author=self.ABERCROMBIE, series=self.FIRST_LAW)
+        hardcover = _Hardcover(
+            hits={self.FIRST_LAW: [{"id": 500, "name": self.FIRST_LAW}]},
+            volumes={500: volumes if volumes is not None else self._first_law_volumes()},
+        )
+        hardcover.compilation_fetches = []  # type: ignore[attr-defined]
+
+        def _fetch_compilations(series_id: int) -> list[dict[str, Any]]:
+            hardcover.compilation_fetches.append(series_id)  # type: ignore[attr-defined]
+            if series_id != 500:
+                return []
+            return [{"book": comp_book, "details": details, "position": 1.0}]
+
+        hardcover._fetch_series_compilations_by_id = _fetch_compilations  # type: ignore[attr-defined]
+        return hardcover
+
+    def test_omnibus_with_hardcover_id_marks_all_contained_volumes_as_collection(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "470675")}),
+                    )
+                ],
+            )
+        )
+
+        report = series_gap.build_report(user_db, self._first_law_hardcover())
+
+        assert _statuses(report, "ebook") == {
+            1.0: "collection",
+            2.0: "collection",
+            3.0: "collection",
+            4.0: "missing",
+        }
+        assert report["series"][0]["formats"]["ebook"] == {
+            "collected": True,
+            "owned": 3,
+            "requested": 0,
+            "missing": 1,
+        }
+
+    def test_standalone_volume_alongside_omnibus_stays_owned(self, libraries, user_db) -> None:
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "470675")}),
+                    ),
+                    _entry(
+                        "The Blade Itself",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "101")}),
+                    ),
+                ],
+            )
+        )
+
+        report = series_gap.build_report(user_db, self._first_law_hardcover())
+
+        assert _statuses(report, "ebook") == {
+            1.0: "owned",
+            2.0: "collection",
+            3.0: "collection",
+            4.0: "missing",
+        }
+
+    def test_integer_range_does_not_claim_fractional_novellas(self, libraries, user_db) -> None:
+        volumes = [
+            *self._first_law_volumes()[:2],
+            _volume(125, "Interlude Novella", 2.5, author=self.ABERCROMBIE, series=self.FIRST_LAW),
+            *self._first_law_volumes()[2:],
+        ]
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "470675")}),
+                    )
+                ],
+            )
+        )
+
+        report = series_gap.build_report(
+            user_db, self._first_law_hardcover(details="1-3", volumes=volumes)
+        )
+
+        assert _statuses(report, "ebook") == {
+            1.0: "collection",
+            2.0: "collection",
+            2.5: "missing",
+            3.0: "collection",
+            4.0: "missing",
+        }
+
+    def test_explicit_fractional_and_comma_list_details_are_parsed(
+        self, libraries, user_db
+    ) -> None:
+        volumes = [
+            _volume(100, "Prequel", 0.5, author=self.ABERCROMBIE, series=self.FIRST_LAW),
+            *self._first_law_volumes(),
+        ]
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Complete",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "470675")}),
+                    )
+                ],
+            )
+        )
+
+        report = series_gap.build_report(
+            user_db, self._first_law_hardcover(details="0.5, 1–3", volumes=volumes)
+        )
+
+        assert _statuses(report, "ebook") == {
+            0.5: "collection",
+            1.0: "collection",
+            2.0: "collection",
+            3.0: "collection",
+            4.0: "missing",
+        }
+
+    def test_request_volumes_skips_volumes_covered_by_owned_omnibus(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "470675")}),
+                    )
+                ],
+            )
+        )
+        hardcover = self._first_law_hardcover()
+        items = [
+            {"series_id": 500, "provider_id": pid, "content_type": "ebook"}
+            for pid in ("101", "102", "103", "104")
+        ]
+
+        result = series_gap.request_volumes(user_db, hardcover, items)
+
+        assert (result["created"], result["skipped"], result["errors"]) == (1, 3, 0)
+        assert [item["result"] for item in result["items"]] == [
+            "owned",
+            "owned",
+            "owned",
+            "created",
+        ]
+
+    def test_omnibus_without_hardcover_id_matches_compilation_by_bundle_title(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                    )
+                ],
+            )
+        )
+
+        report = series_gap.build_report(user_db, self._first_law_hardcover())
+
+        assert _statuses(report, "ebook") == {
+            1.0: "collection",
+            2.0: "collection",
+            3.0: "collection",
+            4.0: "missing",
+        }
+
+    def test_individual_book_with_other_hardcover_id_never_matches_compilation(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(
+            _Library(
+                "calibre",
+                "ebook",
+                [
+                    _entry(
+                        "The First Law Trilogy",
+                        author=self.ABERCROMBIE,
+                        series=self.FIRST_LAW,
+                        index=1,
+                        external_ids=frozenset({("hardcover", "101")}),
+                    )
+                ],
+            )
+        )
+
+        report = series_gap.build_report(user_db, self._first_law_hardcover())
+
+        assert _statuses(report, "ebook") == {
+            1.0: "owned",
+            2.0: "missing",
+            3.0: "missing",
+            4.0: "missing",
+        }

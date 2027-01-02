@@ -382,6 +382,8 @@ query GetSeriesBooks($seriesId: Int!) {
             order_by: [{position: asc_nulls_last}, {book_id: asc}]
         ) {
             position
+            details
+            compilation
             book {
                 id
                 title
@@ -1740,7 +1742,7 @@ class HardcoverProvider(MetadataProvider):
         return {"id": chosen["id"], "name": chosen["name"]}
 
     @cacheable(
-        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v4"
+        ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="hardcover:series:rows:v5"
     )
     def _fetch_series_ordered_rows(
         self,
@@ -1750,7 +1752,7 @@ class HardcoverProvider(MetadataProvider):
         exclude_unreleased: bool,
     ) -> dict[str, Any]:
         """Fetch and process all books for a series (cached independently of page)."""
-        empty: dict[str, Any] = {"rows": [], "series_name": "", "total": 0}
+        empty: dict[str, Any] = {"rows": [], "compilations": [], "series_name": "", "total": 0}
         if not self.api_key:
             return empty
 
@@ -1776,13 +1778,19 @@ class HardcoverProvider(MetadataProvider):
             series_data.get("book_series", []) if isinstance(series_data, dict) else []
         )
         rows_by_position: dict[float, dict[str, Any]] = {}
+        compilations_by_id: dict[int, dict[str, Any]] = {}
         for row in book_series_rows:
             if not isinstance(row, dict):
                 continue
             book_data = row.get("book", {})
             if not isinstance(book_data, dict) or not book_data:
                 continue
-            if exclude_compilations and book_data.get("compilation"):
+            is_compilation = bool(row.get("compilation") or book_data.get("compilation"))
+            if is_compilation:
+                book_id = coerce_int(book_data.get("id"), 0)
+                if book_id > 0 and book_id not in compilations_by_id:
+                    compilations_by_id[book_id] = row
+            if exclude_compilations and is_compilation:
                 continue
             if not allow_split_parts and _split_part_base_title(str(book_data.get("title") or "")):
                 continue
@@ -1797,7 +1805,7 @@ class HardcoverProvider(MetadataProvider):
 
             sort_key = (
                 1 if release_date and release_date.date() <= today else 0,
-                0 if book_data.get("compilation") else 1,
+                0 if is_compilation else 1,
                 coerce_int(book_data.get("users_count"), 0),
                 coerce_int(book_data.get("ratings_count"), 0),
                 coerce_int(book_data.get("editions_count"), 0),
@@ -1814,7 +1822,55 @@ class HardcoverProvider(MetadataProvider):
             entry["row"]
             for _position, entry in sorted(rows_by_position.items(), key=lambda item: item[0])
         ]
-        return {"rows": ordered_rows, "series_name": series_name, "total": len(ordered_rows)}
+        return {
+            "rows": ordered_rows,
+            "compilations": list(compilations_by_id.values()),
+            "series_name": series_name,
+            "total": len(ordered_rows),
+        }
+
+    def _fetch_series_compilations_by_id(self, series_id: int) -> list[dict[str, Any]]:
+        """Return compilation entries (omnibuses / boxed sets) belonging to a Hardcover series.
+
+        Reads from the same cached ``_fetch_series_ordered_rows`` result that series-gap
+        volume fetches populate, so this costs zero extra GraphQL calls.
+        """
+        cached = self._fetch_series_ordered_rows(
+            series_id,
+            exclude_compilations=True,
+            exclude_unreleased=True,
+        )
+        compilation_rows = cached.get("compilations") or []
+        series_name = cached.get("series_name") or ""
+        compilations: list[dict[str, Any]] = []
+        for row in compilation_rows:
+            if not isinstance(row, dict):
+                continue
+            book_data = row.get("book", {})
+            if not isinstance(book_data, dict) or not book_data:
+                continue
+            try:
+                parsed_book = self._parse_book(book_data)
+                if not parsed_book:
+                    continue
+                parsed_book.series_id = str(series_id)
+                if series_name:
+                    parsed_book.series_name = series_name
+                parsed_book.series_position = row.get("position")
+                compilations.append(
+                    {
+                        "book": parsed_book,
+                        "details": row.get("details"),
+                        "position": row.get("position"),
+                    }
+                )
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+                logger.debug(
+                    "Failed to parse Hardcover series compilation for series_id=%s: %s",
+                    series_id,
+                    exc,
+                )
+        return compilations
 
     def _fetch_series_books_by_id(
         self,
