@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import permutations
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,10 +10,11 @@ import pytest
 
 from shelfmark.core import library_index, series_gap
 from shelfmark.core.cache import get_metadata_cache
-from shelfmark.core.library_providers import LibraryEntry
+from shelfmark.core.library_providers import LibraryEntry, audiobookshelf
 from shelfmark.core.text_match import tokens
 from shelfmark.core.user_db import UserDB
-from shelfmark.metadata_providers import BookMetadata
+from shelfmark.metadata_providers import BookMetadata, MetadataSearchOptions, SearchResult
+from shelfmark.metadata_providers.hardcover import HardcoverProvider
 
 pytestmark = pytest.mark.usefixtures("fake_app_config")
 
@@ -49,6 +51,7 @@ def _volume(
     *,
     author: str = AUTHOR,
     series: str = DCC,
+    series_id: int = 77,
     year: int | None = 2020,
 ) -> BookMetadata:
     return BookMetadata(
@@ -58,7 +61,7 @@ def _volume(
         authors=[author],
         search_title=title,
         search_author=author,
-        series_id="77",
+        series_id=str(series_id),
         series_name=series,
         series_position=position,  # type: ignore[arg-type]  - raw API value, as the provider sets it
         publish_year=year,
@@ -75,22 +78,29 @@ VOLUMES = [
 
 
 class _Hardcover:
-    """Stub of the two provider methods the report uses, counting what it is asked."""
+    """Stub of the provider methods the report uses, counting what it is asked."""
 
     def __init__(
         self,
         hits: dict[str, list[dict[str, Any]]] | None = None,
         volumes: dict[int, list[BookMetadata]] | None = None,
+        book_hits: list[BookMetadata] | None = None,
     ) -> None:
         self.hits = hits if hits is not None else {DCC: [{"id": 77, "name": DCC}]}
         self.volumes = volumes if volumes is not None else {77: VOLUMES}
         self.searches: list[str] = []
         self.fetches: list[int] = []
+        self.book_hits = book_hits or []
+        self.book_searches: list[str] = []
 
     def _search_field_hits(self, *, query: str, query_type: str, **_kwargs: Any) -> list[dict]:
         assert query_type == "Series"
         self.searches.append(query)
         return [{"document": document} for document in self.hits.get(query, [])]
+
+    def _search_books(self, options: MetadataSearchOptions) -> SearchResult:
+        self.book_searches.append(options.query)
+        return SearchResult(books=self.book_hits)
 
     def _fetch_series_books_by_id(
         self, series_id: int, page: int, limit: int, **_kwargs: Any
@@ -201,6 +211,121 @@ class TestLibrarySeries:
             ("Andy Weir", {"ebook": {7.0}}),
         ]
         assert len({s.key for s in series}) == 2
+
+    def test_author_spacing_variants_share_one_series_and_pool_positions(self) -> None:
+        entries = {
+            "ebook": [
+                _entry("Book One", author="SableFox", series="Woodland Tales", index=1),
+                _entry("Book Two", author="Sable Fox", series="Woodland Tales", index=2),
+            ],
+            "audiobook": [
+                _entry("Book Two", author="Sable Fox", series="Woodland Tales", index=2),
+            ],
+        }
+
+        (series,) = series_gap.library_series(entries)
+
+        assert series.positions == {"ebook": {1.0, 2.0}, "audiobook": {2.0}}
+
+    @pytest.mark.parametrize(
+        "authors", list(permutations(("SableFox", "Sable K. Fox", "Sable Fox")))
+    )
+    def test_linked_author_spellings_group_in_any_order(self, authors: tuple[str, ...]) -> None:
+        entries = [
+            _entry("Book", author=author, series="Woodland Tales", index=index)
+            for index, author in enumerate(authors, 1)
+        ]
+
+        (series,) = series_gap.library_series({"ebook": entries[:2], "audiobook": entries[2:]})
+
+        assert series.positions == {"ebook": {1.0, 2.0}, "audiobook": {3.0}}
+        assert all(series.matches_author(author) for author in authors)
+
+    def test_conflicting_given_names_do_not_pool_positions(self) -> None:
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=index)
+            for index, author in enumerate(("John Smith", "Jane Smith", "Jill Smith"), 1)
+        ]
+
+        groups = series_gap.library_series({"ebook": entries})
+
+        assert len({group.key for group in groups}) == 3
+        assert {group.author: group.positions["ebook"] for group in groups} == {
+            "John Smith": {1.0},
+            "Jane Smith": {2.0},
+            "Jill Smith": {3.0},
+        }
+
+    @pytest.mark.parametrize(
+        "authors", list(permutations(("Jane Smith", "J. Smith", "John Smith")))
+    )
+    def test_ambiguous_initial_keeps_its_own_positions(self, authors: tuple[str, ...]) -> None:
+        positions = {"Jane Smith": 1.0, "J. Smith": 2.0, "John Smith": 3.0}
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=positions[author])
+            for author in authors
+        ]
+
+        groups = series_gap.library_series({"ebook": entries})
+
+        assert {g.author: g.positions["ebook"] for g in groups} == {
+            author: {position} for author, position in positions.items()
+        }
+
+    @pytest.mark.parametrize(
+        "authors",
+        list(permutations(("John Adam Brian Smith", "John Adam Smith", "John Brian Smith"))),
+    )
+    def test_overlapping_middle_names_do_not_pool_positions(self, authors: tuple[str, ...]) -> None:
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=index)
+            for index, author in enumerate(authors, 1)
+        ]
+
+        groups = series_gap.library_series({"ebook": entries[:2], "audiobook": entries[2:]})
+
+        assert {g.author: g.positions for g in groups} == {
+            authors[0]: {"ebook": {1.0}},
+            authors[1]: {"ebook": {2.0}},
+            authors[2]: {"audiobook": {3.0}},
+        }
+        assert [g.author for g in groups if g.ambiguous_author] == ["John Adam Brian Smith"]
+
+    def test_initial_joins_the_only_compatible_full_name(self) -> None:
+        entries = [
+            _entry("Book", author=author, series="Legacy", index=index)
+            for index, author in enumerate(("J. Smith", "Alex Smith", "Jane Smith"), 1)
+        ]
+
+        groups = series_gap.library_series({"ebook": entries})
+
+        assert {g.author: g.positions["ebook"] for g in groups} == {
+            "Jane Smith": {1.0, 3.0},
+            "Alex Smith": {2.0},
+        }
+
+    def test_omitted_middle_initial_groups_across_formats(self) -> None:
+        entries = {
+            "ebook": [_entry("One", author="Ursula K. Le Guin", series="Earthsea", index=1)],
+            "audiobook": [_entry("Two", author="Ursula Le Guin", series="Earthsea", index=2)],
+        }
+
+        (series,) = series_gap.library_series(entries)
+
+        assert series.positions == {"ebook": {1.0}, "audiobook": {2.0}}
+
+    def test_a_single_author_and_joint_credit_share_positions_across_formats(self) -> None:
+        entries = {
+            "ebook": [_entry("One", author="Avery Lane", index=1)],
+            "audiobook": [_entry("Two", author="Avery Lane, Morgan Reed", index=2)],
+        }
+
+        (series,) = series_gap.library_series(entries)
+
+        assert series.positions == {"ebook": {1.0}, "audiobook": {2.0}}
+        assert series.matches_author("Avery Lane")
+        assert series.matches_author("Morgan Reed")
+        assert not series.matches_author("Morgan Lane")
 
     def test_an_entry_without_a_series_is_not_a_series(self) -> None:
         assert series_gap.library_series({"ebook": [_entry("Lone Book", series=None)]}) == []
@@ -361,10 +486,8 @@ class TestBuildReport:
             hits={DCC: [{"id": 77, "name": DCC}], "Other": [{"id": 9, "name": "Other"}]}
         )
         hardcover.volumes[9] = [_volume(90, "Other Book", 1, series="Other")]
-        ticks = iter([0.0, 0.0, 5.0])  # start, first series (in budget), second (over)
-
         report = series_gap.build_report(
-            user_db, hardcover, budget_seconds=1.0, clock=lambda: next(ticks)
+            user_db, hardcover, budget_seconds=1.0, clock=lambda: 5.0 if hardcover.fetches else 0.0
         )
 
         assert report["pending"] == 1
@@ -380,6 +503,95 @@ class TestBuildReport:
         assert report["pending"] == 0
         assert hardcover.searches == [DCC, "Other"]
 
+    @pytest.mark.parametrize("budget", [1, 4, series_gap.BUILD_BUDGET_SECONDS])
+    def test_empty_candidates_do_not_starve_later_series(
+        self, libraries, user_db, fake_app_config, budget: float
+    ) -> None:
+        fake_app_config.values["METADATA_CACHE_ENABLED"] = False
+        entries = [_entry(name, series=name) for name in ("Alpha", "Beta", "Zeta")]
+        libraries.append(_Library("calibre", "ebook", entries))
+        provider = _Hardcover(
+            hits={
+                "Alpha": [{"id": i, "name": "Alpha"} for i in range(1, 5)],
+                "Beta": [{"id": 9, "name": "Beta"}],
+                "Zeta": [{"id": 10, "name": "Zeta"}],
+            },
+            book_hits=[_volume(i, "Book", 1, series="Alpha", series_id=i) for i in range(5, 9)],
+            volumes={10: [_volume(10, "Zeta", 1, series="Zeta", series_id=10)]},
+        )
+
+        def clock() -> float:
+            return (
+                len(provider.searches) + len(provider.book_searches) + 2.5 * len(provider.fetches)
+            )
+
+        for _ in range(15):  # At worst, one poll per search or volume fetch.
+            start = clock()
+            report = series_gap.build_report(user_db, provider, budget_seconds=budget, clock=clock)
+            # Only the in-flight call can overrun the budget.
+            assert clock() - start < budget + 2.5
+            if not report["pending"]:
+                break
+
+        assert report["pending"] == 0
+        assert [(row["name"], row["status"]) for row in report["series"]] == [
+            ("Alpha", "unresolved"),
+            ("Beta", "unresolved"),
+            ("Zeta", "ok"),
+        ]
+        assert provider.fetches == list(range(1, 11))
+        assert provider.searches == ["Alpha", "Beta", "Zeta"]
+        assert provider.book_searches == ["Alpha", "Beta"]
+
+        # A new report retries transient empty answers immediately.
+        provider.volumes[1] = [_volume(1, "Alpha", 1, series="Alpha", series_id=1)]
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "ok"
+
+    def test_refresh_discards_an_interrupted_lookup(self, libraries, user_db) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC)]))
+        provider = _Hardcover(hits={DCC: [{"id": 1, "name": DCC}]})
+        report = series_gap.build_report(
+            user_db, provider, budget_seconds=1, clock=lambda: len(provider.searches)
+        )
+        assert report["pending"] == 1
+        assert provider.fetches == []
+
+        series_gap.clear_cache()
+        provider.hits[DCC] = [{"id": 77, "name": DCC}]
+        (row,) = series_gap.build_report(user_db, provider)["series"]
+
+        assert row["status"] == "ok"
+        assert provider.fetches == [77]
+
+    def test_repeated_series_ids_do_not_use_up_the_candidate_limit(self) -> None:
+        provider = _Hardcover(hits={DCC: [{"id": 1, "name": DCC}] * 4 + [{"id": 77, "name": DCC}]})
+        series = series_gap.LibrarySeries("dcc", DCC, AUTHOR)
+
+        assert series_gap.lookup(provider, series).series is not None
+        assert provider.fetches == [1, 77]
+
+    def test_rebuilding_completed_rows_does_not_consume_the_next_lookup_budget(
+        self, libraries, user_db, monkeypatch
+    ) -> None:
+        entries = [_entry(name, series=name) for name in ("Alpha", "Beta")]
+        libraries.append(_Library("calibre", "ebook", entries))
+        provider = _Hardcover(hits={})
+        render = series_gap._series_row
+        elapsed = 0
+
+        def slow_row(*args, **kwargs):
+            nonlocal elapsed
+            elapsed += 2
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(series_gap, "_series_row", slow_row)
+        for _ in range(2):
+            report = series_gap.build_report(
+                user_db, provider, budget_seconds=1, clock=lambda: elapsed
+            )
+        assert report["pending"] == 0
+        assert provider.searches == ["Alpha", "Beta"]
+
     def test_a_series_credited_to_another_author_is_not_taken(self, libraries, user_db) -> None:
         libraries.append(_Library("calibre", "ebook", [_entry("Legacy", series="Legacy")]))
         hits = {
@@ -394,6 +606,121 @@ class TestBuildReport:
 
         assert report["series"][0]["hardcover"]["id"] == 2
         assert hardcover.fetches == [2]
+
+    @pytest.mark.parametrize("via_books", [False, True])
+    @pytest.mark.parametrize(
+        ("shelf_credit", "credited"),
+        [
+            ("Terry Pratchett, Stephen Baxter", "Terry Pratchett"),
+            ("Terry Pratchett, Stephen Baxter", "Stephen Baxter"),
+            ("Pratchett, Terry", "Terry Pratchett"),
+            ("Le Guin, Ursula K.", "Ursula K. Le Guin"),
+            ("Le Guin, Ursula Kroeber", "Ursula Kroeber Le Guin"),
+            ("Le Guin, Ursula Kroeber", "Ursula K. Le Guin"),
+            ("Ursula Le Guin", "Le Guin, Ursula Kroeber"),
+            ("Le Guin, Ursula Kroeber", "Le Guin, Ursula K."),
+            ("Terry Pratchett, RavensDagger", "Terry Pratchett"),
+            ("Terry Pratchett, RavensDagger", "RavensDagger"),
+            ("Terry Pratchett, RavensDagger", "Ravens Dagger"),
+            ("Ravens Dagger", "Terry Pratchett, RavensDagger"),
+            ("Austen, Jane", "Jane Austen"),
+        ],
+    )
+    def test_audiobookshelf_author_credit_matches_hardcover(
+        self, libraries, user_db, shelf_credit: str, credited: str, via_books: bool
+    ) -> None:
+        metadata = {"title": "Book", "authorName": shelf_credit, "seriesName": "Legacy #1"}
+        entry = audiobookshelf._item_to_entry({"media": {"metadata": metadata}})
+        libraries.append(_Library("abs", "audiobook", [entry]))
+        book = _volume(1, "Book", 1, author=credited, series="Legacy")
+        hit = {"id": 77, "name": "Legacy", "author_name": credited}
+        provider = _Hardcover(
+            hits={} if via_books else {"Legacy": [hit]},
+            book_hits=[book] if via_books else [],
+            volumes={77: [book]},
+        )
+
+        (row,) = series_gap.build_report(user_db, provider)["series"]
+
+        assert row["author"] == shelf_credit
+        assert row["status"] == "ok"
+        assert row["volumes"][0]["statuses"]["audiobook"] == "owned"
+        assert provider.book_searches == (["Legacy"] if via_books else [])
+
+    def test_ambiguous_initial_leaves_the_listing_unresolved(self, libraries, user_db) -> None:
+        authors = ["Jane Smith", "John Smith", "J. Smith"]
+        entries = [_entry("Book", author=author, series="Legacy") for author in authors]
+        libraries.append(_Library("calibre", "ebook", entries))
+        provider = _Hardcover(
+            hits={"Legacy": [{"id": 77, "name": "Legacy", "author_name": "Jane Smith"}]},
+            volumes={77: [_volume(1, "Book", 1, author="Jane Smith", series="Legacy")]},
+        )
+
+        report = series_gap.build_report(user_db, provider)
+
+        rows = {row["author"]: row for row in report["series"]}
+        assert rows["Jane Smith"]["status"] == "ok"
+        assert rows["J. Smith"]["status"] == "unresolved"
+        assert rows["J. Smith"]["hardcover"] is None
+
+    @pytest.mark.parametrize(
+        ("name", "shelf_author", "series_author", "book_author"),
+        [
+            ("Cinnamon Bun", "RavensDagger", "Ravens Dagger", "RavensDagger"),
+            ("Cinnamon Bun", "RavensDagger", "RavensDagger", "Ravens Dagger"),
+            ("Woodland Tales", "SableFox", "Sable Fox", "SableFox"),
+        ],
+    )
+    def test_spacing_in_an_author_credit_does_not_hide_the_series(
+        self, libraries, user_db, name: str, shelf_author: str, series_author: str, book_author: str
+    ) -> None:
+        libraries.append(
+            _Library("calibre", "ebook", [_entry(name, author=shelf_author, series=name)])
+        )
+        hardcover = _Hardcover(
+            hits={name: [{"id": 77, "name": name, "author_name": series_author}]},
+            volumes={77: [_volume(1, name, 1, author=book_author, series=name)]},
+        )
+
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+
+        assert row["status"] == "ok"
+        assert row["hardcover"]["id"] == 77
+        assert hardcover.book_searches == []
+
+    @pytest.mark.parametrize("series_hit", [False, True])
+    def test_book_search_recovers_a_series_missing_from_series_search(
+        self, libraries, user_db, series_hit: bool
+    ) -> None:
+        name = "The Hitchhiker's Guide to the Galaxy"
+        author = "Douglas Adams"
+        libraries.append(_Library("calibre", "ebook", [_entry(name, author=author, series=name)]))
+        tie_in = _volume(
+            1,
+            "The Filming of the Douglas Adams Classic",
+            1,
+            author="Robbie Stamp",
+            series=name,
+            series_id=323774,
+        )
+        novel = _volume(2, name, 1, author=author, series=name, series_id=3400)
+        unrelated = _volume(3, "Dirk Gently", 1, author=author, series="Dirk Gently", series_id=14)
+        stale_hit = _volume(4, name, 1, author=author, series=name, series_id=15)
+        hardcover = _Hardcover(
+            hits={
+                name: [{"id": 323774, "name": name, "author_name": author}] if series_hit else []
+            },
+            volumes={323774: [tie_in], 3400: [novel], 15: [tie_in]},
+            book_hits=[tie_in, unrelated, stale_hit, stale_hit, novel],
+        )
+
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+
+        assert row["status"] == "ok"
+        assert row["hardcover"]["id"] == 3400
+        assert hardcover.fetches == ([323774, 15, 3400] if series_hit else [15, 3400])
+        series_gap.build_report(user_db, hardcover)
+        assert hardcover.book_searches == [name]
 
     def test_a_listing_by_another_author_is_rejected_and_remembered(
         self, libraries, user_db
@@ -411,6 +738,99 @@ class TestBuildReport:
 
         series_gap.build_report(user_db, hardcover)
         assert hardcover.searches == ["Legacy"]  # the refusal is cached too
+
+    @pytest.mark.parametrize("via_books", [False, True])
+    @pytest.mark.parametrize(
+        ("author", "credited"),
+        [
+            ("John Smith", "Jane Smith"),
+            ("Smith, John", "Jane Smith"),
+            ("John Smith", "Smith, Jane"),
+            ("J. R. R. Tolkien", "John Michael Reuel Tolkien"),
+            ("Ursula K. Le Guin", "Ursula M. Le Guin"),
+            ("Ursula K. Le Guin", "Kate Le Guin"),
+            ("Terry Pratchett, Stephen Baxter", "Stephen Pratchett"),
+            ("Terry Pratchett, Stephen Baxter", "Terry Baxter"),
+            ("Pratchett, Terry", "Other Pratchett"),
+            ("Le Guin, Ursula Kroeber", "Ursula Kroeber Guin"),
+            ("Le Guin, Ursula Kroeber", "Other Le Guin"),
+            ("Le Guin, Ursula Kroeber", "Le Guin, Other Author"),
+            ("Terry Pratchett, RavensDagger", "RavensDagger Pratchett"),
+            ("Terry Pratchett, RavensDagger", "Other RavensDagger"),
+            ("Terry Pratchett, RavensDagger", "Other Pratchett"),
+            ("Austen, Jane", "John Austen"),
+            ("Austen, Jane", "Other Jane"),
+            ("Austen, Jane M.", "Austen, John M."),
+        ],
+    )
+    def test_search_rejects_conflicting_author_credits(self, author, credited, via_books) -> None:
+        series = series_gap.LibrarySeries("legacy", "Legacy", author)
+        book = _volume(1, "Book", 1, series="Legacy", author=credited)
+        hit = {"id": 77, "name": "Legacy", "author_name": credited}
+        provider = _Hardcover(
+            hits={} if via_books else {"Legacy": [hit]},
+            book_hits=[book] if via_books else [],
+            volumes={77: [book]},
+        )
+
+        assert series_gap.lookup(provider, series).series is None
+        assert provider.fetches == []
+
+    @pytest.mark.parametrize("via_books", [False, True])
+    @pytest.mark.parametrize(
+        ("author", "credited"),
+        [
+            ("Ursula K. Le Guin", "Ursula Le Guin"),
+            ("Ursula Le Guin", "Ursula K. Le Guin"),
+        ],
+    )
+    def test_omitted_middle_initial_matches_candidates_and_volumes(
+        self, via_books: bool, author: str, credited: str
+    ) -> None:
+        series = series_gap.LibrarySeries("earthsea", "Earthsea", author)
+        book = _volume(1, "A Wizard of Earthsea", 1, author=credited, series="Earthsea")
+        hit = {"id": 77, "name": "Earthsea", "author_name": credited}
+        provider = _Hardcover(
+            hits={} if via_books else {"Earthsea": [hit]},
+            book_hits=[book] if via_books else [],
+            volumes={77: [book]},
+        )
+
+        listing = series_gap.lookup(provider, series)
+
+        assert listing.series is not None and listing.series.id == 77
+        assert provider.book_searches == (["Earthsea"] if via_books else [])
+
+    def test_book_fallback_accepts_compatible_initials_but_checks_the_volumes(self) -> None:
+        series = series_gap.LibrarySeries("legacy", "Legacy", "J. R. R. Tolkien")
+        full_name = "John Ronald Reuel Tolkien"
+        wrong = _volume(1, "Other", 1, series="Legacy", author="James T. Tolkien", series_id=1)
+        right = _volume(2, "Book", 1, series="Legacy", author=full_name, series_id=2)
+        provider = _Hardcover(
+            hits={},
+            book_hits=[
+                _volume(1, "Other", 1, series="Legacy", author=full_name, series_id=1),
+                right,
+            ],
+            volumes={1: [wrong], 2: [right]},
+        )
+
+        listing = series_gap.lookup(provider, series)
+
+        assert listing.series is not None and listing.series.id == 2
+
+    def test_cached_series_is_separate_for_authors_with_the_same_surname(self) -> None:
+        book = _volume(1, "Book", 1, series="Legacy", author="John Smith")
+        provider = _Hardcover(
+            hits={"Legacy": [{"id": 77, "name": "Legacy", "author_name": "John Smith"}]},
+            volumes={77: [book]},
+        )
+        john = series_gap.LibrarySeries("legacy", "Legacy", "John Smith")
+        jane = series_gap.LibrarySeries("legacy", "Legacy", "Jane Smith")
+
+        assert series_gap.lookup(provider, john).series is not None
+        assert series_gap.lookup(provider, jane, fetch=False).pending
+        assert series_gap.lookup(provider, jane).series is None
 
     def test_a_series_name_holding_the_librarys_words_is_taken_when_nothing_exact(
         self, libraries, user_db
@@ -521,6 +941,94 @@ class TestBuildReport:
         series_gap.build_report(user_db, hardcover)
         assert hardcover.fetches == [77, 77]
 
+    @pytest.mark.parametrize("failed", [True, False])
+    def test_hardcover_row_cache_distinguishes_failure_from_empty_series(
+        self, libraries, user_db, monkeypatch, fake_app_config, failed: bool
+    ) -> None:
+        fake_app_config.values["METADATA_CACHE_ENABLED"] = True
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC, index=1)]))
+        provider = HardcoverProvider(api_key="test-token")
+        calls = []
+
+        def query(_query, variables):
+            calls.append(variables["seriesId"])
+            if len(calls) == 1:
+                return None if failed else {"series": [{"name": DCC, "book_series": []}]}
+            book = {
+                "id": 1,
+                "title": DCC,
+                "release_date": "2020-01-01",
+                "cached_contributors": [{"name": AUTHOR}],
+            }
+            return {"series": [{"name": DCC, "book_series": [{"position": 1, "book": book}]}]}
+
+        def search(_query, variables):
+            hits = [{"id": 77, "name": DCC}] if variables.get("queryType") == "Series" else []
+            return {"search": {"results": {"hits": hits}}}
+
+        monkeypatch.setattr(provider, "_execute_query", query)
+        monkeypatch.setattr(provider, "_execute_search_query", search)
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "unresolved"
+
+        (row,) = series_gap.build_report(user_db, provider)["series"]
+
+        assert calls == ([77, 77] if failed else [77])
+        assert row["status"] == ("ok" if failed else "unresolved")
+
+    @pytest.mark.parametrize("failed_search", ["Series", "Book"])
+    def test_transient_search_failure_does_not_cache_a_miss(
+        self, libraries, user_db, monkeypatch, failed_search: str
+    ) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC, index=1)]))
+        provider = HardcoverProvider(api_key="test-token")
+        attempts = 0
+
+        def search(_query, variables):
+            nonlocal attempts
+            if variables.get("queryType", "Book") != failed_search:
+                return {"search": {"results": {"hits": []}}}
+            attempts += 1
+            if attempts == 1:
+                return None
+            hit = {"id": 77, "name": DCC}
+            if failed_search == "Book":
+                hit = {
+                    "id": 1,
+                    "title": DCC,
+                    "author_names": [AUTHOR],
+                    "featured_series": {"position": 1, "series": hit},
+                }
+            return {"search": {"results": {"hits": [hit]}}}
+
+        monkeypatch.setattr(provider, "_execute_search_query", search)
+        monkeypatch.setattr(
+            provider, "_fetch_series_books_by_id", _Hardcover()._fetch_series_books_by_id
+        )
+
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "unresolved"
+        assert series_gap.build_report(user_db, provider)["series"][0]["status"] == "ok"
+        assert attempts == 2
+
+    def test_a_rejected_fallback_does_not_hide_a_series_after_an_empty_fetch(
+        self, libraries, user_db
+    ) -> None:
+        libraries.append(_Library("calibre", "ebook", [_entry(DCC, index=1)]))
+        hardcover = _Hardcover(
+            volumes={88: [_volume(8, DCC, 1, author="Someone Else", series_id=88)]},
+            book_hits=[_volume(8, DCC, 1, series_id=88)],
+        )
+
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+        assert row["status"] == "unresolved"
+        assert hardcover.fetches == [77, 88]
+
+        hardcover.volumes[77] = VOLUMES
+        (row,) = series_gap.build_report(user_db, hardcover)["series"]
+
+        assert row["status"] == "ok"
+        assert row["hardcover"]["id"] == 77
+        assert hardcover.fetches == [77, 88, 77]
+
     def test_a_lookup_that_raises_fails_only_that_series(self, libraries, user_db) -> None:
         libraries.append(_Library("calibre", "ebook", [_entry("Dungeon Crawler Carl", index=1)]))
         hardcover = _Hardcover()
@@ -609,6 +1117,55 @@ class TestRequestVolumes:
 
         assert (result["created"], result["skipped"], result["errors"]) == (1, 2, 0)
         assert [item["result"] for item in result["items"]] == ["owned", "requested", "created"]
+
+    @pytest.mark.parametrize(
+        ("name", "shelf_author", "book_author"),
+        [
+            ("Cinnamon Bun", "RavensDagger", "Ravens Dagger"),
+            ("Cinnamon Bun", "Ravens Dagger", "RavensDagger"),
+            ("Woodland Tales", "Sable Fox", "SableFox"),
+        ],
+    )
+    def test_an_owned_volume_with_a_spacing_variant_is_not_requested(
+        self, libraries, user_db, name: str, shelf_author: str, book_author: str
+    ) -> None:
+        libraries.append(
+            _Library("calibre", "ebook", [_entry(name, author=shelf_author, series=name)])
+        )
+        hardcover = _Hardcover(
+            hits={name: [{"id": 77, "name": name, "author_name": shelf_author}]},
+            volumes={77: [_volume(1, name, 1, author=book_author, series=name)]},
+        )
+
+        report = series_gap.build_report(user_db, hardcover)
+        result = series_gap.request_volumes(user_db, hardcover, self._items("1"))
+
+        assert _statuses(report, "ebook") == {1.0: "owned"}
+        assert (result["created"], result["skipped"], result["errors"]) == (0, 1, 0)
+        assert result["items"][0]["result"] == "owned"
+        assert not user_db.list_requests()
+
+    def test_ownership_checks_the_original_credit_when_search_author_drops_initials(
+        self, libraries, user_db
+    ) -> None:
+        title = "A Wizard of Earthsea"
+        shelf_book = _entry(title, author="Ursula K. LeGuin", series="Earthsea")
+        libraries.append(_Library("abs", "audiobook", [shelf_book]))
+        book = _volume(1, title, 1, author="Ursula K. Le Guin", series="Earthsea")
+        book.search_author = "Ursula Le Guin"
+        hardcover = _Hardcover(
+            hits={"Earthsea": [{"id": 77, "name": "Earthsea", "author_name": "Ursula K. Le Guin"}]},
+            volumes={77: [book]},
+        )
+
+        report = series_gap.build_report(user_db, hardcover)
+        result = series_gap.request_volumes(
+            user_db, hardcover, self._items("1", content_type="audiobook")
+        )
+
+        assert _statuses(report, "audiobook") == {1.0: "owned"}
+        assert result["items"][0]["result"] == "owned"
+        assert not user_db.list_requests()
 
     def test_the_same_volume_chosen_twice_is_requested_once(self, libraries, user_db) -> None:
         libraries.append(_Library("calibre", "ebook", [_entry("Dungeon Crawler Carl", index=1)]))

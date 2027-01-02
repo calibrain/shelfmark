@@ -7,11 +7,10 @@ that series at the same position), requested (a request exists in any status), o
 missing. Chosen missing volumes are requested through the path shelf sync uses, so
 automatic downloads, dedup and request policy apply unchanged.
 
-Hardcover answers live in the metadata cache for a day, so the report costs one series
-search and one series fetch per library series the first time and nothing after. Each
-build also runs under a time budget and reports the series it did not get to as
-pending; the caller asks again until nothing is pending. The Hardcover provider's own
-pacing and 429 back-off apply to every call made here.
+Successful Hardcover listings live in the metadata cache for a day. The report searches
+for each library series, falling back to book search if no series hit checks out. When
+the lookup budget runs out, the next poll resumes at the first unfinished candidate.
+The Hardcover provider's own pacing and 429 back-off apply to every call made here.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +47,8 @@ BUILD_BUDGET_SECONDS = 20.0
 MAX_REQUEST_ITEMS = 200
 _MAX_VOLUMES = 500
 _CACHE_PREFIX = "series-gap:"
+_PROGRESS_KEY = f"{_CACHE_PREFIX}in-progress"
+_PROGRESS_TTL = 300  # Discard abandoned polls after five minutes.
 # Words naming the packaging rather than the series: "Dune Series" and "Dune" are one.
 _SERIES_NOISE = frozenset({"series", "the", "a", "an"})
 # A bracketed tail on a library series name ("The Vampire Chronicles (Frank Muller)") is the
@@ -93,6 +94,22 @@ class LibrarySeries:
     # Content type -> positions held. A format is collected when its key is present,
     # even with no positions (the library filed the books without numbering them).
     positions: dict[str, set[float]] = field(default_factory=dict)
+    other_credits: set[str] = field(default_factory=set)
+    ambiguous_author: bool = False
+
+    def matches_author(self, credited: str) -> bool:
+        if not self.author:
+            return True
+        credits_on_shelf = self.other_credits | {self.author}
+        compact = _author_without_spaces(credited)
+        if any(
+            _author_without_spaces(name) == compact
+            for credit in credits_on_shelf
+            for name in _credit_names(credit)
+        ):
+            return True
+        # A shared initial must not link two conflicting full names.
+        return all(_author_matches(credit, credited) for credit in credits_on_shelf)
 
 
 def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[LibrarySeries]:
@@ -100,39 +117,67 @@ def library_series(entries_by_type: Mapping[str, list[LibraryEntry]]) -> list[Li
 
     Two series with one name by different authors stay apart: merging them would pool both
     authors' positions under one of them and could show a missing volume as owned. An entry
-    whose author is unknown joins the first series of that name.
+    whose author is unknown joins the first series of that name. A credit that fits
+    several authors keeps its own positions.
     """
-    by_name: dict[str, list[LibrarySeries]] = {}
+    # Combine spacing variants first. "Sable Fox" links "SableFox" to "Sable K. Fox"
+    # even when the library returns the linking spelling last.
+    by_name: dict[str, dict[str, LibrarySeries]] = {}
     for content_type in FORMATS:
         for entry in entries_by_type.get(content_type, ()):
             name_key = series_key(entry.series_name)
             if not name_key or not entry.series_name:
                 continue
-            surname = author_surname(entry.author)
-            groups = by_name.setdefault(name_key, [])
-            series = next(
-                (
-                    group
-                    for group in groups
-                    if surname is None
-                    or author_surname(group.author) is None
-                    or author_surname(group.author) == surname
-                ),
-                None,
-            )
+            compact_author = _author_without_spaces(entry.author)
+            by_author = by_name.setdefault(name_key, {})
+            series = by_author.get(compact_author)
             if series is None:
-                key = f"{name_key}|{surname}" if groups else name_key
-                series = LibrarySeries(key, entry.series_name.strip(), entry.author)
-                groups.append(series)
-            elif series.author is None and entry.author:
+                series = LibrarySeries(name_key, entry.series_name.strip(), entry.author)
+                by_author[compact_author] = series
+            elif entry.author != series.author and len(tokens(entry.author)) > len(
+                tokens(series.author)
+            ):
                 series.author = entry.author
             held = series.positions.setdefault(content_type, set())
             if entry.series_index is not None:
                 held.add(float(entry.series_index))
-    return sorted(
-        (series for groups in by_name.values() for series in groups),
-        key=lambda series: (series.name.casefold(), series.key),
-    )
+
+    result: list[LibrarySeries] = []
+    for by_author in by_name.values():
+        if len(by_author) == 1:
+            result.extend(by_author.values())
+            continue
+        # Compare the original credits before pooling anything. A name matching two
+        # incompatible spellings cannot safely be assigned to either one.
+        unknown = by_author.pop("", None)
+        named = {s.author: s for s in by_author.values() if s.author}
+        matches = {
+            name: frozenset(other for other in named if _author_matches(name, other))
+            if author_surname(name)
+            else frozenset({name})
+            for name in named
+        }
+        groups: dict[frozenset[str], LibrarySeries] = {}
+        # Only credits with identical sets of compatible names can share positions.
+        for author in sorted(named, key=_credit_specificity, reverse=True):
+            series = named[author]
+            peers = matches[author]
+            group = groups.get(peers)
+            if group is None:
+                series.ambiguous_author = any(not peers.issubset(matches[name]) for name in peers)
+                if groups:
+                    series.key += f"|{_author_without_spaces(author)}"
+                groups[peers] = series
+                continue
+            group.other_credits.add(author)
+            for content_type, positions in series.positions.items():
+                group.positions.setdefault(content_type, set()).update(positions)
+        if unknown:
+            first = next(iter(groups.values()))
+            for content_type, positions in unknown.positions.items():
+                first.positions.setdefault(content_type, set()).update(positions)
+        result.extend(groups.values())
+    return sorted(result, key=lambda series: (series.name.casefold(), series.key))
 
 
 @dataclass
@@ -170,12 +215,14 @@ def hardcover_provider() -> Any | None:
 
 
 def clear_cache() -> int:
-    """Forget every cached Hardcover answer; returns how many entries were dropped."""
-    return get_metadata_cache().invalidate_prefix(_CACHE_PREFIX)
+    """Forget series-gap answers and any unfinished report, including a build in flight."""
+    with _build_lock:
+        return get_metadata_cache().invalidate_prefix(_CACHE_PREFIX)
 
 
 def _resolution_key(series: LibrarySeries) -> str:
-    return f"{_CACHE_PREFIX}resolve:{series.key}|{author_surname(series.author) or ''}"
+    authors = sorted(series.other_credits | {series.author or ""})
+    return f"{_CACHE_PREFIX}resolve:{series.key}|{authors!r}"
 
 
 def _volumes_key(series_id: int) -> str:
@@ -201,7 +248,91 @@ def _series_keys(name: str) -> set[str]:
     return {key for key in (series_key(name), series_key(_BRACKETED.sub("", name))) if key}
 
 
-def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]:
+def _author_without_spaces(author: str | None) -> str:
+    return "".join((author or "").casefold().split())
+
+
+def _credit_names(credit: str) -> list[str]:
+    """Keep both readings when a comma could separate authors or invert a name."""
+    if "," not in credit:
+        return [credit]
+    names = [name.strip() for name in credit.split(",") if name.strip()]
+    if len(names) != 2:
+        return names
+    if all(len(name.split()) == 1 for name in names):  # "Austen, Jane"
+        return [credit]
+    return [credit, *names]
+
+
+def _given_names(author: str, surname: str) -> list[str]:
+    family, comma, given = author.partition(",")
+    if comma:
+        return tokens(given)
+    words = tokens(family)
+    while words and words[-1] != surname:  # Skip suffixes such as "III".
+        words.pop()
+    return words[:-1]
+
+
+def _credit_specificity(author: str) -> tuple[bool, int, int]:
+    given = _given_names(author, author_surname(author) or "")
+    full_first = bool(given and len(given[0]) > 1)
+    return full_first, sum(len(part) > 1 for part in given), len(given)
+
+
+def _name_part_matches(left: str, right: str) -> bool:
+    return left == right or (left[0] == right[0] and min(len(left), len(right)) == 1)
+
+
+def _author_matches(author: str, credited: str) -> bool:
+    # A shared family name must not override conflicting given names in two inverted credits.
+    if author.count(",") == credited.count(",") == 1 and tokens(author.partition(",")[0]) == tokens(
+        credited.partition(",")[0]
+    ):
+        return _individual_author_matches(author, credited, whole=True)
+    return any(
+        _individual_author_matches(left, right, whole=left == author and right == credited)
+        for left in _credit_names(author)
+        for right in _credit_names(credited)
+    )
+
+
+def _individual_author_matches(author: str, credited: str, *, whole: bool) -> bool:
+    if _author_without_spaces(author) == _author_without_spaces(credited):
+        return True
+    surname = author_surname(author)
+    if surname is None:
+        return whole
+    if surname != author_surname(credited):
+        return False
+    if "," in credited and "," not in author:
+        author, credited = credited, author
+    left = _given_names(author, surname)
+    right = _given_names(credited, surname)
+    # In "Le Guin, Ursula" the "Le" belongs to the surname, not an optional middle name.
+    if "," in author:
+        family = tokens(author.partition(",")[0])
+        if "," in credited:
+            if family != tokens(credited.partition(",")[0]):
+                return False
+        elif len(family) > 1:
+            prefix = family[:-1]
+            if right[-len(prefix) :] != prefix:
+                return False
+            right = right[: -len(prefix)]
+    if not left or not right:
+        # A one-word coauthor is a name in its own right, not an arbitrary surname.
+        return whole
+    if not _name_part_matches(left[0], right[0]):
+        return False
+    # The shorter credit may omit middle names, but its remaining parts must match in order.
+    if len(left) > len(right):
+        left, right = right, left
+    remaining = iter(right[1:])
+    return all(any(_name_part_matches(part, other) for other in remaining) for part in left[1:])
+
+
+def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]] | None:
     """Hardcover's series that could be this one, best first, as ``{"id", "name"}`` dicts.
 
     A name that matches exactly (packaging words and a bracketed narrator aside) comes before
@@ -224,12 +355,13 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
         fields=SERIES_SEARCH_FIELDS,
         weights=SERIES_SEARCH_WEIGHTS,
     )
-    surname = author_surname(series.author)
+    if hits is None:
+        return None
     wanted = _series_keys(series.name) | {series.key}
     bare_words = set(tokens(_BRACKETED.sub("", series.name)))
     exact: list[tuple[int, dict[str, Any]]] = []
     partial: list[tuple[int, dict[str, Any]]] = []
-    for hit in hits or []:
+    for hit in hits:
         document = _hit_document(hit)
         if document is None:
             continue
@@ -240,7 +372,7 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
         author_name = document.get("author_name")
         if not author_name and isinstance(document.get("author"), dict):
             author_name = document["author"].get("name")
-        if surname and author_name and surname not in tokens(str(author_name)):
+        if author_name and not series.matches_author(str(author_name)):
             continue
         candidate = {"id": series_id, "name": name}
         weight = _int(document.get("primary_books_count")) or _int(document.get("books_count"))
@@ -253,6 +385,28 @@ def _search_series(provider: Any, series: LibrarySeries) -> list[dict[str, Any]]
     # sorted() is stable, so equal weights keep Hardcover's own ranking.
     ranked = sorted(exact, key=lambda item: -item[0]) + sorted(partial, key=lambda item: -item[0])
     return [candidate for _weight, candidate in ranked]
+
+
+def _search_series_from_books(provider: Any, series: LibrarySeries) -> list[dict[str, Any]] | None:
+    """Find series IDs from books when Hardcover's series search misses the match."""
+    from shelfmark.metadata_providers import MetadataSearchOptions
+
+    if author_surname(series.author) is None:
+        return []
+    query = _BRACKETED.sub("", series.name).strip() or series.name
+    wanted = _series_keys(series.name)
+    candidates: dict[int, dict[str, Any]] = {}
+    # shortcut: one page of book hits; widen the search if canonical series are still missed.
+    result = provider._search_books(MetadataSearchOptions(query=query, limit=10))
+    if result is None:
+        return None
+    for book in result.books:
+        series_id = _int(book.series_id)
+        if series_id < 1 or not book.series_name or series_key(book.series_name) not in wanted:
+            continue
+        if any(series.matches_author(credited) for credited in book.authors):
+            candidates.setdefault(series_id, {"id": series_id, "name": book.series_name})
+    return list(candidates.values())
 
 
 def _position(value: object) -> float | None:
@@ -283,12 +437,11 @@ def _fetch_volumes(provider: Any, series_id: int) -> list[BookMetadata]:
     return volumes
 
 
-def _volumes_by_author(volumes: list[BookMetadata], author: str | None) -> bool:
+def _volumes_by_author(volumes: list[BookMetadata], series: LibrarySeries) -> bool:
     """True when some volume is credited to the library's author (or none is known)."""
-    surname = author_surname(author)
-    if surname is None:
+    if author_surname(series.author) is None:
         return True
-    return any(surname in tokens(name) for book in volumes for name in book.authors)
+    return any(series.matches_author(name) for book in volumes for name in book.authors)
 
 
 def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookMetadata] | None:
@@ -310,48 +463,85 @@ def _cached_volumes(provider: Any, series_id: int, *, fetch: bool) -> list[BookM
     return volumes
 
 
-def lookup(provider: Any, series: LibrarySeries, *, fetch: bool = True) -> Listing:
+@dataclass
+class _LookupProgress:
+    """Responses already received for a lookup interrupted by the report deadline."""
+
+    searches: list[list[dict[str, Any]] | None] = field(default_factory=list)
+    volumes: dict[int, list[BookMetadata]] = field(default_factory=dict)
+
+
+def lookup(
+    provider: Any,
+    series: LibrarySeries,
+    *,
+    fetch: bool = True,
+    progress: _LookupProgress | None = None,
+    in_budget: Callable[[], bool] = lambda: True,
+) -> Listing:
     """Hardcover's listing for ``series``, from the cache or (when ``fetch``) Hardcover."""
+    if series.ambiguous_author:
+        return Listing(message=f"'{series.author}' matches multiple authors for this series")
     cache = get_metadata_cache()
-    resolution = cache.get(_resolution_key(series))
+    resolution_key = _resolution_key(series)
+    resolution = cache.get(resolution_key)
     if not isinstance(resolution, dict):
         if not fetch:
             return Listing(pending=True)
-        candidates = _search_series(provider, series)
-        if not candidates:
-            cache.set(_resolution_key(series), {"id": None}, UNRESOLVED_CACHE_TTL)
-            return Listing(message="Not found on Hardcover")
-        message: str | None = None
+        progress = progress or _LookupProgress()
+        empty_message: str | None = None
         refused: str | None = None
-        for found in candidates[:MAX_CANDIDATES]:
-            volumes = _cached_volumes(provider, found["id"], fetch=True) or []
-            if not volumes:
-                message = message or f"Hardcover listed no released volumes for '{found['name']}'"
-                continue
-            if not _volumes_by_author(volumes, series.author):
-                credited = next(
-                    (book.authors[0] for book in volumes if book.authors), "another author"
-                )
-                refused = (
-                    refused
-                    or f"Hardcover's '{found['name']}' is by {credited}, not {series.author}"
-                )
-                continue
-            cache.set(_resolution_key(series), dict(found), VOLUME_CACHE_TTL)
-            return Listing(series=HardcoverSeries(found["id"], found["name"], volumes))
-        # Only a refusal is remembered: an empty answer is more often a failed call than an
-        # empty series, and a stale "no volumes" would hide the series for the cache's life.
-        if refused:
-            cache.set(
-                _resolution_key(series), {"id": None, "message": refused}, UNRESOLVED_CACHE_TTL
-            )
-            return Listing(message=refused)
+        seen: set[int] = set()
+        for index, search in enumerate((_search_series, _search_series_from_books)):
+            if index == len(progress.searches):
+                if not in_budget():
+                    return Listing(pending=True)
+                progress.searches.append(search(provider, series))
+            tried = 0
+            for found in progress.searches[index] or []:
+                series_id = found["id"]
+                if series_id in seen:
+                    continue
+                if tried == MAX_CANDIDATES:
+                    break
+                seen.add(series_id)
+                tried += 1
+                name = found["name"]
+                if series_id not in progress.volumes:
+                    if not in_budget():
+                        return Listing(pending=True)
+                    progress.volumes[series_id] = (
+                        _cached_volumes(provider, series_id, fetch=True) or []
+                    )
+                volumes = progress.volumes[series_id]
+                if not volumes:
+                    empty_message = (
+                        empty_message or f"Hardcover listed no released volumes for '{name}'"
+                    )
+                    continue
+                if not _volumes_by_author(volumes, series):
+                    credited = next(
+                        (book.authors[0] for book in volumes if book.authors), "another author"
+                    )
+                    refused = (
+                        refused or f"Hardcover's '{name}' is by {credited}, not {series.author}"
+                    )
+                    continue
+                cache.set(resolution_key, dict(found), VOLUME_CACHE_TTL)
+                return Listing(series=HardcoverSeries(series_id, name, volumes))
+        # A rejected candidate does not rule out one whose volumes could not be fetched.
+        if empty_message is not None:
+            return Listing(message=refused or empty_message)
+        if None in progress.searches:
+            return Listing(message="Hardcover lookup failed")
+        message = refused or "Not found on Hardcover"
+        cache.set(resolution_key, {"id": None, "message": message}, UNRESOLVED_CACHE_TTL)
         return Listing(message=message)
 
     series_id = _int(resolution.get("id"))
     if series_id < 1:
         return Listing(message=str(resolution.get("message") or "Not found on Hardcover"))
-    volumes = _cached_volumes(provider, series_id, fetch=fetch)
+    volumes = _cached_volumes(provider, series_id, fetch=fetch and in_budget())
     if volumes is None:
         return Listing(pending=True)
     name = str(resolution.get("name") or "")
@@ -419,6 +609,22 @@ def volume_status(
     holding = library_index.match_entries(book, entries)
     if holding == "owned" or book.series_position in positions:
         return "owned"
+    search_author = _author_of(book)
+    # Hardcover can drop initials from the search author.
+    author = (book.authors[0] if book.authors else "") or search_author
+    compact_author = _author_without_spaces(author)
+    if compact_author:
+        for entry in entries:
+            shelf_author = entry.author
+            if (
+                shelf_author
+                and shelf_author != search_author
+                and _author_without_spaces(shelf_author) == compact_author
+            ):
+                shelf_book = replace(book, search_author=shelf_author)
+                holding = library_index.match_entries(shelf_book, [entry]) or holding
+                if holding == "owned":
+                    return "owned"
     if holding == "collection":
         return "collection"
     if _is_requested(requested, book, content_type):
@@ -523,21 +729,51 @@ def build_report(
     if not entries_by_type:
         return {"formats": [], "series": [], "pending": 0, "generated_at": generated_at}
     requested = requested_index(user_db)
-    deadline = clock() + budget_seconds
-    rows: list[dict[str, Any]] = []
+    collected = library_series(entries_by_type)
+    listings: list[Listing] = []
     pending = 0
     with _build_lock:
-        for series in library_series(entries_by_type):
+        cache = get_metadata_cache()
+        deadline = clock() + budget_seconds
+
+        def in_budget() -> bool:
+            return clock() < deadline
+
+        # Keep completed answers (including transient failures) only for this pass.
+        # The next fresh report must be able to retry every empty response.
+        previous = cache.get(_PROGRESS_KEY)
+        progress: dict[str, Listing | _LookupProgress] = {}
+        for series in collected:
+            if series.ambiguous_author:
+                listings.append(lookup(provider, series, fetch=False))
+                continue
+            key = _resolution_key(series)
+            saved = previous.get(key) if isinstance(previous, dict) else None
+            if isinstance(saved, Listing):
+                progress[key] = saved
+                listings.append(saved)
+                continue
+            partial = saved if isinstance(saved, _LookupProgress) else _LookupProgress()
             try:
-                listing = lookup(provider, series, fetch=clock() < deadline)
+                listing = lookup(provider, series, progress=partial, in_budget=in_budget)
             except Exception as exc:  # noqa: BLE001 - one series failing must not hide the rest
                 logger.warning("series-gap: Hardcover lookup failed for '%s': %s", series.name, exc)
                 listing = Listing(message="Hardcover lookup failed")
             if listing.pending:
                 pending += 1
-            rows.append(
-                _series_row(series, listing, entries_by_type=entries_by_type, requested=requested)
-            )
+                if partial.searches:
+                    progress[key] = partial
+            else:
+                progress[key] = listing
+            listings.append(listing)
+        if pending:
+            cache.set(_PROGRESS_KEY, progress, _PROGRESS_TTL)
+        else:
+            cache.invalidate(_PROGRESS_KEY)
+    rows = [
+        _series_row(series, listing, entries_by_type=entries_by_type, requested=requested)
+        for series, listing in zip(collected, listings, strict=True)
+    ]
     return {
         "formats": list(entries_by_type),
         "series": rows,
