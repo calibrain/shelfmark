@@ -2908,7 +2908,7 @@ function App() {
 
       {/* Onboarding wizard shown on first run */}
       <OnboardingModal
-        isOpen={onboardingOpen}
+        isOpen={onboardingOpen && authIsAdmin}
         onClose={() => setOnboardingOpen(false)}
         onComplete={() => {
           void loadConfig('settings-saved');
