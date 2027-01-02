@@ -2,8 +2,12 @@ import type { ReactNode } from 'react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useCoverPreview } from '../../hooks/useCoverPreview';
-import type { RequestRecord } from '../../types';
+import type { AudiobookDestination, RequestRecord } from '../../types';
 import { withBasePath } from '../../utils/basePath';
+import {
+  resolveAudiobookDestinationDisplay,
+  type AudiobookDestinationDisplay,
+} from '../AudiobookDestinationSelect';
 import { Tooltip } from '../shared/Tooltip';
 import type { ActivityCardAction } from './activityCardModel';
 import { buildActivityCardModel } from './activityCardModel';
@@ -42,6 +46,7 @@ interface ActivityCardProps {
   isRequestRejectOpen?: boolean;
   onRequestRejectClose?: () => void;
   isSelected?: boolean;
+  audiobookDestinations?: AudiobookDestination[];
 }
 
 const BookFallback = () => (
@@ -309,10 +314,18 @@ const hasAttachedReleaseData = (record: RequestRecord): boolean => {
   return Object.keys(record.release_data).length > 0;
 };
 
-const DetailField = ({ label, value }: { label: string; value: string }) => (
+const DetailField = ({
+  label,
+  value,
+  valueClassName = '',
+}: {
+  label: string;
+  value: string;
+  valueClassName?: string;
+}) => (
   <div className="py-1">
     <p className="text-[10px] tracking-wide uppercase opacity-60">{label}</p>
-    <p className="mt-0.5 text-xs font-medium wrap-break-word">{value}</p>
+    <p className={`mt-0.5 text-xs font-medium wrap-break-word ${valueClassName}`}>{value}</p>
   </div>
 );
 
@@ -322,6 +335,7 @@ interface ReviewInlinePanelProps {
   requestedAt: string;
   requestType: string;
   sourceLabel: string;
+  audiobookLibrary: AudiobookDestinationDisplay | null;
   hasAttachedRelease: boolean;
   missingAttachedReleaseMessage: string;
   approveLabel: string;
@@ -340,6 +354,7 @@ const ReviewInlinePanel = ({
   requestedAt,
   requestType,
   sourceLabel,
+  audiobookLibrary,
   hasAttachedRelease,
   missingAttachedReleaseMessage,
   approveLabel,
@@ -405,6 +420,15 @@ const ReviewInlinePanel = ({
         <DetailField label="Requested" value={requestedAt} />
         <DetailField label="Type" value={requestType} />
         {showSourceField && <DetailField label="Source" value={sourceLabel} />}
+        {audiobookLibrary && (
+          <DetailField
+            label="Library"
+            value={audiobookLibrary.label}
+            valueClassName={
+              audiobookLibrary.unavailable ? 'text-amber-600 dark:text-amber-400' : ''
+            }
+          />
+        )}
       </div>
 
       {hasAttachedRelease ? (
@@ -553,6 +577,7 @@ export const ActivityCard = ({
   isRequestRejectOpen = false,
   onRequestRejectClose,
   isSelected = false,
+  audiobookDestinations,
 }: ActivityCardProps) => {
   const model = useMemo(() => buildActivityCardModel(item, isAdmin), [item, isAdmin]);
   const { coverPreview, onCoverError } = useCoverPreview(item.preview);
@@ -746,6 +771,13 @@ export const ActivityCard = ({
   const rejectConfirmHandler = onRequestRejectConfirm || onRequestReject;
   const requestedAt = reviewRecord ? formatDateTime(reviewRecord.created_at) : '';
   const requestType = reviewRecord?.content_type === 'audiobook' ? 'Audiobook' : 'Book';
+  const audiobookLibrary =
+    reviewRecord?.content_type === 'audiobook'
+      ? resolveAudiobookDestinationDisplay(
+          releaseData.audiobook_destination_id ?? bookData.audiobook_destination_id,
+          audiobookDestinations,
+        )
+      : null;
   const titleAuthorLine = item.author ? `${item.title} — ${item.author}` : item.title;
   const titleLineClassName = isDetailsExpanded
     ? 'text-sm leading-tight min-w-0 whitespace-normal wrap-break-word'
@@ -973,6 +1005,7 @@ export const ActivityCard = ({
               requestedAt={requestedAt}
               requestType={requestType}
               sourceLabel={sourceLabel}
+              audiobookLibrary={audiobookLibrary}
               hasAttachedRelease={hasAttachedRelease}
               missingAttachedReleaseMessage={missingAttachedReleaseMessage}
               approveLabel={approveLabel}

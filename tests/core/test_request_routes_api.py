@@ -3469,3 +3469,63 @@ class TestDownloadPolicyGuardsExtended:
                         )
 
         assert resp.status_code == 200
+
+
+def test_batch_request_rejects_invalid_audiobook_destination_before_creating_ebook(
+    main_module, client
+):
+    """Combined batch submission validates all items before queueing or creating any."""
+    user = _create_user(main_module, prefix="reader")
+    _set_session(client, user_id=user["username"], db_user_id=user["id"], is_admin=False)
+    policy = _policy(default_ebook="request_book", default_audiobook="request_book")
+    batch_payload = {
+        "requests": [
+            {
+                "book_data": {
+                    "title": "Combined Batch Book",
+                    "author": "Batch Author",
+                    "content_type": "ebook",
+                    "provider": "openlibrary",
+                    "provider_id": "ol-batch-1",
+                },
+                "context": {
+                    "source": "*",
+                    "content_type": "ebook",
+                    "request_level": "book",
+                },
+            },
+            {
+                "book_data": {
+                    "title": "Combined Batch Book",
+                    "author": "Batch Author",
+                    "content_type": "audiobook",
+                    "audiobook_destination_id": "missing",
+                    "provider": "openlibrary",
+                    "provider_id": "ol-batch-1",
+                },
+                "context": {
+                    "source": "*",
+                    "content_type": "audiobook",
+                    "request_level": "book",
+                },
+            },
+        ]
+    }
+
+    with (
+        patch.object(main_module, "get_auth_mode", return_value="builtin"),
+        patch.object(main_module, "load_users_request_policy_settings", return_value=policy),
+        patch(
+            "shelfmark.core.request_routes.load_users_request_policy_settings",
+            return_value=policy,
+        ),
+        patch(
+            "shelfmark.core.audiobook_destinations.get_audiobook_destinations",
+            return_value=[{"id": "fiction", "name": "Fiction", "path": "/audiobooks/fiction"}],
+        ),
+    ):
+        resp = client.post("/api/requests/batch", json=batch_payload)
+
+    assert resp.status_code == 400
+    assert "no longer available" in resp.get_json()["error"]
+    assert main_module.user_db.list_requests(user_id=user["id"]) == []

@@ -118,3 +118,18 @@ def test_config_reports_an_operational_error(client):
 
     assert resp.status_code == 500
     assert resp.get_json() == {"error": "Could not load the configuration"}
+
+
+def test_config_exposes_public_audiobook_destinations_without_paths(main_module, client):
+    rows = [{"id": "fiction", "name": "Fiction", "path": "/audiobooks/fiction"}]
+    with (
+        patch.object(main_module, "get_auth_mode", return_value="none"),
+        patch(
+            "shelfmark.core.audiobook_destinations.get_audiobook_destinations",
+            return_value=rows,
+        ),
+    ):
+        resp = client.get("/api/config")
+
+    assert resp.status_code == 200
+    assert resp.get_json()["audiobook_destinations"] == [{"id": "fiction", "name": "Fiction"}]

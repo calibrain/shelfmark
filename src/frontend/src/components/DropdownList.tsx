@@ -23,6 +23,7 @@ interface DropdownListProps {
   widthClassName?: string;
   buttonClassName?: string;
   panelClassName?: string;
+  disabled?: boolean;
   summaryFormatter?: (selected: DropdownListOption[], placeholder: string) => ReactNode;
   keepOpenOnSelect?: boolean;
   triggerChrome?: 'default' | 'minimal';
@@ -43,6 +44,7 @@ export const DropdownList = ({
   widthClassName,
   buttonClassName,
   panelClassName,
+  disabled = false,
   summaryFormatter,
   keepOpenOnSelect,
   triggerChrome = 'default',
@@ -115,6 +117,7 @@ export const DropdownList = ({
       widthClassName={widthClassName}
       buttonClassName={buttonClassName}
       panelClassName={panelClassName}
+      disabled={disabled}
       triggerChrome={triggerChrome}
       positionStrategy={positionStrategy}
       renderTrigger={renderTrigger}

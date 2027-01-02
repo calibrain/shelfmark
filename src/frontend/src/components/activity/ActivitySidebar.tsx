@@ -4,7 +4,7 @@ import { useTabIndicator } from '../../hooks/ui/useTabIndicator';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useRejectedRequests } from '../../hooks/useRejectedRequests';
-import type { RequestRecord, StatusData } from '../../types';
+import type { AudiobookDestination, RequestRecord, StatusData } from '../../types';
 import { Dropdown } from '../Dropdown';
 import { ActivityCard } from './ActivityCard';
 import {
@@ -57,6 +57,7 @@ interface ActivitySidebarProps {
   pinnedTopOffset?: number;
   // Admin only: opens the series-gap report.
   onOpenSeriesGaps?: () => void;
+  audiobookDestinations?: AudiobookDestination[];
 }
 
 export interface ActivityDismissTarget {
@@ -170,6 +171,7 @@ export const ActivitySidebar = ({
   onPinnedOpenChange,
   pinnedTopOffset = 0,
   onOpenSeriesGaps,
+  audiobookDestinations,
 }: ActivitySidebarProps) => {
   const [isPinned, setIsPinned] = useState<boolean>(() => getInitialPinnedPreference());
   const isDesktop = useMediaQuery('(min-width: 1024px)');
@@ -924,6 +926,7 @@ export const ActivitySidebar = ({
                         <ActivityCard
                           item={item}
                           isAdmin={isAdmin}
+                          audiobookDestinations={audiobookDestinations}
                           onDownloadCancel={onCancel}
                           onDownloadRetry={onRetry}
                           onDownloadDismiss={onDownloadDismiss}

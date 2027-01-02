@@ -215,6 +215,7 @@ type CombinedSelectionState = {
   audiobookMode: RequestPolicyMode;
   stagedEbook?: { book: Book; release: Release };
   stagedAudiobook?: Release;
+  audiobookDestinationId?: string;
 };
 
 type PendingOnBehalfDownload =
@@ -551,12 +552,14 @@ function App() {
   } | null>(null);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [releaseBook, setReleaseBook] = useState<Book | null>(null);
+  const [audiobookDestinationId, setAudiobookDestinationId] = useState('');
   const [activeResultsSort, setActiveResultsSort] = useState('');
 
   const resetSearchResultsState = useCallback(() => {
     setBooks([]);
     setSelectedBook(null);
     setReleaseBook(null);
+    setAudiobookDestinationId('');
     setActiveResultsSort('');
     clearTracking();
   }, [clearTracking, setBooks]);
@@ -1311,7 +1314,11 @@ function App() {
           if (requiredMode === 'request_release') {
             openRequestConfirmation(
               {
-                book_data: buildMetadataBookRequestData(book, normalizedContentType),
+                book_data: buildMetadataBookRequestData(
+                  book,
+                  normalizedContentType,
+                  options?.audiobookDestinationId,
+                ),
                 release_data: buildReleaseDataFromMetadataRelease(
                   book,
                   release,
@@ -1333,7 +1340,11 @@ function App() {
             setReleaseBook(null);
             openRequestConfirmation(
               {
-                book_data: buildMetadataBookRequestData(book, normalizedContentType),
+                book_data: buildMetadataBookRequestData(
+                  book,
+                  normalizedContentType,
+                  options?.audiobookDestinationId,
+                ),
                 release_data: null,
                 context: {
                   source: release.source,
@@ -1410,7 +1421,11 @@ function App() {
                   throw new Error('Missing release for combined request payload');
                 }
                 return {
-                  book_data: buildMetadataBookRequestData(book, releaseContentType),
+                  book_data: buildMetadataBookRequestData(
+                    book,
+                    releaseContentType,
+                    selection.audiobookDestinationId,
+                  ),
                   release_data: buildReleaseDataFromMetadataRelease(
                     book,
                     release,
@@ -1424,7 +1439,11 @@ function App() {
                 };
               })()
             : {
-                book_data: buildMetadataBookRequestData(book, releaseContentType),
+                book_data: buildMetadataBookRequestData(
+                  book,
+                  releaseContentType,
+                  selection.audiobookDestinationId,
+                ),
                 release_data: null,
                 context: {
                   source: '*',
@@ -1452,7 +1471,9 @@ function App() {
       }
 
       if (audiobookMode === 'download' && audiobookRelease) {
-        await executeReleaseDownload(book, audiobookRelease, 'audiobook', onBehalfOfUserId);
+        await executeReleaseDownload(book, audiobookRelease, 'audiobook', onBehalfOfUserId, {
+          audiobookDestinationId: selection.audiobookDestinationId,
+        });
       } else if (
         audiobookMode !== 'download' &&
         (audiobookRelease || audiobookMode === 'request_book')
@@ -1587,6 +1608,7 @@ function App() {
 
   // Universal-mode "Get" action (open releases, request-book, or block by policy).
   const handleGetReleases = async (book: Book) => {
+    setAudiobookDestinationId('');
     let mode = getUniversalDefaultPolicyMode();
     const normalizedContentType = toContentType(effectiveContentType);
     policyTrace('universal.get:start', {
@@ -1712,6 +1734,12 @@ function App() {
     releaseContentType: ContentType,
     options?: ReleaseDownloadOptions,
   ) => {
+    // Omit untouched Default so retrying a reopened request inherits its stored library;
+    // Browse & Fulfil pre-populates the selector and sends '' explicitly when reset to Default.
+    options = {
+      ...options,
+      audiobookDestinationId: audiobookDestinationId || undefined,
+    };
     policyTrace('release.action:start', {
       bookId: book.id,
       releaseId: release.source_id,
@@ -1739,7 +1767,11 @@ function App() {
       void refreshRequestPolicy();
       const normalizedContentType = toContentType(releaseContentType);
       openRequestConfirmation({
-        book_data: buildMetadataBookRequestData(book, normalizedContentType),
+        book_data: buildMetadataBookRequestData(
+          book,
+          normalizedContentType,
+          audiobookDestinationId,
+        ),
         release_data: buildReleaseDataFromMetadataRelease(book, release, normalizedContentType),
         context: {
           source: release.source,
@@ -1748,7 +1780,7 @@ function App() {
         },
       });
     },
-    [openRequestConfirmation, refreshRequestPolicy],
+    [openRequestConfirmation, refreshRequestPolicy, audiobookDestinationId],
   );
 
   const handleReleaseBookRequest = useCallback(
@@ -1756,7 +1788,11 @@ function App() {
       void refreshRequestPolicy();
       const normalizedContentType = toContentType(modalContentType);
       openRequestConfirmation({
-        book_data: buildMetadataBookRequestData(book, normalizedContentType),
+        book_data: buildMetadataBookRequestData(
+          book,
+          normalizedContentType,
+          audiobookDestinationId,
+        ),
         release_data: null,
         context: {
           source: '*',
@@ -1765,7 +1801,7 @@ function App() {
         },
       });
     },
-    [openRequestConfirmation, refreshRequestPolicy],
+    [openRequestConfirmation, refreshRequestPolicy, audiobookDestinationId],
   );
 
   // Combined mode callbacks
@@ -1817,6 +1853,7 @@ function App() {
               stagedAudiobook: release ?? undefined,
             };
 
+      nextCombinedState.audiobookDestinationId = audiobookDestinationId || undefined;
       if (effectiveActingAsUser) {
         setPendingOnBehalfDownload({
           type: 'combined',
@@ -1826,14 +1863,22 @@ function App() {
         });
         setCombinedState(null);
         setReleaseBook(null);
+        setAudiobookDestinationId('');
         return;
       }
 
       await executeCombinedAction(releaseBook, nextCombinedState);
       setCombinedState(null);
       setReleaseBook(null);
+      setAudiobookDestinationId('');
     },
-    [combinedState, effectiveActingAsUser, executeCombinedAction, releaseBook],
+    [
+      combinedState,
+      effectiveActingAsUser,
+      executeCombinedAction,
+      releaseBook,
+      audiobookDestinationId,
+    ],
   );
 
   const handleRequestCancel = useCallback(
@@ -1930,6 +1975,9 @@ function App() {
       }
 
       setReleaseBook(null);
+      const destinationId =
+        record.release_data?.audiobook_destination_id ?? record.book_data?.audiobook_destination_id;
+      setAudiobookDestinationId(typeof destinationId === 'string' ? destinationId : '');
       setFulfillingRequest({
         requestId,
         book: bookFromRequestData(record.book_data),
@@ -1948,19 +1996,28 @@ function App() {
   );
 
   const handleBrowseFulfilDownload = useCallback(
-    async (book: Book, release: Release, releaseContentType: ContentType) => {
+    async (
+      book: Book,
+      release: Release,
+      releaseContentType: ContentType,
+      options?: ReleaseDownloadOptions,
+    ) => {
       if (!fulfillingRequest) {
         return;
       }
 
       try {
-        await fulfilSidebarRequest(
-          fulfillingRequest.requestId,
-          buildReleaseDataFromMetadataRelease(book, release, toContentType(releaseContentType)),
-        );
+        await fulfilSidebarRequest(fulfillingRequest.requestId, {
+          ...buildReleaseDataFromMetadataRelease(book, release, toContentType(releaseContentType)),
+          ...buildReleaseDownloadPayload(book, release, toContentType(releaseContentType), {
+            ...options,
+            audiobookDestinationId,
+          }),
+        });
         await refreshActivitySnapshot();
         showToast(`Request approved: ${book.title || 'Untitled'}`, 'success');
         setFulfillingRequest(null);
+        setAudiobookDestinationId('');
         await fetchStatus();
       } catch (error) {
         console.error('Browse fulfil failed:', error);
@@ -1968,7 +2025,14 @@ function App() {
         throw error;
       }
     },
-    [fulfillingRequest, fulfilSidebarRequest, showToast, fetchStatus, refreshActivitySnapshot],
+    [
+      fulfillingRequest,
+      fulfilSidebarRequest,
+      showToast,
+      fetchStatus,
+      refreshActivitySnapshot,
+      audiobookDestinationId,
+    ],
   );
 
   const getDirectActionButtonState = useCallback(
@@ -2444,6 +2508,7 @@ function App() {
       provider_id: manualId,
       search_title: trimmed,
     };
+    setAudiobookDestinationId('');
     setReleaseBook(syntheticBook);
   }, [searchInput]);
 
@@ -2503,6 +2568,7 @@ function App() {
     downloadsSidebarOpen && isDesktopViewport && sidebarPinnedOpen;
 
   const handleReleaseModalClose = useCallback(() => {
+    setAudiobookDestinationId('');
     if (isBrowseFulfilMode) {
       setFulfillingRequest(null);
       return;
@@ -2765,6 +2831,9 @@ function App() {
               }
               supportedFormats={supportedFormats}
               supportedAudiobookFormats={config?.supported_audiobook_formats || []}
+              audiobookDestinations={config?.audiobook_destinations}
+              audiobookDestinationId={audiobookDestinationId}
+              onAudiobookDestinationChange={setAudiobookDestinationId}
               contentType={activeReleaseContentType}
               defaultLanguages={defaultLanguageCodes}
               bookLanguages={bookLanguages}
@@ -2809,6 +2878,7 @@ function App() {
           {pendingRequestPayload && (
             <RequestConfirmationModal
               payload={pendingRequestPayload}
+              audiobookDestinations={config?.audiobook_destinations}
               extraPayloads={pendingRequestExtraPayloads}
               allowNotes={allowRequestNotes}
               onConfirm={handleConfirmRequest}
@@ -2874,6 +2944,7 @@ function App() {
         onOpenSeriesGaps={
           requestRoleIsAdmin || !authRequired ? () => setSeriesGapsOpen(true) : undefined
         }
+        audiobookDestinations={config?.audiobook_destinations}
       />
 
       <ToastContainer toasts={toasts} />

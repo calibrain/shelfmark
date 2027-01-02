@@ -2,6 +2,8 @@ import type { DownloadReleasePayload } from '../services/api';
 import type { Book, ContentType, PackBook, Release } from '../types';
 
 export interface ReleaseDownloadOptions {
+  /** Administrator-defined destination ID; an empty string selects the default. */
+  audiobookDestinationId?: string;
   /** Ask post-processing to split the release into one book per subfolder/file. */
   multiBook?: boolean;
   /** The split the user approved in the pack review panel. */
@@ -67,6 +69,9 @@ export function buildReleaseDownloadPayload(
     language: release.language ?? undefined,
   };
 
+  if (releaseContentType === 'audiobook' && options.audiobookDestinationId !== undefined) {
+    payload.audiobook_destination_id = options.audiobookDestinationId;
+  }
   if (options.multiBook || options.bookPlan) {
     payload.multi_book = true;
   }
