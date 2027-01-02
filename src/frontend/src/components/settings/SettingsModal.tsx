@@ -51,6 +51,7 @@ export const SettingsModal = ({
   );
 
   const handleClose = useCallback(() => {
+    mobileDetailStateRef.current = { isOpen: false, closeDetail: null };
     setIsClosing(true);
     setTimeout(() => {
       onClose();
@@ -226,6 +227,11 @@ const SettingsModalSession = ({
     setShowMobileDetail(false);
     onMobileDetailChange(false, null);
   }, [onMobileDetailChange]);
+
+  const handleOpenAccount = useCallback(() => {
+    handleBack();
+    onOpenAccount?.();
+  }, [handleBack, onOpenAccount]);
 
   const handleSelectTab = useCallback(
     (tabName: string) => {
@@ -471,7 +477,7 @@ const SettingsModalSession = ({
                 selectedTab={selectedTab}
                 onSelectTab={handleSelectTab}
                 mode="list"
-                onOpenAccount={onOpenAccount}
+                onOpenAccount={onOpenAccount ? handleOpenAccount : undefined}
               />
             </>
           ) : (
@@ -519,7 +525,7 @@ const SettingsModalSession = ({
             selectedTab={selectedTab}
             onSelectTab={handleSelectTab}
             mode="sidebar"
-            onOpenAccount={onOpenAccount}
+            onOpenAccount={onOpenAccount ? handleOpenAccount : undefined}
           />
 
           {currentTabContent ?? (

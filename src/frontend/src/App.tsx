@@ -2874,7 +2874,7 @@ function App() {
         onShowToast={showToast}
         onSettingsSaved={handleSettingsSaved}
         onRefreshAuth={refreshAuth}
-        onOpenAccount={handleOpenAccountSettings}
+        onOpenAccount={authRequired ? handleOpenAccountSettings : undefined}
       />
 
       <SelfSettingsModal
