@@ -194,7 +194,6 @@ if [ "$RUN_AS_NON_ROOT" = "true" ]; then
         USERNAME="$RUN_UID"
         echo "No passwd entry found for UID $RUN_UID; using numeric identity"
     fi
-    TARGET_USER_SPEC="${RUN_UID}:${RUN_GID}"
 else
     # Determine user ID with proper precedence:
     # 1. PUID (LinuxServer.io standard - recommended)
@@ -245,11 +244,9 @@ else
     if [ -z "$USERNAME" ]; then
         USERNAME="$RUN_UID"
     fi
-    TARGET_USER_SPEC="${RUN_UID}:${RUN_GID}"
 fi
 
-# Avoid unnecessary gosu hops when we're already running as the target user.
-# Some nested LXC setups spin on root-to-root gosu invocations.
+# Skip the user switch when we're already running as the target user.
 needs_user_switch() {
     local current_uid
     local current_gid
@@ -260,9 +257,13 @@ needs_user_switch() {
     [ "$current_uid" != "$RUN_UID" ] || [ "$current_gid" != "$RUN_GID" ]
 }
 
+# setpriv (util-linux) and not gosu: gosu can hang at 100% CPU on some Kubernetes and LXC
+# hosts before it runs the command (#801, #1944). No supplementary groups, as with gosu.
+SWITCH_USER_ARGS=("--reuid=$RUN_UID" "--regid=$RUN_GID" --clear-groups)
+
 run_as_target_user() {
     if needs_user_switch; then
-        gosu "$TARGET_USER_SPEC" "$@"
+        setpriv "${SWITCH_USER_ARGS[@]}" -- "$@"
         return $?
     fi
 
@@ -271,7 +272,7 @@ run_as_target_user() {
 
 exec_as_target_user() {
     if needs_user_switch; then
-        exec gosu "$TARGET_USER_SPEC" "$@"
+        exec setpriv "${SWITCH_USER_ARGS[@]}" -- "$@"
     fi
 
     exec "$@"

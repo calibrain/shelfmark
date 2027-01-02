@@ -70,8 +70,8 @@ RUN apt-get update && \
     dumb-init \
     # For debug
     zip iputils-ping \
-    # For user switching
-    gosu \
+    # For user switching (setpriv)
+    util-linux \
     # --- Tor support (activated via USING_TOR=true) ---
     tor \
     iptables \

@@ -77,10 +77,12 @@ exec "$ENTRYPOINT_REAL_ID" "$@"
 """,
     )
     _write_executable(
-        bin_dir / "gosu",
+        bin_dir / "setpriv",
         """#!/bin/sh
+printf '%s\\n' "$*" >> "$ENTRYPOINT_SETPRIV_LOG"
+while [ "$1" != "--" ]; do shift || exit 64; done
 shift
-if [ "${ENTRYPOINT_STUB_GOSU_FAIL_WRITES:-false}" = "true" ] && [ "$1" = "sh" ] && [ "$2" = "-c" ]; then
+if [ "${ENTRYPOINT_STUB_SETPRIV_FAIL_WRITES:-false}" = "true" ] && [ "$1" = "sh" ] && [ "$2" = "-c" ]; then
   exit 1
 fi
 exec "$@"
@@ -124,7 +126,7 @@ def _run_entrypoint(
     *,
     extra_env: dict[str, str] | None = None,
     simulate_root_startup: bool = False,
-    fail_gosu_writes: bool = False,
+    fail_setpriv_writes: bool = False,
     stub_home: Path | str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path]:
     runtime_home = tmp_path / "runtime-home"
@@ -149,6 +151,7 @@ def _run_entrypoint(
             "ENTRYPOINT_REAL_ID": ID_PATH,
             "ENTRYPOINT_REAL_MKDIR": MKDIR_PATH,
             "ENTRYPOINT_REAL_STAT": STAT_PATH,
+            "ENTRYPOINT_SETPRIV_LOG": str(tmp_path / "setpriv.log"),
             "ENTRYPOINT_STUB_GID": str(os.getgid()),
             "ENTRYPOINT_STUB_HOME": str(stub_home),
             "ENTRYPOINT_STUB_UID": str(os.getuid()),
@@ -172,8 +175,8 @@ def _run_entrypoint(
                 "PUID": str(os.getuid()),
             }
         )
-    if fail_gosu_writes:
-        env["ENTRYPOINT_STUB_GOSU_FAIL_WRITES"] = "true"
+    if fail_setpriv_writes:
+        env["ENTRYPOINT_STUB_SETPRIV_FAIL_WRITES"] = "true"
     if extra_env:
         env.update(extra_env)
 
@@ -249,7 +252,7 @@ def test_entrypoint_root_bootstrap_fails_closed_when_config_repair_fails(tmp_pat
     result, _, _, _ = _run_entrypoint(
         tmp_path,
         simulate_root_startup=True,
-        fail_gosu_writes=True,
+        fail_setpriv_writes=True,
     )
 
     assert result.returncode == 1
@@ -257,6 +260,36 @@ def test_entrypoint_root_bootstrap_fails_closed_when_config_repair_fails(tmp_pat
     assert f"Configured runtime identity: {os.getuid()}:{os.getgid()}" in result.stdout
     assert f"chown -R {os.getuid()}:{os.getgid()} /path/to/config" in result.stdout
     assert "Startup mode: root" not in result.stdout
+
+
+def test_entrypoint_root_startup_runs_the_app_as_the_target_user(tmp_path):
+    """Started as root, the write probes and the app itself run under PUID/PGID."""
+    result, _, runtime_args_file, _ = _run_entrypoint(tmp_path, simulate_root_startup=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "shelfmark.main:app" in runtime_args_file.read_text()
+    calls = (tmp_path / "setpriv.log").read_text().splitlines()
+    switch = f"--reuid={os.getuid()} --regid={os.getgid()} --clear-groups -- "
+    assert all(call.startswith(switch) for call in calls)
+    assert calls[-1].startswith(f"{switch}env HOME=")
+
+
+def test_entrypoint_does_not_switch_when_already_the_target_user(tmp_path):
+    """With PUID=0 the process is already the right user, so nothing is switched."""
+    result, _, runtime_args_file, _ = _run_entrypoint(
+        tmp_path,
+        simulate_root_startup=True,
+        extra_env={
+            "PUID": "0",
+            "PGID": "0",
+            "ENTRYPOINT_STUB_UID": "0",
+            "ENTRYPOINT_STUB_GID": "0",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert runtime_args_file.exists()
+    assert not (tmp_path / "setpriv.log").exists()
 
 
 def test_entrypoint_rejects_wireguard_in_non_root_mode(tmp_path):
@@ -333,6 +366,7 @@ def test_entrypoint_aborts_before_gunicorn_when_wireguard_fails(tmp_path):
             "ENTRYPOINT_REAL_ID": ID_PATH,
             "ENTRYPOINT_REAL_MKDIR": MKDIR_PATH,
             "ENTRYPOINT_REAL_STAT": STAT_PATH,
+            "ENTRYPOINT_SETPRIV_LOG": str(tmp_path / "setpriv.log"),
             "ENTRYPOINT_STUB_GID": str(os.getgid()),
             "ENTRYPOINT_STUB_HOME": str(tmp_path / "runtime-home"),
             "ENTRYPOINT_STUB_UID": str(os.getuid()),
