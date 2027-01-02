@@ -202,10 +202,10 @@ CONNECTION_ERRORS = (
     requests.exceptions.SSLError,
     requests.exceptions.ChunkedEncodingError,
 )
+# Let Requests advertise only the encodings supported by its installed HTTP stack.
 DOWNLOAD_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
     "Accept-Language": "en-US,en;q=0.5",
-    "Accept-Encoding": "gzip, deflate, br",
     "Connection": "keep-alive",
     "Upgrade-Insecure-Requests": "1",
 }
