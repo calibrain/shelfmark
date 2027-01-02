@@ -35,6 +35,7 @@ from shelfmark.core.config import config as app_config
 from shelfmark.core.cross_format_routes import register_cross_format_routes
 from shelfmark.core.cwa_user_sync import (
     connect_cwa_db,
+    cwa_download_role_required,
     disconnect_changed_users,
     sync_cwa_users_from_rows,
 )
@@ -165,7 +166,7 @@ def _sync_all_cwa_users(user_db: UserDB) -> dict[str, int]:
         msg = "Calibre-Web database is not available"
         raise FileNotFoundError(msg)
 
-    conn = connect_cwa_db(CWA_DB_PATH)
+    conn = connect_cwa_db(CWA_DB_PATH, require_current=cwa_download_role_required())
     try:
         cur = conn.cursor()
         cur.execute("SELECT name, role, email FROM user")

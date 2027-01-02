@@ -16,7 +16,7 @@ from unittest.mock import patch
 import pytest
 from werkzeug.security import generate_password_hash
 
-from shelfmark.core import cwa_user_sync
+from shelfmark.core import admin_routes, cwa_user_sync
 from shelfmark.core.config import config as app_config
 from shelfmark.core.cwa_user_sync import sync_cwa_users_from_rows
 from shelfmark.core.session_auth import revalidate_session
@@ -481,13 +481,16 @@ def test_login_still_follows_a_renamed_account_by_email(app, user_db):
     assert user_db.get_user(username="reader")["id"] == old["id"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root is not bound by file permissions")
-def test_an_unreadable_wal_does_not_keep_a_removed_role(tmp_path, role_required):
+@pytest.fixture
+def unreadable_wal(tmp_path):
+    """An app.db where 'reader' lost the Download role in a WAL that cannot be read."""
+    if os.geteuid() == 0:
+        pytest.skip("root is not bound by file permissions")
     path = tmp_path / "app.db"
     with closing(sqlite3.connect(path)) as writer:
         writer.execute("PRAGMA journal_mode=WAL")
-        writer.execute("CREATE TABLE user (name TEXT, role INTEGER)")
-        writer.execute("INSERT INTO user VALUES ('reader', 2)")
+        writer.execute("CREATE TABLE user (name TEXT, role INTEGER, email TEXT)")
+        writer.execute("INSERT INTO user VALUES ('reader', 2, NULL)")
         writer.commit()
         writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         writer.execute("UPDATE user SET role = 0")
@@ -495,7 +498,27 @@ def test_an_unreadable_wal_does_not_keep_a_removed_role(tmp_path, role_required)
         wal = tmp_path / "app.db-wal"
         wal.chmod(0)
         try:
-            with pytest.raises(sqlite3.OperationalError):
-                cwa_user_sync.cwa_session_may_continue(path, "reader")
+            yield path
         finally:
             wal.chmod(0o600)
+
+
+def test_an_unreadable_wal_does_not_keep_a_removed_role(unreadable_wal, role_required):
+    with pytest.raises(sqlite3.OperationalError):
+        cwa_user_sync.cwa_session_may_continue(unreadable_wal, "reader")
+
+
+def test_sync_does_not_create_a_user_from_a_stale_role(
+    unreadable_wal, user_db, role_required, monkeypatch
+):
+    monkeypatch.setattr(admin_routes, "CWA_DB_PATH", unreadable_wal)
+
+    with pytest.raises(sqlite3.OperationalError):
+        admin_routes._sync_all_cwa_users(user_db)
+
+    assert user_db.get_user(username="reader") is None
+
+    role_required(False)
+    admin_routes._sync_all_cwa_users(user_db)
+
+    assert user_db.get_user(username="reader") is not None
