@@ -27,6 +27,7 @@ from shelfmark.metadata_providers import (
     BookMetadata,
     DisplayField,
     MetadataProvider,
+    MetadataProviderUnavailableError,
     MetadataSearchOptions,
     SearchField,
     SearchType,
@@ -46,6 +47,9 @@ RATE_LIMIT_REQUESTS = 90
 RATE_LIMIT_WINDOW_SECONDS = 60
 ISBN_10_LENGTH = 10
 ISBN_13_LENGTH = 13
+SEARCH_FAILED_MESSAGE = (
+    "Open Library search failed. It may be temporarily unavailable, please try again."
+)
 
 
 class RateLimiter:
@@ -190,7 +194,10 @@ class OpenLibraryProvider(MetadataProvider):
         ttl_key="METADATA_CACHE_SEARCH_TTL", ttl_default=300, key_prefix="openlibrary:search"
     )
     def _search_cached(self, cache_key: str, options: MetadataSearchOptions) -> list[BookMetadata]:
-        """Return cached Open Library search results."""
+        """Return cached Open Library search results.
+
+        A failed request raises, so that it is neither cached nor shown as "no results".
+        """
         _rate_limiter.wait_if_needed()
 
         # Build query params
@@ -252,21 +259,21 @@ class OpenLibraryProvider(MetadataProvider):
 
             logger.info("Open Library search '%s' returned %s results", options.query, len(books))
 
-        except requests.Timeout:
+        except requests.Timeout as e:
             logger.warning("Open Library search timed out")
-            return []
+            raise MetadataProviderUnavailableError(SEARCH_FAILED_MESSAGE) from e
         except requests.HTTPError as e:
             if e.response is not None and e.response.status_code == HTTPStatus.SERVICE_UNAVAILABLE:
                 logger.warning("Open Library service unavailable (503)")
             else:
                 logger.exception("Open Library HTTP error")
-            return []
-        except requests.RequestException:
+            raise MetadataProviderUnavailableError(SEARCH_FAILED_MESSAGE) from e
+        except requests.RequestException as e:
             logger.exception("Open Library search request failed")
-            return []
-        except TypeError, ValueError:
+            raise MetadataProviderUnavailableError(SEARCH_FAILED_MESSAGE) from e
+        except (TypeError, ValueError) as e:
             logger.exception("Open Library search parsing error")
-            return []
+            raise MetadataProviderUnavailableError(SEARCH_FAILED_MESSAGE) from e
         return books
 
     @cacheable(ttl_key="METADATA_CACHE_BOOK_TTL", ttl_default=600, key_prefix="openlibrary:book")

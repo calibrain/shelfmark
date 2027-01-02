@@ -290,6 +290,8 @@ def register_metadata_routes(
             flask.Response: JSON with list of books from metadata provider.
 
         """
+        from shelfmark.metadata_providers import MetadataProviderUnavailableError
+
         try:
             from dataclasses import asdict
 
@@ -432,6 +434,8 @@ def register_metadata_routes(
             if search_result.source_title:
                 response_data["source_title"] = search_result.source_title
             return jsonify(response_data)
+        except MetadataProviderUnavailableError as e:
+            return error_response(str(e), 503)
         except _IMPORT_OPERATIONAL_ERRORS as e:
             logger.error_trace(f"Metadata search error: {e}")
             return jsonify({"error": "Metadata search failed"}), 500
